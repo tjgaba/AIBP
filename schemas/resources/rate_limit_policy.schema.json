@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "ConditionGroup": {
+      "additionalProperties": false,
+      "description": "A group node combining child nodes under an explicit AND/OR.",
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/definitions/ConditionNode"
+          },
+          "type": "array"
+        },
+        "logic": {
+          "$ref": "#/definitions/ConditionLogic"
+        },
+        "negate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "children",
+        "logic"
+      ],
+      "type": "object"
+    },
+    "ConditionLogic": {
+      "description": "Group combinator — lua-resty-expr `AND`/`OR` (with `negate` for `!AND`/`!OR`).",
+      "enum": [
+        "and",
+        "or"
+      ],
+      "type": "string"
+    },
+    "ConditionNode": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/PolicyCondition"
+        },
+        {
+          "$ref": "#/definitions/ConditionGroup"
+        }
+      ],
+      "description": "A slot in a condition list: leaf or nested group. Untagged — the shapes are disjoint (a leaf requires `dimension`/`operator`/`value`, a group `logic`/`children`), and the write contract rejects unknown fields inside either variant, because an unknown field placed there is otherwise ignored without being reported (same reasoning as `OnEmbeddingFailure` in the model schema)."
+    },
+    "ConditionOperator": {
+      "description": "Condition leaf operator — lua-resty-expr tokens, verbatim.",
+      "enum": [
+        "==",
+        "~=",
+        "~~",
+        "~*",
+        "in",
+        "has",
+        ">",
+        ">=",
+        "<",
+        "<=",
+        "ipmatch"
+      ],
+      "type": "string"
+    },
+    "ConditionValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "A leaf's comparison value: `in` (and the reserved list operators) carry a string list, every scalar operator a single string."
+    },
+    "GroupByDimension": {
+      "description": "Dimension a policy's counters split on (`group_by`). The subset of the condition dimensions with a stable per-request value to key a counter on — `model_name` is excluded (it duplicates `model` as a counter identity, less precisely).",
+      "oneOf": [
+        {
+          "enum": [
+            "team",
+            "member",
+            "api_key",
+            "model",
+            "provider"
+          ],
+          "type": "string"
+        },
+        {
