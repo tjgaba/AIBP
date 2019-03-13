@@ -83,3 +83,7 @@ describe("a usage event for every request", () => {
     });
 
     await seed.createObservabilityExporter({
+      name: "otlp-usage-event-every-request",
+      enabled: true,
+      kind: "otlp_http",
+      endpoint: otlp.url,
