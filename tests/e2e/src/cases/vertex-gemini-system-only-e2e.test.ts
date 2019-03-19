@@ -1,0 +1,21 @@
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  waitConfigPropagation,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: a chat request holding only a system message, sent to a Gemini model
+// on Vertex, is answered.
+//
+// The system message becomes Gemini's `systemInstruction`, which leaves no
+// conversation turn in `contents` — and Gemini rejects an empty `contents`.
+// The gateway sends a single blank user turn in its place, so the model
+// answers the instructions alone.
+
+const CALLER_PLAINTEXT = "sk-vertex-gemini-system-only";
+const CALLER_KEY_HASH = createHash("sha256").update(CALLER_PLAINTEXT).digest("hex");
