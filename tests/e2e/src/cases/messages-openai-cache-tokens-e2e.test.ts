@@ -81,3 +81,4 @@ const NON_STREAM_BODY = {
   choices: [
     { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
   ],
+  usage: USAGE,
