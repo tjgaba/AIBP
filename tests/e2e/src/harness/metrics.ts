@@ -1,0 +1,22 @@
+/**
+ * Reading the DP's Prometheus scrape from a test.
+ *
+ * Assertions on these counters must be DELTAS across one action, never
+ * absolute values or "no such series exists": the suite drives readiness
+ * probes and several tests through one app, so any series the action does
+ * not touch still carries whatever earlier traffic left in it.
+ */
+
+/** One counter sample from a `GET /metrics` scrape. */
+export interface MetricSample {
+  name: string;
+  labels: Record<string, string>;
+  value: number;
+}
+
+/** Parse the counter samples out of a Prometheus text scrape. */
+export async function scrapeMetrics(
+  metricsUrl: string,
+  path = "/metrics",
+): Promise<MetricSample[]> {
+  const res = await fetch(`${metricsUrl}${path}`);
