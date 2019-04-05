@@ -1,0 +1,16 @@
+import { describe, expect, test } from "vitest";
+import { spawnApp, type SpawnedApp } from "../harness/index.js";
+
+// `managed.cp_base_url` (env AIBP_MANAGED__CP_BASE_URL, Helm
+// controlPlane.baseURL) reaches three consumers with two different
+// appetites: the etcd dial strips whatever scheme is present and
+// re-attaches `https://` itself, while heartbeat and telemetry
+// concatenate a path onto the value verbatim.
+//
+// So a scheme-less `host:port` used to dial etcd happily — the console
+// showed the gateway connected — while every REST call produced
+// `host:port/dp/...`, which reqwest rejects when the request is BUILT
+// (AIBP-Cloud#1643).
+//
+// The gateway now gives the value a scheme once, at config load. These
+// specs pin the two halves of that decision at the process boundary,
