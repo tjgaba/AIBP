@@ -221,3 +221,5 @@ impl SinkHandle {
             m.record_otlp_fanout_drop(&self.name, reason, 1);
         }
     }
+
+    /// Snapshot of this sink's delivery counters.
