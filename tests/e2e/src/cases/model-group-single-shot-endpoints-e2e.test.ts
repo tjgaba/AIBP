@@ -150,3 +150,5 @@ describe("Model Group dispatch on the single-shot endpoints (AIBP-Cloud#1111)", 
     ],
     [
       "images/edits",
+      "grp-images-edits",
+      "/v1/images/edits",
