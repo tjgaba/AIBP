@@ -93,3 +93,5 @@ describe("a2a protocol telemetry e2e (AIBP-Cloud#1215)", () => {
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
 
+    await seed.createObservabilityExporter({
+      name: "a2a-telemetry-otlp",

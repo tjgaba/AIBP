@@ -248,3 +248,5 @@ fn provider_error(
             // path — but it does not belong under "your credentials are
             // wrong" either, since etcd just accepted them. Its own
             // variant, and its own line.
+            ConnectError::Unauthenticated(detail) => ProviderError::TokenRefused(detail),
+            ConnectError::Unreachable(_) => into_err(format_etcd_error(&err)),

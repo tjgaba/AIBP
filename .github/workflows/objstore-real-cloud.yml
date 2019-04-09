@@ -1,0 +1,32 @@
+# Real-cloud object_store smoke e2e — credential_ref (static-key) write path
+# against REAL Amazon S3, Google Cloud Storage, and Azure Blob.
+#
+# Runs the `objstore_smoke_s3` / `objstore_smoke_gcs` / `objstore_smoke_azure`
+# round-trips (write a batch
+# → assert exactly one object under the prefix → re-deliver the same batch →
+# assert no duplicate key → clean up) against the actual cloud APIs. These
+# complement the emulator smoke in ci.yml's unit job, which cannot exercise real
+# S3 auth or (for GCS) the XML API upload that fake-gcs-server does not implement.
+#
+# Gated: never runs on a normal push. Triggered manually (workflow_dispatch),
+# on the schedule below, or on a same-repo PR labeled `objstore real cloud`.
+# Each provider's test self-skips (logged) when its secrets are absent, so an
+# unconfigured run is a green no-op.
+#
+# ── Required repository secrets ──
+#   Settings → Secrets and variables → Actions → New repository secret
+#
+#   Amazon S3 (native AWS):
+#     AIBP_E2E_OBJSTORE_S3_BUCKET             test bucket name
+#     AIBP_E2E_OBJSTORE_S3_REGION             the bucket's region, e.g. us-east-1
+#     AIBP_E2E_OBJSTORE_S3_ACCESS_KEY_ID      IAM user access key id
+#     AIBP_E2E_OBJSTORE_S3_SECRET_ACCESS_KEY  IAM user secret access key
+#     (For an S3-compatible host — MinIO / Cloudflare R2 — also set
+#      AIBP_E2E_OBJSTORE_S3_ENDPOINT.)
+#   Google Cloud Storage:
+#     AIBP_E2E_OBJSTORE_GCS_BUCKET            test bucket name
+#     AIBP_E2E_OBJSTORE_GCS_SERVICE_ACCOUNT   the full service-account key JSON
+#                                              (paste the downloaded key as one secret)
+#   Azure Blob:
+#     AIBP_E2E_OBJSTORE_AZURE_ACCOUNT         storage account name
+#     AIBP_E2E_OBJSTORE_AZURE_ACCESS_KEY      a storage account access key
