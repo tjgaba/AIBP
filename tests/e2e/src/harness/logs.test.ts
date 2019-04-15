@@ -1,0 +1,27 @@
+import { expect, test } from "vitest";
+import type { SpawnedApp } from "./app.js";
+import { waitForLogLine, waitForLogLines } from "./logs.js";
+
+/** A gateway whose captured output is whatever `read` says it is. */
+function fakeApp(read: () => string): SpawnedApp & { reads: number } {
+  const app = {
+    reads: 0,
+    output() {
+      app.reads += 1;
+      return read();
+    },
+  };
+  return app as unknown as SpawnedApp & { reads: number };
+}
+
+/**
+ * A gateway that gains `line` only after `afterMs` — the shape a real one
+ * always has, because the log queue, the writer thread and the harness's
+ * own pipe drain all run after the HTTP response.
+ */
+function lateOutput(before: string, line: string, afterMs: number) {
+  const at = Date.now() + afterMs;
+  return fakeApp(() => (Date.now() >= at ? `${before}\n${line}\n` : `${before}\n`));
+}
+
+test("a line that has not been written yet is waited for, not missed", async () => {
