@@ -60,3 +60,5 @@ impl MemoryCache {
             .expire_after(PerEntryExpiry)
             .build();
         Self { inner, ttl }
+    }
+
