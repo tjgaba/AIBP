@@ -1,0 +1,21 @@
+import { createServer, type Server } from "node:net";
+import { describe, expect, test } from "vitest";
+import { isAddrInUseStartupFailure } from "./app.js";
+import { pickFreePort, pickFreePorts } from "./ports.js";
+
+function listen(port: number): Promise<Server> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once("error", reject);
+    srv.listen(port, "127.0.0.1", () => resolve(srv));
+  });
+}
+
+function close(srv: Server): Promise<void> {
+  return new Promise((resolve, reject) =>
+    srv.close((err) => (err ? reject(err) : resolve())),
+  );
+}
+
+describe("harness port allocator", () => {
+  test("hands out distinct, immediately bindable ports from the fork's range", async () => {
