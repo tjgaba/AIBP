@@ -1,0 +1,112 @@
+import { createHash } from "node:crypto";
+import OpenAI, { APIError } from "openai";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  ProxyClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: input keyword guardrail catches the forbidden literal
+// regardless of WHICH message field it appears in. The existing
+// guardrail-keyword-e2e covers the simplest shape (one user message,
+// forbidden in `content`). Real callers send richer payloads:
+//
+//   1. `system` role with policy instructions
+//   2. multi-turn conversation history where earlier turns can
+//      contain forbidden content the policy must catch on every
+//      replay (the model never gets to see it)
+//   3. assistant-role history from a previous tool round
+//
+// Closes #151 C3.2 + C3.3. A regression that only scanned the
+// latest user message — or worse, only the first `messages[0]` —
+// would silently bypass the policy when the forbidden literal
+// arrives in a non-canonical slot.
+//
+// Reference:
+//   - OpenAI Chat Completions API
+//     <https://platform.openai.com/docs/api-reference/chat/create>
+//     for the `messages: [{role, content}, ...]` shape across
+//     system / user / assistant / tool roles.
+//   - guardrail-keyword-e2e.test.ts for the active-block contract
+//     this file widens.
+
+const CALLER_PLAINTEXT = "sk-gr-loc-caller";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)
+  .digest("hex");
+
+const FORBIDDEN_WORD = "supersecret";
+
+describe("guardrail keyword e2e: blocks forbidden literal in any message role", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "gr-loc-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "gr-loc-model",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["gr-loc-model"],
+    });
+    // Same shape as guardrail-keyword-e2e: input hook, literal
+    // pattern, ENABLED.
+    await seed.createGuardrail({
+      name: "gr-loc-keyword",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  // Reusable readiness gate — uses the same forbidden-probe pattern
+  // guardrail-keyword-e2e established: a 422 confirms the Guardrail
+  // row is loaded AND active. Any other outcome keeps polling.
+  async function waitForGuardrailActive(
+    client: OpenAI,
+    role: "system" | "user",
+  ): Promise<void> {
+    await waitConfigPropagation(async () => {
+      try {
+        await client.chat.completions.create({
+          model: "gr-loc-model",
+          messages: [
+            { role, content: `propagation-probe ${FORBIDDEN_WORD}` },
+          ],
+        });
+        return false;
+      } catch (e) {
+        return e instanceof APIError && e.status === 422;
+      }
+    });
+  }
