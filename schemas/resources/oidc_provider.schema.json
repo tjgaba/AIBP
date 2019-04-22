@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "BoundClaimExpect": {
+      "anyOf": [
+        {
+          "description": "The claim must equal (or, for array claims, contain) this value.",
+          "type": "string"
+        },
+        {
+          "description": "The claim must equal (or, for array claims, contain) at least one of these values.",
+          "items": {
+            "type": "string"
+          },

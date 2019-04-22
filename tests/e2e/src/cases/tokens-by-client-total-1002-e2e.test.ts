@@ -47,3 +47,7 @@ const TOTAL =
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
+function anthropicMessageBody(usage: Record<string, number>) {
+  return {
+    id: "msg_1002",
+    type: "message",
