@@ -48,3 +48,4 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
   let soraErrModelId = "";
+  let soraProbeId = "";
