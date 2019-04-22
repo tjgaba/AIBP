@@ -1,0 +1,20 @@
+//! A byte stream to an upstream for the outbound paths that do not ride
+//! reqwest (the Realtime WebSocket), honouring the same proxy
+//! environment as every reqwest upstream client.
+//!
+//! The proxy is chosen by the matcher reqwest itself uses: a `secure`
+//! target reads `HTTPS_PROXY`, a plain one `HTTP_PROXY`, each falling
+//! back to `ALL_PROXY`, and `NO_PROXY` exempts a host from both. A
+//! proxied target is reached through an HTTP CONNECT tunnel carrying the
+//! proxy URL's credentials as `Proxy-Authorization`; an `https://` proxy
+//! is itself reached over TLS under `upstream.tls`. A SOCKS proxy is
+//! refused rather than bypassed: reqwest is built without SOCKS support
+//! here, so no upstream path can use one.
+
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::OnceLock;
+use std::task::{Context, Poll};
+
+use http::Uri;
