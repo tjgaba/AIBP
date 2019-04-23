@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Idempotent rig provisioning for the onthebench-style baseline harness.
+#
+# Installs everything a fresh m7g.4xlarge (Ubuntu 24.04, arm64) needs to build
+# aibp and run bench/onthebench/run-baseline.sh. Safe to re-run; a rebuilt rig
+# only needs this script to become a rig again.
+#
+# The load generator (otb) and the mock upstream are the PREBUILT, PINNED
+# instruments from the public onthebench benchmark rig release — the same
+# binaries every entrant on the public board is measured with. That release
+# ("rig") is rolling: upstream's bench-rig workflow replaces its assets on
+# every mock/ or loadgen/ change. So both are fetched by release ASSET ID,
+# which names one upload and never another — a replacement gets a new id and
+# the old one 404s — and then checked against the sha256 of that upload. The
+# pinned assets were built from commit 2d209e76ba336c3478d3754e2bcd245b663459a3
+# of https://github.com/GetBusbar/benchmarking (2026-09-21); the #891 / #902
+# tables were measured with the earlier f3adbb13 build (tag engine-v1), so
+# numbers from before and after this pin are not directly comparable.
+set -euo pipefail
+
+TOOLS="$HOME/bench-tools"
+ASSETS="https://api.github.com/repos/GetBusbar/benchmarking/releases/assets"
+OTB_ASSET=579682244
+OTB_SHA256="79a31656f5ececb82954d3dc1cc86c6fcbd3c1f46ee6fcac4a348114ca03e2a7"
+MOCK_ASSET=579682245
+MOCK_SHA256="97e76ce45fbccb87a7f123a538b107c5566331da3b260cdce918d8671f2e3d7b"
+
+echo "== apt packages (build deps + perf) =="
+sudo -n DEBIAN_FRONTEND=noninteractive apt-get update -q

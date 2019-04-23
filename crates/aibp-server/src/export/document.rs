@@ -327,3 +327,6 @@ pub fn build_export_document(snapshot: &AibpSnapshot, reveal_secrets: bool) -> E
     // oidc_providers — identity: name; secret: hmac_secret. Issuer,
     // audiences and the JWKS endpoint are public trust configuration; a
     // shared-secret provider's `hmac_secret` is the credential every one
+    // of its callers authenticates with.
+    push_kind(
+        &mut collections,

@@ -1,0 +1,28 @@
+[package]
+name = "aibp-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp — the single binary"
+
+[[bin]]
+name = "aibp"
+path = "src/main.rs"
+
+[dependencies]
+aibp-core = { path = "../aibp-core" }
+aibp-etcd = { path = "../aibp-etcd" }
+aibp-gateway = { path = "../aibp-gateway" }
+aibp-obs = { path = "../aibp-obs" }
+aibp-proxy = { path = "../aibp-proxy" }
+aibp-guardrails = { path = "../aibp-guardrails" }
+aibp-admin = { path = "../aibp-admin" }
+aibp-provider-openai = { path = "../aibp-provider-openai" }
+aibp-provider-anthropic = { path = "../aibp-provider-anthropic" }
+aibp-provider-vertex = { path = "../aibp-provider-vertex" }
+aibp-provider-azure-openai = { path = "../aibp-provider-azure-openai" }
+aibp-provider-bedrock = { path = "../aibp-provider-bedrock" }
+aibp-ratelimit = { path = "../aibp-ratelimit" }
