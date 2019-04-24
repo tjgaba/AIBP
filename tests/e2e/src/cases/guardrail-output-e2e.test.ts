@@ -96,3 +96,5 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
       hook_point: "output",
       kind: "keyword",
       patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
+    });
+

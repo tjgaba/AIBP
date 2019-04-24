@@ -33,3 +33,5 @@ pub struct RateLimit {
 
     /// Requests per 3,600-second window. There is no per-hour token limit field.
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub rph: Option<u64>,
+

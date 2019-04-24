@@ -60,3 +60,5 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
