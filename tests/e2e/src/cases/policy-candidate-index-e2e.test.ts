@@ -1,0 +1,22 @@
+import { createHash, randomUUID } from "node:crypto";
+import { expect, test } from "vitest";
+import {
+  awaitWindowHeadroom,
+  EtcdClient,
+  ProxyClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+test("policy candidates follow creation, identity edits, fallback conditions and deletion", async (ctx) => {
+  const etcd = new EtcdClient();
+  if (!(await etcd.ping())) {
+    ctx.skip();
+    return;
+  }
+  const upstream = await startOpenAiUpstream();
+  let app: SpawnedApp | undefined;
+  try {
+    app = await spawnApp();
