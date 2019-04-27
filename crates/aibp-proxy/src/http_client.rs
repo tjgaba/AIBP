@@ -1,0 +1,31 @@
+//! Shared `reqwest::Client` for direct HTTP calls (messages, audio, etc.).
+//!
+//! Initialised lazily once and reused across all calls so the connection
+//! pool is shared and we don't pay TLS handshake cost on every request.
+//! Connection-layer settings come from `aibp_gateway::upstream_http`, the
+//! same source the provider bridges use — this client talks to the same
+//! upstreams, so it must expire pooled connections on the same schedule.
+
+use aibp_core::models::provider_key::UpstreamConnection;
+use reqwest::Client;
+use std::sync::OnceLock;
+
+/// Returns the process-wide shared HTTP client.
+pub fn client() -> &'static Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        aibp_gateway::client_builder()
+            .build()
+            .unwrap_or_else(|_| Client::new())
+    })
+}
+
+/// The client for a call dispatched on behalf of one Provider Key.
+///
+/// Returns a clone of the shared client whenever the key sets no
+/// connection override, which is every key that names neither a private
+/// CA nor a resolution address — so the ordinary path keeps sharing one
+/// connection pool.
+///
+/// Every typed passthrough surface goes through here rather than [`client`].
+/// The raw tunnel uses [`raw_relay_client_for`], which applies the same
