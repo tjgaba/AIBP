@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Manual escape hatch: GitHub intermittently fails to materialize
+  # pull_request-triggered runs for a branch (observed on #936 — the
+  # synchronize/opened events produced no check suite while every other
+  # branch's did). Dispatching on the PR ref attaches the same check
+  # runs to the head commit.
+  workflow_dispatch:
+
+# A newer push to a pull request cancels that PR's in-flight run. Every other
+# run gets a group of its own (keyed on the run id), so a push to main is never
+# cancelled and never superseded while it waits for a slot.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  lint:
+    name: lint (fmt + clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: ./.github/actions/setup-protoc
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: check guardrails without provider features
+        run: cargo check --locked -p aibp-guardrails --no-default-features
+
+  schema-drift:
+    name: schema drift (resources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-protoc
+      - uses: Swatinem/rust-cache@v2
+      - name: regenerate schemas
+        run: |
+          # The dump only ever writes, so a file it STOPPED emitting (a
+          # resource dropped from RESOURCES) would sit in the tree forever and
+          # keep being vendored. Clear both sets first so a vanished file shows
+          # up in `git diff` as a deletion.
+          rm -f schemas/resources/*.schema.json schemas/resources-lenient/*.schema.json
+          cargo run -p aibp-core --bin dump-schema
+      - name: assert no drift
+        run: |
+          # --intent-to-add so a file the dump newly creates (a new resource,
+          # or a whole set) shows up in `git diff` instead of passing as
+          # untracked. Both published sets are checked: `schemas/resources/`
+          # (strict write contract) and `schemas/resources-lenient/` (the
+          # etcd loader's read contract).
+          git add --intent-to-add schemas/
+          if ! git diff --exit-code schemas/; then
+            echo "::error::Resource JSON Schemas in 'schemas/resources/' or 'schemas/resources-lenient/' drift from the Rust types in 'crates/aibp-core/src/models/'."
+            echo "::error::Fix: run 'cargo run -p aibp-core --bin dump-schema' locally and commit the diff."
+            exit 1
+          fi
+
+  openapi-generate:
+    name: generate admin openapi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-protoc
+      - uses: Swatinem/rust-cache@v2
+      - name: generate Admin API OpenAPI
+        run: |
+          cargo run -p aibp-admin --bin dump-openapi > /tmp/admin-api.openapi.json
+      - name: validate generated OpenAPI
+        run: |
+          python3 - <<'PY'
+          import json
+
+          with open("/tmp/admin-api.openapi.json") as f:
+              spec = json.load(f)
+
+          assert spec["openapi"].startswith("3.")
+          assert spec["info"]["title"] == "AIBP OSS Admin API"
+          assert spec["info"]["version"] == "dev"
+          assert "/admin/v1/models" in spec["paths"]
+          assert "Model" in spec["components"]["schemas"]
+          PY
+
+  rust-unit:
+    name: rust unit + coverage
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        # redis:8 ships the vector-search query engine the semantic
+        # cache needs; a superset of redis:7 for the exact-cache tests.
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+      # Real etcd for crates/aibp-admin/tests/etcd_integration.rs —
+      # exercises the full Admin handler → EtcdConfigStore →
+      # aibp-etcd::loader round-trip so regressions in subkey
+      # constants or KV serde shape get caught here, not at runtime.
+      #
+      # ghcr.io/api7/etcd tags are copies of quay.io/coreos/etcd; add a
+      # new tag with `docker buildx imagetools create --tag
+      # ghcr.io/api7/etcd:<tag> quay.io/coreos/etcd:<tag>` before
+      # referencing it. The image honours `ETCD_*` env vars directly,
+      # so no command override is needed.
+      etcd:
+        image: ghcr.io/api7/etcd:v3.5.18
+        ports: ["2379:2379"]
+        env:
+          ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+          ETCD_ADVERTISE_CLIENT_URLS: http://0.0.0.0:2379
+    env:
+      # Picked up by crates/aibp-cache/tests/redis_integration.rs.
+      # The tests no-op when this is unset (local dev), so absence is safe.
+      #
+      # MUST NOT start with the `AIBP_` prefix — Config::load_from_path
+      # owns that namespace (config-rs Environment::with_prefix("AIBP")).
+      # An AIBP_CACHE_* name reaches `Config` as an override of the cache
+      # section and breaks every Config::load_from_path test; any other
+      # AIBP_ name is dropped with a warning on every boot.
+      CACHE_TEST_REDIS_URL: redis://127.0.0.1:6379
+      # Picked up by crates/aibp-cache/tests/semantic_redis_integration.rs
+      # — needs the vector-capable redis:8 service above. The PLAIN url
+      # points at a cluster node (redis:7, no vector search) to pin the
+      # capability probe's failure path. Same skip-if-unset /
+      # no-AIBP_-prefix rules.
+      CACHE_TEST_REDIS_VECTOR_URL: redis://127.0.0.1:6379
+      CACHE_TEST_REDIS_PLAIN_URL: redis://127.0.0.1:7000
+      # Picked up by crates/aibp-ratelimit/tests/redis_integration.rs
+      # (shared cluster-level counters, #798). Same skip-if-unset /
+      # no-AIBP_-prefix rules as CACHE_TEST_REDIS_URL above.

@@ -84,3 +84,5 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
       display_name: displayName,
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: providerKey.id,
+      ...extra,
