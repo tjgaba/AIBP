@@ -1,0 +1,25 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: a `:param` segment that fails path extraction (valid percent-encoding,
+// invalid UTF-8 after decoding — `%ff`) answers the caller envelope instead
+// of axum's bare 400, across the `:param` route family (#880). The access
+// log + metrics side rides the same `reject_before_dispatch` call every
+// other pre-dispatch rejection uses; the envelope is the e2e-observable
+// contract. Authentication still precedes the path parse.
+
+const KEY = "sk-path-reject-e2e";
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+describe("path-param rejection e2e: :param routes answer the envelope", () => {
+  let app: SpawnedApp | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
