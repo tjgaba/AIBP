@@ -1,0 +1,482 @@
+//! Characterization (golden-corpus) tests for the resource validators that
+//! were migrated from hand-written `json!` schemas to struct-derived schemas
+//! (single source of truth). Each corpus pins the exact accept/reject behavior
+//! so the migration can prove it preserved the config contract (except the
+//! documented intended changes — e.g. rate_limit `rps`/`rph` on api_key).
+//!
+//! One table per resource; the label is printed on failure so the offending
+//! case is obvious. New resources append their own table as they migrate.
+
+use aibp_core::models::schema::{
+    resource_root_schema, unknown_field_paths, validate_apikey, validate_cache_policy,
+    validate_guardrail, validate_guardrail_attachment, validate_observability_exporter,
+    validate_provider_key, validate_rate_limit_policy, RESOURCES,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+
+/// Run a corpus of `(label, expect_accept, payload)` against `validate`.
+///
+/// Every accepted case doubles as a guard on the loader's unknown-field
+/// report: a document the write contract accepts is a document this build
+/// fully understands, so it must report nothing. The report is derived from
+/// the strict schema (`unknown_field_paths`), and it runs on every row of
+/// these kinds — a producer that stops declaring a field would turn the whole
+/// corpus into permanent partial-compat warnings.
+#[track_caller]
+fn check(
+    resource: &str,
+    validate: fn(&Value) -> Result<(), aibp_core::models::schema::SchemaError>,
+    cases: &[(&str, bool, Value)],
+) {
+    for (label, expect_accept, payload) in cases {
+        let result = validate(payload);
+        if *expect_accept {
+            assert!(
+                result.is_ok(),
+                "expected ACCEPT for `{label}`, got: {:?}",
+                result.err()
+            );
+            let unknown = unknown_field_paths(resource, payload);
+            assert!(
+                unknown.is_empty(),
+                "`{label}` is fully valid but reports unknown fields: {unknown:?}"
+            );
+        } else {
+            assert!(
+                result.is_err(),
+                "expected REJECT for `{label}`, but it was accepted"
+            );
+        }
+    }
+}
+
+#[test]
+fn cache_policy_corpus() {
+    check(
+        "cache_policy",
+        validate_cache_policy,
+        &[
+            (
+                "minimal (only required name)",
+                true,
+                json!({"name": "prod-default"}),
+            ),
+            (
+                "full redis policy",
+                true,
+                json!({"name": "shared", "enabled": false, "backend": "redis", "ttl_seconds": 600, "applies_to": "model:gpt-4o"}),
+            ),
+            (
+                "ttl_seconds at lower bound",
+                true,
+                json!({"name": "x", "ttl_seconds": 1}),
+            ),
+            (
+                "ttl_seconds at upper bound",
+                true,
+                json!({"name": "x", "ttl_seconds": 604800}),
+            ),
+            (
+                "applies_to api_key scope",
+                true,
+                json!({"name": "k", "applies_to": "api_key:11111111-1111-1111-1111-111111111111"}),
+            ),
+            (
+                "model scope by resource id",
+                true,
+                json!({"name": "k", "applies_to_model_id": "m-1"}),
+            ),
+            (
+                "similarity embedder named by resource id alone",
+                true,
+                json!({"name": "k", "semantic": {"embedding_model_id": "m-e", "threshold": 0.9}}),
+            ),
+            (
+                "similarity embedder named neither way",
+                false,
+                json!({"name": "k", "semantic": {"threshold": 0.9}}),
+            ),
+            (
+                "empty applies_to_model_id",
+                false,
+                json!({"name": "k", "applies_to_model_id": ""}),
+            ),
+            // CachePolicy has no deny_unknown_fields → forward-compat fields tolerated.
+            (
+                "unknown field tolerated",
+                true,
+                json!({"name": "future", "backend": "memory", "future_knob": "ignored"}),
+            ),
+            ("missing required name", false, json!({"backend": "memory"})),
+            ("empty name", false, json!({"name": ""})),
+            (
+                "name over 120 chars",
+                false,
+                json!({"name": "a".repeat(121)}),
+            ),
+            (
+                "ttl_seconds below minimum (0)",
+                false,
+                json!({"name": "x", "ttl_seconds": 0}),
+            ),
+            (
+                "ttl_seconds above maximum",
+                false,
+                json!({"name": "x", "ttl_seconds": 604801}),
+            ),
+            (
+                "unknown backend enum",
+                false,
+                json!({"name": "x", "backend": "semantic"}),
+            ),
+            (
+                "empty applies_to",
+                false,
+                json!({"name": "x", "applies_to": ""}),
+            ),
+            (
+                "applies_to over 255 chars",
+                false,
+                json!({"name": "x", "applies_to": "m".repeat(256)}),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn apikey_corpus() {
+    check(
+        "api_key",
+        validate_apikey,
+        &[
+            (
+                "happy path",
+                true,
+                json!({"key_hash": "h", "allowed_models": ["a", "b"]}),
+            ),
+            // Empty allowed_models is a deny-all (runtime semantics), valid shape.
+            (
+                "empty allowed_models",
+                true,
+                json!({"key_hash": "h", "allowed_models": []}),
+            ),
+            // Neither grant field: a key may grant models by name
+            // (`allowed_models`) or by resource id (`allowed_model_ids`),
+            // so neither is required — carrying neither is a valid
+            // document that grants no model access.
+            ("no grant field at all", true, json!({"key_hash": "h"})),
+            (
+                "allowed_model_ids alone",
+                true,
+                json!({"key_hash": "h", "allowed_model_ids": ["m-1"]}),
+            ),
+            (
+                "allowed_model_ids of non-strings",
+                false,
+                json!({"key_hash": "h", "allowed_model_ids": [1]}),
+            ),
+            ("missing key_hash", false, json!({"allowed_models": ["a"]})),
+            (
+                "empty key_hash",
+                false,
+                json!({"key_hash": "", "allowed_models": ["a"]}),
+            ),
+            (
+                "unknown top-level field",
+                false,
+                json!({"key_hash": "h", "allowed_models": ["a"], "bogus": 1}),
+            ),
+            (
+                "rate_limit ok",
+                true,
+                json!({"key_hash": "h", "allowed_models": ["a"], "rate_limit": {"rpm": 60, "concurrency": 5}}),
+            ),
+            (
+                "rate_limit unknown dim",
+                false,
+                json!({"key_hash": "h", "allowed_models": ["a"], "rate_limit": {"bogus": 1}}),
+            ),
+            (
+                "string team/user",
+                true,
+                json!({"key_hash": "h", "allowed_models": ["a"], "team_id": "t1", "user_id": "m1"}),
+            ),
+            // The load-bearing nullable case: cp-api sends null to clear team/owner.
+            (
+                "null team and user",
+                true,
+                json!({"key_hash": "h", "allowed_models": ["a"], "team_id": null, "user_id": null}),
+            ),
+            (
+                "one null one absent",
+                true,
+                json!({"key_hash": "h", "allowed_models": ["a"], "team_id": null}),
+            ),
+            (
+                "null rate_limit",
+                true,
+                json!({"key_hash": "h", "allowed_models": ["a"], "rate_limit": null}),
+            ),
+            (
+                "empty team_id",
+                false,
+                json!({"key_hash": "h", "allowed_models": ["a"], "team_id": ""}),
+            ),
+            (
+                "non-string allowed_models item",
+                false,
+                json!({"key_hash": "h", "allowed_models": [1, 2]}),
+            ),
+            (
+                "negative rate_limit dim",
+                false,
+                json!({"key_hash": "h", "allowed_models": ["a"], "rate_limit": {"rpm": -1}}),
+            ),
+            // The shared-RateLimit rps/rph fix (also applied to api_key).
+            (
+                "rate_limit rps/rph accepted",
+                true,
+                json!({"key_hash": "h", "allowed_models": ["a"], "rate_limit": {"rps": 5, "rph": 100}}),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn rate_limit_policy_corpus() {
+    check(
+        "rate_limit_policy",
+        validate_rate_limit_policy,
+        &[
+            (
+                "full",
+                true,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "minute", "max_requests": 100, "max_tokens": 50000}),
+            ),
+            (
+                "only max_requests (anyOf)",
+                true,
+                json!({"name": "q", "scope": "api_key", "scope_ref": "k1", "window": "minute", "max_requests": 60}),
+            ),
+            (
+                "only max_tokens (anyOf)",
+                true,
+                json!({"name": "q", "scope": "member", "scope_ref": "m1", "window": "hour", "max_tokens": 1000000}),
+            ),
+            (
+                "team_member + second window",
+                true,
+                json!({"name": "q", "scope": "team_member", "scope_ref": "t1", "window": "second", "max_requests": 10}),
+            ),
+            (
+                "neither cap present (anyOf)",
+                false,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "minute"}),
+            ),
+            (
+                "missing name",
+                false,
+                json!({"scope": "team", "scope_ref": "t1", "window": "minute", "max_requests": 1}),
+            ),
+            (
+                "unknown scope enum",
+                false,
+                json!({"name": "q", "scope": "region", "scope_ref": "t1", "window": "minute", "max_requests": 1}),
+            ),
+            (
+                "team + day window token quota (#771)",
+                true,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "day", "max_tokens": 100}),
+            ),
+            (
+                "unknown window enum",
+                false,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "week", "max_requests": 1}),
+            ),
+            (
+                "max_requests below minimum (0)",
+                false,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "minute", "max_requests": 0}),
+            ),
+            (
+                "max_tokens below minimum (0)",
+                false,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "minute", "max_tokens": 0}),
+            ),
+            (
+                "empty name",
+                false,
+                json!({"name": "", "scope": "team", "scope_ref": "t1", "window": "minute", "max_requests": 1}),
+            ),
+            (
+                "empty scope_ref",
+                false,
+                json!({"name": "q", "scope": "team", "scope_ref": "", "window": "minute", "max_requests": 1}),
+            ),
+            (
+                "unknown field",
+                false,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "minute", "max_requests": 1, "extra": true}),
+            ),
+            (
+                "negative max_requests",
+                false,
+                json!({"name": "q", "scope": "team", "scope_ref": "t1", "window": "minute", "max_requests": -1}),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn provider_key_corpus() {
+    // Corpus fixtures deliberately keep the credential's former `secret`
+    // spelling — they double as acceptance proof for stored documents
+    // written before the field's rename to `api_key`. The canonical
+    // spelling is pinned by the dedicated cases below.
+    check(
+        "provider_key",
+        validate_provider_key,
+        &[
+            (
+                "minimal (former `secret` spelling)",
+                true,
+                json!({"display_name": "openai-prod", "secret": "sk-x"}),
+            ),
+            (
+                "minimal (canonical `api_key` spelling)",
+                true,
+                json!({"display_name": "openai-prod", "api_key": "sk-x"}),
+            ),
+            (
+                "with api_base + provider",
+                true,
+                json!({"display_name": "p", "secret": "sk-x", "api_base": "https://api.openai.com/v1", "provider": "deepseek"}),
+            ),
+            ("missing display_name", false, json!({"secret": "sk-x"})),
+            (
+                "credential absent under both spellings",
+                false,
+                json!({"display_name": "x"}),
+            ),
+            (
+                "both credential spellings (schema layer admits; serde rejects the duplicate)",
+                true,
+                json!({"display_name": "x", "api_key": "a", "secret": "b"}),
+            ),
+            (
+                "unknown top-level field",
+                false,
+                json!({"display_name": "x", "secret": "k", "rogue": 1}),
+            ),
+            (
+                "empty display_name",
+                false,
+                json!({"display_name": "", "secret": "k"}),
+            ),
+            (
+                "empty api_key",
+                false,
+                json!({"display_name": "x", "api_key": ""}),
+            ),
+            (
+                "empty secret",
+                false,
+                json!({"display_name": "x", "secret": ""}),
+            ),
+            (
+                "adapter azure-openai",
+                true,
+                json!({"display_name": "x", "secret": "k", "adapter": "azure-openai"}),
+            ),
+            (
+                "adapter invalid",
+                false,
+                json!({"display_name": "x", "secret": "k", "adapter": "not-a-real-adapter"}),
+            ),
+            // option_add_null_type=true: optional fields accept explicit null.
+            (
+                "adapter null",
+                true,
+                json!({"display_name": "x", "secret": "k", "adapter": null}),
+            ),
+            (
+                "telemetry catalog",
+                true,
+                json!({"display_name": "x", "secret": "k", "telemetry_tags": {"kind": "catalog", "featured": true, "branded_provider": "deepseek", "pk_label": "prod"}}),
+            ),
+            (
+                "telemetry byo, branded omitted",
+                true,
+                json!({"display_name": "x", "secret": "k", "telemetry_tags": {"kind": "byo", "byo_label": "platform-team"}}),
+            ),
+            // The load-bearing nullable case: cp-api sends branded_provider:null.
+            (
+                "telemetry branded_provider null",
+                true,
+                json!({"display_name": "x", "secret": "k", "telemetry_tags": {"branded_provider": null}}),
+            ),
+            (
+                "telemetry unknown tag",
+                false,
+                json!({"display_name": "x", "secret": "k", "telemetry_tags": {"unknown_tag": "v"}}),
+            ),
+            (
+                "telemetry kind invalid (closed enum)",
+                false,
+                json!({"display_name": "x", "secret": "k", "telemetry_tags": {"kind": "third-party"}}),
+            ),
+            (
+                "request empty",
+                true,
+                json!({"display_name": "x", "secret": "k", "request": {}}),
+            ),
+            (
+                "request full",
+                true,
+                json!({"display_name": "x", "secret": "k", "request": {"param_renames": {"max_completion_tokens": "max_tokens"}, "param_constraints": {"temperature_max": 1.0}, "default_headers": {"X-Foo": "bar"}, "default_body_fields": {"safe_prompt": true}}}),
+            ),
+            (
+                "request typo field",
+                false,
+                json!({"display_name": "x", "secret": "k", "request": {"param_rename": {}}}),
+            ),
+            (
+                "param_constraints unknown field",
+                false,
+                json!({"display_name": "x", "secret": "k", "request": {"param_constraints": {"top_p_max": 0.9}}}),
+            ),
+            (
+                "response full",
+                true,
+                json!({"display_name": "x", "secret": "k", "response": {"stream_done_marker": "none", "content_list_to_string": false, "error_envelope": "openai", "reasoning_field": "delta.reasoning_content"}}),
+            ),
+            (
+                "response bad stream_done_marker",
+                false,
+                json!({"display_name": "x", "secret": "k", "response": {"stream_done_marker": "maybe"}}),
+            ),
+            (
+                "response stream_done_marker case-sensitive",
+                false,
+                json!({"display_name": "x", "secret": "k", "response": {"stream_done_marker": "Required"}}),
+            ),
+            (
+                "response typo field",
+                false,
+                json!({"display_name": "x", "secret": "k", "response": {"reasoning_fields": "x"}}),
+            ),
+            (
+                "strip_headers empty",
+                true,
+                json!({"display_name": "x", "secret": "k", "strip_headers": []}),
+            ),
+            (
+                "strip_headers non-string item",
+                false,
+                json!({"display_name": "x", "secret": "k", "strip_headers": [1, 2]}),
+            ),
+        ],
+    );
+}
