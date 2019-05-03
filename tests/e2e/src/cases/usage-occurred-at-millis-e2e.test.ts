@@ -24,3 +24,7 @@ import {
 const CALLER_PLAINTEXT = "sk-occurred-at-millis-caller";
 const CALLER_KEY_HASH = createHash("sha256").update(CALLER_PLAINTEXT).digest("hex");
 
+const CREDENTIAL_REF = "mock";
+const LOGSTORE = "occurred-at-millis";
+const MODEL = "oam-model";
+
