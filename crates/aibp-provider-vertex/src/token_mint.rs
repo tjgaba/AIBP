@@ -85,3 +85,6 @@ impl ServiceAccountKey {
             return Err(BridgeError::InvalidUpstreamCredentials(
                 "vertex service_account_json.private_key is not PEM-formatted \
                  (expected `-----BEGIN PRIVATE KEY-----` or `-----BEGIN RSA PRIVATE KEY-----`)"
+                    .into(),
+            ));
+        }
