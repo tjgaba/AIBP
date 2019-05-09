@@ -1,0 +1,21 @@
+import { createHash, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  ProxyClient,
+  SeedClient,
+  spawnApp,
+  startEtcdRelay,
+  waitConfigPropagation,
+  type EtcdRelay,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: a configuration watch whose peer vanishes without a FIN or RST — a
+// dropped NAT entry, a black-holed route to the control plane — must not
+// leave the gateway serving a frozen configuration forever.
+//
+// Nothing arrives on such a connection and nothing errors on it: a watch
+// stream sends nothing upstream once established, so not even TCP
+// retransmission notices. Only a liveness probe on the connection itself
+// (HTTP/2 PING) can tell a quiet watch from a dead one.
