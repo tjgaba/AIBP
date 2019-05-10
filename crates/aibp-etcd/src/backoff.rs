@@ -1,0 +1,19 @@
+//! Exponential backoff used by the watch supervisor when reconnecting to
+//! etcd (spec §2: 1s → 2 → 4 → 8 → 16 → 32 → 60s max).
+//!
+//! This is a pure data structure — it returns durations. The calling task is
+//! responsible for actually sleeping.
+
+use std::time::Duration;
+
+pub const BASE_MS: u64 = 1_000;
+pub const MAX_MS: u64 = 60_000;
+
+#[derive(Debug, Clone)]
+pub struct ExpBackoff {
+    current_ms: u64,
+    base_ms: u64,
+    max_ms: u64,
+}
+
+impl Default for ExpBackoff {

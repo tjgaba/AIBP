@@ -19,3 +19,7 @@ import {
 
 const CALLER_PLAINTEXT = "sk-vertex-gemini-system-only";
 const CALLER_KEY_HASH = createHash("sha256").update(CALLER_PLAINTEXT).digest("hex");
+const MODEL = "vertex-gemini-system-only";
+const INSTRUCTIONS = "Reply with the single word: ready.";
+
+const GEMINI_REPLY = {

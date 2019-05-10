@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "CacheBackend": {
+      "description": "Cache backend choice for requests matched by a cache policy. `redis` requires `cache.redis`. Otherwise matching requests are not cached.",
+      "enum": [
+        "memory",
+        "redis"
+      ],
+      "type": "string"
+    },
+    "CacheScope": {
+      "description": "Sharing boundary for cache entries created under a policy. Applies to both matching layers: an entry written in one scope bucket is never served to a request in another.",
+      "oneOf": [
+        {
+          "description": "Entries are private to the API key that created them. The safe default: one caller's answers are never replayed to another.",
+          "enum": [
+            "api_key"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Entries are shared by every API key in the environment. Pick this for shared-knowledge traffic (FAQ, documentation Q&A) where cross-caller reuse is the point.",
+          "enum": [
+            "env"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "SemanticCacheConfig": {
+      "allOf": [
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "embedding_model": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "embedding_model"
