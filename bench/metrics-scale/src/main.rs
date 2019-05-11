@@ -38,3 +38,5 @@ fn main() {
 
 fn run() {
     let args = std::env::args().collect::<Vec<_>>();
+    let n = match args
+        .get(1)
