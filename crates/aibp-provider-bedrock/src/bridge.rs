@@ -1743,3 +1743,5 @@ impl BedrockBridge {
     /// see [`emit_converse_chunk`].
     ///
     /// Reference: <https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html>
+    async fn chat_converse_stream(
+        &self,
