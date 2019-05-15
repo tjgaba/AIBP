@@ -127,3 +127,6 @@ async function startDualProtocolUpstream(): Promise<DualProtocolUpstream> {
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     seen,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
