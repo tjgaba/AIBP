@@ -1,0 +1,7 @@
+//! Small shared helpers for the proxy layer.
+
+/// Wire bytes of a request body a proxy route sends upstream itself,
+/// bypassing the provider bridges. Build the outbound `Value` inside a block
+/// that ends here, so only these bytes — which reqwest holds until the
+/// response head — outlive it; see [`aibp_gateway::json_body`]. A reader
+/// that needs the outbound form after the upstream answered uses
