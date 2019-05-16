@@ -19,3 +19,5 @@ function close(srv: Server): Promise<void> {
 
 describe("harness port allocator", () => {
   test("hands out distinct, immediately bindable ports from the fork's range", async () => {
+    const ports = await pickFreePorts(10);
+    expect(new Set(ports).size).toBe(ports.length);
