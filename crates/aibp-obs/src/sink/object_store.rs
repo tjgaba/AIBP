@@ -387,3 +387,6 @@ pub fn build_object_store(
                 }
                 b = b.with_endpoint(ep.to_string());
             }
+            let store = b
+                .build()
+                .map_err(|e| SinkError::Permanent(format!("object_store: build azure: {e}")))?;

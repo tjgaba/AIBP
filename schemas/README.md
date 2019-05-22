@@ -1,0 +1,39 @@
+# aibp canonical JSON Schemas
+
+This directory holds canonical JSON Schema files for `aibp-core` resource
+types. The files are **auto-generated** from the Rust type definitions in
+`crates/aibp-core/src/models/` — do not edit them by hand.
+
+## Layout
+
+```text
+schemas/
+├── resources/            # strict — the write contract
+│   ├── api_key.schema.json
+│   ├── cache_policy.schema.json
+│   ├── guardrail.schema.json
+│   ├── model.schema.json
+│   ├── provider_key.schema.json
+│   └── …                 # one per resource, plus the nested struct types
+└── resources-lenient/    # lenient — the etcd read contract, same file names
+```
+
+Both directories hold the same file names. The listing above is a sample;
+the set is whatever `dump-schema` emits, which is every entry of
+`schema::RESOURCES` plus `ensemble`, `rate_limit`, `routing`, `semantic`
+and `embedding`.
+
+Each file is a self-contained JSON Schema draft-07 document. Nested
+types (e.g. `Adapter`, `RoutingTarget`, `TelemetryTags`) live in the
+`definitions/` section of the parent resource — no cross-file `$ref` is
+emitted.
+
+File names use the snake_case singular form of the Rust type
+(`api_key.schema.json`, `provider_key.schema.json`). The corresponding
+etcd key prefix uses the plural `Resource::kind()` value
+(`api_keys`, `provider_keys`); the two naming conventions are
+deliberately distinct because the schema file is a per-type artifact
+while the etcd prefix groups a collection of instances.
+
+## Strictness: these files describe the write contract
+
