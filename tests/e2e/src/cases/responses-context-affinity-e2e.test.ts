@@ -120,3 +120,5 @@ class AccountsUpstream {
               message: "The encrypted content could not be verified.",
               type: "invalid_request_error",
               code: "invalid_encrypted_content",
+            },
+          },
