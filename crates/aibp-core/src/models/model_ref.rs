@@ -1,0 +1,16 @@
+//! Resolving a document's reference to another Model.
+//!
+//! Several projected documents point at a Model: a routing target, an
+//! ensemble panel member and its judge, a semantic router's embedding
+//! model / default / route targets, a cache policy's scope and its
+//! semantic embedder, a `kind: semantic` guardrail's embedder. Each was
+//! written as a display NAME, which means renaming the referenced model
+//! silently breaks every document that named it — the reference resolves
+//! to nothing and the site degrades.
+//!
+//! Every one of those sites now also accepts the referenced model's
+//! resource id, resolved through [`resolve_model_ref`]. The id is stable
+//! across renames, so the referencing document never has to be rewritten.
+
+use super::AibpSnapshot;
+use std::borrow::Cow;
