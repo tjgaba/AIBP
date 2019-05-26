@@ -303,3 +303,7 @@ fn placeholder_env_var_collision_across_identities_warns() {
             .iter()
             .any(|w| w.contains("same environment variable")),
         "{:?}",
+        doc.warnings
+    );
+}
+
