@@ -66,3 +66,5 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     const gr = await seed.createGuardrail(
+      {
+        name: "csm-model-policy",
