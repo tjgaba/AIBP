@@ -53,3 +53,7 @@ async function startEmbeddingMock(): Promise<{ baseUrl: string; close(): Promise
             index,
             embedding: text.toLowerCase().includes("contract") ? [1, 0] : [0, 1],
           })),
+          usage: { prompt_tokens: inputs.length, total_tokens: inputs.length },
+        }),
+      );
+    });

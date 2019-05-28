@@ -122,3 +122,4 @@ class AccountsUpstream {
               code: "invalid_encrypted_content",
             },
           },
+        };
