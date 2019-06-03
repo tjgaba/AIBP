@@ -51,3 +51,5 @@ async function redisPing(url: string): Promise<boolean> {
   const host = m[1];
   const port = m[2] ? Number(m[2]) : 6379;
   return new Promise((resolve) => {
+    const sock = connect({ host, port });
+    const done = (ok: boolean) => {

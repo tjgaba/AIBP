@@ -159,3 +159,5 @@ pub struct ApiKey {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_rate_limits_by_id: Option<BTreeMap<String, McpRateLimit>>,
 
+    /// A2A agents this key may reach, named by their registered names. Entries
+    /// are matched as single-`*` globs, mirroring `allowed_models`: `"*"` grants
