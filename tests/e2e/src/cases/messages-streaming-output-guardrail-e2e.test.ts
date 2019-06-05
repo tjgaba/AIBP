@@ -33,3 +33,6 @@ const STREAM_EVENTS = [
 ];
 
 describe("streaming /v1/messages output guardrail (#448)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
