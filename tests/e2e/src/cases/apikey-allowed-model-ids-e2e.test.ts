@@ -1,0 +1,41 @@
+import { createHash, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  ProxyClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: an API key may grant models by resource id (`allowed_model_ids`)
+// instead of by name (`allowed_models`). The id form is authoritative
+// when present, resolves to whatever name the model currently carries,
+// and grants nothing for an id that names no model.
+//
+// Reference: OpenAI Chat Completions and Models API specs
+// (https://platform.openai.com/docs/api-reference/chat/create,
+// https://platform.openai.com/docs/api-reference/models/list).
+
+const hash = (plaintext: string) =>
+  createHash("sha256").update(plaintext).digest("hex");
+
+const KEYS = {
+  idsOnly: "sk-ami-e2e-ids-only",
+  wildcard: "sk-ami-e2e-wildcard",
+  rename: "sk-ami-e2e-rename",
+  conflict: "sk-ami-e2e-conflict",
+  partial: "sk-ami-e2e-partial",
+  emptyIds: "sk-ami-e2e-empty-ids",
+  unresolvedOnly: "sk-ami-e2e-unresolved-only",
+  nothing: "sk-ami-e2e-nothing",
+  sentinel: "sk-ami-e2e-sentinel",
+};
+
+describe("api key allowed_model_ids: grants follow the model id, not its name", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

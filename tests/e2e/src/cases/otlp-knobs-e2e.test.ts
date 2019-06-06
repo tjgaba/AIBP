@@ -86,3 +86,4 @@ async function seedRouting(seed: SeedClient, upstream: OpenAiUpstream) {
     api_base: `${upstream.baseUrl}/v1`,
   });
   await seed.createModel({
+    display_name: "otlp-knobs-model",
