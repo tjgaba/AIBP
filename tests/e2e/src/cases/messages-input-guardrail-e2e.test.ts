@@ -1,0 +1,24 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: /v1/messages runs input guardrails (#448 #22). Pre-fix the
+// Anthropic /v1/messages path dispatched without any guardrail check, so
+// prompts reached the upstream unscanned. The handler now translates the
+// body to the internal ChatFormat and runs the resolved input guardrail
+// chain before dispatch — a blocked prompt must never hit the upstream.
+
+const CALLER = "sk-msg-gr-caller";
+const HASH = createHash("sha256").update(CALLER).digest("hex");
+const FORBIDDEN = "forbiddenmsgword";
+
+describe("/v1/messages input guardrail (#448)", () => {
+  let app: SpawnedApp | undefined;
