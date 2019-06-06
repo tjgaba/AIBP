@@ -201,3 +201,6 @@ interface ChatResult {
 }
 
 /** The fields of one access-log line, as the text formatter writes them. */
+function field(line: string, name: string): string | undefined {
+  const m = new RegExp(`\\b${name}=("(?:[^"\\\\]|\\\\.)*"|\\S+)`).exec(line);
+  if (!m) return undefined;

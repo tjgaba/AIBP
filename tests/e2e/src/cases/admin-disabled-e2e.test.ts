@@ -75,3 +75,5 @@ describe("admin disabled, etcd source: gateway serves seeded-via-etcd config wit
     await seed.createModel({
       display_name: "admin-off-model",
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
