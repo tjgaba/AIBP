@@ -254,3 +254,4 @@ impl DatadogSink {
             "gen_ai.usage.output_tokens".into(),
             json!(record.usage.genai_output_tokens()),
         );
+
