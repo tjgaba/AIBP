@@ -75,3 +75,7 @@ describe("usage cache-counter passthrough on /v1/chat/completions (#542)", () =>
     openaiUpstream = await startOpenAiUpstream({
       nonStreamBody: {
         id: "cmpl-oai-cache",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
