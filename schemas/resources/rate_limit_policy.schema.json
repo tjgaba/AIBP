@@ -89,3 +89,4 @@
           "type": "string"
         },
         {
+          "description": "`tag:<key>` — one counter per effective value of the cost-attribution tag `<key>` (the API key's own value, else its team's, else its member's). A matched request with no value for the key is not subject to the policy, exactly like `team` on a key that belongs to no team.",
