@@ -33,3 +33,4 @@ use futures::{Stream, StreamExt};
 /// Wrap a [`ChatChunkStream`] so each `next()` is bounded by `per_chunk`.
 /// On elapse, yield a single [`BridgeError::Timeout`] and end the stream.
 /// `None` returns the stream unchanged (zero overhead on the hot path).
+pub(crate) fn with_read_timeout(

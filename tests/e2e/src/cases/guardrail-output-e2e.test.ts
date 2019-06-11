@@ -98,3 +98,6 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
       patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
     });
 
+    // Per #204: a parallel streaming-shaped upstream + Model so the
+    // streaming-block test below shares the guardrail policy (env-wide
+    // by default) with the non-streaming case. The two Models' provider
