@@ -1,0 +1,19 @@
+//! Heap the compiled resource-schema validators keep for the process
+//! lifetime.
+//!
+//! [`SCHEMAS`] and [`LENIENT_SCHEMAS`] are statics built on the first
+//! resource load and never dropped, so whatever they hold is a fixed cost
+//! of every gateway. A validator library that inlines a fresh copy of each
+//! `$ref` target held over 100 MiB here; this pins the live size.
+//!
+//! The counter sees every allocation in the process, so this file holds
+//! exactly one test: a second one would run in parallel and skew it.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+use aibp_core::models::schema::{LENIENT_SCHEMAS, SCHEMAS};
+
+struct CountingAllocator;
+
+static LIVE: AtomicIsize = AtomicIsize::new(0);
