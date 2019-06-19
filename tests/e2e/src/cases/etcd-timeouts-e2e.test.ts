@@ -84,3 +84,4 @@ async function waitForChat(app: SpawnedApp, model: string, timeoutMs: number): P
     }
     if (status === 200) return status;
     if (Date.now() >= deadline) {
+      if (lastError !== undefined) {
