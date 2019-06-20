@@ -88,3 +88,7 @@ impl ServiceAccountKey {
                     .into(),
             ));
         }
+        if self.client_email.is_empty() {
+            return Err(BridgeError::InvalidUpstreamCredentials(
+                "vertex service_account_json.client_email is empty".into(),
+            ));
