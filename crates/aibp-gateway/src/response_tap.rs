@@ -66,3 +66,5 @@ pub const PROVIDER_REQUEST_ID_HEADERS: &[&str] = &[
 /// [`capture_header_values`]; empty when none of
 /// [`PROVIDER_REQUEST_ID_HEADERS`] carries one.
 pub fn provider_request_id(headers: &http::HeaderMap) -> String {
+    PROVIDER_REQUEST_ID_HEADERS
+        .iter()
