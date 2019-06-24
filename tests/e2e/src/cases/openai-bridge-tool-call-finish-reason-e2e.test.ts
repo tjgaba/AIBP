@@ -63,3 +63,4 @@ const PARALLEL_STREAM = sse([
   chunk({ tool_calls: [PARIS] }),
   chunk({ tool_calls: [ROME] }),
   chunk({}, "stop"),
+]);
