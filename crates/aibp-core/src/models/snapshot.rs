@@ -64,3 +64,7 @@ pub struct AibpSnapshot {
     /// JWT bearer's `iss` against these rows and, on success, binds the
     /// request to the API key whose `jwt_subject` equals the token's
     /// identity claim.
+    pub oidc_providers: ResourceTable<OidcProvider>,
+    /// Claim-mapping rules: `/aibp/<env>/claim_mappings/<uuid>`. When a
+    /// verified JWT's subject binds to no API key directly, the enabled
+    /// rules for the matched trust provider are evaluated in priority

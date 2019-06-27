@@ -1,0 +1,247 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Aggregation": {
+      "description": "How a request's per-example similarity scores collapse into one score for the route. v1 uses `max` (the single best-matching example), chosen for explainability — the UI surfaces \"the top matching example\" — over semantic-router's default sum/mean-over-top_k.",
+      "oneOf": [
+        {
+          "description": "Route score = the highest cosine across its examples.",
+          "enum": [
+            "max"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "AutoPromptCaching": {
+      "additionalProperties": false,
+      "description": "Automatic prompt-cache breakpoint injection for a Claude model — on the Anthropic API, on Amazon Bedrock, or on Vertex AI. When enabled, the gateway adds cache-control markers to chat completions and responses requests that carry none of their own, so callers get provider-side prompt-cache discounts without changing their requests. Requests that already set their own cache-control markers are forwarded unchanged. Other models ignore it.",
+      "properties": {
+        "enabled": {
+          "description": "Whether automatic prompt-cache injection is active for this model.",
+          "type": "boolean"
+        },
+        "ttl": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CacheTtl"
+            }
+          ],
+          "description": "Cache lifetime for injected breakpoints: `5m` (default when omitted) or `1h`. A `1h` cache write costs 2x the base input rate versus 1.25x for `5m`, so it pays off only when the cached prefix is reused across a longer session. Some Claude models on Amazon Bedrock accept only the 5-minute cache, and Bedrock rejects a request to such a model that asks for `1h`."
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "BackgroundModelCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Whether background health checks are enabled for this model.",
+          "type": "boolean"
+        },
+        "ignore_statuses": {
+          "description": "Upstream status codes to ignore when evaluating background check failures.",
+          "items": {
+            "format": "uint16",
+            "maximum": 599.0,
+            "minimum": 100.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "interval_seconds": {
+          "description": "Seconds between background health checks. Minimum: 5.",
+          "format": "uint64",
+          "minimum": 5.0,
+          "type": "integer"
+        },
+        "max_tokens": {
+          "description": "Maximum completion tokens requested during each background health check.",
+          "format": "uint32",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "prompt": {
+          "description": "Prompt sent to the model during each background health check.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "stale_after_seconds": {
+          "description": "Seconds after which the last completed background check is considered stale.",
+          "format": "uint64",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "timeout_seconds": {
+          "description": "Request timeout in seconds for each background health check. Minimum: 1.",
+          "format": "uint64",
+          "minimum": 1.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enabled",
+        "interval_seconds",
+        "max_tokens",
+        "prompt",
+        "stale_after_seconds",
+        "timeout_seconds"
+      ],
+      "type": "object"
+    },
+    "CacheTtl": {
+      "description": "Cache lifetime for gateway-injected prompt-cache breakpoints.",
+      "enum": [
+        "5m",
+        "1h"
+      ],
+      "type": "string"
+    },
+    "ClassifierType": {
+      "description": "Hosted decision model a semantic router can use in place of embeddings.",
+      "oneOf": [
+        {
+          "description": "TypeSafe's jev decision model.",
+          "enum": [
+            "jev"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "CooldownConfig": {
+      "additionalProperties": false,
+      "description": "Request-path cooldown settings for a direct model after retryable upstream failures. Cooldown is opt-in: it runs only when `enabled` is `true`.",
+      "properties": {
+        "default_seconds": {
+          "description": "Cooldown TTL in seconds when the upstream did not supply a `Retry-After` header or `honor_retry_after` is `false`.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "enabled": {
+          "description": "Whether cooldown is active for this model. Cooldown is off unless this is set to `true`, so a model that omits it stays in rotation regardless of upstream failures.",
+          "type": "boolean"
+        },
+        "honor_retry_after": {
+          "description": "Whether to use the upstream's `Retry-After` header as the cooldown TTL when it contains seconds.",
+          "type": "boolean"
+        },
+        "max_seconds": {
+          "description": "Upper bound on cooldown TTL when `Retry-After` is used.",
+          "format": "uint64",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "trigger_on_timeout": {
+          "description": "Whether request-path timeouts trigger cooldown.",
+          "type": "boolean"
+        },
+        "trigger_on_transport": {
+          "description": "Whether transport, decode, or stream-abort errors trigger cooldown.",
+          "type": "boolean"
+        },
+        "trigger_statuses": {
+          "description": "Status codes that trigger cooldown, covering authentication failures, rate limits, and transient server errors. Caller-side validation errors such as `400`, `403`, and `422` are excluded.",
+          "items": {
+            "format": "uint16",
+            "maximum": 599.0,
+            "minimum": 100.0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "DistanceMetric": {
+      "description": "Distance metric used to compare the request embedding against route example embeddings. v1 supports cosine only.",
+      "oneOf": [
+        {
+          "description": "Cosine similarity — higher is more similar.",
+          "enum": [
+            "cosine"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "EmbeddingConfig": {
+      "additionalProperties": false,
+      "description": "Embedding-modality metadata for a direct Model.",
+      "properties": {
+        "dimensions": {
+          "description": "Output vector dimensionality. Used to validate vectors, key the example-vector cache, and (for endpoints that support it) request a reduced output size.",
+          "format": "uint32",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "normalize": {
+          "default": true,
+          "description": "Whether the endpoint already returns L2-normalized vectors. When `false`, the gateway normalizes before computing cosine similarity. Defaults to `true`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dimensions"
+      ],
+      "type": "object"
+    },
+    "EmbeddingFailureMode": {
+      "description": "Mode for an enum-only failure policy: route to the router's `default`, or fail the request with `503`.",
+      "oneOf": [
+        {
+          "description": "Route to the semantic router's `default` model.",
+          "enum": [
+            "default"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Reject the request with `503`.",
+          "enum": [
+            "fail"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "EnsembleConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "judge": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Judge"
+            }
+          ],
+          "description": "Direct model that combines successful panel responses."
+        },
+        "min_responses": {
+          "description": "Minimum successful panel responses required before judge synthesis. When omitted, the gateway requires the smaller of 2 and the panel size.",
+          "format": "uint32",
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "panel": {
+          "description": "Direct models called concurrently for each ensemble request.",
+          "items": {
+            "$ref": "#/definitions/PanelMember"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "timeout_ms": {
+          "description": "Per-call upstream deadline applied to each panel member and the judge. Set `0` or omit it to disable the ensemble-level deadline.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "judge",
+        "panel"
