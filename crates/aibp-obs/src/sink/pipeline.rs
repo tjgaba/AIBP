@@ -223,3 +223,6 @@ impl SinkHandle {
     }
 
     /// Snapshot of this sink's delivery counters.
+    pub fn stats(&self) -> SinkStatsSnapshot {
+        self.stats.snapshot()
+    }

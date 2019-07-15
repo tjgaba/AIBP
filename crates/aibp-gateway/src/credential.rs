@@ -1,0 +1,19 @@
+//! Cache keys for credential-derived upstream tokens.
+//!
+//! Providers whose credential is an OAuth grant rather than a bearer
+//! key (Vertex service accounts, Azure AD app registrations) mint a
+//! short-lived token per credential and cache it in-process for its
+//! TTL. [`credential_fingerprint`] builds the key those caches use.
+
+use sha2::{Digest, Sha256};
+
+/// Fingerprint a whole upstream credential into an opaque cache key.
+///
+/// **Pass every field the minter reads.** A key built from the
+/// credential's identity fields alone (`client_email`, `client_id`, …)
+/// looks correct and silently defeats rotation: those fields are
+/// exactly the ones rotation keeps stable, so a rotated credential
+/// hits the pre-rotation slot and the gateway keeps authenticating
+/// with the replaced secret until the cached token expires — up to an
+/// hour after the operator believes the old credential is out of use.
+///
