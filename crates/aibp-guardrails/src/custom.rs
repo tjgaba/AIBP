@@ -375,3 +375,6 @@ impl CustomGuardrail {
                     monitor_hits: Vec::new(),
                 }
             }
+        }
+    }
+

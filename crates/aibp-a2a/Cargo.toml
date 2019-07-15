@@ -1,0 +1,9 @@
+[package]
+name = "aibp-a2a"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: A2A (Agent-to-Agent) gateway — upstream JSON-RPC client behind the A2aBridge trait"

@@ -115,3 +115,7 @@ pub fn register_runtime(name: impl Into<String>, handle: tokio::runtime::Handle)
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .push((name.into(), handle));
+}
+
+pub(crate) fn for_each_runtime(mut visit: impl FnMut(&str, &tokio::runtime::Handle)) {
+    let runtimes = RUNTIMES.lock().unwrap_or_else(|p| p.into_inner());
