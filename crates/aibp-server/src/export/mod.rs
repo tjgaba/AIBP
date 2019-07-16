@@ -41,3 +41,7 @@ pub struct ExportArgs {
     pub output: Option<PathBuf>,
 }
 
+/// A CLI-appropriate connect policy: fail after a few quick attempts.
+/// The gateway leaves an unreachable etcd to its supervisor instead; a
+/// one-shot command has nothing to wait with.
+const CLI_CONNECT_POLICY: ConnectPolicy = ConnectPolicy {
