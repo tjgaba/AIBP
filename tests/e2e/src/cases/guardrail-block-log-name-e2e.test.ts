@@ -1,0 +1,38 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  ProxyClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  waitForLogLine,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: a guardrail refusal's gateway log line names the guardrail that
+// refused, under `guardrail_name`, on the request and the response side and
+// across inbound protocols — not only inside the free-text reason.
+
+const CALLER = "sk-guardrail-block-log-caller";
+const CALLER_HASH = createHash("sha256").update(CALLER).digest("hex");
+const FORBIDDEN = "blocklogforbidden";
+
+describe("guardrail block log lines name the guardrail", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let proxy: ProxyClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-block-log",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
