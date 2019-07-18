@@ -64,3 +64,4 @@ const GEMINI_FIRST_FRAME = `data: ${JSON.stringify({
   modelVersion: "gemini-2.5-flash",
 })}\r\n\r\n`;
 
+const stalled: ServerResponse[] = [];

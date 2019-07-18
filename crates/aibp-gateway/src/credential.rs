@@ -17,3 +17,5 @@ use sha2::{Digest, Sha256};
 /// with the replaced secret until the cached token expires — up to an
 /// hour after the operator believes the old credential is out of use.
 ///
+/// Include non-secret fields that select the token endpoint
+/// (`token_uri`, `authority_host`) too. The contract is that two
