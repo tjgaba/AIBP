@@ -50,3 +50,7 @@ describe("metric name labels resolve from the named documents", () => {
     const etcd = new EtcdClient();
     reachable = await etcd.ping();
     if (!reachable) return;
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp({ extraEnv: {
+      AIBP_OBSERVABILITY__METRICS__LABELS: JSON.stringify({
+        aibp_proxy_requests_total: ["endpoint", ...CALLER],
