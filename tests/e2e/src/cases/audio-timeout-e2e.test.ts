@@ -28,3 +28,7 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 const SLOW_MS = 3000;
+const TIMEOUT_MS = 400;
+
+function chatReply(content: string): unknown {
+  return {
