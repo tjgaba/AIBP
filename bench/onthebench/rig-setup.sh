@@ -27,3 +27,5 @@ MOCK_SHA256="97e76ce45fbccb87a7f123a538b107c5566331da3b260cdce918d8671f2e3d7b"
 
 echo "== apt packages (build deps + perf) =="
 sudo -n DEBIAN_FRONTEND=noninteractive apt-get update -q
+# Two transactions on purpose: apt is all-or-nothing, so bundling the
+# kernel-versioned linux-tools package (absent for some AWS kernels) with the
