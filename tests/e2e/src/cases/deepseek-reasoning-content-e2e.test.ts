@@ -47,3 +47,4 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
