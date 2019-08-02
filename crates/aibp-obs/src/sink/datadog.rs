@@ -255,3 +255,4 @@ impl DatadogSink {
             json!(record.usage.genai_output_tokens()),
         );
 
+        // Opt-in captured content: the GenAI conventions' structured
