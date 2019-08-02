@@ -86,3 +86,6 @@ describe("mcp mask write-back e2e: /mcp", () => {
   let etcdReachable = false;
 
   const post = async (app: SpawnedApp, body: unknown): Promise<RpcReply> => {
+    const res = await fetch(`${app.proxyUrl}/mcp`, {
+      method: "POST",
+      headers: {
