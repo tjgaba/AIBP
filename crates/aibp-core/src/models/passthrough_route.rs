@@ -119,3 +119,4 @@ pub struct PassthroughRoute {
     /// before forwarding. Lowercase-only so the forbidden credential-slot
     /// list in the coupling is exhaustive; credential-bearing names
     /// (`authorization`, `cookie`, …) are rejected outright — their value
+    /// on the usage event would be credential retention, not identity.
