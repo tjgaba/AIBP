@@ -140,3 +140,4 @@ describe("guardrail segment parity e2e: /mcp", () => {
         [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: "mock-akid",
         [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: "mock-secret",
       },
+    });

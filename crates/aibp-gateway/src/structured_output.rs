@@ -315,3 +315,7 @@ fn narrow_schema_node(schema: &mut serde_json::Value, limits: &SchemaLimits) {
             .get("minItems")
             .and_then(serde_json::Value::as_u64)
             .is_some_and(|v| !allowed.contains(&v));
+        if out_of_range {
+            if let Some(value) = obj.remove("minItems") {
+                notes.push(format!("minItems: {}", render_constraint(&value)));
+            }
