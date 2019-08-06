@@ -54,3 +54,7 @@ interface MockSls {
   requests: CapturedPutLogs[];
   close(): Promise<void>;
 }
+
+async function startMockSls(): Promise<MockSls> {
+  const requests: CapturedPutLogs[] = [];
+  const server: Server = createServer((req, res) => {

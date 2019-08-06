@@ -44,3 +44,4 @@ import {
 //
 // References:
 // - OpenAI structured-outputs guide
+//   <https://platform.openai.com/docs/guides/structured-outputs>

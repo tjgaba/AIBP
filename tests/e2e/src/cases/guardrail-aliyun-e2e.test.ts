@@ -64,3 +64,5 @@ async function startAliyunMock(): Promise<AliyunMock> {
       const service = params.get("Service") ?? "";
       let content = "";
       let sessionId: string | undefined;
+      try {
+        const sp = JSON.parse(params.get("ServiceParameters") ?? "{}");
