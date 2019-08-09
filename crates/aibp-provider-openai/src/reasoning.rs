@@ -23,3 +23,7 @@ pub enum ReasoningFamily {
     /// operator-chosen deployment name.
     AzureOpenai,
 }
+
+/// Whether `upstream_model` names a reasoning model under `family`'s
+/// convention. Only the last `/`-separated segment is classified.
+pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool {
