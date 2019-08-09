@@ -97,3 +97,7 @@ const CASES: Case[] = [
         nonStreamBody: {
           output: { embeddings: [{ index: 0, embedding: [0.1, 0.2], type: "text" }] },
           usage: { input_tokens: 44, image_tokens: 64, total_tokens: 108 },
+          request_id: "ds-emb-1",
+        },
+      }),
+  },
