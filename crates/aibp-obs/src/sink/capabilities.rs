@@ -33,3 +33,7 @@ pub enum IdempotencyScheme {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdempotencyMarker {
     /// Monotonic offset for [`IdempotencyScheme::SnowpipeOffsetToken`].
+    OffsetToken(u64),
+    /// File sequence number for [`IdempotencyScheme::FileSequence`].
+    FileSeq(u64),
+    /// No marker — at-least-once delivery.
