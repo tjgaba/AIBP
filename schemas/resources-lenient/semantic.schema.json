@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "allOf": [
+    {
+      "anyOf": [
+        {
+          "properties": {
+            "default": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "default"
+          ]
+        },
+        {
+          "properties": {
+            "default_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "default_id"
+          ]
+        }
+      ]
+    },
+    {
+      "else": {
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "properties": {
+                  "embedding_model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "embedding_model"
+                ]
+              },
+              {
+                "properties": {
+                  "embedding_model_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "embedding_model_id"
+                ]
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "match": {
+            "type": "object"
+          },
+          "routes": {
+            "items": {
+              "required": [
+                "examples"
+              ]
+            }
+          }
+        },
+        "required": [
+          "match"
+        ]
+      },
+      "if": {
+        "properties": {
+          "classifier": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "classifier"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "embedding_model"
+              ]
+            },
+            {
+              "properties": {
+                "embedding_model_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "embedding_model_id"
+              ]
+            },
+            {
+              "required": [
+                "embedding_timeout_ms"
+              ]
+            },
+            {
+              "required": [
+                "on_embedding_failure"
+              ]
+            },
+            {
+              "required": [
+                "match"
+              ]
+            }
