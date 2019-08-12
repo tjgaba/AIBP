@@ -23,3 +23,7 @@ const MODEL = "vertex-gemini-system-only";
 const INSTRUCTIONS = "Reply with the single word: ready.";
 
 const GEMINI_REPLY = {
+  candidates: [{ content: { role: "model", parts: [{ text: "ready" }] }, finishReason: "STOP" }],
+  usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 1, totalTokenCount: 10 },
+  modelVersion: "gemini-2.5-flash",
+};
