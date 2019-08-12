@@ -66,3 +66,7 @@ async function startAliyunMock(): Promise<AliyunMock> {
       let sessionId: string | undefined;
       try {
         const sp = JSON.parse(params.get("ServiceParameters") ?? "{}");
+        content = typeof sp.content === "string" ? sp.content : "";
+        sessionId = typeof sp.sessionId === "string" ? sp.sessionId : undefined;
+      } catch {
+        // leave defaults
