@@ -1,0 +1,23 @@
+//! Injected clock so the fixed-window counters can be tested
+//! deterministically. The production [`SystemClock`] delegates to
+//! `SystemTime::now()`; [`TestClock`] is a thread-safe stepper a test
+//! can advance by hand.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Second-resolution wall-clock. That's all the fixed-window counters
+/// need — they bucket by minute and by day boundaries.
+pub trait Clock: Send + Sync + 'static {
+    fn unix_secs(&self) -> u64;
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn unix_secs(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
