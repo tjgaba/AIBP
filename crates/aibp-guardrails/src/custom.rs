@@ -378,3 +378,6 @@ impl CustomGuardrail {
         }
     }
 
+    /// One invocation in a brand-new sandbox. `Ok(None)` means the module
+    /// does not export `func`, which is an Allow rather than an error.
+    async fn invoke(&self, func: &str, ctx_json: String) -> Result<ScriptOutcome, ScriptFailure> {
