@@ -111,3 +111,6 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
         "x-trace-*",
         "x-overlap",
       ],
+    };
+
+    const openaiPk = await seed.createProviderKey({
