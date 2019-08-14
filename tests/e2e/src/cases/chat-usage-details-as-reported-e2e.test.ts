@@ -40,3 +40,5 @@ const BARE_USAGE = { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 };
 type Kind = "reported" | "bare";
 const modelName = (kind: Kind, stream: boolean) => `details-${kind}${stream ? "-stream" : ""}`;
 
+const completion = (usage: Record<string, unknown>) => ({
+  id: "chatcmpl-details",
