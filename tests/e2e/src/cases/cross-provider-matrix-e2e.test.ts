@@ -52,3 +52,7 @@ interface MatrixCase {
 
 const CASES: ReadonlyArray<MatrixCase> = [
   {
+    provider: "google",
+    upstreamModelId: "gemini-2.0-flash",
+    displayPrefix: "matrix-gemini",
+    expectedContent: "Hello from Gemini!",
