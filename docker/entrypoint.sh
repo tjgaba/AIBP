@@ -1,0 +1,11 @@
+#!/bin/sh
+# Container entrypoint for aibp.
+#
+# Picks the config file based on AIBP_CONFIG_PATH (default
+# /etc/aibp/config.yaml). Two intended modes:
+#
+#   Standalone — operator mounts their own config:
+#       docker run -v ./config.yaml:/etc/aibp/config.yaml ghcr.io/api7/aibp:dev
+#
+#   Managed (connected to AIBP Enterprise or AIBP Cloud) — use the baked-in template + env vars:
+#       docker run \
