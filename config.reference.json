@@ -1,0 +1,41 @@
+{
+  "defaults": {
+    "admin": {
+      "addr": "127.0.0.1:0",
+      "admin_keys": [],
+      "enabled": true,
+      "tls": null
+    },
+    "bedrock_endpoint_url": null,
+    "cache": {
+      "backend": "memory",
+      "redis": null
+    },
+    "downstream": {
+      "idle_timeout_secs": 0,
+      "sse_keepalive_interval_secs": 15
+    },
+    "etcd": {
+      "dial_timeout_ms": 5000,
+      "endpoints": [],
+      "env_id": "",
+      "password_env": null,
+      "prefix": "/aibp",
+      "request_timeout_ms": null,
+      "tls": null,
+      "user": null
+    },
+    "managed": {
+      "cp_base_url": null,
+      "cp_ca_cert_file": null,
+      "cp_ca_file": null,
+      "cp_ca_pem": null,
+      "cp_cert_file": null,
+      "cp_cert_pem": null,
+      "cp_etcd_endpoint": null,
+      "cp_key_file": null,
+      "cp_key_pem": null,
+      "dp_id_file": "/var/lib/aibp/dp_id",
+      "enabled": false,
+      "heartbeat_interval_secs": 15,
+      "mtls_dir": "/var/lib/aibp/mtls",

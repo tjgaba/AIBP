@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "else": {
+        "not": {
+          "required": [
+            "tag"
+          ]
+        },
+        "required": [
+          "scope_ref"
+        ]
+      },
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "tag"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "scope_ref"
+          ]
+        },
+        "required": [
+          "tag"
+        ]
+      }
+    },
+    {
+      "else": {
+        "not": {
+          "required": [
+            "exhausted_members"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "team_member"
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "BudgetExhausted": {
+      "additionalProperties": false,
+      "description": "The budget is exhausted for everything it applies to.",
+      "properties": {
+        "period_start": {
+          "description": "Start of the period the budget was exhausted in, as an RFC 3339 timestamp. The block holds only while this is the start of the current period, so it lifts at the next period boundary on its own. Omitted, the block holds in every period.",
+          "type": "string"
+        },
+        "reason": {
