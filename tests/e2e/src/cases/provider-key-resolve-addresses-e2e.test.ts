@@ -78,3 +78,7 @@ const openssl = (args: string[]) =>
   execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] });
 
 /** A self-signed CA, and a leaf it issues for `VENDOR_HOST`. */
+function makeCaAndLeaf(): { caPem: string; key: string; cert: string } {
+  const caKey = join(dir, "ca.key");
+  const caCert = join(dir, "ca.crt");
+  openssl(["genrsa", "-out", caKey, "2048"]);
