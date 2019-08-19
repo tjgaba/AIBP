@@ -1,0 +1,10 @@
+//! Vertex AI request/response wire shapes.
+//!
+//! **Skeleton:** only the constants and helpers the bridge needs to
+//! sketch the publisher-dispatch path. Real `generateContent` /
+//! `streamGenerateContent` request bodies and `streamRawPredict`
+//! wrappers (for Anthropic-on-Vertex) land in follow-up D5.x PRs.
+
+/// Query parameters reserved by the Vertex REST API that
+/// `default_headers` / `default_body_fields` must never overwrite.
+/// Vertex pins the API mode via path *and* via the `alt` query

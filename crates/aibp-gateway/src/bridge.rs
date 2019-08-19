@@ -347,3 +347,5 @@ pub enum BridgeError {
     /// the fallback envelope when [`parsed`] is `None`. When [`parsed`]
     /// is `Some`, the envelope-rendering layer (`error_translate`) uses
     /// the structured fields and [`wire`] to produce a client-shape
+    /// envelope; `message` is kept around for logs and as a
+    /// last-resort fallback if a parsed field is missing.
