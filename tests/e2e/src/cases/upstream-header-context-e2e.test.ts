@@ -114,3 +114,7 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
     };
 
     const openaiPk = await seed.createProviderKey({
+      display_name: "hdrctx-openai-pk",
+      secret: PROVIDER_SECRET,
+      api_base: `${upstream.baseUrl}/v1`,
+      request,

@@ -140,3 +140,7 @@ pub fn cached_model_endpoint_url<E>(
     // leaves an empty `String` behind, so a re-entrant call allocates
     // its own buffer and this one is put back afterwards.
     let mut buf = ROW_KEY.with(|cell| cell.take());
+    buf.clear();
+    buf.push_str(endpoint);
+    buf.push(KEY_SEP);
+    buf.push_str(upstream_model);
