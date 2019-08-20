@@ -1,0 +1,94 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: API key lifecycle enforcement (#933). Pins the contract that a
+// key which EXISTS in the snapshot is still rejected when it is
+// expired or administratively disabled — distinct from the
+// unknown-token 401 covered by auth-baseline-e2e.
+//
+// Pinned scenarios:
+//
+//   1. `expires_at` in the past → 401 `api_key_expired`, upstream untouched
+//   2. `expires_at` in the future → authenticates normally
+//   3. `disabled: true` → 401 `api_key_disabled`, upstream untouched
+//   4. live transition: disable an in-use key → 401 after propagation,
+//      re-enable → 200 again (key preserved, no re-issue)
+//   5. a key crosses its expiry deadline while the gateway is running →
+//      401 without any config change (expiry is evaluated per request,
+//      not at load time)
+//   6. the Anthropic surface (`/v1/messages`) rejects a disabled key
+//      with the Anthropic-shaped 401 envelope
+//   7. secret swap: updating a key's `key_hash` in place (the
+//      declarative rotation the control plane performs) invalidates the
+//      old plaintext as soon as the write propagates
+//   8. deletion: removing a key's etcd entry revokes an in-use bearer
+//      (fail-closed), without touching other keys
+//
+// Reference: OpenAI authentication doc
+// <https://platform.openai.com/docs/api-reference/authentication>,
+// RFC 6750 §3 <https://datatracker.ietf.org/doc/html/rfc6750#section-3>.
+
+const MODEL = "apikey-lifecycle";
+
+function sha256(plaintext: string): string {
+  return createHash("sha256").update(plaintext).digest("hex");
+}
+
+describe("api key lifecycle e2e: expired/disabled keys fail closed, secret swap kills the old plaintext", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp({});
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "apikey-lifecycle-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  function chat(plaintext: string, content: string): Promise<Response> {
+    return fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${plaintext}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [{ role: "user", content }],
+      }),
+    });
+  }
+
+  /** Seed a key and wait until the gateway's snapshot can see it.
+   * Lifecycle-rejected keys never return 200, so propagation is

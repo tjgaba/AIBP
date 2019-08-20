@@ -14,3 +14,5 @@ afterEach(async () => {
 async function failingProcess(source: string) {
   const dir = await mkdtemp(join(tmpdir(), "aibp-harness-output-"));
   dirs.push(dir);
+  const executable = join(dir, "process.cjs");
+  await writeFile(executable, `#!/usr/bin/env node\n${source}`);
