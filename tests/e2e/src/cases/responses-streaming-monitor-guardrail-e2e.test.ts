@@ -72,3 +72,6 @@ function guardrailBody(enforcementMode: "block" | "monitor") {
   };
 }
 
+function counterValue(scrape: string, series: string): number {
+  return scrape
+    .split("\n")
