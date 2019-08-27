@@ -128,3 +128,5 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
 
     arkUpstream = await startOpenAiUpstream({
       scriptedResponses: [
+        { nonStreamBody: { id: "cgt-e2e-0001" } },
+        {

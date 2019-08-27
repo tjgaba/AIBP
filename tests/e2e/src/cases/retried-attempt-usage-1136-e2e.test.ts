@@ -53,3 +53,7 @@ const CHAT_STREAM = [
     object: "chat.completion.chunk",
     model: "upstream-echo",
     choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+  }),
+  "[DONE]",
+];
