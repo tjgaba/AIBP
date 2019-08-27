@@ -319,3 +319,7 @@ fn narrow_schema_node(schema: &mut serde_json::Value, limits: &SchemaLimits) {
             if let Some(value) = obj.remove("minItems") {
                 notes.push(format!("minItems: {}", render_constraint(&value)));
             }
+        }
+    }
+    if !notes.is_empty() {
+        let note = notes.join(", ");
