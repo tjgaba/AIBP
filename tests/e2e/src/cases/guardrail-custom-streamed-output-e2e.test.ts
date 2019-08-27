@@ -74,3 +74,4 @@ const anthropicEvents = (risky: boolean) => [
     }),
   ),
   JSON.stringify({ type: "content_block_stop", index: 0 }),
+  JSON.stringify({
