@@ -65,3 +65,7 @@ describe("guardrail unattached notice", () => {
   let proxy: ProxyClient | undefined;
   let etcdReachable = false;
 
+  async function chat(content: string): Promise<number> {
+    return (
+      await proxy!.chat({ model: MODEL, messages: [{ role: "user", content }] })
+    ).status;
