@@ -108,3 +108,6 @@ impl SemanticCacheConfig {
             .filter(|&ms| ms > 0)
             .map(std::time::Duration::from_millis)
     }
+}
+
+fn default_semantic_max_entries() -> u32 {
