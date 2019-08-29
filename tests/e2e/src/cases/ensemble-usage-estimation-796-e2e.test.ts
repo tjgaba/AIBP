@@ -54,3 +54,5 @@ const nonStreamNoUsage = (content: string) => ({
 });
 
 // Streaming judge answer with no terminal usage chunk (relay ignores the
+// gateway-injected stream_options.include_usage). Deltas are the only
+// completion signal → estimated from "Hello world".
