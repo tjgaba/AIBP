@@ -3611,3 +3611,6 @@ mod tests {
         let app = build_router(build_state(snap, hub));
 
         let req = Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer sk-caller")
