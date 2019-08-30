@@ -202,3 +202,7 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if warned.insert((agent.name.clone(), agent.url.clone())) {
+        tracing::warn!(
+            agent = %agent.name,
+            url = %agent.url,
