@@ -82,3 +82,7 @@ const INTERLEAVED_STREAM = [
       ],
     },
     finish_reason: "stop",
+  }),
+  USAGE_FRAME,
+  "[DONE]",
+];
