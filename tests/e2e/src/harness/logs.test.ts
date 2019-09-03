@@ -27,3 +27,6 @@ function lateOutput(before: string, line: string, afterMs: number) {
 test("a line that has not been written yet is waited for, not missed", async () => {
   const app = lateOutput("boot line", "proxy request completed status=200", 300);
   // The read a spec would do straight after its request sees nothing.
+  expect(app.output().includes("status=200")).toBe(false);
+  const hit = await waitForLogLine(
+    app,

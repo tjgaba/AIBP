@@ -1,0 +1,17 @@
+//! Runtime per-model status: the render shared by
+//! `GET /admin/v1/models/status` (admin listener) and
+//! `GET /status/models` (metrics/status listener).
+
+use axum::extract::State;
+use axum::Json;
+use serde::Serialize;
+use std::time::Duration;
+
+use aibp_core::resource::ResourceEntry;
+use aibp_core::Model;
+use aibp_proxy::{ModelRuntimeStatusTracker, RuntimeStatus, RuntimeStatusSnapshot};
+
+use crate::auth::AdminAuth;
+use crate::error::AdminError;
+use crate::state::AdminState;
+
