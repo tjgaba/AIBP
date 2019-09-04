@@ -1,0 +1,38 @@
+# Releasing
+
+How an AIBP OSS release is cut.
+
+## 1. Tag
+
+```bash
+git tag vX.Y.Z <commit>
+git push origin vX.Y.Z
+```
+
+Pushing the tag triggers two workflows:
+
+- **`docker-image.yml`** builds and publishes
+  `ghcr.io/api7/aibp:X.Y.Z` (plus `:latest` and `:sha-<short>`; a version
+  tag is published in full only, with no `:X.Y` or `:X` abbreviation),
+  mirrors the release tag to `docker.io/api7/aibp` for private/offline
+  deployments, signs the images with cosign, and stamps the version into the
+  binary so a running gateway self-reports `X.Y.Z` (`--version`, `Server`
+  header) and `X.Y.Z+sha-<short>` in its managed-mode heartbeat. Every tag
+  is a `linux/amd64` + `linux/arm64` manifest list: one native runner per
+  architecture, assembled and signed by the workflow's `merge` job, which
+  fails if a published tag is missing either platform.
+- **`release-draft.yml`** creates a **draft** GitHub Release for the tag. The
+  draft already leads with a version-stamped **Get started + Download** header
+  (from [`.github/release-notes-header.md`](.github/release-notes-header.md):
+  docs, gateway quickstart, and the `docker pull` command), then a commented
+  curated-notes scaffold to fill in, then GitHub's auto-generated **What's
+  Changed** list as a starting skeleton.
+
+### PGO applies to the stable release tag only — and it is fail-closed there
+
+The `vX.Y.Z` image is profile-guided-optimized (#967): the image build
+(`scripts/build-image-binary.sh pgo`, run natively on each architecture's
+runner) compiles an instrumented gateway, drives the committed training matrix
+(`bench/pgo-training/`) against it, and rebuilds with the merged profile.
+Any phase failing — instrumented build, training, profile merge, optimized
+build — fails the image build; there is no fallback to a plain build. After
