@@ -8,3 +8,5 @@
 /// Query parameters reserved by the Vertex REST API that
 /// `default_headers` / `default_body_fields` must never overwrite.
 /// Vertex pins the API mode via path *and* via the `alt` query
+/// parameter; a misconfigured override block must not redirect SSE
+/// streaming to JSON or vice versa.
