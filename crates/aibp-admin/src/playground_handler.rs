@@ -43,3 +43,7 @@ pub async fn playground_chat_completions(
 
     match proxy.oneshot(forwarded).await {
         Ok(resp) => resp,
+        Err(infallible) => match infallible {},
+    }
+}
+
