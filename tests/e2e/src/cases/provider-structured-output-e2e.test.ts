@@ -127,3 +127,6 @@ describe("chat response_format → Gemini and Bedrock", () => {
   let gemini: RecordingUpstream | undefined;
   let bedrock: RecordingUpstream | undefined;
   let slowBedrock: RecordingUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {

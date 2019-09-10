@@ -685,3 +685,4 @@ impl ChoiceToolCallIndexer {
             self.next = self.next.max(index + 1);
             if explicit.is_none() {
                 call.insert("index".into(), index.into());
+            }
