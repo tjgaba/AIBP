@@ -77,3 +77,7 @@ impl ProxyError {
     pub const fn status(&self) -> u16 {
         match self {
             Self::Unauthorized => 401,
+            Self::ModelNotFound(_) | Self::InvalidRequest(_) => 400,
+            Self::ModelAccessForbidden(_) | Self::ContentPolicyViolation => 403,
+            Self::PayloadTooLarge => 413,
+            Self::RateLimitExceeded { .. } | Self::BudgetExceeded => 429,

@@ -92,3 +92,6 @@ pub struct A2aAgent {
     /// `/a2a/<name>/.well-known/agent-card.json` as well as to every JSON-RPC
     /// method served at `/a2a/<name>`, so an agent receives them on
     /// `message/send`, `message/stream` and every task operation alike.
+    ///
+    /// A header the caller sends more than once is forwarded with its first
+    /// value only; the upstream receives one well-formed header rather than a
