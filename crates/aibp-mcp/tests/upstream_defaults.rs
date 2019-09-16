@@ -64,3 +64,6 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
     let id = message["id"].clone();
     let respond = |result: serde_json::Value| {
         (
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
+        )
