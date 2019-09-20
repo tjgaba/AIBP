@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Minimal streamable-HTTP MCP upstream: one `echo` tool. For the Glama check image only."""
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+TOOLS = [{
+    "name": "echo",
+    "description": "Echo the input text back.",
+    "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+}]

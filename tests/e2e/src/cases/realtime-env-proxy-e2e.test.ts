@@ -70,3 +70,7 @@ function closing(server: Server, wss: WebSocketServer): Promise<void> {
     wss.close();
     server.closeAllConnections();
     server.close(() => resolve());
+  });
+}
+
+interface KeyPair {

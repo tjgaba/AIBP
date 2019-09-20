@@ -135,3 +135,6 @@ pub(crate) fn http_status_error(
     if !is_retryable_status(status) {
         return SinkError::Permanent(detail);
     }
+    match retry_after {
+        Some(retry_after) => SinkError::Throttled {
+            retry_after,
