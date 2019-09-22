@@ -1,0 +1,35 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import { etcdEndpoint, etcdEndpointForPool } from "./etcd.js";
+
+const srcDir = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sourceFiles(path);
+    return entry.name.endsWith(".ts") ? [path] : [];
+  });
+}
+
+describe("etcdEndpoint", () => {
+  // The whole point of the helper is that a fork's gateway and the test
+  // driving it agree on which cluster they mean. A file that resolves
+  // the endpoint itself pins fork 1's cluster while the gateway it
+  // spawned talks to fork N's, and the symptom is a config-propagation
+  // timeout that looks like a product bug.
+  //
+  // Three spellings count: reading AIBP_E2E_ETCD, reading the
+  // _ENDPOINTS list (`\b` does NOT separate them — `_` is a word
+  // character — so a case doing `AIBP_E2E_ETCD_ENDPOINTS.split(",")[0]`
+  // would pin fork 1's cluster and pass a narrower guard), and writing a
+  // literal in the 2379-2382 range CI publishes its clusters on, in any
+  // of its three host spellings. (A deliberately dead endpoint like
+  // 127.0.0.1:1, which several cases use to prove a failure path, is
+  // outside that range and stays allowed.)
+  it("is the only place the etcd endpoint is resolved", () => {
+    const offenders = sourceFiles(srcDir).filter((file) => {
+      // Exactly two files may resolve an endpoint from the
