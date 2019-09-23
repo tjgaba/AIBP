@@ -68,3 +68,5 @@ describe("videos e2e: unified submit/poll/content surface", () => {
 
   const getVideo = async (id: string, suffix = "") =>
     fetch(`${app!.proxyUrl}/v1/videos/${id}${suffix}`, {
+      method: "GET",
+      headers: { authorization: headers.authorization },

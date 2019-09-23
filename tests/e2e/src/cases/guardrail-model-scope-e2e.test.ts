@@ -63,3 +63,7 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    const scoped = await seed.createModel({
+      display_name: SCOPED_MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
