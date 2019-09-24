@@ -82,3 +82,6 @@ function makeCaAndLeaf(): { caPem: string; key: string; cert: string } {
   const caKey = join(dir, "ca.key");
   const caCert = join(dir, "ca.crt");
   openssl(["genrsa", "-out", caKey, "2048"]);
+  openssl([
+    "req", "-x509", "-new", "-key", caKey, "-out", caCert,
+    "-days", "1", "-sha256", "-subj", "/CN=aibp-e2e-resolve-ca",
