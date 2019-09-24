@@ -69,3 +69,7 @@ pub(crate) const CANCELLED_MID_STREAM: &str =
 /// produced a response head and the caller went away before the body was
 /// read even once.
 ///
+/// It is its own phase because nothing else speaks for it. A streaming
+/// family's own terminal emitter lives in a `Drop` guard built INSIDE the
+/// stream's generator, and a generator first runs on the body's first poll
+/// — so a body dropped before that emits neither the usage row nor the
