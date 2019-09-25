@@ -46,3 +46,6 @@ const REPLY = {
   created: 1,
   model: "gpt-4o-mini",
   choices: [
+    {
+      index: 0,
+      message: { role: "assistant", content: "trusted" },

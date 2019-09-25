@@ -36,3 +36,5 @@ describe("guardrail block log lines name the guardrail", () => {
         id: "cmpl-block-log",
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [

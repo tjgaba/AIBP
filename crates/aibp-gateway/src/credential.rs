@@ -19,3 +19,6 @@ use sha2::{Digest, Sha256};
 ///
 /// Include non-secret fields that select the token endpoint
 /// (`token_uri`, `authority_host`) too. The contract is that two
+/// credentials with the same fingerprint are interchangeable, which is
+/// what lets provider keys backed by one credential share a token
+/// slot.
