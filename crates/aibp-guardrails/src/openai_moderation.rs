@@ -145,3 +145,5 @@ impl OpenaiModerationGuardrail {
         };
 
         let mut clock = CallClock::start(self.timeout);
+        let future = self
+            .client
