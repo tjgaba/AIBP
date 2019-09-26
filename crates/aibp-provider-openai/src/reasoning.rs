@@ -27,3 +27,4 @@ pub enum ReasoningFamily {
 /// Whether `upstream_model` names a reasoning model under `family`'s
 /// convention. Only the last `/`-separated segment is classified.
 pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool {
+    let name = upstream_model.rsplit('/').next().unwrap_or(upstream_model);

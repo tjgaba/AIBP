@@ -1,0 +1,23 @@
+[package]
+name = "aibp-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: /v1/* proxy router (OpenAI-compatible) + middleware + hooks"
+
+[dependencies]
+aibp-a2a = { path = "../aibp-a2a" }
+aibp-core = { path = "../aibp-core" }
+aibp-gateway = { path = "../aibp-gateway" }
+# Mounts the downstream-facing `/mcp` MCP gateway endpoint (mcp.rs): the
+# proxy builds an `McpGateway` from the snapshot's `mcp_servers` per request.
+aibp-mcp = { path = "../aibp-mcp" }
+# /v1/messages handler reaches into the Anthropic wire helpers
+# (parse_inbound_request / chat_response_into_anthropic_json /
+# AnthropicSseEncoder) so it can translate Anthropic-protocol
+# requests into ChatFormat for any upstream and back. The
+# Anthropic-passthrough branch also reaches into aibp-provider-openai's
+# `overrides::apply_*` primitives so the PK `request.*` block (param
