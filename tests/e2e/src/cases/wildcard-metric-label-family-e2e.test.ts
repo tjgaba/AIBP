@@ -33,3 +33,5 @@ const OK_BODY = {
   created: 1,
   created_at: 1,
   model: "upstream-echo",
+  text: "served",
+  choices: [{ index: 0, text: "served", finish_reason: "stop", message: { role: "assistant", content: "served" } }],

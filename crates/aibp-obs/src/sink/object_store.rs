@@ -390,3 +390,5 @@ pub fn build_object_store(
             let store = b
                 .build()
                 .map_err(|e| SinkError::Permanent(format!("object_store: build azure: {e}")))?;
+            Ok(Arc::new(store))
+        }
