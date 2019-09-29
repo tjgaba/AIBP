@@ -58,3 +58,5 @@
           "type": "string"
         },
         "reason": {
+          "allOf": [
+            {
