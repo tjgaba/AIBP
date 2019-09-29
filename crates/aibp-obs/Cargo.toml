@@ -1,0 +1,13 @@
+[package]
+name = "aibp-obs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: observability (tracing, metrics, access log, OTLP export)"
+
+[dependencies]
+aibp-core = { path = "../aibp-core" }
+# For `client_builder()`: exporter HTTP clients share the process-wide
