@@ -70,3 +70,7 @@ async function startAliyunMock(): Promise<AliyunMock> {
         sessionId = typeof sp.sessionId === "string" ? sp.sessionId : undefined;
       } catch {
         // leave defaults
+      }
+      requests.push({ service, sessionId, content, raw });
+
+      const risky = content.includes(RISKY_MARKER);

@@ -362,3 +362,6 @@ async fn dispatch(
         model_id: &model_entry.id,
         mcp_server_id: "",
         api_key_id: &auth.entry.id,
+        team_id: auth.key().team_id.as_deref(),
+    };
+    let resolved_chain = state.guardrail_index.resolve(&guardrail_ctx);

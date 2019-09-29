@@ -29,3 +29,7 @@
         {
           "description": "Applied to every key in the environment.",
           "enum": [
+            "env"
+          ],
+          "type": "string"
+        },
