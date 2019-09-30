@@ -43,3 +43,5 @@ describe("request latency labels survive buffering and configuration reloads", (
       }),
     } });
     apps.push(app);
+    return { app, seed: new SeedClient(new EtcdClient(), app.etcdPrefix) };
+  }
