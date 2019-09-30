@@ -118,3 +118,4 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
       secret: PROVIDER_SECRET,
       api_base: `${upstream.baseUrl}/v1`,
       request,
+    });

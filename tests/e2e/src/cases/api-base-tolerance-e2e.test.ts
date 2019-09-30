@@ -39,3 +39,6 @@ const OPENAI_CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 const ANTHROPIC_CALLER_PLAINTEXT = "sk-api-base-anthropic-e2e";
 const ANTHROPIC_CALLER_KEY_HASH = createHash("sha256")
+  .update(ANTHROPIC_CALLER_PLAINTEXT)
+  .digest("hex");
+

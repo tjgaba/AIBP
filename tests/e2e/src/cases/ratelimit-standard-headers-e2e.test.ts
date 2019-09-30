@@ -66,3 +66,6 @@ async function rawChat(
     headers: {
       authorization: `Bearer ${apiKey}`,
       "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model,

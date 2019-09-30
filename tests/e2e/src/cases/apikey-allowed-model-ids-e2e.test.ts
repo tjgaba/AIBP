@@ -40,3 +40,4 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+  let renameModelId = "";
