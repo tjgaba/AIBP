@@ -95,3 +95,6 @@ pub struct A2aAgent {
     ///
     /// A header the caller sends more than once is forwarded with its first
     /// value only; the upstream receives one well-formed header rather than a
+    /// list this gateway never interpreted. An HTTP/2 caller may split
+    /// `cookie` across several header fields, and only the first of them is
+    /// forwarded.

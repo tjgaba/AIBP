@@ -122,3 +122,4 @@ pub struct Usage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completion_tokens_details: Option<CompletionTokensDetails>,
     /// DeepSeek-native cache-hit counter, passed through verbatim
+    /// (#542/#465) alongside the normalized `prompt_tokens_details`
