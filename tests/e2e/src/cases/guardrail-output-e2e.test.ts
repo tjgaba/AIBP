@@ -101,3 +101,6 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
     // Per #204: a parallel streaming-shaped upstream + Model so the
     // streaming-block test below shares the guardrail policy (env-wide
     // by default) with the non-streaming case. The two Models' provider
+    // keys point at different upstreams so the streaming wire shape
+    // and the non-streaming wire shape don't interfere.
+    streamUpstream = await startOpenAiUpstream({
