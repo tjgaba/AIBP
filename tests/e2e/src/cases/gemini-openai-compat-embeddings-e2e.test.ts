@@ -34,3 +34,4 @@ const SINGLE_RESPONSE = {
 };
 
 const BATCH_RESPONSE = {
+  object: "list",
