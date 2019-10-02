@@ -223,3 +223,7 @@ async function startUpstream(): Promise<Upstream> {
         const events = streamEvents("msg_bdrk_stream", text);
         // Bedrock appends its invocation metrics to `message_stop`.
         events[events.length - 1] = {
+          type: "message_stop",
+          "amazon-bedrock-invocationMetrics": { inputTokenCount: UNCACHED_IN, outputTokenCount: 5 },
+        };
+        res.end(Buffer.concat(events.map(invokeChunk)));

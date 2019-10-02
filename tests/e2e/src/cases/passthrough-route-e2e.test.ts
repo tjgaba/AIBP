@@ -306,3 +306,7 @@ describe("passthrough-route e2e: explicit routes, BYO credentials, unclaimed pat
 
     // The migration path: the gateway key in x-aibp-api-key leaves
     // Authorization to whatever the caller needs it for.
+    const migrated = await chat(ROUTE, {
+      "x-aibp-api-key": CRED_PLAINTEXT,
+      authorization: "Basic dXNlcjpwdw==",
+    });
