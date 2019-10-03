@@ -82,3 +82,7 @@ const NON_STREAM_BODY = {
     { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
   ],
   usage: USAGE,
+};
+
+function chunk(json: Record<string, unknown>): string {
+  return JSON.stringify({

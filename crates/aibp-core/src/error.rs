@@ -81,3 +81,5 @@ impl ProxyError {
             Self::ModelAccessForbidden(_) | Self::ContentPolicyViolation => 403,
             Self::PayloadTooLarge => 413,
             Self::RateLimitExceeded { .. } | Self::BudgetExceeded => 429,
+            Self::RequestTimeout(_) => 504,
+            Self::ProviderError(_) => 502,
