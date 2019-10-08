@@ -46,3 +46,7 @@ async function startJsonUpstream(
       const path = (req.url ?? "/").split("?")[0];
       received.push({
         method: req.method ?? "GET",
+        path,
+        body,
+        headers: Object.fromEntries(
+          Object.entries(req.headers).map(([k, v]) => [

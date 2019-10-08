@@ -83,3 +83,4 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
       json = text ? JSON.parse(text) : undefined;
     } catch {
       json = undefined;
+    }
