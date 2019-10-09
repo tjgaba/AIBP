@@ -123,3 +123,7 @@ pub struct Usage {
     pub completion_tokens_details: Option<CompletionTokensDetails>,
     /// DeepSeek-native cache-hit counter, passed through verbatim
     /// (#542/#465) alongside the normalized `prompt_tokens_details`
+    /// above so DeepSeek-aware clients reading the native field name
+    /// still work. Omitted for upstreams that don't emit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_hit_tokens: Option<u32>,

@@ -99,3 +99,7 @@
               ]
             },
             {
+              "required": [
+                "embedding_timeout_ms"
+              ]
+            },
