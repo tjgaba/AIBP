@@ -261,3 +261,4 @@ impl A2aCallFacts {
         self.set_task_id(str_field(payload, "taskId"));
         // `status` is the discriminator between a Task and a Message: every
         // Task has one and no Message does, in either wire version. Neither
+        // spells a message id as `id` (both use `messageId`), so this guards
