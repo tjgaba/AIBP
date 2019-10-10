@@ -1,0 +1,3 @@
+[package]
+name = "aibp-redis"
+version.workspace = true

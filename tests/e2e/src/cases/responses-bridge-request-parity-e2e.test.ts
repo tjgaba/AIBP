@@ -96,3 +96,5 @@ const CHAT_STREAM_NO_USAGE = [
     id: "chatcmpl-msg-stream-nousage",
     object: "chat.completion.chunk",
     model: "relay-mini",
+    choices: [{ index: 0, delta: { content: " world" }, finish_reason: null }],
+  }),

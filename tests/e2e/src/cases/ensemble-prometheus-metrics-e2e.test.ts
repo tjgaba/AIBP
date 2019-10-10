@@ -162,3 +162,5 @@ describe("ensemble Prometheus token and TTFT coverage", () => {
       upstream: OpenAiUpstream,
       extra: Record<string, unknown> = {},
     ) => {
+      const pk = await seed.createProviderKey({
+        display_name: `${displayName}-pk`,
