@@ -204,3 +204,5 @@ interface ChatResult {
 function field(line: string, name: string): string | undefined {
   const m = new RegExp(`\\b${name}=("(?:[^"\\\\]|\\\\.)*"|\\S+)`).exec(line);
   if (!m) return undefined;
+  return m[1].startsWith('"') ? (JSON.parse(m[1]) as string) : m[1];
+}

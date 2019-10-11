@@ -65,3 +65,4 @@ const GEMINI_FIRST_FRAME = `data: ${JSON.stringify({
 })}\r\n\r\n`;
 
 const stalled: ServerResponse[] = [];
+
