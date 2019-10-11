@@ -20,3 +20,6 @@ impl<S: Send + Sync> Retired for Option<Arc<S>> {
                 false
             }
         }
+    }
+}
+

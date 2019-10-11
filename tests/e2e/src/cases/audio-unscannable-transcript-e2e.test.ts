@@ -51,3 +51,7 @@ const TRANSCRIPT_HEAD = "the transcript ends abruptly here";
 const TRANSCRIPT = Buffer.concat([
   Buffer.from(TRANSCRIPT_HEAD, "utf8"),
   Buffer.from([0xc4, 0xe3, 0xba, 0xc3]),
+]);
+
+interface AudioUpstream {
+  url: string;
