@@ -21,3 +21,6 @@ pub enum AdminError {
     #[error("missing or malformed admin authorization")]
     Unauthorized,
     #[error("resource not found")]
+    NotFound,
+    #[error("store error: {0}")]
+    Store(String),

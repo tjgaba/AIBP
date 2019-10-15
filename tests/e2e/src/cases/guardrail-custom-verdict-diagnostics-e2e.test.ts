@@ -78,3 +78,5 @@ function guardrailCount(scrape: string, labels: Record<string, string>): number 
     if (!line.startsWith("aibp_guardrail_latency_seconds_count{")) continue;
     if (!Object.entries(labels).every(([k, v]) => line.includes(`${k}="${v}"`))) {
       continue;
+    }
+    const v = parseFloat(line.split("}").at(-1)?.trim() ?? "");
