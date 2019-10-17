@@ -84,3 +84,6 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
     } catch {
       json = undefined;
     }
+    return { status: res.status, json };
+  };
+

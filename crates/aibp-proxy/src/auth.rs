@@ -208,3 +208,7 @@ where
             record_denial_metrics(&ProxyState::from_ref(state), parts, started, err);
         }
         result
+    }
+}
+
+/// Count a request the extractor refused in the request families, as every
