@@ -85,3 +85,7 @@ function v1Header(src: string, srcPort: number): Buffer {
 
 interface RawResponse {
   /** `null` when the gateway closed the connection without answering. */
+  status: number | null;
+  headers: Record<string, string>;
+  body: string;
+}

@@ -5,3 +5,4 @@
 /// that ends here, so only these bytes — which reqwest holds until the
 /// response head — outlive it; see [`aibp_gateway::json_body`]. A reader
 /// that needs the outbound form after the upstream answered uses
+/// [`outbound_text`] / [`outbound_value`] instead of a kept copy.
