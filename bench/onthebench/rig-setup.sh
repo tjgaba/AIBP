@@ -29,3 +29,5 @@ echo "== apt packages (build deps + perf) =="
 sudo -n DEBIAN_FRONTEND=noninteractive apt-get update -q
 # Two transactions on purpose: apt is all-or-nothing, so bundling the
 # kernel-versioned linux-tools package (absent for some AWS kernels) with the
+# build deps would silently drop ALL of them and fail much later in the build.
+sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q \

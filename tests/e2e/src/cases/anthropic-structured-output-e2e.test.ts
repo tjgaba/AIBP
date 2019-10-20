@@ -82,3 +82,6 @@ function lastBody(upstream: OpenAiUpstream): Record<string, unknown> {
 function chat(app: SpawnedApp, body: unknown): Promise<Response> {
   return fetch(`${app.proxyUrl}/v1/chat/completions`, {
     method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
