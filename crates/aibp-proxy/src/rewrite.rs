@@ -74,3 +74,6 @@ pub async fn rewrite_request_uri(
     State(state): State<ProxyState>,
     mut request: Request,
     next: Next,
+) -> Response {
+    let host = crate::host::inbound_host(&request);
+    let fired = state.url_rewrites.iter().find_map(|rule| {
