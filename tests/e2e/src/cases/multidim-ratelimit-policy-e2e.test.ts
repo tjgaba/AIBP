@@ -64,3 +64,6 @@ const KEY_ROUTE = "sk-892-route";
 // the ACL gate, before any rate-limit reservation, so probing never
 // consumes the buckets under test.
 const KEY_PROBE = "sk-892-probe";
+
+function chatBody(content: string, totalTokens = 8) {
+  return {

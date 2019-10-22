@@ -11,3 +11,6 @@ description = "aibp: observability (tracing, metrics, access log, OTLP export)"
 [dependencies]
 aibp-core = { path = "../aibp-core" }
 # For `client_builder()`: exporter HTTP clients share the process-wide
+# connection settings like every other outbound call.
+aibp-gateway = { path = "../aibp-gateway" }
+tokio.workspace = true

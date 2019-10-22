@@ -60,3 +60,5 @@ async fn watch_stream_delivers_events_after_put() {
     // would close asynchronously once the Watcher was dropped.
     tokio::time::sleep(Duration::from_millis(200)).await;
 
+    // Write a key via a separate client so the watch should see it.
+    let mut writer = Client::connect([url.as_str()], None)
