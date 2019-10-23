@@ -35,3 +35,7 @@ const SINGLE_RESPONSE = {
 
 const BATCH_RESPONSE = {
   object: "list",
+  model: "gemini-embedding-001",
+  data: [
+    { object: "embedding", embedding: [0.11, -0.22] },
+    { object: "embedding", index: 1, embedding: [0.33, -0.44] },

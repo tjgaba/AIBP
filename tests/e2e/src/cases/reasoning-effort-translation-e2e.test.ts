@@ -69,3 +69,6 @@ describe("Anthropic Messages → OpenAI upstream: effort tier reaches the upstre
       secret: "sk-openai-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: "effort-xprov",
+      provider: "openai",
