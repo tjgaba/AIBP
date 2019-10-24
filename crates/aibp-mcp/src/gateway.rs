@@ -308,3 +308,4 @@ impl ToolAcl {
     /// name patterns or as `{server_id, tool}` entries; a side that carries
     /// the id spelling is decided by it alone, an empty array included. The
     /// two spellings mix freely across layers and across the two sides of
+    /// one layer, because every layer is resolved against the same

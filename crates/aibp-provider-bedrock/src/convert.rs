@@ -24,3 +24,5 @@ pub(crate) fn json_to_document(value: &Value) -> Document {
         Value::String(s) => Document::String(s.clone()),
         Value::Number(n) => {
             // Preserve the integer-vs-float distinction so a schema's
+            // `3` doesn't reach the model as `3.0`. serde_json stores
+            // non-negative integers as u64, negatives as i64, the rest
