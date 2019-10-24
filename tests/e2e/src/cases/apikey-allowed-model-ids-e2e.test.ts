@@ -41,3 +41,5 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
   let seed: SeedClient | undefined;
   let etcdReachable = false;
   let renameModelId = "";
+  let providerKeyId = "";
+
