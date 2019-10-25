@@ -124,3 +124,6 @@ describe("usage estimation e2e (AIBP-Cloud#1074): missing upstream usage is loca
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    sls = await startMockSls();
+    chatStreamUpstream = await startOpenAiUpstream({

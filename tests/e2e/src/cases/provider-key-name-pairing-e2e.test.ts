@@ -64,3 +64,4 @@ describe("provider_key_name pairs with provider_key_id on every series (#941)", 
           {
             index: 0,
             message: { role: "assistant", content: "hi" },
+            finish_reason: "stop",

@@ -1,0 +1,44 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: a streamed chat completion from an audio-output model. The
+// upstream below replays the sequence OpenAI sends for `gpt-audio-mini`
+// with `modalities: ["text","audio"]` and `include_usage`: `delta.audio`
+// chunks, a finish chunk, a chunk with no `choices` key at all, the usage
+// chunk, and a trailing `delta.audio.expires_at` chunk. The stream must
+// reach the caller whole — the audio in OpenAI's own shape, the final
+// usage with its audio tokens, and `[DONE]` — instead of losing the audio
+// and ending in an `upstream_decode_error`.
+//
+// Reference: <https://platform.openai.com/docs/guides/audio>
+
+const CALLER = "sk-chat-stream-audio-e2e";
+const MODEL = "stream-audio";
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+
+const chunk = (rest: Record<string, unknown>) =>
+  JSON.stringify({
+    id: "chatcmpl-audio",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "gpt-audio-mini-2025-10-06",
+    ...rest,
+  });
+
+const EXPIRES_AT = 1760003600;
+const OPENAI_SEQUENCE = [
+  chunk({
+    choices: [
+      {
+        index: 0,
+        delta: { role: "assistant", content: null, audio: { id: "audio_1", transcript: "Hel" } },
+        finish_reason: null,
