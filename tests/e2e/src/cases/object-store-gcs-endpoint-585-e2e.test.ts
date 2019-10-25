@@ -70,3 +70,5 @@ async function startGcsReceiver(status = 200): Promise<GcsReceiver> {
         res.setHeader("etag", '"e2e-etag"');
         res.end();
       } else {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ error: { code: status, message: "invalid uploadType" } }));
