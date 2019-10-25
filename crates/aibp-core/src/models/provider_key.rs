@@ -300,3 +300,7 @@ pub struct UpstreamConnection {
 
 impl UpstreamConnection {
     /// Whether this leaves the connection exactly as the deployment-wide
+    /// settings would build it, so the shared pool can be reused.
+    ///
+    /// [`ProviderKey::upstream_connection`] already answers `None` in that
+    /// case, but the fields are public and the constructor is not the only
