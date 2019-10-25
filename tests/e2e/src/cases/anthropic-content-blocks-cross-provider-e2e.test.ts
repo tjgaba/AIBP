@@ -89,3 +89,7 @@ describe("anthropic content blocks → OpenAI upstream (#722)", () => {
     // caller key has propagated too. Touches no upstream.
     await waitConfigPropagation(async () => {
       const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });
+      if (res.status !== 200) return false;
+      const body = (await res.json()) as { data?: Array<{ id?: string }> };

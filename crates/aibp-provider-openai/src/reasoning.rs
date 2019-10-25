@@ -28,3 +28,6 @@ pub enum ReasoningFamily {
 /// convention. Only the last `/`-separated segment is classified.
 pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool {
     let name = upstream_model.rsplit('/').next().unwrap_or(upstream_model);
+    let gpt_reasoning = name.contains("gpt-5") || name.contains("gpt-6");
+    match family {
+        ReasoningFamily::Openai => {

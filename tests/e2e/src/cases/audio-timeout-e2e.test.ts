@@ -32,3 +32,7 @@ const TIMEOUT_MS = 400;
 
 function chatReply(content: string): unknown {
   return {
+    id: `cmpl-${content}`,
+    object: "chat.completion",
+    created: 0,
+    model: "gpt-4o-mini",
