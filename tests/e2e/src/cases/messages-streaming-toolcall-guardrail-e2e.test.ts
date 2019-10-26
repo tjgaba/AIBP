@@ -1,0 +1,29 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: streaming /v1/messages output guardrails also cover tool_use
+// payloads (#448 #22). Anthropic streams tool_use args as input_json_delta
+// (and the name in content_block_start), with no text_delta. The
+// passthrough end-of-stream guardrail must scan that too — a forbidden
+// token in the tool arguments must trigger a terminal Anthropic-shape
+// error event, matching the non-streaming path.
+
+const CALLER = "sk-msgtool-gr-caller";
+const HASH = createHash("sha256").update(CALLER).digest("hex");
+const FORBIDDEN = "forbiddentoolarg";
+const STREAM_EVENTS = [
+  JSON.stringify({
+    type: "message_start",
+    message: { id: "msg_t", role: "assistant", content: [], model: "claude-3-5-haiku-20241022", stop_reason: null, usage: { input_tokens: 5, output_tokens: 1 } },
+  }),
+  JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu_1", name: "run_query", input: {} } }),
+  JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: `{"q":"${FORBIDDEN}"}` } }),

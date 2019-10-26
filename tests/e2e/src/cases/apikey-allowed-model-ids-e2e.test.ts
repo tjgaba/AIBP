@@ -43,3 +43,7 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
   let renameModelId = "";
   let providerKeyId = "";
 
+  const proxy = (plaintext: string) =>
+    new ProxyClient(app!.proxyUrl, plaintext);
+
+  const chat = (plaintext: string, model: string) =>

@@ -203,3 +203,4 @@ impl TraceClock {
         }
     }
 
+    /// Nanoseconds since the Unix epoch, now.
