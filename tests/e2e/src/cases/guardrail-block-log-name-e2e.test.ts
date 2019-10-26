@@ -38,3 +38,5 @@ describe("guardrail block log lines name the guardrail", () => {
         created: Math.floor(Date.now() / 1000),
         model: "gpt-4o-mini",
         choices: [
+          {
+            index: 0,

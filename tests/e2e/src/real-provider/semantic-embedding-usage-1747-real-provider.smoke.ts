@@ -71,3 +71,7 @@ function embeddingCalls(row: Map<string, string>): GatewayEmbeddingCall[] {
   const raw = row.get("gateway_embedding_calls");
   expect(raw, `usage row carried no embedding audit: ${[...row.keys()].join(",")}`).toBeDefined();
   return JSON.parse(raw!) as GatewayEmbeddingCall[];
+}
+
+describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
+  let app: SpawnedApp | undefined;
