@@ -1188,3 +1188,6 @@ fn response_echo_fields(body: &Value) -> Map<String, Value> {
     );
     m.insert("text".into(), echo_text(get("text")));
     m.insert("temperature".into(), number_or("temperature", json!(1.0)));
+    m.insert("top_p".into(), number_or("top_p", json!(1.0)));
+    m.insert(
+        "presence_penalty".into(),
