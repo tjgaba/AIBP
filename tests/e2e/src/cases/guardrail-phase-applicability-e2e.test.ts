@@ -56,3 +56,5 @@ async function startModerationMock(): Promise<{ baseUrl: string; close(): Promis
     close: () =>
       new Promise<void>((resolve, reject) =>
         server.close((err) => (err ? reject(err) : resolve())),
+      ),
+  };
