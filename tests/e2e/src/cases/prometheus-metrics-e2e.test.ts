@@ -70,3 +70,5 @@ describe("prometheus metrics e2e", () => {
     expect(scrape.status).toBe(200);
     const text = await scrape.text();
 
+    expect(text).toContain("aibp_proxy_requests_total");
+    expect(text).toContain("aibp_llm_requests_total");

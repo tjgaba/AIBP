@@ -47,3 +47,7 @@ async fn serve(bind: IpAddr, respond: Responder) -> (SocketAddr, Arc<AtomicUsize
                     "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n",
                     body.len()
                 );
+                for (k, v) in headers {
+                    reply.push_str(&format!("{k}: {v}\r\n"));
+                }
+                reply.push_str("\r\n");

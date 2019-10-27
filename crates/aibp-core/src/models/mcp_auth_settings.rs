@@ -145,3 +145,5 @@ pub struct McpAnonymousAccess {
     /// it on new gateways and leave it open on older ones, which is the
     /// wrong direction for an access control. Even then the older
     /// gateway keeps serving the aggregated entry when `aggregate_entry`
+    /// is set: that entry closing on an empty ceiling is a rule only
+    /// this release knows, and no `servers` value can carry it back.
