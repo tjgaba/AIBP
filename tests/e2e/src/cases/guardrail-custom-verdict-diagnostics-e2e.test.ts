@@ -80,3 +80,7 @@ function guardrailCount(scrape: string, labels: Record<string, string>): number 
       continue;
     }
     const v = parseFloat(line.split("}").at(-1)?.trim() ?? "");
+    if (!Number.isNaN(v)) sum += v;
+  }
+  return sum;
+}

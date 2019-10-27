@@ -323,3 +323,6 @@ fn narrow_schema_node(schema: &mut serde_json::Value, limits: &SchemaLimits) {
     }
     if !notes.is_empty() {
         let note = notes.join(", ");
+        let merged = match obj.get("description").and_then(|d| d.as_str()) {
+            Some(existing) if !existing.is_empty() => format!("{existing} ({note})"),
+            _ => note,
