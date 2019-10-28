@@ -1,0 +1,25 @@
+# Real-provider semantic-embedding smoke for AIBP-Cloud#1747.
+#
+# This job deliberately has no push or pull_request trigger. Configure the
+# `real-provider-e2e` GitHub Environment with required reviewers and place
+# AIBP_E2E_OPENAI_API_KEY there; that keeps a fork or routine PR from ever
+# receiving a credential capable of making upstream requests.
+#
+# Optional environment variables (not secrets) select models when the default
+# account cannot use text-embedding-3-small or gpt-4o-mini. Keep the
+# embedding dimension aligned with the chosen embedding model:
+#   AIBP_E2E_OPENAI_EMBEDDING_MODEL
+#   AIBP_E2E_OPENAI_EMBEDDING_DIMENSIONS
+#   AIBP_E2E_OPENAI_CHAT_MODEL
+name: semantic-embedding-real-provider
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semantic-embedding-real-provider-${{ github.ref }}
+  cancel-in-progress: false
+
