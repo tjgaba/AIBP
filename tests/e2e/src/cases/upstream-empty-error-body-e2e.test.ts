@@ -25,3 +25,4 @@ import {
 const CALLER_PLAINTEXT = "sk-empty-err-body-caller";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
+  .digest("hex");

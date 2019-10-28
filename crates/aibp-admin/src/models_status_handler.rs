@@ -15,3 +15,5 @@ use crate::auth::AdminAuth;
 use crate::error::AdminError;
 use crate::state::AdminState;
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
