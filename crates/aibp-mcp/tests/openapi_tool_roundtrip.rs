@@ -94,3 +94,4 @@ fn erp_spec() -> Value {
         "paths": {
             "/items/{id}": {
                 "get": {
+                    "operationId": "getItem",

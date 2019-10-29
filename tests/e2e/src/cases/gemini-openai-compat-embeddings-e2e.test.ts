@@ -39,3 +39,5 @@ const BATCH_RESPONSE = {
   data: [
     { object: "embedding", embedding: [0.11, -0.22] },
     { object: "embedding", index: 1, embedding: [0.33, -0.44] },
+  ],
+};

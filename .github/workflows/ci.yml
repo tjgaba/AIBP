@@ -142,3 +142,7 @@ jobs:
       # Picked up by crates/aibp-ratelimit/tests/redis_integration.rs
       # (shared cluster-level counters, #798). Same skip-if-unset /
       # no-AIBP_-prefix rules as CACHE_TEST_REDIS_URL above.
+      RATELIMIT_TEST_REDIS_URL: redis://127.0.0.1:6379
+      # Redis Cluster + Sentinel topologies started by the "Start Redis
+      # Cluster + Sentinel" step below — exercise the `mode: cluster` /
+      # `mode: sentinel` connection paths in both cache + ratelimit
