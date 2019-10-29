@@ -8,3 +8,6 @@ TOOLS = [{
     "description": "Echo the input text back.",
     "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
 }]
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
