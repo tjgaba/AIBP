@@ -174,3 +174,4 @@ impl ObservabilitySink for AliyunSlsSink {
             .post(&self.endpoint_url)
             .headers(headers)
             .body(compressed)
+            .send()

@@ -1,0 +1,22 @@
+//! Recognising "the provider refused this payload for being too big".
+//!
+//! Every remote kind already classifies its failures, but none of them
+//! had a bucket for this one, so an over-limit refusal was filed as
+//! whatever its status code happened to look like — a throttle, or a
+//! misconfiguration. Both are actively misleading: an operator who reads
+//! `throttled` waits and retries, and the retry can never succeed
+//! because the cause is the size of the request, not its rate
+//! (AIBP-Cloud#1386).
+//!
+//! The bound itself is deliberately NOT hardcoded per kind. Of the four
+//! kinds with no local limit, not one publishes a figure we could hold:
+//!
+//! - **Bedrock** caps `ApplyGuardrail` at 25–1 000 text units of 1 000
+//!   characters each, varying by region, by policy type, by tier, and
+//!   adjustable per account — so between 25 000 and 1 000 000 characters,
+//!   knowable only to the account that owns the quota.
+//!   <https://docs.aws.amazon.com/general/latest/gr/bedrock.html>
+//! - **OpenAI** documents no input limit for `/moderations` at all; the
+//!   real constraint is the tokens-per-minute budget, which a single
+//!   large request exhausts — which is why the refusal arrives as a 429
+//!   whose message is about rate.
