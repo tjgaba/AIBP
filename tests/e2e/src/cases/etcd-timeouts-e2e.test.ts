@@ -85,3 +85,6 @@ async function waitForChat(app: SpawnedApp, model: string, timeoutMs: number): P
     if (status === 200) return status;
     if (Date.now() >= deadline) {
       if (lastError !== undefined) {
+        throw new Error(
+          `no response for model ${model} within ${timeoutMs} ms — the proxy listener never bound`,
+          { cause: lastError },

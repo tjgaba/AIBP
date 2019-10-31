@@ -46,3 +46,4 @@ async fn master_addr(sentinel_url: &str, master: &str) -> (String, String) {
 }
 
 /// One Sentinel round trip. The polling below opens a connection per call
+/// and treats an error as "ask again", so a Sentinel that is briefly
