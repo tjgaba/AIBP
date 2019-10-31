@@ -17,3 +17,7 @@ test("warmed JWT bindings follow key edits, revocation, ambiguity and claim fall
     upstream = await startOpenAiUpstream();
     idp = await startMockIdp();
     app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({ display_name: "jwt-updates-pk", api_key: "sk-mock", api_base: `${upstream.baseUrl}/v1` });
+    for (const name of ["direct-model", "fallback-model"]) {
+      await seed.createModel({ display_name: name, provider: "openai", model_name: "gpt-4o-mini", provider_key_id: pk.id });

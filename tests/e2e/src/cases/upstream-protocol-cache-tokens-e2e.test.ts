@@ -89,3 +89,6 @@ function openAiBody(): unknown {
       },
     ],
     usage: {
+      prompt_tokens: OAI_PROMPT_TOKENS,
+      completion_tokens: OAI_COMPLETION_TOKENS,
+      total_tokens: OAI_PROMPT_TOKENS + OAI_COMPLETION_TOKENS,
