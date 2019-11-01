@@ -287,3 +287,6 @@ describe("function calling on Vertex's native Gemini wire", () => {
       messages: [{ role: "user", content: "Weather in Paris?" }],
       tools: [WEATHER_TOOL],
       tool_choice: { type: "function", function: { name: "get_weather" } },
+    });
+    expect(res.status).toBe(200);
+    await res.text();

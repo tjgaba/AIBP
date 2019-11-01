@@ -21,3 +21,6 @@ describe("harness port allocator", () => {
   test("hands out distinct, immediately bindable ports from the fork's range", async () => {
     const ports = await pickFreePorts(10);
     expect(new Set(ports).size).toBe(ports.length);
+    for (const p of ports) {
+      expect(p).toBeGreaterThanOrEqual(21000);
+      expect(p).toBeLessThan(32200);
