@@ -1,0 +1,42 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  ProxyClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: generated reasoning is out of the output-guardrail scope on a
+// streamed `/v1/responses` reply, as it already is on a buffered one. An upstream that streams raw
+// reasoning (gpt-oss behind a native Responses endpoint does) closes the
+// reasoning item's `reasoning_text` part with `response.content_part.done`
+// — the event a message's `output_text` part closes with too. Only the
+// message part may be masked or judged; the reasoning part must pass
+// untouched and must not trip a block rule.
+
+const CALLER = "sk-resp-reasoning-part-caller";
+const HASH = createHash("sha256").update(CALLER).digest("hex");
+const REASONING_EMAIL = "thinker@example.com";
+const REASONING_TERM = "ZEPHYRWORD";
+const REASONING = `Consider ${REASONING_EMAIL} and ${REASONING_TERM}.`;
+const ANSWER_EMAIL = "answer@example.com";
+const ANSWER = `Write to ${ANSWER_EMAIL}.`;
+const MASKED = "[EMAIL_REDACTED]";
+
+const REASONING_ITEM = {
+  type: "reasoning",
+  id: "rs_1",
+  summary: [],
+  content: [{ type: "reasoning_text", text: REASONING }],
+};
+const MESSAGE_ITEM = {
+  type: "message",
+  id: "msg_1",
+  role: "assistant",
+  status: "completed",
+  content: [{ type: "output_text", text: ANSWER, annotations: [] }],

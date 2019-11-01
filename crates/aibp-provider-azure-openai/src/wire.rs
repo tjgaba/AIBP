@@ -1,0 +1,10 @@
+//! Azure OpenAI Service request/response wire shapes.
+//!
+//! **Skeleton:** only the constants and helpers the bridge needs to
+//! sketch the deployment-dispatch path. Real chat-completions request
+//! / response wrappers (with Azure-injected
+//! `prompt_filter_results` / `content_filter_results` blocks) land
+//! in follow-up D6.x PRs.
+
+/// Query parameters reserved by Azure's REST API that
+/// `default_headers` / `default_body_fields` must never overwrite.
