@@ -56,3 +56,7 @@ const nonStreamNoUsage = (content: string) => ({
 // Streaming judge answer with no terminal usage chunk (relay ignores the
 // gateway-injected stream_options.include_usage). Deltas are the only
 // completion signal → estimated from "Hello world".
+const JUDGE_STREAM_NO_USAGE = [
+  '{"id":"j","object":"chat.completion.chunk","model":"relay-compat-x","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',
+  '{"id":"j","object":"chat.completion.chunk","model":"relay-compat-x","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}',
+  '{"id":"j","object":"chat.completion.chunk","model":"relay-compat-x","choices":[{"index":0,"delta":{"content":" world"},"finish_reason":null}]}',

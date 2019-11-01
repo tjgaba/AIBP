@@ -23,3 +23,4 @@ pub mod filesource;
 pub mod forwarded_headers;
 pub mod header_template;
 pub mod host;
+pub mod mcp_openapi;

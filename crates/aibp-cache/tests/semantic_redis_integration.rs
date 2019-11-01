@@ -103,3 +103,7 @@ async fn lookup_hit(
 async fn nearest_above_threshold_round_trips() {
     let Some(url) = vector_url() else { return };
     let policy = unique("p-roundtrip");
+    let store = connect_ns(&url, &policy).await;
+
+    store
+        .store(
