@@ -87,3 +87,7 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
 
   async function chat(
     credential: string,
+    marker: string,
+    model = MODEL,
+  ): Promise<Response> {
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
