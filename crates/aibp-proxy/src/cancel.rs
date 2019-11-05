@@ -73,3 +73,5 @@ pub(crate) const CANCELLED_MID_STREAM: &str =
 /// family's own terminal emitter lives in a `Drop` guard built INSIDE the
 /// stream's generator, and a generator first runs on the body's first poll
 /// — so a body dropped before that emits neither the usage row nor the
+/// access-log line its handler parked on the cell (AIBP-Cloud#1571). This
+/// phase writes both, under this message.
