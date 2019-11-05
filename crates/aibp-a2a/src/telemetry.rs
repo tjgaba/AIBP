@@ -262,3 +262,6 @@ impl A2aCallFacts {
         // `status` is the discriminator between a Task and a Message: every
         // Task has one and no Message does, in either wire version. Neither
         // spells a message id as `id` (both use `messageId`), so this guards
+        // only against a nonstandard shape — it costs nothing and keeps a
+        // message from ever being filed as a task.
+        if let Some(status) = payload.get("status") {
