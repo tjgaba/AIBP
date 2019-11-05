@@ -55,3 +55,4 @@ const TRANSCRIPT = Buffer.concat([
 
 interface AudioUpstream {
   url: string;
+  close(): Promise<void>;
