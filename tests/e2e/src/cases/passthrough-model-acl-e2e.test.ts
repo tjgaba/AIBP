@@ -18,3 +18,4 @@ import {
 // route's name must not reach the route's upstream credential, whatever
 // its model ACL says.
 
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
