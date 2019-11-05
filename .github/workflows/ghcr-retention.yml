@@ -1,0 +1,19 @@
+name: ghcr retention
+
+# Retention for the images docker-image.yml pushes to ghcr.io/api7/aibp and
+# for their cosign signatures in the shared ghcr.io/api7/notary package: keep
+# the three newest main builds (versions tagged only sha-* / dev) and the one
+# carrying dev, delete ci-test-* images after three days, their untagged
+# children with them, and untagged versions nothing references once a day old.
+# Release and candidate tags are never touched. Each run makes at most
+# max_deletes DELETEs, so a backlog drains over several daily runs. The
+# selection rules live in scripts/ghcr-retention.sh. A pull request that edits
+# this cleanup runs it as a dry run, so listing both packages is proven before
+# merge.
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:

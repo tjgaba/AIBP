@@ -111,3 +111,5 @@ impl SemanticCacheConfig {
 }
 
 fn default_semantic_max_entries() -> u32 {
+    1000
+}

@@ -21,3 +21,5 @@ aibp-mcp = { path = "../aibp-mcp" }
 # requests into ChatFormat for any upstream and back. The
 # Anthropic-passthrough branch also reaches into aibp-provider-openai's
 # `overrides::apply_*` primitives so the PK `request.*` block (param
+# renames, constraints, default body fields, default headers) takes
+# effect on outbound `/v1/messages` requests — without this the
