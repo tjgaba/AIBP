@@ -290,3 +290,7 @@ describe("function calling on Vertex's native Gemini wire", () => {
     });
     expect(res.status).toBe(200);
     await res.text();
+    expect(lastUpstreamBody().toolConfig.functionCallingConfig).toEqual({
+      mode: "ANY",
+      allowedFunctionNames: ["get_weather"],
+    });

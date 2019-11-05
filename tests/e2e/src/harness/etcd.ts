@@ -79,3 +79,6 @@ export class EtcdClient {
    * already carried this rule for itself; it belongs here, once, for
    * everyone.
    *
+   * Retries before concluding "down", and only on CI: a 1s one-shot
+   * against a contended container is a coin flip under fork
+   * concurrency, and a false negative now reds the build rather than

@@ -1,0 +1,13 @@
+//! aibp-a2a — the A2A (Agent-to-Agent) gateway data-plane crate.
+//!
+//! First step: a governed client tunnel to a single upstream A2A agent over
+//! HTTP + JSON-RPC 2.0, exposed through the [`A2aBridge`] trait. The bridge
+//! fetches the agent's card (RFC 8615 well-known URI) and forwards JSON-RPC
+//! requests to its service endpoint, holding the upstream credential so the
+//! calling client never sees it. Aggregating the downstream-facing
+//! `/a2a/<agent>` endpoint, agent-card URL rewriting, and wiring into the
+//! shared guardrail/quota pipeline come in later steps — this layer only proves
+//! a governed tunnel to one real upstream.
+//!
+//! Unlike the MCP gateway, there is no official A2A Rust SDK, so the JSON-RPC
+//! plumbing is hand-rolled here on the workspace HTTP client. The bridge
