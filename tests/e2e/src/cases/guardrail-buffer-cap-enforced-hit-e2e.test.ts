@@ -129,3 +129,6 @@ const RESPONSES_STREAM = [
 // first piece exceeds the raw bound (128 × the tight cap), so the relay must
 // make its buffer-cap decision without decoding an incomplete SSE payload.
 const TAIL_MARKER = "tail-marker";
+const UNTERMINATED_TAIL_JSON = JSON.stringify({
+  id: `${TAIL_MARKER}-${"k".repeat(200_000)}`,
+  object: "chat.completion.chunk",

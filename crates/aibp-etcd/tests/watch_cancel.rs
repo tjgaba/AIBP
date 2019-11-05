@@ -90,3 +90,4 @@ fn watch_response_frame(
     let mut frame = vec![0];
     frame.extend((msg.len() as u32).to_be_bytes());
     frame.extend(msg);
+    frame
