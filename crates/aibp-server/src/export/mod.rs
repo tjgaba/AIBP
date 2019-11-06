@@ -45,3 +45,5 @@ pub struct ExportArgs {
 /// The gateway leaves an unreachable etcd to its supervisor instead; a
 /// one-shot command has nothing to wait with.
 const CLI_CONNECT_POLICY: ConnectPolicy = ConnectPolicy {
+    interval: Duration::from_secs(1),
+    attempts: 3,
