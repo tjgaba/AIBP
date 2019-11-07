@@ -127,3 +127,4 @@ pub struct Usage {
     /// still work. Omitted for upstreams that don't emit it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_hit_tokens: Option<u32>,
+    /// DeepSeek-native cache-miss counter, passed through verbatim
