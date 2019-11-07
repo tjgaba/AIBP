@@ -58,3 +58,5 @@ const TOOL_DEF = {
       properties: { location: { type: "string" } },
       required: ["location"],
     },
+  },
+};

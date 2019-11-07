@@ -1,0 +1,13 @@
+//! Where a Cohere Provider Key's requests go.
+//!
+//! Chat and embeddings use Cohere's OpenAI-compatible surface, which lives
+//! under `/compatibility/v1` (`<host>/v1/chat/completions` answers 405 and
+//! `<host>/v1/embeddings` 404). Rerank has no compatible counterpart there
+//! and uses the native `<host>/v2/rerank`. The control plane writes a
+//! Cohere `api_base` in either of two forms — the bare host, or the host
+//! with `/compatibility/v1` — and a key written by hand may carry a native
+//! version (`/v1`, `/v2`), so every route derives its URL from the host
+//! root rather than appending to `api_base` as written.
+//!
+//! <https://docs.cohere.com/docs/compatibility-api>,
+//! <https://docs.cohere.com/reference/rerank>

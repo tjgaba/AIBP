@@ -95,3 +95,4 @@ pub fn decide_cooldown(
             };
             Some((ttl, reason_for_status(*status)))
         }
+        // In-band stream errors with an embedded status get the same

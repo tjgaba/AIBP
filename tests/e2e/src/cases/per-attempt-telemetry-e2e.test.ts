@@ -149,3 +149,6 @@ async function waitForAttemptSpans(
     }
     await new Promise((r) => setTimeout(r, 50));
   }
+  throw new Error(
+    `expected ${count} attempt spans for request_id=${requestId}, ` +
+      `saw ${matching().length}`,
