@@ -111,3 +111,5 @@ impl Scrape {
             }
         });
         receiver
+    }
+}
