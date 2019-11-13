@@ -129,3 +129,4 @@ describe("reasoning effort → Claude families without effort support: thinking 
       provider_key_id: vertexPk.id,
     });
 
+    // Seeded last, so this key authenticating implies the whole seed set

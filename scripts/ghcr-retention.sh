@@ -69,3 +69,4 @@ trap 'rm -rf "$work"' EXIT
 retryable() { grep -qE 'HTTP 50[0234]\b' <<<"$1" || ! grep -qE 'HTTP [0-9]{3}' <<<"$1"; }
 
 # gh api for reads: prints stdout of the attempt that succeeded only.
+gh_read() {
