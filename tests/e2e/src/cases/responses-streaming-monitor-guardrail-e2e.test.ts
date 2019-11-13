@@ -75,3 +75,6 @@ function guardrailBody(enforcementMode: "block" | "monitor") {
 function counterValue(scrape: string, series: string): number {
   return scrape
     .split("\n")
+    .filter((line) => line === series || line.startsWith(`${series} `))
+    .map((line) => Number(line.trim().split(/\s+/).at(-1)))
+    .filter((value) => !Number.isNaN(value))
