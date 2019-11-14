@@ -127,3 +127,5 @@ const CHAT_BODY = {
           { id: "call_wx", type: "function", function: { name: TOOL, arguments: JSON.stringify(ARGS) } },
         ],
       },
+      finish_reason: "tool_calls",
+    },

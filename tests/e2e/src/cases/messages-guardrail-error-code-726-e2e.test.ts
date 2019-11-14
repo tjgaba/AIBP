@@ -31,3 +31,4 @@ const STREAM_EVENTS = [
     message: {
       id: "msg_726",
       role: "assistant",
+      content: [],

@@ -66,3 +66,4 @@ async function startMock(): Promise<Mock> {
       }),
     );
   });
+  server.keepAliveTimeout = 120_000;
