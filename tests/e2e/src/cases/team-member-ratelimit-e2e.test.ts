@@ -43,3 +43,5 @@ describe("rate limit e2e: team_member per-member default buckets", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();

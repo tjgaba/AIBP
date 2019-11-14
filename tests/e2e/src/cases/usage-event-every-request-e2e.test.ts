@@ -87,3 +87,7 @@ describe("a usage event for every request", () => {
       enabled: true,
       kind: "otlp_http",
       endpoint: otlp.url,
+    });
+
+    // A video provider the gateway does not implement: it answers 501
+    // itself, with no upstream call.
