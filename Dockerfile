@@ -1,0 +1,25 @@
+# syntax=docker/dockerfile:1.7
+#
+# Runtime image for the AIBP gateway.
+#
+# The `aibp` binary is built OUTSIDE Docker, on the host, and this file only
+# packages it: scripts/build-image-binary.sh stages `bin/aibp-<arch>` (plus
+# `bin/pgo-verified-<arch>.json` on a PGO build), and the install step below
+# picks the one matching TARGETARCH. The docker-image workflow builds each
+# architecture natively on its own runner with a persistent cargo cache.
+#
+# Build a local image of the current checkout (thin-LTO profile, no PGO):
+#   scripts/build-local-image.sh            # -> aibp:local-<sha7>
+#
+# Run, standalone (mount your own config):
+#   docker run --rm -v $(pwd)/config.example.yaml:/etc/aibp/config.yaml \
+#     aibp:local-<sha7>
+#
+# Run, managed (connected to AIBP Enterprise or AIBP Cloud with env-var overrides):
+#   docker run --rm \
+#     -e AIBP_CONFIG_PATH=/etc/aibp/config.managed.yaml \
+#     -e AIBP_MANAGED__CP_BASE_URL \
+#     -e AIBP_MANAGED__CP_ETCD_ENDPOINT \
+#     -e AIBP_MANAGED__CP_CERT_PEM \
+#     -e AIBP_MANAGED__CP_KEY_PEM \
+#     -e AIBP_MANAGED__CP_CA_PEM \

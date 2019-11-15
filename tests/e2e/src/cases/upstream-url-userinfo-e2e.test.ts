@@ -11,3 +11,7 @@ import {
   type SpawnedApp,
 } from "../harness/index.js";
 
+// E2E: an Azure OpenAI provider key whose `api_base` carries userinfo is
+// used as configured — the request reaches the upstream, with the
+// userinfo turned into whatever the HTTP client makes of it.
+
