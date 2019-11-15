@@ -203,3 +203,4 @@ impl TextModerationGuardrail {
         }
     }
 
+    /// Apply the threshold + blocklist policy to one analyze response.

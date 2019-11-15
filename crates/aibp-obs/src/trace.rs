@@ -204,3 +204,4 @@ impl TraceClock {
     }
 
     /// Nanoseconds since the Unix epoch, now.
+    pub fn now_unix_nanos(&self) -> u64 {
