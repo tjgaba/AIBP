@@ -107,3 +107,7 @@ async fn nearest_above_threshold_round_trips() {
 
     store
         .store(
+            &policy,
+            0,
+            "fp",
+            "k1",

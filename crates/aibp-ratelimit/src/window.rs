@@ -1,0 +1,44 @@
+//! Fixed-window counter.
+//!
+//! A single counter that resets at the start of every new window. Used
+//! for both the per-minute and per-day dimensions; callers instantiate
+//! one per dimension with the matching `window_secs`.
+//!
+//! Not thread-safe on its own — the caller is expected to hold the
+//! `KeyState` guard before touching it. That keeps the hot path lock-
+//! cheap: one `DashMap` shard + one `parking_lot::Mutex` per key.
+
+/// Result of attempting to reserve capacity.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WindowCheck {
+    Ok,
+    Full { retry_after_secs: u64 },
+}
+
+#[derive(Debug)]
+pub struct FixedWindowCounter {
+    window_secs: u64,
+    window_start: u64,
+    count: u64,
+}
+
+impl FixedWindowCounter {
+    pub fn new(window_secs: u64) -> Self {
+        assert!(window_secs > 0, "window_secs must be positive");
+        Self {
+            window_secs,
+            window_start: 0,
+            count: 0,
+        }
+    }
+
+    pub fn window_secs(&self) -> u64 {
+        self.window_secs
+    }
+
+    fn roll_if_stale(&mut self, now_secs: u64) {
+        let bucket_start = (now_secs / self.window_secs) * self.window_secs;
+        if bucket_start != self.window_start {
+            self.window_start = bucket_start;
+            self.count = 0;
+        }
