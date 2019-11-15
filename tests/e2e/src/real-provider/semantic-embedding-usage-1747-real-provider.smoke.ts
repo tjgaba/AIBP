@@ -75,3 +75,6 @@ function embeddingCalls(row: Map<string, string>): GatewayEmbeddingCall[] {
 
 describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
   let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  let embeddingModelID = "";
+  let targetModelID = "";

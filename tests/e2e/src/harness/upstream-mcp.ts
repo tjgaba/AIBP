@@ -1,0 +1,55 @@
+import {
+  createServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from "node:http";
+
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+
+export interface McpUpstream {
+  /** Streamable HTTP endpoint of this upstream (`http://127.0.0.1:<port>/mcp`). */
+  url: string;
+  /**
+   * Raw request bodies this upstream received, in arrival order — exactly
+   * the bytes the gateway's MCP client sent, so a masking suite can
+   * byte-diff what reached the upstream.
+   */
+  received: string[];
+  /**
+   * Request headers this upstream received, lowercased, in the same
+   * arrival order as `received` — what a header-forwarding suite asserts
+   * on.
+   */
+  receivedHeaders: Record<string, string>[];
+  close(): Promise<void>;
+}
+
+export interface McpUpstreamOptions {
+  /**
+   * Also expose a `lookup` tool whose result carries `structuredContent`
+   * alongside a fixed, always-clean text block — the shape a tool uses to
+   * return machine-readable output. Off by default so the tool inventory
+   * every other suite asserts on stays `echo` + `reverse`.
+   */
+  structuredTool?: boolean;
+  /**
+   * Also expose a `report` tool returning fixed rich content regardless of
+   * its arguments: a text summary block, an embedded resource carrying
+   * `log` as `resource.text` (the natural shape for a compile/sim log),
+   * and a `structuredContent` object with a `log` string leaf plus a
+   * numeric field. The mask write-back suite owns the strings.
+   */
+  reportContent?: { summary: string; log: string; structuredLog: string };
+  /**
+   * Also expose a `count` tool that answers with a constant text block and
+   * `structuredContent: { count: <n> }`, `n` being its numeric `n`
+   * argument — a tool result carrying a JSON number rather than a string.
+   */
+  numericTool?: boolean;
+  /**

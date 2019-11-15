@@ -70,3 +70,7 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
             .into_response()
     };
     match method {
+        "initialize" => {
+            let result = serde_json::json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": { "tools": {} },
