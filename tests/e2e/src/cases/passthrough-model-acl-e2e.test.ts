@@ -19,3 +19,7 @@ import {
 // its model ACL says.
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const ALLOWED = "sk-ptr-acl-allowed";
+const DENIED = "sk-ptr-acl-denied";
+
+describe("passthrough route ACL (allowed_routes)", () => {

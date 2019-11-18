@@ -37,3 +37,7 @@ pub enum IdempotencyMarker {
     /// File sequence number for [`IdempotencyScheme::FileSequence`].
     FileSeq(u64),
     /// No marker — at-least-once delivery.
+    None,
+}
+
+/// Ordering guarantee the sink relies on.
