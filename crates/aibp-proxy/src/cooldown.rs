@@ -96,3 +96,5 @@ pub fn decide_cooldown(
             Some((ttl, reason_for_status(*status)))
         }
         // In-band stream errors with an embedded status get the same
+        // status-list gate as HTTP status errors (no Retry-After header
+        // exists inside a stream, so the default TTL applies); a
