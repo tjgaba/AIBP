@@ -62,3 +62,7 @@ const JUDGE_STREAM_NO_USAGE = [
   '{"id":"j","object":"chat.completion.chunk","model":"relay-compat-x","choices":[{"index":0,"delta":{"content":" world"},"finish_reason":null}]}',
   '{"id":"j","object":"chat.completion.chunk","model":"relay-compat-x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
   "[DONE]",
+];
+
+describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub-call is estimated and flagged when the backend omits usage", () => {
+  let app: SpawnedApp | undefined;
