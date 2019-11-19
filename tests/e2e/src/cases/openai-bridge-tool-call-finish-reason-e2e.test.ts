@@ -64,3 +64,5 @@ const PARALLEL_STREAM = sse([
   chunk({ tool_calls: [ROME] }),
   chunk({}, "stop"),
 ]);
+const TRUNCATED_STREAM = sse([chunk({ tool_calls: [PARIS] }), chunk({}, "length")]);
+
