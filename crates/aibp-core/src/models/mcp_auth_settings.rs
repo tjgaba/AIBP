@@ -147,3 +147,4 @@ pub struct McpAnonymousAccess {
     /// gateway keeps serving the aggregated entry when `aggregate_entry`
     /// is set: that entry closing on an empty ceiling is a rule only
     /// this release knows, and no `servers` value can carry it back.
+    ///
