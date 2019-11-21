@@ -972,3 +972,4 @@ pub fn redact_responses_request(chain: &dyn Guardrail, body: &mut Value) -> Reda
             apply_to_value_string(chain, Direction::Input, v, &mut counts)
         }
         Some(Value::Array(items)) => {
+            let window_from = responses_latest_turn_start(items);

@@ -1,0 +1,188 @@
+# aibp — example configuration
+# Reference: ai-gateway spec §1–§2.
+
+etcd:
+  endpoints:
+    - "http://127.0.0.1:2379"
+  prefix: "/aibp"
+  # user: "aibp"
+  # password_env: "AIBP_ETCD_PASSWORD"
+  # Optional bounds on etcd I/O. `0` means unbounded on either key — the
+  # same reading a model's `timeout: 0` gets. (A model's
+  # `stream_timeout: 0` is the odd one out: it falls back to the next
+  # level of a resolution chain these flat startup settings do not have.)
+  #
+  # `dial_timeout_ms` bounds a dial: the TCP connect, the TLS handshake
+  # after it, and the authentication exchange when `user` is set. The
+  # value reaches the connector as its per-TCP-connect bound, and the
+  # whole dial — handshake and authentication included — gets it once per
+  # configured endpoint, `dial_timeout_ms x max(1, endpoints)`. The extra
+  # budget is headroom for a cluster with unreachable members, which is
+  # what a multi-endpoint list is for; the client offers no per-endpoint
+  # bound to set instead. What you plan around is the window in which no
+  # listener is bound, and boot dials two providers one after the other,
+  # so against a wholly unreachable cluster that window is
+  # `dial_timeout_ms x endpoints x 2`. It defaults to 5000 — the two keys
+  # default differently on purpose. Boot awaits the dial before it binds
+  # ANY listener, so an endpoint that accepts the connection and then
+  # answers nothing used to hold both ports closed for as long as it
+  # stayed quiet, with the snapshot cache that exists for exactly that
+  # outage sitting unread behind it. Set `0` for the old unbounded
+  # behaviour. An expired
+  # dial is treated as an etcd that is not reachable — the gateway binds,
+  # serves whatever the snapshot cache holds, and keeps retrying in the
+  # background rather than exiting.
+  #
+  # `request_timeout_ms` is unset by default, and unset means unbounded.
+  # It bounds a single request/response call — the
+  # configuration range read at boot and on every reconnect, creating the
+  # watch, and the admin API's reads. It deliberately does not apply to
+  # the established watch stream, which is long-lived and would be torn
+  # down by any such bound.
+  #
+  # Leave `request_timeout_ms` unset unless you specifically want a slow
+  # etcd to fail fast: the range read grows with the size of your
+  # configuration, and a bound it cannot finish inside makes the gateway
+  # retry the same read forever without ever serving traffic.
+  # dial_timeout_ms: 5000   # this is the default; 0 = unbounded
+  # request_timeout_ms: 5000
+  # Optional TLS / mTLS bundle. Required when connecting to an
+  # AIBP Enterprise or AIBP Cloud Data Plane Manager (endpoint is https:// and the control plane issues
+  # a client cert via IssueAIDataplaneCertificate). Uncomment and
+  # point to your mTLS bundle.
+  # tls:
+  #   ca_cert_file:     "/etc/aibp/mtls/ca.crt"
+  #   client_cert_file: "/etc/aibp/mtls/client.crt"
+  #   client_key_file:  "/etc/aibp/mtls/client.key"
+  #   # Optional: override the TLS SNI / cert-subject-alt-name.
+  #   # Defaults to the hostname portion of endpoints[0].
+  #   # domain_name: "etcd.aibp.cloud"
+
+# Standalone file-based resource source — the alternative to etcd for a
+# single-container gateway. When set, every resource (provider keys,
+# models, API keys, guardrails, MCP servers, A2A agents, cache policies,
+# observability exporters, rate-limit policies) is loaded from this one
+# YAML file at boot and re-read on SIGHUP; the `etcd` section above must
+# then be removed (the two sources are mutually exclusive), and the
+# admin listener serves the resource endpoints read-only. Validate a
+# file without booting via `aibp validate --resources <file>`.
+# resources_file: "/etc/aibp/resources.yaml"
+
+proxy:
+  addr: "0.0.0.0:3000"
+  # Cap on inbound request bodies (JSON, multipart, passthrough, MCP,
+  # A2A). 0 — the default — disables the cap: providers accept larger
+  # requests than any fixed gateway default (Anthropic takes 32 MB), so
+  # a gateway-side cap rejects requests the upstream would have served.
+  # Set a value to bound per-request memory; over-limit requests get a
+  # 413 in the caller's error envelope. Media the gateway downloads for a
+  # request (upstream.media_fetch) counts against the same limit together
+  # with the inbound body, so a request whose body plus downloads pass it
+  # gets that 413 too.
+  # request_body_limit_bytes: 0
+  # tls:
+  #   cert_file: "/etc/aibp/tls/proxy.crt"
+  #   key_file:  "/etc/aibp/tls/proxy.key"
+  # Several proxy listeners, each with its own optional TLS — for a
+  # deployment that has to answer HTTPS and plaintext HTTP at the same
+  # time. Set, this is the COMPLETE set of proxy listeners: only the
+  # addresses listed here are bound, `addr` above is ignored (it stays a
+  # required field, and the gateway logs one line at startup saying so),
+  # and `tls` above must be absent — a certificate that would apply to no
+  # listener is a configuration error, not something to drop silently.
+  # Put the certificate on the entry that should serve it. Every
+  # listener serves the same routes and the same configuration.
+  # Env-only deployments set the whole set as one JSON array:
+  # AIBP_PROXY__LISTENERS='[{"addr":"0.0.0.0:3443","tls":{"cert_file":"/etc/aibp/tls/proxy.crt","key_file":"/etc/aibp/tls/proxy.key"}},{"addr":"0.0.0.0:3000"}]'
+  # listeners:
+  #   - addr: "0.0.0.0:3443"
+  #     tls:
+  #       cert_file: "/etc/aibp/tls/proxy.crt"
+  #       key_file:  "/etc/aibp/tls/proxy.key"
+  #   - addr: "0.0.0.0:3000"
+  # Real-client-IP resolution for usage logs (#492). nginx
+  # set_real_ip_from + real_ip_recursive parity. Default trusts nothing
+  # and logs the immediate TCP peer; configure trusted_proxies when the
+  # gateway sits behind an L7 LB / ingress that sets x-forwarded-for.
+  # A peer in trusted_proxies may also open the connection with a PROXY
+  # protocol v1/v2 header (an L4 load balancer that rewrites the source
+  # address); the header's source address then stands in for the TCP
+  # peer, including for the x-forwarded-for trust check. Detection is
+  # automatic on every proxy listener; a header from any other peer
+  # closes the connection.
+  # Env-only deployments set the CIDR list comma-separated:
+  # AIBP_PROXY__REAL_IP__TRUSTED_PROXIES=10.0.0.0/8,127.0.0.1/32
+  # real_ip:
+  #   trusted_proxies: ["10.0.0.0/8", "127.0.0.1/32"]
+  #   recursive: true
+  #   header: x-forwarded-for
+  # Which inbound headers a caller may hand the gateway its own request
+  # id in. The id it sends becomes THE id for the request: the
+  # x-aibp-request-id response header, every retry/failover attempt's
+  # usage event, the access log, and the x-aibp-request-id the upstream
+  # sees — so a caller can find a gateway request by an id its own logs
+  # already carry. Headers are consulted in order, first acceptable value
+  # wins; an absent or unusable value (empty, longer than 256 bytes, or
+  # containing anything outside visible ASCII) falls back to a generated
+  # UUID rather than failing the request.
+  # Defaults to ["x-aibp-request-id"]. Add x-request-id to honour the
+  # de-facto standard header — off by default because every reverse proxy
+  # and ingress in front of the gateway stamps it automatically, which
+  # would make the correlation id come from the infrastructure rather
+  # than from the caller. Set to [] to always mint a UUID.
+  # Env-only deployments set the list comma-separated:
+  # AIBP_PROXY__REQUEST_ID__ACCEPT_HEADERS=x-aibp-request-id,x-request-id
+  # request_id:
+  #   accept_headers: ["x-aibp-request-id", "x-request-id"]
+  # Serve from independent worker threads, each with its own runtime,
+  # its own SO_REUSEPORT listener on addr, and its own upstream
+  # connection pool, so a request is handled end to end on the thread
+  # that accepted it. Omitted, it is on for Linux and off elsewhere.
+  # Set false to serve from one shared runtime. Applied at startup.
+  # thread_per_core: true
+  # Number of proxy worker threads. Omitted, it follows the parallelism
+  # available to the process, so a container CPU limit or a taskset
+  # affinity mask sizes it. Applied at startup.
+  # workers: 4
+  # Entry-level URL rewriting: map legacy URL shapes onto AIBP endpoints
+  # before routing. The first rule whose `match` regex matches the request
+  # path rewrites it (once, no cascading); the request then flows through
+  # the normal endpoint — auth, ACL, quota — as if the client had sent the
+  # rewritten path. `match` runs against the RAW, percent-encoded path (no
+  # decoding or normalization); `rewrite` replaces the matched portion
+  # ($1/${name} expand capture groups; use ${1}text to follow a group with
+  # literal text); the query string is preserved. Invalid regexes, unknown
+  # group references, and `?`/`#`/whitespace in the template fail startup.
+  # In env-only deployments set the whole list as one JSON array:
+  # AIBP_PROXY__URL_REWRITES='[{"match":"...","rewrite":"..."}]'
+  # Example: serve per-server MCP URLs like /mcp-servers/github/mcp on
+  # the /mcp/{server} endpoint.
+  # Runs before ALL routing, including host-matched passthrough routes.
+  # Optional hosts restrict a rule to those inbound hosts; omit for all hosts.
+  # Host matching ignores case/port; *.example.com matches one extra label.
+  # url_rewrites:
+  #   - name: per-server-mcp-compat
+  #     hosts: ["gateway.example.com"]
+  #     match: "^/mcp-servers/([^/]+)/mcp$"
+  #     rewrite: "/mcp/$1"
+  # Send debug response headers on /v1/chat/completions: x-aibp-call-id,
+  # x-aibp-served-by (the routing target that answered), x-aibp-route
+  # (the semantic route that matched) and x-aibp-cache / -cache-layer /
+  # -cache-similarity. Off by default: served-by and route reveal to the
+  # caller which model behind a model group answered. Usage events, access
+  # logs, metrics and traces record the same facts either way. Applied at
+  # startup.
+  # expose_debug_headers: false
+
+# Admin listener — read-only resource surface, OpenAPI reference, and
+# playground. Resources are managed declaratively (resources_file or
+# direct etcd writes), not through this listener.
+admin:
+  addr: "127.0.0.1:3001"
+  admin_keys:
+    # Provide via env to avoid committing secrets.
+    # - "${AIBP_ADMIN_KEY}"
+    - "admin-local-only-change-me"
+  # tls:
+  #   cert_file: "/etc/aibp/tls/admin.crt"
+  #   key_file:  "/etc/aibp/tls/admin.key"

@@ -35,3 +35,5 @@ pub struct RateLimit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rph: Option<u64>,
 
+    /// Requests per 86,400-second window.
+    #[serde(skip_serializing_if = "Option::is_none")]
