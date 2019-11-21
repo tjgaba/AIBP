@@ -74,3 +74,5 @@ describe("images generations e2e: /v1/images/generations verbatim forward + mode
       model_name: "gpt-image-1",
       provider_key_id: pk.id,
     });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,

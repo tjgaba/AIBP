@@ -163,3 +163,6 @@ pub(crate) const POSTURE: &[(&str, Posture)] = &[
              scan answers with a single verdict over decoded JSON syntax and can rewrite nothing. \
              Screening it per record, through the ordinary request chain, is #1120.",
         ),
+    ),
+    ("/v1/batches", Posture::Enforced),
+    ("/v1/fine_tuning/jobs", Posture::Enforced),
