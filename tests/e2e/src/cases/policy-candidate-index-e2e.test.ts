@@ -20,3 +20,4 @@ test("policy candidates follow creation, identity edits, fallback conditions and
   let app: SpawnedApp | undefined;
   try {
     app = await spawnApp();
+    const prefix = app.etcdPrefix;

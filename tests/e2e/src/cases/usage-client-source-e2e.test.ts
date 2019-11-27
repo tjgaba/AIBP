@@ -62,3 +62,6 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
               }
               spanAttrs.push(attrs);
             }
+          }
+        }
+      } catch {
