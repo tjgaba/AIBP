@@ -1,0 +1,28 @@
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { EtcdClient, spawnApp, type SpawnedApp } from "../harness/index.js";
+import { harnessRequest } from "../harness/http.js";
+
+describe("livez e2e: public liveness route is /livez and /health is gone", () => {
+  let app: SpawnedApp | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    etcdReachable = await new EtcdClient().ping();
+    if (!etcdReachable) return;
+    // Held-back: this test drives the admin listener's health endpoint,
+    // so it keeps admin bound (the suite default is now admin-off).
+    //
+    // A drain window is needed too. The harness default is
+    // `min_drain_secs: 0`, which lets the process exit within
+    // milliseconds of SIGTERM — leaving no interval in which to observe
+    // what the health endpoints report WHILE draining, which is the
+    // whole of what the last test asserts.
+    app = await spawnApp({ admin: true, extra: { shutdown: { min_drain_secs: 5 } } });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+  });
+
+  test("proxy and admin public /livez return plain ok, and /health is absent", async (ctx) => {
+    if (!etcdReachable || !app) {

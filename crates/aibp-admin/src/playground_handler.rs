@@ -47,3 +47,4 @@ pub async fn playground_chat_completions(
     }
 }
 
+#[cfg(test)]

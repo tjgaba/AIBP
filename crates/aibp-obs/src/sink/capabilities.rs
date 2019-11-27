@@ -41,3 +41,7 @@ pub enum IdempotencyMarker {
 }
 
 /// Ordering guarantee the sink relies on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrderingScope {
+    /// Records must be delivered in order within a channel (warehouse stream).
+    PerChannel,
