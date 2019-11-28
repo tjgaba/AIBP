@@ -98,3 +98,6 @@ pub fn decide_cooldown(
         // In-band stream errors with an embedded status get the same
         // status-list gate as HTTP status errors (no Retry-After header
         // exists inside a stream, so the default TTL applies); a
+        // status-less one is an unspecified provider fault and follows
+        // the transport-error gate.
+        BridgeError::UpstreamInBand {
