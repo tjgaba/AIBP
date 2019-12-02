@@ -42,3 +42,5 @@ impl FixedWindowCounter {
             self.window_start = bucket_start;
             self.count = 0;
         }
+    }
+
