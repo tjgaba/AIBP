@@ -1,0 +1,25 @@
+import { createHash } from "node:crypto";
+import OpenAI, { APIError } from "openai";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  ProxyClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: a customer-fixable upstream *credential* error must surface to
+// the client as a 401 authentication_error, not a 400 or 500
+// (#367 follow-up). This is the credential sibling of
+// invalid-upstream-config-400-e2e: there the misconfig is request/
+// routing shape (no api_base) → 400; here the ProviderKey has a valid
+// api_base but a secret that can't be a valid Authorization header
+// value (a newline-injected key), so the bridge can't build the auth
+// header and errors before dispatch. Auth-material problems map to 401
+// (auth-material, not a request-shape 400), so SDKs that branch
+// on 401 to refresh credentials classify it right. (An empty secret is
+// the same error class but is rejected earlier by the admin schema's

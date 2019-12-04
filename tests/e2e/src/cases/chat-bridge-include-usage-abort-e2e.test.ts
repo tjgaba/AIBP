@@ -66,3 +66,5 @@ const GEMINI_FIRST_FRAME = `data: ${JSON.stringify({
 
 const stalled: ServerResponse[] = [];
 
+function startUpstream(): Server {
+  return createServer((req, res) => {
