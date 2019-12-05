@@ -77,3 +77,4 @@ async function startPresidioMock(): Promise<PresidioMock> {
           entities: body.entities as string[] | undefined,
           scoreThreshold: body.score_threshold as number | undefined,
         });
+        if (text.includes(ERROR_MARKER)) {

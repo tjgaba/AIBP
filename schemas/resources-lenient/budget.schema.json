@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "BudgetExhausted": {
+      "description": "The budget is exhausted for everything it applies to.",
+      "properties": {
+        "period_start": {
+          "description": "Start of the period the budget was exhausted in, as an RFC 3339 timestamp. The block holds only while this is the start of the current period, so it lifts at the next period boundary on its own. Omitted, the block holds in every period.",
+          "type": "string"
+        },
+        "reason": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/BudgetReason"
+            }
+          ],
+          "description": "What a rejected request is told."
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "BudgetMemberExhausted": {
+      "description": "One member's share of a `team_member` budget is exhausted.",
+      "properties": {
+        "period_start": {
+          "description": "Start of the period the member exhausted their share in, as an RFC 3339 timestamp. The block holds only while this is the start of the current period.",
+          "type": "string"
+        },
+        "reason": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/BudgetReason"
+            }
+          ],
+          "description": "What a rejected request is told."
+        }
+      },
+      "required": [
+        "period_start",
+        "reason"
+      ],
+      "type": "object"
+    },

@@ -78,3 +78,4 @@ interface EmbeddingMock {
 }
 
 async function startEmbeddingMock(): Promise<EmbeddingMock> {
+  const server: Server = createServer((req, res) => {
