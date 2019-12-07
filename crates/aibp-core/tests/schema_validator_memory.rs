@@ -17,3 +17,6 @@ use aibp_core::models::schema::{LENIENT_SCHEMAS, SCHEMAS};
 struct CountingAllocator;
 
 static LIVE: AtomicIsize = AtomicIsize::new(0);
+
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

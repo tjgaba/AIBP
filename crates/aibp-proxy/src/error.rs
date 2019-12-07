@@ -410,3 +410,5 @@ pub(crate) const TAG_MASK_WRITEBACK_FAILED: &str = "mask_writeback_failed";
 /// metric; this is the third surface, the one the caller actually reads.
 /// The tag is named in the text because it is what an operator greps for
 /// and what the dashboard shows.
+pub(crate) fn guardrail_block_message(
+    side: &str,
