@@ -88,3 +88,6 @@ pub(crate) fn render_openai_envelope(
             // endpoint's own `error.code`, or for a context-window overflow
             // it classified; either is more specific than the
             // exception-name table.
+            UpstreamWire::Bedrock => view.code.clone().or(derived_code),
+            _ => derived_code,
+        },

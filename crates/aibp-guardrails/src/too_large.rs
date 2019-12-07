@@ -20,3 +20,5 @@
 //!   real constraint is the tokens-per-minute budget, which a single
 //!   large request exhausts — which is why the refusal arrives as a 429
 //!   whose message is about rate.
+//!   <https://developers.openai.com/api/docs/guides/moderation>
+//! - **Presidio** has no limit of its own — the ceiling is whichever

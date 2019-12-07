@@ -392,3 +392,7 @@ pub fn build_object_store(
                 .map_err(|e| SinkError::Permanent(format!("object_store: build azure: {e}")))?;
             Ok(Arc::new(store))
         }
+        // Provider / credential kind mismatch — a wiring bug at the call site.
+        (provider, _) => Err(SinkError::Permanent(format!(
+            "object_store: credentials do not match provider {provider:?}"
+        ))),
