@@ -230,3 +230,6 @@ impl OpenApiBridge {
                 Some(value) => {
                     let mut value = value.clone();
                     value.set_sensitive(true);
+                    request.header(reqwest::header::AUTHORIZATION, value)
+                }
+                None => request,

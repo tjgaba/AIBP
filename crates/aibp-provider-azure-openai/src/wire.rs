@@ -8,3 +8,5 @@
 
 /// Query parameters reserved by Azure's REST API that
 /// `default_headers` / `default_body_fields` must never overwrite.
+/// Azure pins the API version via `api-version` query parameter; a
+/// misconfigured override block must not redirect calls to a
