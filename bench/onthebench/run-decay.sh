@@ -42,3 +42,4 @@ done
 # inline-base64 multimodal payload — the traffic shape the issue names as the
 # ratchet driver. Set before sourcing lib.sh so readiness probes, the burst,
 # and meta all see the same body.
+BODY=$(python3 -c 'import json, sys

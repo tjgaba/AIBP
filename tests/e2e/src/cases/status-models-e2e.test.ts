@@ -73,3 +73,7 @@ describe("status/models: etcd mode — equivalence with the admin endpoint", () 
       nonStreamBody: {
         id: "cmpl-status-models-stable",
         object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {

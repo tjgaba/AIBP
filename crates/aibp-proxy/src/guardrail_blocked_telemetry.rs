@@ -92,3 +92,5 @@ fn snapshot() -> AibpSnapshot {
             "openai-up",
             "openai",
             "openai",
+            format!("{DEAD_UPSTREAM}/v1"),
+        ),
