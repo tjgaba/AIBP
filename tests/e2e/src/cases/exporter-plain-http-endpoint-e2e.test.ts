@@ -55,3 +55,5 @@ async function startS3Receiver(): Promise<S3Receiver> {
       res.setHeader("etag", '"e2e-etag"');
       res.end();
     });
+  });
+  await new Promise<void>((resolve) => server.listen(0, HOST, resolve));

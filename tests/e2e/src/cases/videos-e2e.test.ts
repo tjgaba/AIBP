@@ -70,3 +70,7 @@ describe("videos e2e: unified submit/poll/content surface", () => {
     fetch(`${app!.proxyUrl}/v1/videos/${id}${suffix}`, {
       method: "GET",
       headers: { authorization: headers.authorization },
+      redirect: "manual",
+    });
+
+  // The happy-path upstream serves a scripted DashScope task lifecycle:
