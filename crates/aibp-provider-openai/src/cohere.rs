@@ -11,3 +11,5 @@
 //!
 //! <https://docs.cohere.com/docs/compatibility-api>,
 //! <https://docs.cohere.com/reference/rerank>
+
+/// Path of Cohere's OpenAI-compatible surface under the host root.
