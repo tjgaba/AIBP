@@ -23,3 +23,4 @@ import {
 // (auth-material, not a request-shape 400), so SDKs that branch
 // on 401 to refresh credentials classify it right. (An empty secret is
 // the same error class but is rejected earlier by the admin schema's
+// min-length check, so this drives the post-admit header-bytes guard.)
