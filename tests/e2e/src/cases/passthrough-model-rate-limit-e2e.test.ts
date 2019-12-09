@@ -36,3 +36,7 @@ import {
 //      request #2 inside the window is 429 `rate_limit_exceeded`
 //      with a Retry-After header.
 //   2. Unregistered body model → no model-layer cap applies; repeated
+//      calls keep flowing (the key-level layers, unset here, remain
+//      the only gate — pre-fix behavior preserved).
+
+const CALLER_PLAINTEXT = "sk-pt-mrl-e2e-caller";

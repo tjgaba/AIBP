@@ -75,3 +75,7 @@ pub(crate) const CANCELLED_MID_STREAM: &str =
 /// — so a body dropped before that emits neither the usage row nor the
 /// access-log line its handler parked on the cell (AIBP-Cloud#1571). This
 /// phase writes both, under this message.
+pub(crate) const CANCELLED_BEFORE_BODY: &str =
+    "client closed the request before the response body was streamed";
+
+/// Which side of the response the caller left on. Chosen by the guard from
