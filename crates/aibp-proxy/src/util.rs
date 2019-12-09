@@ -6,3 +6,5 @@
 /// response head — outlive it; see [`aibp_gateway::json_body`]. A reader
 /// that needs the outbound form after the upstream answered uses
 /// [`outbound_text`] / [`outbound_value`] instead of a kept copy.
+pub(crate) fn outbound_json(
+    body: &serde_json::Value,
