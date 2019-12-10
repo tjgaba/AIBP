@@ -369,3 +369,7 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                     raw.revision,
                     parsed,
                     &value,
+                    validate_cache_policy_lenient,
+                    &mut stats,
+                ) {
+                    snapshot.cache_policies.insert(entry);

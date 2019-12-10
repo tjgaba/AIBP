@@ -88,3 +88,6 @@ async function waitForChat(app: SpawnedApp, model: string, timeoutMs: number): P
         throw new Error(
           `no response for model ${model} within ${timeoutMs} ms — the proxy listener never bound`,
           { cause: lastError },
+        );
+      }
+      return status;
