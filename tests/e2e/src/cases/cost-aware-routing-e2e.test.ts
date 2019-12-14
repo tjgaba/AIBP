@@ -59,3 +59,5 @@ describe("cost-aware (least_cost) routing e2e", () => {
 
   async function createOpenAiModel(
     displayName: string,
+    upstream: OpenAiUpstream,
+    extra: Record<string, unknown> = {},

@@ -131,3 +131,5 @@ async function denials(app: SpawnedApp, reason: string): Promise<number> {
  */
 async function publishedPublicKeyPem(idp: MockIdp): Promise<string> {
   const jwks = (await (await fetch(idp.jwksUrl)).json()) as {
+    keys: CryptoJsonWebKey[];
+  };

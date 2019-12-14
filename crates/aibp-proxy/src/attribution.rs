@@ -537,3 +537,5 @@ impl UpstreamClock {
         } else if let Some((started, added)) = self.winner.take() {
             self.settled =
                 self.settled.saturating_sub(added) + now.saturating_duration_since(started);
+        }
+    }
