@@ -6,3 +6,5 @@
     "name": {
       "description": "Display name of the member. An empty name is reported as `unknown`.",
       "type": "string"
+    },
+    "tags": {
