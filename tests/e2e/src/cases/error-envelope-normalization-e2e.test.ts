@@ -59,3 +59,6 @@ interface ProviderCase {
   // `Adapter::Anthropic` family bridge for `"anthropic"` and to
   // `Adapter::Openai` for every OpenAI-compat vendor (google +
   // deepseek here, plus any long-tail vendor cp-api admits later).
+  readonly adapter: "openai" | "anthropic";
+  readonly upstreamModelId: string;
+  readonly displayName: string;

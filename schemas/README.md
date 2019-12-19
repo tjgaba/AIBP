@@ -37,3 +37,7 @@ while the etcd prefix groups a collection of instances.
 
 ## Strictness: these files describe the write contract
 
+The published schemas carry the **write contract** for self-managed
+declarative writes: `aibp validate --resources` checks a file offline,
+and the `resources_file` source enforces the same shape at boot and
+SIGHUP. A payload that fails them — including unknown fields, where a
