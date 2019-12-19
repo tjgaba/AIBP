@@ -70,3 +70,7 @@ retryable() { grep -qE 'HTTP 50[0234]\b' <<<"$1" || ! grep -qE 'HTTP [0-9]{3}' <
 
 # gh api for reads: prints stdout of the attempt that succeeded only.
 gh_read() {
+  local attempt=1 delay=$GH_RETRY_DELAY what
+  for what; do [ "${what#-}" = "$what" ] && break; done
+  until gh api "$@" > "$work/gh.out" 2> "$work/gh.err"; do
+    if [ "$attempt" -ge "$GH_ATTEMPTS" ] || ! retryable "$(cat "$work/gh.err")"; then

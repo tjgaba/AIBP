@@ -69,3 +69,6 @@ async function rawChat(
     },
     body: JSON.stringify({
       model,
+      messages: [{ role: "user", content: "hi" }],
+    }),
+  });

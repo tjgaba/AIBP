@@ -24,3 +24,6 @@ pub enum AdminError {
     NotFound,
     #[error("store error: {0}")]
     Store(String),
+}
+
+impl AdminError {
