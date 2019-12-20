@@ -471,3 +471,5 @@ pub(crate) async fn authenticate_jwt(
     };
     let kid = header.kid.clone();
     let iss = unverified_issuer(token);
+    let logged_iss = iss.clone().unwrap_or_default();
+

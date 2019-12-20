@@ -54,3 +54,7 @@ struct ConformanceUpstream;
 fn tool(name: &str, description: &str) -> Tool {
     let schema = serde_json::json!({ "type": "object", "properties": {} });
     let schema_obj = schema.as_object().expect("schema is an object").clone();
+    Tool::new(name.to_string(), description.to_string(), schema_obj)
+}
+
+/// The `(content, is_error)` each conformance tool must answer with.

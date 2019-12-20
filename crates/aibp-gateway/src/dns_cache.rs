@@ -86,3 +86,6 @@ impl DnsCache {
     pub async fn lookup(&self, host: &str) -> Result<Arc<Vec<SocketAddr>>, String> {
         let mut waiting = match self.claim(host) {
             Claim::Ready(answer) => return answer,
+            Claim::Wait(waiting) => waiting,
+        };
+        loop {

@@ -539,3 +539,7 @@ impl UpstreamClock {
                 self.settled.saturating_sub(added) + now.saturating_duration_since(started);
         }
     }
+
+    fn total(&self, now: Instant) -> Duration {
+        self.settled
+            + self.open.map_or(Duration::ZERO, |started| {
