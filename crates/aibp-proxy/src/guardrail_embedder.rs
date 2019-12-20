@@ -49,3 +49,7 @@ impl ProxyGuardrailEmbedder {
             hub,
             snapshot,
             cache,
+        }
+    }
+}
+
