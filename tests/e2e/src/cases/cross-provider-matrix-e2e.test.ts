@@ -56,3 +56,6 @@ const CASES: ReadonlyArray<MatrixCase> = [
     upstreamModelId: "gemini-2.0-flash",
     displayPrefix: "matrix-gemini",
     expectedContent: "Hello from Gemini!",
+  },
+  {
+    provider: "deepseek",

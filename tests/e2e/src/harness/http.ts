@@ -15,3 +15,6 @@ function freshAgent(): Agent {
   return new Agent({ connectTimeout: 2000, keepAliveTimeout: 1000 });
 }
 
+export type HttpMethod = Dispatcher.HttpMethod;
+
+const METHODS = new Set<HttpMethod>([

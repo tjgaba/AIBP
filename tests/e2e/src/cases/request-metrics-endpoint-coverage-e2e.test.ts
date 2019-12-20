@@ -43,3 +43,7 @@ describe("request metrics endpoint coverage e2e", () => {
     if (!etcdReachable) return;
 
     upstream = await startOpenAiUpstream({ nonStreamBody: responsesBody() });
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
