@@ -52,3 +52,4 @@ impl LiveJwtBindings {
     }
 
     pub(crate) fn resolve(
+        &self,
