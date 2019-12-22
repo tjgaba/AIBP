@@ -30,3 +30,7 @@ test("a line that has not been written yet is waited for, not missed", async () 
   expect(app.output().includes("status=200")).toBe(false);
   const hit = await waitForLogLine(
     app,
+    (l) => l.includes("status=200"),
+    "the completion line",
+  );
+  expect(hit).toContain("status=200");
