@@ -42,3 +42,6 @@ const ANTHROPIC_CALLER_KEY_HASH = createHash("sha256")
   .update(ANTHROPIC_CALLER_PLAINTEXT)
   .digest("hex");
 
+describe("api_base tolerance e2e: endpoint suffix is stripped before dispatch", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;

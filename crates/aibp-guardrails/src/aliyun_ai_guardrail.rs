@@ -378,3 +378,7 @@ impl AliyunAiGuardrail {
                     }
                     _ => return self.mask_without_replacement(&chunk.diag),
                 }
+            }
+            return SegmentsOutcome {
+                verdict: GuardrailVerdict::Allow,
+                masked: Some(vec![masked]),
