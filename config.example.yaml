@@ -186,3 +186,5 @@ admin:
   # tls:
   #   cert_file: "/etc/aibp/tls/admin.crt"
   #   key_file:  "/etc/aibp/tls/admin.key"
+
+observability:

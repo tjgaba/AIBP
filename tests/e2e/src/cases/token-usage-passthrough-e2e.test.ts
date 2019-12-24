@@ -25,3 +25,5 @@ import {
 // Reference: OpenAI Chat Completions API spec
 // (https://platform.openai.com/docs/api-reference/chat/create) for
 // the `usage` object shape (prompt_tokens / completion_tokens /
+// total_tokens).
+
