@@ -129,3 +129,4 @@ const CHAT_BODY = {
       },
       finish_reason: "tool_calls",
     },
+  ],

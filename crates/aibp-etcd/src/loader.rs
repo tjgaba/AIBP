@@ -373,3 +373,5 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                     &mut stats,
                 ) {
                     snapshot.cache_policies.insert(entry);
+                }
+            }
