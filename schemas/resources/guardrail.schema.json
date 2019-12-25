@@ -509,3 +509,5 @@
           "type": "string"
         },
         "latency_mode": {
+          "allOf": [
+            {

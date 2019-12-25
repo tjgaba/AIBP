@@ -53,3 +53,7 @@ async function redisPing(url: string): Promise<boolean> {
   return new Promise((resolve) => {
     const sock = connect({ host, port });
     const done = (ok: boolean) => {
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.once("connect", () => sock.write("PING\r\n"));
