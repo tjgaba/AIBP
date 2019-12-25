@@ -54,3 +54,6 @@ export interface OpenAiUpstreamOptions {
    * content-proxy path. When set (and `status` < 400), the reply is these
    * bytes with `rawContentType` (default `application/octet-stream`) and an
    * auto Content-Length, instead of the JSON body. Lets a test assert the
+   * gateway streams provider bytes back and injected the provider bearer on
+   * the content GET.
+   */
