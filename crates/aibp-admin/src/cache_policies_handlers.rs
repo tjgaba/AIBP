@@ -9,3 +9,5 @@ use axum::Json;
 use crate::auth::AdminAuth;
 use crate::error::AdminError;
 use crate::state::AdminState;
+
+pub async fn list_cache_policies(
