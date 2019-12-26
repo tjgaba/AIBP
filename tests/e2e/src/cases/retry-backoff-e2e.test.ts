@@ -31,3 +31,7 @@ const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
 
+// 250ms (retry 1) + 500ms (retry 2) exponential floor, minus a safety margin
+// so jitter/scheduling noise can't push a correct run under the threshold.
+const MIN_EXPECTED_MS = 600;
+

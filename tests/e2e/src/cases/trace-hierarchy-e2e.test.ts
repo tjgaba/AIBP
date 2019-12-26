@@ -202,3 +202,6 @@ describe("trace hierarchy e2e (AIBP-Cloud#1279)", () => {
       nonStreamBody: okUpstreamBody("cmpl-trace-hier"),
     });
     upstreams.push(primary, secondary);
+    await createOpenAiModel("trace-hier-primary", primary);
+    await createOpenAiModel("trace-hier-secondary", secondary);
+    await seed.createModel({
