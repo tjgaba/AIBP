@@ -109,3 +109,5 @@ describe("routing strategies and retry behavior e2e", () => {
     }
 
     const primary = await startOpenAiUpstream({
+      status: 502,
+      errorBody: { error: { message: "retry primary down", type: "server_error" } },

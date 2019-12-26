@@ -212,3 +212,6 @@ where
 }
 
 /// Count a request the extractor refused in the request families, as every
+/// other refusal is: without it a 401 / 403 on a typed route existed in the
+/// access log and nowhere in `aibp_proxy_*` / `aibp_llm_*`.
+fn record_denial_metrics(
