@@ -38,3 +38,7 @@ pub(crate) fn synth_chat_response(model: &str, text: String) -> ChatResponse {
 /// End-of-stream output observation for a live-forward path. Reachable
 /// only when the output-hook chain's resolved streaming policy is
 /// `EndOfStreamCheck` — today that is exactly the monitor-only chains,
+/// which can never block. Runs the same two-phase scan as the buffered
+/// branch (blob check + segment pass) so would-block / would-mask hits
+/// reach telemetry; the bytes are already on the wire, so a `Block`
+/// verdict (unreachable for monitor members) is logged, not enforced.

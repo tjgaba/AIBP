@@ -91,3 +91,7 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
     model = MODEL,
   ): Promise<Response> {
     const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${credential}`,
+        "content-type": "application/json",
