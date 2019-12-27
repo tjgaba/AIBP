@@ -1,0 +1,5 @@
+//! Read handlers for `/admin/v1/provider_keys`: list and get-by-id,
+//! same shape as [`crate::models_handlers`].
+
+use aibp_core::resource::ResourceEntry;
+use aibp_core::ProviderKey;
