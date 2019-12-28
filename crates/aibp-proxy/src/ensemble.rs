@@ -245,3 +245,7 @@ impl ModelCaller for ProxyModelCaller<'_> {
         // loop (one sub-call bills once, however many attempts it took), and
         // `ctx`'s deadline is per attempt while the ensemble's own
         // `config.timeout()` — applied by the caller — remains the ceiling on
+        // the whole attempt sequence.
+        let response = crate::routing::retrying_dispatch(self.state, model, "ensemble", || {
+            let attempt_req = req();
+            let upstream_req = match crate::effort_mapping::chat_request(&attempt_req, model) {

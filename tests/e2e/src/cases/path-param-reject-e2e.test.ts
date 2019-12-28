@@ -23,3 +23,4 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
