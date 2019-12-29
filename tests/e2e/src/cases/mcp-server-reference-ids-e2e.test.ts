@@ -101,3 +101,5 @@ describe("mcp server reference ids: grants follow the server id, not its name", 
         clientInfo: { name: "mcp-server-ids-e2e", version: "0.1" },
       },
     });
+    await post(token, { jsonrpc: "2.0", method: "notifications/initialized" });
+    return init.status;

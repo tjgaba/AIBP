@@ -163,3 +163,5 @@ describe("model references by resource id", () => {
       api_base: `${chatUp.baseUrl}/v1`,
     });
     chatPkId = chatPk.id;
+    const embedPk = await seed.createProviderKey({
+      display_name: "mr-embed-pk",

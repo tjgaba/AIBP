@@ -1,0 +1,16 @@
+[package]
+name = "aibp-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: MCP gateway — upstream client + downstream-facing aggregating endpoint (Streamable HTTP)"
+
+[dependencies]
+aibp-core = { path = "../aibp-core" }
+# For `client_builder()`: the upstream connection settings (connect
+# timeout, TCP keepalive, pool expiry) are process-wide, so this
+# crate's outbound calls share them too.
+aibp-gateway = { path = "../aibp-gateway" }
