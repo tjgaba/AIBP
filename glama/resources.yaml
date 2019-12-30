@@ -3,3 +3,4 @@ _format_version: "1"
 mcp_servers:
   - display_name: echo
     url: http://127.0.0.1:13100/mcp
+    enabled: true

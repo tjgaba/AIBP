@@ -43,3 +43,5 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
   let upstream: OpenAiUpstream | undefined;
   let sls: MockSls | undefined;
   let app: SpawnedApp | undefined;
+  let etcdReachable = false;
+

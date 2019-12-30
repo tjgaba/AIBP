@@ -1456,3 +1456,7 @@ fn block_has_cache_control(block: &serde_json::Value) -> bool {
 /// Anthropic doesn't reject for empty-tools.
 pub fn translate_openai_tools_to_anthropic(
     tools: serde_json::Value,
+) -> Option<Vec<serde_json::Value>> {
+    let arr = tools.as_array()?;
+    let translated: Vec<serde_json::Value> = arr
+        .iter()
