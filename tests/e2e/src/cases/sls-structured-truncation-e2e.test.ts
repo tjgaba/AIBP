@@ -75,3 +75,6 @@ function skipField(buf: Buffer, pos: number, wireType: number): number {
 function parseContentPair(buf: Buffer): [string, string] {
   let pos = 0;
   let key = "";
+  let value = "";
+  while (pos < buf.length) {
+    const [tag, p] = readVarint(buf, pos);
