@@ -62,3 +62,4 @@ interface ProviderCase {
   readonly adapter: "openai" | "anthropic";
   readonly upstreamModelId: string;
   readonly displayName: string;
+  // The wire shape the upstream sends back on a 400. Each provider

@@ -1,0 +1,23 @@
+# Object-storage emulators for the `objstore_smoke` real-backend e2e in
+# `crates/aibp-obs/src/sink/object_store.rs` (`mod smoke`). All three speak the
+# real protocol over the wire, are free, and run locally — no cloud account.
+# Borrowed from the `object_store` crate's CI and Quickwit's docker-compose
+# (the cleanest multi-cloud emulator set in the wild).
+#
+# Bring up + run the smoke tests:
+#   docker compose -f crates/aibp-obs/tests/object-store-emulators.compose.yml up -d
+#   set -a; source crates/aibp-obs/tests/object-store-emulators.env; set +a
+#   cargo test -p aibp-obs -- --ignored objstore_smoke
+#   docker compose -f crates/aibp-obs/tests/object-store-emulators.compose.yml down -v
+#
+# The smoke tests are `#[ignore]` + env-gated, so the normal suite never needs
+# Docker; only this explicit run does.
+services:
+  # ── S3 (MinIO, S3-compatible) ────────────────────────────────────────────
+  minio:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports: ["9000:9000"]

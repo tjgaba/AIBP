@@ -56,3 +56,6 @@ const CALLER_B_KEY_HASH = createHash("sha256")
   .digest("hex");
 const CALLER_C_PLAINTEXT = "sk-conc-caller-c";
 const CALLER_C_KEY_HASH = createHash("sha256")
+  .update(CALLER_C_PLAINTEXT)
+  .digest("hex");
+

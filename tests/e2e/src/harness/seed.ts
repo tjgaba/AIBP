@@ -29,3 +29,5 @@ export class SeedClient {
   async createModel(
     model: Record<string, unknown>,
   ): Promise<{ id: string; value: Record<string, unknown> }> {
+    return this.put("models", model);
+  }
