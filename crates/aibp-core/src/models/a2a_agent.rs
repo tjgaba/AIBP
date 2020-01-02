@@ -98,3 +98,5 @@ pub struct A2aAgent {
     /// list this gateway never interpreted. An HTTP/2 caller may split
     /// `cookie` across several header fields, and only the first of them is
     /// forwarded.
+    ///
+    /// A header named here reaches the agent whatever the gateway would
