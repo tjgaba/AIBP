@@ -65,3 +65,7 @@ pub trait ConfigStore: Send + Sync + 'static {
     async fn list_a2a_agents(&self) -> Result<Vec<ResourceEntry<A2aAgent>>, StoreError>;
 
     async fn get_passthrough_route(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceEntry<PassthroughRoute>>, StoreError>;
+    async fn list_passthrough_routes(

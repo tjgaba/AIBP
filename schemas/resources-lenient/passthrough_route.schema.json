@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "allOf": [
+    {
+      "anyOf": [
+        {
+          "required": [
+            "path_prefix"
+          ],
+          "title": "Path-prefix match"
+        },
+        {
+          "required": [
+            "hosts"
+          ],
+          "title": "Host match"
+        }
+      ]
+    },
+    {
+      "if": {
+        "required": [
+          "path_prefix"
+        ]
+      },
+      "then": {
+        "properties": {
+          "path_prefix": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "hosts"
+        ]
+      },
+      "then": {
+        "properties": {
+          "hosts": {
+            "items": {
+              "minLength": 1,
+              "pattern": "^(\\*\\.)?([A-Za-z0-9-]+\\.)+[A-Za-z0-9-]+$|^[A-Za-z0-9-]+$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": [
+            "hosts"
+          ]
+        },
+        "required": [
+          "path_prefix"
+        ]
+      },
+      "then": {
+        "properties": {
+          "path_prefix": {
+            "not": {
+              "pattern": "^/(v1|mcp|a2a|admin|livez|readyz|metrics)(/|$)"
+            }
+          }
+        }
+      }
+    },
+    {
+      "oneOf": [
+        {
+          "not": {
+            "properties": {
+              "preserve_host": {
+                "const": true,
+                "description": "Set when the route derives its target from the inbound Host instead of target_url."
+              }
+            },
+            "required": [
+              "preserve_host"
+            ]
+          },
+          "required": [
+            "target_url"
+          ],
+          "title": "Explicit target URL"
+        },
+        {
+          "not": {
+            "required": [
+              "target_url"
+            ]
+          },
+          "properties": {
+            "preserve_host": {
+              "const": true,
+              "description": "Set when the route derives its target from the inbound Host instead of target_url."
+            }
+          },
+          "required": [
+            "preserve_host"
+          ],
+          "title": "Preserve inbound host"
+        }
+      ]
+    },
+    {
+      "if": {
+        "properties": {
+          "preserve_host": {
+            "const": true
+          }
+        },
+        "required": [
+          "preserve_host"
+        ]
+      },

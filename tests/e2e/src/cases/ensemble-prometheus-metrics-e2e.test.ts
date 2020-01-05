@@ -164,3 +164,5 @@ describe("ensemble Prometheus token and TTFT coverage", () => {
     ) => {
       const pk = await seed.createProviderKey({
         display_name: `${displayName}-pk`,
+        secret: "sk-mock",
+        api_base: `${upstream.baseUrl}/v1`,
