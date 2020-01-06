@@ -249,3 +249,4 @@ impl ModelCaller for ProxyModelCaller<'_> {
         let response = crate::routing::retrying_dispatch(self.state, model, "ensemble", || {
             let attempt_req = req();
             let upstream_req = match crate::effort_mapping::chat_request(&attempt_req, model) {
+                std::borrow::Cow::Owned(mapped) => mapped,

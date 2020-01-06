@@ -226,3 +226,6 @@ impl SinkHandle {
     pub fn stats(&self) -> SinkStatsSnapshot {
         self.stats.snapshot()
     }
+
+    /// Stable sink name (logs / metrics labels).
+    pub fn name(&self) -> &str {

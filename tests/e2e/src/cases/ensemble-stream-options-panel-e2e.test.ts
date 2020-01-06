@@ -24,3 +24,5 @@ function startUpstream(received: Received[]): Server {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
+      const body = JSON.parse(raw || "{}") as Record<string, unknown>;
+      const model = String(body.model ?? "");
