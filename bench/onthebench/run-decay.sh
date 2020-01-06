@@ -43,3 +43,5 @@ done
 # ratchet driver. Set before sourcing lib.sh so readiness probes, the burst,
 # and meta all see the same body.
 BODY=$(python3 -c 'import json, sys
+pad = "x" * (int(sys.argv[1]) * 1024)
+print(json.dumps({"model": "gpt-4o-mini",

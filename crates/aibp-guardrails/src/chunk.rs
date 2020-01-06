@@ -39,3 +39,7 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max_chars {
         return vec![text.to_owned()];
+    }
+    let mut chunks: Vec<String> = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
