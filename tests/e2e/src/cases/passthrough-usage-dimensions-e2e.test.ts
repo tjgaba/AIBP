@@ -159,3 +159,4 @@ describe("passthrough-route usage event: token dimensions and the caller's wait"
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
