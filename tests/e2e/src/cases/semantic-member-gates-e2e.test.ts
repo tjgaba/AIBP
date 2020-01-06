@@ -135,3 +135,4 @@ describe("semantic router member gates e2e", () => {
   async function directModel(
     displayName: string,
     upstream: OpenAiUpstream,
+    extra: Record<string, unknown> = {},
