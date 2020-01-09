@@ -110,3 +110,5 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
       }
     });
   }
+
+  test(
