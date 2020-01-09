@@ -78,3 +78,4 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
   let sls: MockSls | undefined;
   let embeddingModelID = "";
   let targetModelID = "";
+  let guardrailModelID = "";
