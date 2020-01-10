@@ -58,3 +58,5 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
 
     upstream = await startOpenAiUpstream({
       nonStreamBody: {
+        // OpenAI Images edit response shape per
+        // <https://platform.openai.com/docs/api-reference/images/object>:

@@ -66,3 +66,7 @@ const JUDGE_STREAM_NO_USAGE = [
 
 describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub-call is estimated and flagged when the backend omits usage", () => {
   let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  let memberAUp: OpenAiUpstream | undefined;
+  let memberBUp: OpenAiUpstream | undefined;
+  let judgeNsUp: OpenAiUpstream | undefined;

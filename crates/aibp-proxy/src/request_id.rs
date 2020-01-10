@@ -155,3 +155,7 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// completions / embeddings / responses / messages all shipped without
 /// it in v0.3.0), which is exactly the kind of gap the
 /// fix-the-whole-class rule exists to prevent. Minting here and reading
+/// it back through `ClientContext` keeps the header equal to the
+/// telemetry `request_id`, so the header is actually usable for
+/// correlation rather than a second, unrelated id.
+///
