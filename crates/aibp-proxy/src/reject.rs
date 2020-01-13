@@ -106,3 +106,6 @@ pub(crate) fn reject_before_dispatch(
             provider: UNRESOLVED_PROVIDER_LABEL,
             model: UNRESOLVED_MODEL_LABEL,
             ..Default::default()
+        },
+        status,
+        elapsed,
