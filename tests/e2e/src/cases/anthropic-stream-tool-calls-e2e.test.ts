@@ -102,3 +102,5 @@ const STREAMS = {
   thinkingThenTool: anthropicStream([
     ...thinkingBlock(0, "The user wants the weather in Paris."),
     ...toolUseBlock(1, "toolu_weather", "get_weather", WEATHER_ARGS, 2),
+  ]),
+} as const;

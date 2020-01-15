@@ -42,3 +42,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 /// A non-finite score is SKIPPED, not folded in. [`cosine_similarity`]
 /// returns `NaN` when a component overflows f32 to infinity (`inf / inf`),
 /// and every comparison against `NaN` is false — so a naive `current >=
+/// score` fold lets one poisoned prototype evict a perfectly good score
+/// that came before it. Skipping keeps the surviving prototypes'
+/// verdict. `None` still means "no prototype scored", which now also
+/// covers "every prototype scored non-finite".

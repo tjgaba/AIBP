@@ -24,3 +24,7 @@ const CALLER_PLAINTEXT = "sk-gr-monitor-caller";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
+
+const FORBIDDEN_WORD = "supersecret";
+
+function guardrailBody(enforcementMode: "block" | "monitor") {

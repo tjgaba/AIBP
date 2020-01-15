@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mcp_rate_limits_by_id": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "mcp_rate_limits_by_id"
+        ]
+      },
+      "then": {
+        "required": [
+          "mcp_rate_limits"
+        ]
+      }
+    }
+  ],
+  "definitions": {
+    "McpAccess": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "deny_ids": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "deny_ids"
+            ]
+          },
+          "then": {
+            "required": [
+              "deny"
+            ]
+          }
+        }
+      ],
+      "description": "The API key's own layer of the MCP tool ACL, the same `allow`/`deny` shape an MCP access policy carries. Present means the key constrains its grant; omitted means the key adds no constraint of its own and takes whatever the environment and team layers leave.",
+      "properties": {
+        "allow": {
+          "default": [],
+          "description": "Namespaced `<server>__<tool>` patterns this key allows, intersected with the environment and team layers. Same single-`*` glob matching a policy's `allow` uses; an empty list leaves the key no MCP access, and `[\"*\"]` narrows nothing (useful with `deny` alone).\n\nRequired on the write path and defaulted by the runtime loader, for the reason given on [`McpPolicy::allow`]. Read only when `allow_ids` is absent; ignored entirely when it is present.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "allow_ids": {
+          "description": "This key's allow side written by MCP server resource id instead of by server name, so renaming a server does not change what the key may reach. Present — including as an empty array — it is authoritative and `allow` is ignored; an empty array therefore allows nothing. Absent or `null`, the key falls back to `allow`.\n\nIt cannot express \"every server\": each entry names one server exactly and `server_id` is never a glob, so an enumeration of the servers registered today silently fails to cover one registered tomorrow. To allow (or deny) every server, present and future, leave this absent and use the name form's `\"*\"`.",
+          "items": {
+            "$ref": "#/definitions/McpToolRef"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "deny": {
+          "description": "Namespaced `<server>__<tool>` patterns subtracted from this key's effective grant, using the same single-`*` glob matching as `allow`. Read only when `deny_ids` is absent.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deny_ids": {
+          "description": "This key's deny side written by MCP server resource id instead of by server name. Present — including as an empty array — it is authoritative and `deny` is ignored; an empty array subtracts nothing. Absent or `null`, the key falls back to `deny`.\n\nIt cannot express \"every server\": each entry names one server exactly and `server_id` is never a glob, so an enumeration of the servers registered today silently fails to cover one registered tomorrow. To allow (or deny) every server, present and future, leave this absent and use the name form's `\"*\"`.",
+          "items": {
+            "$ref": "#/definitions/McpToolRef"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "allow"
+      ],
+      "type": "object"
+    },
+    "McpRateLimit": {
+      "additionalProperties": false,
+      "description": "Limits for one API key's calls to one MCP server (`ApiKey::mcp_rate_limits`).\n\nCarries only the request-count dimensions of [`RateLimit`]: an MCP `tools/call` commits no tokens, so a token-rate cap here would never be consumed — the shape leaves `tpm`/`tpd` out rather than accepting a knob that is silently inert.",
+      "properties": {
+        "concurrency": {
+          "description": "Max concurrent in-flight tool calls.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rpd": {
+          "description": "Tool calls per 86,400-second window.",
+          "format": "uint64",
