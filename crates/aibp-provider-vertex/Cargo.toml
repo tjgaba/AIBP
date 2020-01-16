@@ -1,0 +1,11 @@
+[package]
+name = "aibp-provider-vertex"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: Google Vertex AI provider bridge (skeleton — multi-publisher dispatch)"
+
+[dependencies]

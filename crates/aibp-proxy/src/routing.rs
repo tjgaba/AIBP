@@ -687,3 +687,7 @@ where
             i + 1 < n,
         );
         let timeouts =
+            effective_timeouts(&target.model, Some(&entry.value), state.default_timeouts);
+        for attempt_idx in 0..=budget.attempts {
+            if attempt_idx > 0 {
+                let hint = last_err.as_ref().and_then(|e| match e {
