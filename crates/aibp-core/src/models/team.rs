@@ -1,0 +1,16 @@
+//! `Team` entity — the readable name of a team that API keys reference by
+//! `team_id`.
+//!
+//! An API key carries only the team's id. The gateway resolves the name
+//! from this document when it labels telemetry, so renaming a team takes
+//! effect without rewriting any key.
+
+use serde::{Deserialize, Serialize};
+
+use crate::resource::Resource;
+
+/// The display name and cost-attribution tags of a team that API keys
+/// belong to.
+///
+/// The document's id is the value API keys carry in `team_id`. The gateway
+/// reads the name only to label telemetry, as the `team_name` metric label,

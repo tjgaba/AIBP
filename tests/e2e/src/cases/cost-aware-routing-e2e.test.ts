@@ -61,3 +61,5 @@ describe("cost-aware (least_cost) routing e2e", () => {
     displayName: string,
     upstream: OpenAiUpstream,
     extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    if (!seed) throw new Error("seed client not initialized");

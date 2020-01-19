@@ -58,3 +58,4 @@ describe("request id e2e: gateway-generated request IDs are UUIDs", () => {
 
     const chatPk = await seed.createProviderKey({
       display_name: "request-id-chat-pk",
+      secret: "sk-mock",
