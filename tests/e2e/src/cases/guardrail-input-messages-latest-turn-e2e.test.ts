@@ -144,3 +144,5 @@ describe("guardrail input_messages: latest_turn (AIBP-Cloud#1558)", () => {
       script: BLOCK_SCRIPT,
       timeout_ms: 5000,
     });
+    await lane(scriptAll, {
+      name: "lt-script-all-row",

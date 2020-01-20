@@ -95,3 +95,4 @@ async fn put_then_get_preserves_null_content_through_cache() {
         .with_prefix(format!("aibp:test:{}", uuid_like()));
 
     let message: ChatMessage =
+        serde_json::from_str(r#"{"role":"assistant","content":null}"#).unwrap();
