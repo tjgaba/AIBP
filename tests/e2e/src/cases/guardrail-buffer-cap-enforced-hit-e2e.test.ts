@@ -132,3 +132,5 @@ const TAIL_MARKER = "tail-marker";
 const UNTERMINATED_TAIL_JSON = JSON.stringify({
   id: `${TAIL_MARKER}-${"k".repeat(200_000)}`,
   object: "chat.completion.chunk",
+  choices: [],
+});
