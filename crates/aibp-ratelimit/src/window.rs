@@ -44,3 +44,5 @@ impl FixedWindowCounter {
         }
     }
 
+    /// Check whether `delta` more units would fit under `limit`. If yes,
+    /// commit them (increment counter) and return `Ok`. If no, return
