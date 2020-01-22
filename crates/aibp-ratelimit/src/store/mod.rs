@@ -36,3 +36,6 @@ pub(crate) const MINUTE_SECS: u64 = 60;
 pub(crate) const HOUR_SECS: u64 = 60 * 60;
 pub(crate) const DAY_SECS: u64 = 24 * 60 * 60;
 
+/// Dimension names. Both stores name the same window identically —
+/// they are the Redis key segment AND the `x-ratelimit-scope` value a
+/// 429 reports, so a client cannot be told `rpm` by one backend and
