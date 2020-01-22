@@ -103,3 +103,6 @@
                 "embedding_timeout_ms"
               ]
             },
+            {
+              "required": [
+                "on_embedding_failure"
