@@ -48,3 +48,5 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    // DeepSeek-reasoner non-streaming response: message carries both
+    // `content` (final answer) and `reasoning_content` (chain-of-thought).
