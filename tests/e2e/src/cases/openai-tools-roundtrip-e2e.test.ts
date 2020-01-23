@@ -111,3 +111,7 @@ const TOOL_CALLS_NONSTREAM_BODY = {
       },
       finish_reason: "tool_calls",
     },
+  ],
+  usage: { prompt_tokens: 12, completion_tokens: 9, total_tokens: 21 },
+};
+
