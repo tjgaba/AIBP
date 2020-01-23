@@ -100,3 +100,5 @@ pub struct A2aAgent {
     /// forwarded.
     ///
     /// A header named here reaches the agent whatever the gateway would
+    /// otherwise do with it. Naming the credential slot `auth_type` would
+    /// fill — `authorization` for `bearer`, `x-api-key` for `api_key` — hands

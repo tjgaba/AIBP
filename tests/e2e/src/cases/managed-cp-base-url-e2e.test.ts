@@ -14,3 +14,7 @@ import { spawnApp, type SpawnedApp } from "../harness/index.js";
 //
 // The gateway now gives the value a scheme once, at config load. These
 // specs pin the two halves of that decision at the process boundary,
+// where an operator meets them: a scheme-less value is accepted, and a
+// value that is no http(s) URL stops the boot instead of booting into a
+// gateway that cannot reach its control plane.
+
