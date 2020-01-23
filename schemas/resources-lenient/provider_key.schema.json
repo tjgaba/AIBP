@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "required": [
+        "api_key"
+      ],
+      "title": "api_key"
+    },
+    {
+      "required": [
+        "secret"
+      ],
+      "title": "secret"
+    }
+  ],
+  "definitions": {
+    "Adapter": {
+      "description": "Upstream API protocol family used for provider dispatch.",
+      "enum": [
+        "openai",
+        "anthropic",
+        "bedrock",
+        "vertex",
+        "azure-openai"
+      ],
+      "type": "string"
+    },
+    "ApiEndpoint": {
+      "description": "One declared entry point.",
+      "properties": {
+        "base": {
+          "description": "Base URL this surface is served at. Omit when it is the same one `api_base` names — an entry with no `base` still carries the declaration that the surface exists.\n\nDeliberately NOT length-constrained, matching `api_base`. The lenient read schema keeps every constraint but the open-object one, so a `minLength` here would make an empty string skip the whole Provider Key row — and with it every model that references the key — where the same empty string on `api_base` is the control plane's documented way to clear an override. An empty value is treated as \"no override\" at resolution time instead.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ParamConstraints": {
+      "description": "Numeric range clamps applied to chat-completion request bodies.",
+      "properties": {
+        "temperature_max": {
+          "description": "Upper bound for `temperature`. Values above this are clamped to this value. If omitted, no upper bound is applied.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "temperature_min": {
+          "description": "Lower bound for `temperature`. Values below this are clamped to this value. If omitted, no lower bound is applied.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ProviderApis": {
+      "description": "Per-surface native entry points on one upstream.\n\nThe two surfaces resolve differently, because the evidence for them differs:\n\n- `messages` is **additive**. An `adapter: anthropic` key (or the `anthropic` vendor) speaks that wire by declaration and keeps serving `/v1/messages` natively whatever this map says; listing it here adds the route to a key whose adapter is something else. That is the DeepSeek/Zhipu shape — an OpenAI-compatible key whose vendor also fronts an Anthropic-compatible path. An entry's own `base` always decides WHERE the Anthropic wire lives, for the verbatim passthrough and for the bridge that translates into it alike; without one it is `api_base`. - `responses` is **authoritative**. Once this map exists, `/v1/responses` is served natively only if it is listed. The Responses API is a strict superset of chat completions rather than a rename, so an OpenAI-compatible endpoint serving one does not necessarily serve the other, and `adapter: openai` is not evidence either way. Leaving it out is how an operator says \"this endpoint has no `/v1/responses`\" and gets the request translated to chat completions instead of 404'd upstream.\n\nWith no map at all, each falls back to what the gateway inferred before this field existed: `/v1/messages` from the vendor id or the `anthropic` adapter, `/v1/responses` from the vendor id alone.",
+      "properties": {
+        "messages": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Anthropic-wire `/v1/messages` (and `/v1/messages/count_tokens`)."
+        },
+        "responses": {
+          "anyOf": [

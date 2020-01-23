@@ -328,3 +328,4 @@ impl GenAiRequestParams {
 
     /// `/v1/completions` (OpenAI legacy Completions).
     pub fn from_openai_completions(body: &Map<String, Value>) -> Self {
+        Self {
