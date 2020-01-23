@@ -87,3 +87,7 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
     return { status: res.status, json };
   };
 
+  const initialize = async (
+    path: string,
+    token: string | undefined,
+  ): Promise<number> => {

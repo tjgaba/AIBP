@@ -53,3 +53,4 @@ export interface McpUpstreamOptions {
    */
   numericTool?: boolean;
   /**
+   * Answer `401` (with a bare `WWW-Authenticate: Bearer`) to any request
