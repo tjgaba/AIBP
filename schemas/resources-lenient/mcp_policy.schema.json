@@ -33,3 +33,6 @@
           ],
           "type": "string"
         },
+        {
+          "description": "Applied to the keys belonging to the team named by `scope_ref`, on top of the environment policy rather than in place of it.",
+          "enum": [

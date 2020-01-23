@@ -1,0 +1,12 @@
+//! Read handlers for `/admin/v1/a2a_agents`: list and get-by-id, same
+//! shape as [`crate::models_handlers`]. The name is the path segment
+//! under which the agent is exposed (`/a2a/<name>`); its constraints
+//! and the per-auth_type credential coupling live in the canonical
+//! schema, enforced on every declarative write path.
+
+use aibp_core::resource::ResourceEntry;
+use aibp_core::A2aAgent;
+use axum::extract::{Path, State};
+use axum::Json;
+
+use crate::auth::AdminAuth;
