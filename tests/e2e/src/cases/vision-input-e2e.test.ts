@@ -62,3 +62,5 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

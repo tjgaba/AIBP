@@ -128,3 +128,7 @@ const ANTHROPIC_PINGS = anthropicStream(repeatToBytes(anthropicFrame("ping", {})
 const anthropicText = (bytes: number) => anthropicStream([], tokens(bytes));
 
 // Responses: base64 image previews, which carry no generated text.
+const B64 = "A".repeat(8_000);
+const RESPONSES_PARTIAL_IMAGES = [
+  JSON.stringify({
+    type: "response.created",

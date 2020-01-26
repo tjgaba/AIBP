@@ -28,3 +28,7 @@ aibp-provider-bedrock = { path = "../aibp-provider-bedrock" }
 aibp-ratelimit = { path = "../aibp-ratelimit" }
 aibp-redis = { path = "../aibp-redis" }
 aibp-cache = { path = "../aibp-cache", features = ["redis"] }
+tokio.workspace = true
+axum.workspace = true
+hyper.workspace = true
+# Unused in code; carries the h2 floor the drain's GOAWAY depends on.
