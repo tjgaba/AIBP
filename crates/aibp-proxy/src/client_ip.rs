@@ -86,3 +86,7 @@ pub fn resolve_client_ip(
 /// optional `:port` (or `[v6]:port`) suffix, and skips tokens that don't
 /// parse as an IP. Using `get_all` (not `get`) so a spoofed extra
 /// `x-forwarded-for` field can't hide entries from the trusted-proxy walk.
+fn parse_forwarded(headers: &axum::http::HeaderMap, header: &str) -> Vec<IpAddr> {
+    headers
+        .get_all(header)
+        .iter()

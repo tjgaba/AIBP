@@ -57,3 +57,5 @@ export interface OpenAiUpstreamOptions {
    * gateway streams provider bytes back and injected the provider bearer on
    * the content GET.
    */
+  rawBody?: string | Buffer;
+  /**
