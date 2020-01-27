@@ -45,3 +45,7 @@ const INVOKE_REPLY = {
   role: "assistant",
   model: "claude-haiku-4-5-20251001",
   content: [{ type: "text", text: "Found it." }],
+  stop_reason: "end_turn",
+  usage: { input_tokens: 20, output_tokens: 3 },
+};
+

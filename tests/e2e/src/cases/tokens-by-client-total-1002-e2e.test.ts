@@ -51,3 +51,4 @@ function anthropicMessageBody(usage: Record<string, number>) {
   return {
     id: "msg_1002",
     type: "message",
+    role: "assistant",

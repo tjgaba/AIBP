@@ -21,3 +21,4 @@ test("policy candidates follow creation, identity edits, fallback conditions and
   try {
     app = await spawnApp();
     const prefix = app.etcdPrefix;
+    const provider = randomUUID();
