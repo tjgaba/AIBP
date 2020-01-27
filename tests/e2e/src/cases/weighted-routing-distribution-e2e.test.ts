@@ -38,3 +38,6 @@ const CALLER_KEY_HASH = createHash("sha256")
 const TOTAL_REQUESTS = 100;
 const HEAVY_WEIGHT = 70;
 const LIGHT_WEIGHT = 30;
+
+describe("weighted round-robin distribution e2e: 70/30 split is exact over one WRR period", () => {
+  let app: SpawnedApp | undefined;
