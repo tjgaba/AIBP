@@ -1,0 +1,74 @@
+//! aibp-obs — observability primitives shared by the proxy and admin
+//! crates.
+//!
+//! Scope for PR #14:
+//! - [`init_tracing`] installs the process-wide tracing subscriber.
+//! - [`access_log::AccessLog`] — one-line structured request log, called
+//!   by the proxy handler at end-of-request.
+//! - [`metrics::Metrics`] — Prometheus counters + histogram for
+//!   requests/duration/rate-limits/tokens.
+//! - [`sink`] — pluggable observability-sink framework: the
+//!   capability-typed [`sink::ObservabilitySink`] adapter contract
+//!   (AIBP-Cloud#692).
+
+#![deny(rust_2018_idioms)]
+
+pub mod access_log;
+pub mod genai;
+pub mod heap_profile;
+mod log_writer;
+pub mod memory;
+pub mod metric_labels;
+pub mod metrics;
+pub mod otlp_http_sink;
+pub mod output;
+mod prometheus;
+mod scrape;
+pub mod sink;
+pub mod trace;
+pub mod usage;
+pub mod usage_delivery;
+
+use std::io::IsTerminal as _;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use aibp_core::ObservabilityConfig;
+use tracing_subscriber::{fmt, prelude::*, EnvFilter};
+
+pub use access_log::{
+    AccessLog, AccessLogRecord, CacheAccessLog, McpAccessLog, SemanticAccessLog, SemanticFallback,
+};
+pub use genai::{
+    genai_provider_name, GenAiRequestParams, HttpServerFacts, SpanFacts, UpstreamFacts,
+};
+pub use metrics::{
+    client_type_from_user_agent, A2aCallOutcome, A2aLabels, BudgetGauges, BudgetLabels,
+    CancelledLabels, ClientTypeClassifier, DeploymentLabels, DeploymentState, GaugeFamily,
+    GaugeLiveness, HistogramBuckets, LatencyLabels, LatencySide, LiveGaugeSeries, LlmUsage,
+    Metrics, RequestLabels, RequestOutcome, UsageEventLabels, UsageLabels,
+};
+pub use otlp_http_sink::{content_capture_cap, OtlpHttpFanOut, OtlpSink};
+pub use output::{
+    responses_finish_reason, OutputCapture, OutputCollector, OutputWire, ResponsesFinishObserver,
+};
+pub use sink::{
+    AliyunSlsSink, BatchUnit, CapturedContent, ChannelKey, DatadogSink, EventBatch,
+    ExporterPipelines, IdempotencyMarker, IdempotencyScheme, ObservabilitySink, OrderingScope,
+    PipelineConfig, SinkAck, SinkCapabilities, SinkContent, SinkError, SinkHandle, SinkHealth,
+    SinkPipeline, SinkRecord, SinkResult, SinkStatsSnapshot, SCHEMA_VERSION,
+};
+pub use trace::{
+    parse_traceparent, screen_tracestate, RemoteTraceContext, RequestTraceBundle, SpanEmit,
+    SpanRole, TraceEmission, TRACEPARENT_HEADER, TRACESTATE_HEADER,
+};
+pub use usage::{
+    GatewayEmbeddingCall, GatewayEmbeddingOutcome, GatewayEmbeddingPurpose,
+    GatewayEmbeddingUsageSource, UsageEvent, UsageSink,
+};
+pub use usage_delivery::UsageDeliveryHealth;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ObsError {
+    #[error("invalid log filter directive {directive:?}: {source}")]
+    Filter {

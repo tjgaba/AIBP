@@ -11,3 +11,4 @@ use crate::error::AdminError;
 use crate::state::AdminState;
 
 pub async fn list_cache_policies(
+    _auth: AdminAuth,

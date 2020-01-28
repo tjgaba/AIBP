@@ -81,3 +81,6 @@ pub enum BudgetScope {
 }
 
 impl BudgetScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Org => "org",
