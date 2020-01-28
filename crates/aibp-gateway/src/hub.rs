@@ -76,3 +76,6 @@ pub fn upstream_protocol(pk: &ProviderKey) -> &'static str {
 pub struct Hub {
     /// Wire-shape default bridges. Keyed on [`Adapter`] — the closed
     /// 5-value protocol family enum. Every catalog vendor whose
+    /// `ProviderKey.adapter` matches one of these resolves here if
+    /// no specialized override is registered.
+    family_bridges: DashMap<Adapter, Arc<dyn Bridge>>,

@@ -11,3 +11,5 @@ TOOLS = [{
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def _json(self, code, obj):
+        body = json.dumps(obj).encode()
