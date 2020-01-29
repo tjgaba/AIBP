@@ -30,3 +30,7 @@ describe("cache hit runs output guardrails (#448)", () => {
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
