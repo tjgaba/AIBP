@@ -1749,3 +1749,5 @@ impl BedrockBridge {
         ctx: &BridgeContext,
         upstream_id: &str,
     ) -> Result<ChatChunkStream, BridgeError> {
+        let client = self.build_client_from_ctx(ctx).await?;
+        let fetched =

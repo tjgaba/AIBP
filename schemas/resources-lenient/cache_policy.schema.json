@@ -40,3 +40,6 @@
               },
               "required": [
                 "embedding_model"
+              ]
+            },
+            {
