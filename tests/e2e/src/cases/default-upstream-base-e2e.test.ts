@@ -40,3 +40,7 @@ async function startConnectRecorder(): Promise<ConnectRecorder> {
   server.on("connect", (req, socket) => {
     targets.push(req.url ?? "");
     socket.end("HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\n\r\n");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
