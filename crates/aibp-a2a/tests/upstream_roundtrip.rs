@@ -222,3 +222,5 @@ async fn refuses_to_follow_upstream_redirect() {
 /// path, and of any self-hosted agent behind an ingress path.
 async fn spawn_path_hosted_agent() -> SocketAddr {
     async fn card(headers: HeaderMap) -> Json<Value> {
+        Json(json!({
+            "name": "Path Hosted Agent",
