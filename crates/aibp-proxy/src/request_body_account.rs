@@ -16,3 +16,6 @@ static BODIES: AtomicUsize = AtomicUsize::new(0);
 static BYTES: AtomicUsize = AtomicUsize::new(0);
 
 /// In-flight requests that have read body bytes, and those bytes.
+pub fn in_flight_request_bodies() -> (usize, usize) {
+    (
+        BODIES.load(Ordering::Relaxed),
