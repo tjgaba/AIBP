@@ -113,3 +113,6 @@ const CHAT_NON_STREAM_REASONING = {
   created: Math.floor(Date.now() / 1000),
   model: "relay-reasoner",
   choices: [
+    {
+      index: 0,
+      message: {

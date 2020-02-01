@@ -62,3 +62,4 @@ function anthropicMessageBody(usage: Record<string, number>) {
 // (input_tokens excludes cached input on the Anthropic wire).
 const STREAM_EVENTS = [
   JSON.stringify({
+    type: "message_start",
