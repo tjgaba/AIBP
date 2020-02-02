@@ -16,3 +16,6 @@ const BIN_PATH =
 // env form the variable that set it. A key the gateway does not know does
 // not stop it: it is named in a warning, and in the error of a load that
 // fails for another reason. Black-box: the contract is what an operator
+// reads from the process.
+
+/** Boot with `extra` merged into a minimal config; return exit code and output. */

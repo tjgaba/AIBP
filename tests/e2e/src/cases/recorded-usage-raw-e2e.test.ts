@@ -157,3 +157,6 @@ const OPENAI_COMPLETIONS_BODY = {
 
 interface Called {
   status: number;
+  requestId: string;
+  text: string;
+}
