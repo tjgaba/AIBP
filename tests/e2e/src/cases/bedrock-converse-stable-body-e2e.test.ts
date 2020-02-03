@@ -49,3 +49,6 @@ const INVOKE_REPLY = {
   usage: { input_tokens: 20, output_tokens: 3 },
 };
 
+const SYSTEM = "You are a coding assistant.";
+const QUESTION = "Find TODO in src.";
+const TOOL_OUTPUT = "src/main.rs:3: // TODO";
