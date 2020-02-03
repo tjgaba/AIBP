@@ -20,3 +20,6 @@ impl Default for ExpBackoff {
     fn default() -> Self {
         Self::new(BASE_MS, MAX_MS)
     }
+}
+
+impl ExpBackoff {

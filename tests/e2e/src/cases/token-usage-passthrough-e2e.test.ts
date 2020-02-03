@@ -27,3 +27,6 @@ import {
 // the `usage` object shape (prompt_tokens / completion_tokens /
 // total_tokens).
 
+const CALLER_PLAINTEXT = "sk-tu-e2e-caller";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)
