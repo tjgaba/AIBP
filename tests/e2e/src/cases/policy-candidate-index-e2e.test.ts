@@ -22,3 +22,5 @@ test("policy candidates follow creation, identity edits, fallback conditions and
     app = await spawnApp();
     const prefix = app.etcdPrefix;
     const provider = randomUUID();
+    const model = randomUUID();
+    const policy = `${prefix}/rate_limit_policies/${randomUUID()}`;

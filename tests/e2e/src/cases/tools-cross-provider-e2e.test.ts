@@ -82,3 +82,5 @@ describe("tools cross-provider e2e: OpenAI tools → Anthropic upstream tool_use
             name: "get_weather",
             input: { location: "San Francisco, CA", unit: "celsius" },
           },
+        ],
+        stop_reason: "tool_use",

@@ -42,3 +42,6 @@ pub(crate) fn synth_chat_response(model: &str, text: String) -> ChatResponse {
 /// branch (blob check + segment pass) so would-block / would-mask hits
 /// reach telemetry; the bytes are already on the wire, so a `Block`
 /// verdict (unreachable for monitor members) is logged, not enforced.
+pub(crate) struct EosOutputScan {
+    chain: Arc<aibp_guardrails::GuardrailChain>,
+    upstream_model: String,
