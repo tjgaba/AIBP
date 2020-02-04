@@ -1,2 +1,3 @@
 disallowed-methods = [
     # `MockServer::start()` lends out a server from a process-wide pool, so
+    # a request another test sent just before it ended can land on the

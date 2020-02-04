@@ -1,0 +1,28 @@
+//! Downstream SSE heartbeat for streaming responses (AIBP-Cloud#1126).
+//!
+//! A model that takes a long time to produce its first token leaves the
+//! response connection silent, and a proxy between the client and the
+//! gateway can decide the connection is idle and drop it. Emitting an SSE
+//! comment on that silence keeps bytes moving without changing what the
+//! client parses.
+//!
+//! The interval is a deployment property — it depends on what sits in
+//! front of the gateway, not on which model was asked — so it is process-
+//! wide, installed once at boot by [`init`], the same shape
+//! `aibp_gateway::upstream_http` uses for the outbound connection layer.
+
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use bytes::Bytes;
+use futures::{Stream, StreamExt};
+
+/// An SSE comment line. Valid mid-stream, ignored by every conforming
+/// client, and the same bytes axum's `Sse` keep-alive writes by default,
+/// so a bridged and a passthrough stream heartbeat identically.
+const HEARTBEAT: &[u8] = b":\n\n";
+
+static INTERVAL: OnceLock<Option<Duration>> = OnceLock::new();
+
+/// Install the process-wide heartbeat interval. `None` disables it.
+/// Called once during boot, before any streaming response is built; later

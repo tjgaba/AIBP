@@ -22,3 +22,5 @@
 //!   whose message is about rate.
 //!   <https://developers.openai.com/api/docs/guides/moderation>
 //! - **Presidio** has no limit of its own — the ceiling is whichever
+//!   spaCy pipeline the operator deployed (`nlp.max_length`, 1 000 000
+//!   characters by default), i.e. their configuration, not ours.
