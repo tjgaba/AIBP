@@ -45,3 +45,4 @@ pub enum IdempotencyMarker {
 pub enum OrderingScope {
     /// Records must be delivered in order within a channel (warehouse stream).
     PerChannel,
+    /// No cross-record ordering requirement (independent HTTP posts).
