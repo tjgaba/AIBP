@@ -49,3 +49,7 @@ describe("cache policy e2e: identical request hits cache", () => {
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     const pk = await seed.createProviderKey({
+      display_name: "cache-e2e-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
