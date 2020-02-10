@@ -157,3 +157,5 @@ impl SemanticCacheStore for MemorySemanticCache {
         let best = best_similarity_by(
             embedding,
             policy
+                .entries
+                .iter()

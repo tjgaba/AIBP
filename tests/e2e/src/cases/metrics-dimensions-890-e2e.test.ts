@@ -73,3 +73,5 @@ describe("metrics dimensions #890 e2e", () => {
       display_name: `${PK_NAME}-stream`,
       secret: "sk-mock",
       api_base: `${streamUpstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
