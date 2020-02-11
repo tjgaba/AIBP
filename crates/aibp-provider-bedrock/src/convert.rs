@@ -26,3 +26,5 @@ pub(crate) fn json_to_document(value: &Value) -> Document {
             // Preserve the integer-vs-float distinction so a schema's
             // `3` doesn't reach the model as `3.0`. serde_json stores
             // non-negative integers as u64, negatives as i64, the rest
+            // as f64; mirror that into Smithy's `Number`.
+            if let Some(u) = n.as_u64() {

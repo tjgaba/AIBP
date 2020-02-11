@@ -35,3 +35,6 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 describe("audio + images UsageEvent emission (#406/#407)", () => {
+  let etcdReachable = false;
+
+  beforeAll(async () => {
