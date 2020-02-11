@@ -69,3 +69,6 @@ pub trait ConfigStore: Send + Sync + 'static {
         id: &str,
     ) -> Result<Option<ResourceEntry<PassthroughRoute>>, StoreError>;
     async fn list_passthrough_routes(
+        &self,
+    ) -> Result<Vec<ResourceEntry<PassthroughRoute>>, StoreError>;
+}
