@@ -65,3 +65,6 @@ function tcpAccepts(port: number, timeoutMs = 1_000): Promise<boolean> {
       sock.destroy();
       resolve(accepted);
     };
+    sock.once("connect", () => settle(true));
+    sock.once("error", () => settle(false));
+    sock.setTimeout(timeoutMs, () => settle(false));

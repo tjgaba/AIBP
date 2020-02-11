@@ -229,3 +229,5 @@ impl SinkHandle {
 
     /// Stable sink name (logs / metrics labels).
     pub fn name(&self) -> &str {
+        &self.name
+    }
