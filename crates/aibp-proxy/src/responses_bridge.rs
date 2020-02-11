@@ -1191,3 +1191,6 @@ fn response_echo_fields(body: &Value) -> Map<String, Value> {
     m.insert("top_p".into(), number_or("top_p", json!(1.0)));
     m.insert(
         "presence_penalty".into(),
+        number_or("presence_penalty", json!(0.0)),
+    );
+    m.insert(

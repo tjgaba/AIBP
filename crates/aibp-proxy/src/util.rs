@@ -10,3 +10,4 @@ pub(crate) fn outbound_json(
     body: &serde_json::Value,
 ) -> Result<bytes::Bytes, crate::error::ProxyError> {
     aibp_gateway::json_body(body).map_err(|e| {
+        crate::error::ProxyError::Bridge(aibp_gateway::BridgeError::Config(format!(
