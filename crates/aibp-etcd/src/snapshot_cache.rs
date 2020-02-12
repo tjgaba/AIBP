@@ -149,3 +149,4 @@ impl SnapshotCache {
     }
 
     /// Read the cached snapshot, or `None` if no usable file exists.
+    /// "Usable" means: the file is present, parses as JSON, declares a

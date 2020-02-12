@@ -102,3 +102,6 @@ async function waitForSpan(
   requestId: string,
   timeoutMs = 10_000,
 ): Promise<Record<string, string>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    // Attempt carriers only: since AIBP-Cloud#1279 the export also ships

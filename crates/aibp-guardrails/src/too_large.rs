@@ -24,3 +24,6 @@
 //! - **Presidio** has no limit of its own — the ceiling is whichever
 //!   spaCy pipeline the operator deployed (`nlp.max_length`, 1 000 000
 //!   characters by default), i.e. their configuration, not ours.
+//!   <https://github.com/microsoft/presidio/discussions/916>
+//! - **Lakera** publishes nothing: neither a size limit nor an error
+//!   response other than `200`.
