@@ -38,3 +38,6 @@ describe("tag/metadata conditional routing e2e", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

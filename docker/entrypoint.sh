@@ -9,3 +9,6 @@
 #
 #   Managed (connected to AIBP Enterprise or AIBP Cloud) — use the baked-in template + env vars:
 #       docker run \
+#         -e AIBP_CONFIG_PATH=/etc/aibp/config.managed.yaml \
+#         -e AIBP_MANAGED__CP_BASE_URL \
+#         -e AIBP_MANAGED__CP_ETCD_ENDPOINT \
