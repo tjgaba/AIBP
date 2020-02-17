@@ -686,3 +686,4 @@ impl ChoiceToolCallIndexer {
             if explicit.is_none() {
                 call.insert("index".into(), index.into());
             }
+        }

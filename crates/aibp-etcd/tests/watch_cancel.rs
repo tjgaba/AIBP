@@ -91,3 +91,4 @@ fn watch_response_frame(
     frame.extend((msg.len() as u32).to_be_bytes());
     frame.extend(msg);
     frame
+}

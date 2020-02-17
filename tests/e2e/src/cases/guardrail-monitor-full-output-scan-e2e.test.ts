@@ -71,3 +71,7 @@ const chatToolCall = [
   chatChunk({
     role: "assistant",
     tool_calls: [{ index: 0, id: "call_late", type: "function", function: { name: "lookup", arguments: "" } }],
+  }),
+  ...pieces.map((args) => chatChunk({ tool_calls: [{ index: 0, function: { arguments: args } }] })),
+  ...chatDone,
+];
