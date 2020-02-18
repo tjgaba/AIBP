@@ -40,3 +40,7 @@ pub fn wildcard_capture(pattern: &str, candidate: &str) -> Option<String> {
 /// candidate just to discard it.
 pub fn wildcard_matches(pattern: &str, candidate: &str) -> bool {
     let Some(star) = pattern.find('*') else {
+        return pattern == candidate;
+    };
+    if pattern[star + 1..].contains('*') {
+        return false; // only a single '*' is supported

@@ -31,3 +31,4 @@ const STREAM_EVENTS = [
   JSON.stringify({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 10 } }),
   JSON.stringify({ type: "message_stop" }),
 ];
+
