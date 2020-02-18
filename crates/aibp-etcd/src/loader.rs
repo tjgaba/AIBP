@@ -375,3 +375,5 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                     snapshot.cache_policies.insert(entry);
                 }
             }
+            "observability_exporters" => {
+                if let Some(entry) = validate_and_parse::<ObservabilityExporter>(

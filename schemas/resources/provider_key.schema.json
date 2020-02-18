@@ -118,3 +118,7 @@
       "properties": {
         "default_body_fields": {
           "additionalProperties": true,
+          "description": "`apply_default_body_fields` input. Top-level body fields added when the caller did not set them. `serde_json::Map` preserves insertion order on serialize, matching the etcd round-trip.",
+          "type": "object"
+        },
+        "default_headers": {
