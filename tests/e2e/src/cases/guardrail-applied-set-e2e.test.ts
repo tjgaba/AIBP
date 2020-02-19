@@ -118,3 +118,4 @@ describe("applied_guardrails on every guardrail-governed surface", () => {
       kind: "aliyun_sls",
       endpoint: sls.url,
       project: SLS_PROJECT,
+      logstore: LOGSTORE,

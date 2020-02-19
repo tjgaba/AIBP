@@ -123,3 +123,4 @@ fn model_list(state: &ProxyState, auth: &AuthenticatedKey) -> Json<ModelList> {
         })
         .collect();
 
+    // Stable ordering so clients see a deterministic list.

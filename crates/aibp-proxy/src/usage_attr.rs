@@ -457,3 +457,5 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
     UNRESOLVED_MODEL_LABEL,
     "passthrough",
     "mcp",
+    "a2a",
+    "unknown",
