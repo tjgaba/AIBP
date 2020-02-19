@@ -112,3 +112,7 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
   }
 
   test(
+    "(C3.2) forbidden literal in `system` role → 422 content_filter",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();

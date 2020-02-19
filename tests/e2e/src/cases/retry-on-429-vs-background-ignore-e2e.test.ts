@@ -27,3 +27,7 @@ describe("retry_on_429 vs background ignore e2e", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    rateLimitedUpstream = await startOpenAiUpstream({
