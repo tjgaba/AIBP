@@ -37,3 +37,5 @@ const LOGGED: readonly Probe[] = [
     auth: true,
     status: 404,
   },
+  {
+    label: "OAuth discovery, surface dormant",

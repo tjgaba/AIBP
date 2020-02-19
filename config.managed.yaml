@@ -91,3 +91,5 @@ etcd:
   # configured endpoint (`dial_timeout_ms x max(1, endpoints)`), as
   # headroom for a cluster with unreachable members. The window in which
   # no listener is bound is `dial_timeout_ms x endpoints x 2`, because
+  # boot dials two providers one after the other. It defaults to 5000,
+  # because boot awaits the dial before binding any listener: a control

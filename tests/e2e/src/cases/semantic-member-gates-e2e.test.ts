@@ -136,3 +136,5 @@ describe("semantic router member gates e2e", () => {
     displayName: string,
     upstream: OpenAiUpstream,
     extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    if (!seed) throw new Error("seed not ready");
