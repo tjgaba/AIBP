@@ -59,3 +59,7 @@ pub(crate) fn interpolate_str(input: &str, env: EnvLookup<'_>) -> Result<String,
                 match env(&name) {
                     Some(v) if !v.is_empty() => out.push_str(&v),
                     _ => {
+                        return Err(format!("environment variable `{name}` is unset or empty"));
+                    }
+                }
+            }

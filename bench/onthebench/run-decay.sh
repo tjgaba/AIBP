@@ -45,3 +45,6 @@ done
 BODY=$(python3 -c 'import json, sys
 pad = "x" * (int(sys.argv[1]) * 1024)
 print(json.dumps({"model": "gpt-4o-mini",
+                  "messages": [{"role": "user", "content": pad}],
+                  "max_tokens": 16}))' "$DECAY_BODY_KB")
+
