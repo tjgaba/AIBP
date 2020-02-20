@@ -82,3 +82,5 @@ export class EtcdClient {
    * Retries before concluding "down", and only on CI: a 1s one-shot
    * against a contended container is a coin flip under fork
    * concurrency, and a false negative now reds the build rather than
+   * quietly dropping a file. Locally the single probe keeps the skip
+   * fast — retrying 226 files' worth of beforeAll hooks would not be.
