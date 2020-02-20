@@ -58,3 +58,4 @@ const STREAM = [
     id: "chatcmpl-lm",
     object: "chat.completion.chunk",
     model: "gpt-4o-mini",
+    choices: [],

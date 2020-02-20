@@ -132,3 +132,4 @@ const B64 = "A".repeat(8_000);
 const RESPONSES_PARTIAL_IMAGES = [
   JSON.stringify({
     type: "response.created",
+    response: { id: "resp_raw", object: "response", status: "in_progress", model: "gpt-4o-mini", output: [] },
