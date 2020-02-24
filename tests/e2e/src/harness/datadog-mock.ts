@@ -12,3 +12,7 @@ export interface MockDatadog {
   close(): Promise<void>;
 }
 
+export async function startMockDatadog(): Promise<MockDatadog> {
+  const logs: Record<string, unknown>[] = [];
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];

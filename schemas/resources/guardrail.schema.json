@@ -511,3 +511,7 @@
         "latency_mode": {
           "allOf": [
             {
+              "$ref": "#/definitions/BedrockLatencyMode"
+            }
+          ],
+          "description": "Bedrock guardrail latency policy. Timed mode caps wait time with `timeout_ms`."
