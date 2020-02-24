@@ -231,3 +231,5 @@ impl SinkHandle {
     pub fn name(&self) -> &str {
         &self.name
     }
+}
+

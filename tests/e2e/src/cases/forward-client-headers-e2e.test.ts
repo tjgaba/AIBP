@@ -131,3 +131,4 @@ describe("forward_client_headers e2e: one capability across every proxy face", (
     fetch(`${app!.proxyUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
+        authorization: `Bearer ${CALLER_KEY}`,

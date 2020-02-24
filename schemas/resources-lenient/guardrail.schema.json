@@ -1,0 +1,446 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "BedrockAWSCredentials": {
+      "description": "AWS credentials for a Bedrock guardrail.",
+      "oneOf": [
+        {
+          "properties": {
+            "access_key_id": {
+              "description": "AWS access key ID for static Bedrock guardrail credentials.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "external_id": {
+              "description": "External ID the role's trust policy requires. Requires `role_arn`.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "description": "Credential mode for explicitly configured AWS access keys.",
+              "enum": [
+                "static"
+              ],
+              "type": "string"
+            },
+            "role_arn": {
+              "description": "ARN of an IAM role to assume with these credentials through `sts:AssumeRole`. The temporary credentials are refreshed before they expire. When the credentials already belong to this role, they are used as they are.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "role_session_name": {
+              "description": "Session name for the assumed role. Requires `role_arn`. When omitted, the gateway generates one.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "secret_access_key": {
+              "description": "AWS secret access key used to authenticate requests to Amazon Bedrock. The gateway does not log the plaintext value.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "session_token": {
+              "description": "AWS session token that accompanies temporary access keys. The gateway does not log the plaintext value.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "access_key_id",
+            "kind",
+            "secret_access_key"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A Bedrock API key, sent as a bearer token instead of a SigV4 signature.",
+          "properties": {
+            "api_key": {
+              "description": "Amazon Bedrock API key. The gateway does not log the plaintext value.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "description": "Credential mode for an Amazon Bedrock API key.",
+              "enum": [
+                "api_key"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "api_key",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Credentials from the gateway's own AWS environment: environment variables, web identity (for example IRSA on EKS), the ECS container credentials endpoint, or the EC2 instance profile. Temporary credentials are refreshed before they expire.",
+          "properties": {
+            "external_id": {
+              "description": "External ID the role's trust policy requires. Requires `role_arn`.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "description": "Credential mode that uses the gateway's own AWS environment.",
+              "enum": [
+                "default_chain"
+              ],
+              "type": "string"
+            },
+            "role_arn": {
+              "description": "ARN of an IAM role to assume with these credentials through `sts:AssumeRole`. The temporary credentials are refreshed before they expire. When the credentials already belong to this role, they are used as they are.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "role_session_name": {
+              "description": "Session name for the assumed role. Requires `role_arn`. When omitted, the gateway generates one.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BedrockLatencyMode": {
+      "description": "Per-guardrail latency policy for `kind: \"bedrock\"`. Serial mode waits for the guardrail response; timed mode aborts at `timeout_ms` and applies `fail_open`.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "description": "Latency mode that waits for the Bedrock guardrail response.",
+              "enum": [
+                "serial"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "description": "Latency mode that stops waiting after `timeout_ms`.",
+              "enum": [
+                "timed"
+              ],
+              "type": "string"
+            },
+            "timeout_ms": {
+              "description": "Maximum time in milliseconds to wait for the Bedrock guardrail response.",
+              "format": "uint32",
+              "maximum": 5000.0,
+              "minimum": 100.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "timeout_ms"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GuardrailHookPoint": {
+      "description": "What part of the request lifecycle a guardrail inspects.",
+      "oneOf": [
+        {
+          "description": "Run on the request payload before the upstream call.",
+          "enum": [
+            "input"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Run on the upstream response before the cache write + render.",
+          "enum": [
+            "output"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Run on both input and output.",
+          "enum": [
+            "both"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "GuardrailInputMessages": {
+      "description": "Which messages of a request an input guardrail considers — its window. What the guardrail reads inside the window depends on its kind.\n\nIDE and agent clients replay the whole conversation on every call, so a rule that matched once keeps matching for the rest of the session even after the offending message is long past. `LatestTurn` narrows every input hook — the block check and the masking pass alike — to the part of the conversation the model has not answered yet.",
+      "oneOf": [
+        {
+          "description": "The window is the whole request: system, developer, user, assistant and tool messages alike.",
+          "enum": [
+            "all"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The window is only the messages after the last assistant message, with system and developer messages excluded — this turn's user messages together with the tool results answering them. That assistant message is looked for only before the request's final message other than a system or developer one, so a trailing assistant prefill stays inside the current turn. For a request carrying no assistant message, the window is the whole request apart from its system and developer messages. Messages the model has already replied to are neither screened nor rewritten.",
+          "enum": [
+            "latest_turn"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "KeywordPattern": {
+      "description": "Literal or regular-expression pattern used by a keyword guardrail.",
+      "oneOf": [
+        {
+          "description": "Literal string to match.",
+          "properties": {
+            "kind": {
+              "description": "Pattern type for matching the value as plain text.",
+              "enum": [
+                "literal"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "description": "Literal string to match.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Regular expression pattern to match.",
+          "properties": {
+            "kind": {
+              "description": "Pattern type for matching the value as a regular expression.",
+              "enum": [
+                "regex"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "description": "Regular expression pattern to match.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PiiCustomPattern": {
+      "description": "One operator-supplied regex detector for `kind: \"pii\"`.",
+      "properties": {
+        "action": {
+          "description": "Per-pattern action override. Falls back to the guardrail's `default_action` when omitted.",
+          "enum": [
+            "mask",
+            "block"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Detector name surfaced in the mask token (`[<NAME>_REDACTED]`), telemetry counts, and block reasons. Never the matched value.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "regex": {
+          "description": "Regular expression AIBP compiles when building the guardrail chain. An invalid pattern makes AIBP log and skip the guardrail.\n\nWhen the expression declares at least one capture group, a `mask` action rewrites only the first capture group of each match and keeps the rest of the match unchanged. Use this to replace a value while preserving its surrounding key or label, for example `\"version\"\\s*:\\s*\"([^\"]*)\"`. Without capture groups, the whole match is rewritten.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "replacement": {
+          "description": "Literal text that replaces the masked span, such as `***`. When omitted, the span is rewritten to `[<NAME>_REDACTED]`. An empty string removes the span. Only valid when the pattern's effective action is `mask`.",
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "regex"
+      ],
+      "type": "object"
+    },
+    "PiiDetectorConfig": {
+      "description": "One built-in detector selection for `kind: \"pii\"`. The `type` names the detector to enable; `action` optionally overrides the guardrail-level `default_action` for this detector only.",
+      "properties": {
+        "action": {
+          "description": "Per-detector action override. Falls back to the guardrail's `default_action` when omitted.",
+          "enum": [
+            "mask",
+            "block"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "description": "Built-in detector to enable for this PII guardrail entry.",
+          "enum": [
+            "email",
+            "china_mobile",
+            "china_id_card",
+            "bank_card",
+            "us_ssn",
+            "ip_address",
+            "api_key",
+            "jwt",
+            "private_key"
+          ],
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "PresidioEntityConfig": {
+      "description": "One entity selection for `kind: \"presidio\"`. The `type` names a Presidio entity (`EMAIL_ADDRESS`, `PHONE_NUMBER`, `PERSON`, `CREDIT_CARD`, …); `action` optionally overrides the guardrail-level `default_action` for this entity only — the same per-detector shape as `kind: \"pii\"`.",
+      "properties": {
+        "action": {
+          "description": "Per-entity action override. Falls back to the guardrail's `default_action` when omitted.",
+          "enum": [
+            "mask",
+            "block"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "description": "Presidio entity type, e.g. `EMAIL_ADDRESS`, `PERSON`, `US_SSN`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Content policy evaluated before or after upstream calls.",
+  "oneOf": [
+    {
+      "description": "In-process literal/regex blocklist. Always available.",
+      "properties": {
+        "created_at": {
+          "description": "RFC3339 creation timestamp. When present, guardrails are evaluated from oldest to newest. Resources without this timestamp sort after resources that have it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "direction": {
+          "default": "both",
+          "description": "Attachment direction hint. Guardrail execution still follows `hook_point`.",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "When false, the chain skips this rule entirely. Allows operators to stage a rule before enabling it.",
+          "type": "boolean"
+        },
+        "enforcement_mode": {
+          "default": "block",
+          "description": "How AIBP handles matching content. Enforcing mode applies the guardrail verdict; monitor mode records what would have happened without blocking or redacting the caller-visible response.",
+          "type": "string"
+        },
+        "fail_open": {
+          "default": false,
+          "description": "Behavior when this guardrail cannot complete its check. Two causes: a remote provider that is unreachable, timing out, throttling, or rejecting the call; and a body the gateway could not give the guardrail at all — one that does not decode as UTF-8 or does not parse, which the proxy would otherwise refuse with `unscannable_body`. `true` allows the request; `false` (the default) blocks with 422.\n\nBoth causes apply to EVERY kind: the second one is the gateway failing to produce scannable text, which happens before any guardrail runs and so reaches all of them. `keyword` and `pii` never call out, so only the second can arise for them; a kind that calls out can meet either.\n\nThe per-hook split follows the same line. A kind that calls out carries its own `output_fail_open` for the output hook, leaving this field to govern the input hook. `keyword` and `pii` have no `output_fail_open`, so this one value governs both of their hooks.\n\nDefaults to fail-closed so an unchecked request is never released on the strength of a guardrail that did not run: an operator who prefers availability over enforcement opts in explicitly. This matches `output_fail_open` and `on_buffer_exceeded`, which have always defaulted closed (AIBP-Cloud#1382).",
+          "type": "boolean"
+        },
+        "hook_point": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GuardrailHookPoint"
+            }
+          ],
+          "default": "both",
+          "description": "Where in the lifecycle this rule runs."
+        },
+        "input_messages": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GuardrailInputMessages"
+            }
+          ],
+          "default": "all",
+          "description": "Which messages of a request this rule's input check considers — its window. What the rule reads inside the window depends on its kind: some kinds read only its user messages by default.\n\n`all` (the default) makes the window the whole request: system, developer, user, assistant and tool messages alike. `latest_turn` makes it only the messages after the last assistant message, with system and developer messages excluded — the current user message plus any tool results answering it. It exists for clients that resend the whole conversation on every call, where a rule that matched one earlier message would otherwise keep refusing the rest of the session.\n\nA rule reads, and can rewrite, only the messages in its window: under `latest_turn` a masking rule rewrites only the current turn, and messages outside it reach the upstream exactly as the caller sent them. A rule whose job is to mask the whole conversation belongs on `all`.\n\nIgnored at the output hook, which always reads the whole response."
+        },
+        "kind": {
+          "description": "Guardrail provider type for literal and regular expression matching.",
+          "enum": [
+            "keyword"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Operator-facing name that surfaces in metric labels and error reasons.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "patterns": {
+          "description": "Blocklist patterns. An empty list is valid and allows every request, equivalent to `enabled: false`.",
+          "items": {
+            "$ref": "#/definitions/KeywordPattern"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "patterns"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "AWS Bedrock managed guardrail using `ApplyGuardrail` on input, output, or both.",
+      "properties": {
+        "aws_credentials": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/BedrockAWSCredentials"
+            }
+          ],
+          "description": "IAM credentials for Bedrock requests."
+        },
+        "created_at": {
+          "description": "RFC3339 creation timestamp. When present, guardrails are evaluated from oldest to newest. Resources without this timestamp sort after resources that have it.",
+          "format": "date-time",
+          "type": "string"
+        },
+        "direction": {
+          "default": "both",
+          "description": "Attachment direction hint. Guardrail execution still follows `hook_point`.",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "When false, the chain skips this rule entirely. Allows operators to stage a rule before enabling it.",
+          "type": "boolean"
+        },
+        "enforcement_mode": {
+          "default": "block",
+          "description": "How AIBP handles matching content. Enforcing mode applies the guardrail verdict; monitor mode records what would have happened without blocking or redacting the caller-visible response.",
+          "type": "string"
+        },
+        "fail_open": {
+          "default": false,
+          "description": "Behavior when this guardrail cannot complete its check. Two causes: a remote provider that is unreachable, timing out, throttling, or rejecting the call; and a body the gateway could not give the guardrail at all — one that does not decode as UTF-8 or does not parse, which the proxy would otherwise refuse with `unscannable_body`. `true` allows the request; `false` (the default) blocks with 422.\n\nBoth causes apply to EVERY kind: the second one is the gateway failing to produce scannable text, which happens before any guardrail runs and so reaches all of them. `keyword` and `pii` never call out, so only the second can arise for them; a kind that calls out can meet either.\n\nThe per-hook split follows the same line. A kind that calls out carries its own `output_fail_open` for the output hook, leaving this field to govern the input hook. `keyword` and `pii` have no `output_fail_open`, so this one value governs both of their hooks.\n\nDefaults to fail-closed so an unchecked request is never released on the strength of a guardrail that did not run: an operator who prefers availability over enforcement opts in explicitly. This matches `output_fail_open` and `on_buffer_exceeded`, which have always defaulted closed (AIBP-Cloud#1382).",
+          "type": "boolean"
+        },
+        "guardrail_id": {
