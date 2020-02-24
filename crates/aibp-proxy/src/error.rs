@@ -412,3 +412,6 @@ pub(crate) const TAG_MASK_WRITEBACK_FAILED: &str = "mask_writeback_failed";
 /// and what the dashboard shows.
 pub(crate) fn guardrail_block_message(
     side: &str,
+    guardrail_name: Option<&str>,
+    unavailable: Option<&str>,
+) -> String {

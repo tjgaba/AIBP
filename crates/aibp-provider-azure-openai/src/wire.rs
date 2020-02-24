@@ -10,3 +10,7 @@
 /// `default_headers` / `default_body_fields` must never overwrite.
 /// Azure pins the API version via `api-version` query parameter; a
 /// misconfigured override block must not redirect calls to a
+/// deprecated or unsupported API version.
+pub(crate) fn reserved_query_params() -> &'static [&'static str] {
+    &["api-version"]
+}
