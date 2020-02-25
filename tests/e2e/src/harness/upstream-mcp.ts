@@ -54,3 +54,5 @@ export interface McpUpstreamOptions {
   numericTool?: boolean;
   /**
    * Answer `401` (with a bare `WWW-Authenticate: Bearer`) to any request
+   * whose `Authorization` this predicate rejects — an OAuth-protected
+   * upstream. The request is still recorded first, so a suite can see what

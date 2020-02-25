@@ -78,3 +78,5 @@ function counterValue(scrape: string, series: string): number {
     .filter((line) => line === series || line.startsWith(`${series} `))
     .map((line) => Number(line.trim().split(/\s+/).at(-1)))
     .filter((value) => !Number.isNaN(value))
+    .reduce((sum, value) => sum + value, 0);
+}
