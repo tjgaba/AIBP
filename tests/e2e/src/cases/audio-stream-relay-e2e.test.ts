@@ -83,3 +83,4 @@ describe("the audio endpoints relay their response as it arrives (#998)", () => 
   let app: SpawnedApp | undefined;
   let transcribeUpstream: OpenAiUpstream | undefined;
   let speechUpstream: OpenAiUpstream | undefined;
+  let wholeSpeechUpstream: OpenAiUpstream | undefined;

@@ -78,3 +78,4 @@ function parseContentPair(buf: Buffer): [string, string] {
   let value = "";
   while (pos < buf.length) {
     const [tag, p] = readVarint(buf, pos);
+    pos = p;
