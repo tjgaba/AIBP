@@ -77,3 +77,7 @@ function chatStream(tier: string): string[] {
       object: "chat.completion.chunk",
       created: 1_700_000_000,
       model: "gpt-4o-mini",
+      service_tier: tier,
+      ...json,
+    });
+  return [

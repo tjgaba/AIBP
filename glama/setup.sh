@@ -1,0 +1,2 @@
+#!/bin/bash
+# Glama build step: fetch the release binary and the stdio<->HTTP bridge.
