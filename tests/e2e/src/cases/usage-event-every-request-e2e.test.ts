@@ -91,3 +91,4 @@ describe("a usage event for every request", () => {
 
     // A video provider the gateway does not implement: it answers 501
     // itself, with no upstream call.
+    const videoPk = await seed.createProviderKey({

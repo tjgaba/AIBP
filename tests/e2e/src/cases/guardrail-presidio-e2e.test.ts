@@ -78,3 +78,5 @@ async function startPresidioMock(): Promise<PresidioMock> {
           scoreThreshold: body.score_threshold as number | undefined,
         });
         if (text.includes(ERROR_MARKER)) {
+          res.statusCode = 503;
+          res.end("mock presidio outage");
