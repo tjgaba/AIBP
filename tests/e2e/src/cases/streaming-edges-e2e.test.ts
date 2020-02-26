@@ -52,3 +52,6 @@ describe("streaming edges e2e: client abort mid-stream", () => {
   const upstreams: OpenAiUpstream[] = [];
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
