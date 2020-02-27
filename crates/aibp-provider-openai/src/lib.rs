@@ -3,3 +3,4 @@
 //! This crate is also the transport used by other OpenAI-compatible
 //! upstreams (DeepSeek today, Gemini's OpenAI-compat endpoint later).
 //! Those provider crates can wrap [`OpenAiBridge`] with their own
+//! `api_base` and metrics label rather than duplicating the transport.

@@ -91,3 +91,6 @@ async function waitForChat(app: SpawnedApp, model: string, timeoutMs: number): P
         );
       }
       return status;
+    }
+    await sleep(500);
+  }
