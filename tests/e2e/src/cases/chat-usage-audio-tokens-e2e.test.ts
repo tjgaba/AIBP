@@ -35,3 +35,5 @@ const PLAIN_USAGE = { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 }
 /** What OpenAI sends for a text-only request: every counter, all zero. */
 const ZERO_USAGE = {
   prompt_tokens: 7,
+  completion_tokens: 3,
+  total_tokens: 10,

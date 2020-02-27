@@ -75,3 +75,5 @@ const chatToolCall = [
   ...pieces.map((args) => chatChunk({ tool_calls: [{ index: 0, function: { arguments: args } }] })),
   ...chatDone,
 ];
+
+const responsesText = [

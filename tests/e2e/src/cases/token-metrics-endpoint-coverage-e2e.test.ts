@@ -49,3 +49,4 @@ describe("token metrics endpoint coverage e2e", () => {
       [EMBED_MODEL, embedUpstream],
     ] as const) {
       const pk = await seed.createProviderKey({
+        display_name: `${name}-pk`,
