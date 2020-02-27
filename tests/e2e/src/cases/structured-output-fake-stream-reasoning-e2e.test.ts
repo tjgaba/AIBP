@@ -63,3 +63,7 @@ interface SseEvent {
   data: Record<string, any>;
 }
 
+function parseNamedSse(raw: string): SseEvent[] {
+  const events: SseEvent[] = [];
+  for (const frame of raw.split("\n\n")) {
+    const lines = frame.split("\n");
