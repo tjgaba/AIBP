@@ -27,3 +27,7 @@ describe("livez e2e: public liveness route is /livez and /health is gone", () =>
   test("proxy and admin public /livez return plain ok, and /health is absent", async (ctx) => {
     if (!etcdReachable || !app) {
       ctx.skip();
+      return;
+    }
+
+    const proxyLivez = await harnessRequest(`${app.proxyUrl}/livez`, { method: "GET" });

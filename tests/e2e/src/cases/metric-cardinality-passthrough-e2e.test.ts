@@ -1,0 +1,23 @@
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { EtcdClient, spawnApp, type SpawnedApp } from "../harness/index.js";
+
+// E2E: unauthenticated passthrough paths must NOT mint unbounded metric
+// series (#451). The in-flight middleware runs before auth and before
+// route matching; pre-fix it used the raw request path as the `endpoint`
+// label, so each unique /passthrough/<provider>/<unique> path created a
+// new Prometheus time series — an unauthenticated cardinality DoS. The
+// namespace belongs to explicit passthrough routes, and every shape
+// collapses to the single `/passthrough_route` label whether or not a
+// route claims the path.
+//
+// We fire many unique unauthenticated passthrough paths, then scrape
+// /metrics and assert the endpoint label is collapsed to the family
+// label (no unique suffix leaks into a label).
+
+describe("metric label cardinality for passthrough (#451)", () => {
+  let app: SpawnedApp | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    etcdReachable = await new EtcdClient().ping();
+    if (!etcdReachable) return;
