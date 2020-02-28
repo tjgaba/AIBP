@@ -14,3 +14,6 @@
 
 use super::AibpSnapshot;
 use std::borrow::Cow;
+
+/// Resolve a model reference written as a display name plus an optional
+/// resource id, yielding the name the models table is keyed by.

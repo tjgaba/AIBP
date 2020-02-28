@@ -18,3 +18,6 @@ function freshAgent(): Agent {
 export type HttpMethod = Dispatcher.HttpMethod;
 
 const METHODS = new Set<HttpMethod>([
+  "GET",
+  "POST",
+  "PUT",
