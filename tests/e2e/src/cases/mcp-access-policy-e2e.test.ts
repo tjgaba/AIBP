@@ -89,3 +89,5 @@ describe("mcp access policy e2e: env, team and key layers intersect", () => {
   /** Spec-faithful per-operation handshake (the endpoint is stateless). */
   const initialize = async (token: string): Promise<number> => {
     const init = await post(token, {
+      jsonrpc: "2.0",
+      id: 1,

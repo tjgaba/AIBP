@@ -47,3 +47,6 @@ pub struct ExportArgs {
 const CLI_CONNECT_POLICY: ConnectPolicy = ConnectPolicy {
     interval: Duration::from_secs(1),
     attempts: 3,
+};
+
+/// Run the export end to end. Reads etcd, writes the resources file to

@@ -117,3 +117,5 @@ async fn the_password_field_authenticates_when_the_url_carries_no_credential() {
 async fn a_wrong_password_field_reads_as_a_refusal() {
     let (Some(url), Some(_)) = (plain_url(), password()) else {
         return;
+    };
+    let cfg = RedisConnConfig {
