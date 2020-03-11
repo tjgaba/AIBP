@@ -48,3 +48,4 @@ describe("an ensemble abandoned after its panel answered", () => {
   let etcdReachable = false;
   let panelA: OpenAiUpstream | undefined;
   let panelB: OpenAiUpstream | undefined;
+  let judge: OpenAiUpstream | undefined;

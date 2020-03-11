@@ -27,3 +27,5 @@ pub struct PublicApiKey {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed_model_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_limit: Option<aibp_core::models::RateLimit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
