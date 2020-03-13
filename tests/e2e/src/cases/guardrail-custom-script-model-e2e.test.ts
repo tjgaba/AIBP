@@ -68,3 +68,6 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
     const gr = await seed.createGuardrail(
       {
         name: "csm-model-policy",
+        enabled: true,
+        hook_point: "input",
+        fail_open: false,
