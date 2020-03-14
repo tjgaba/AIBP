@@ -47,3 +47,7 @@ const POST_EXPIRY_WAIT_MS = (TTL_SECONDS + 2) * 1000;
 
 describe("cache TTL eviction e2e: entry expires after ttl_seconds", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
