@@ -59,3 +59,6 @@ interface AudioUpstream {
 }
 
 async function startAudioUpstream(): Promise<AudioUpstream> {
+  const server: Server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {

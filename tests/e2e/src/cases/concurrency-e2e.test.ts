@@ -59,3 +59,5 @@ const CALLER_C_KEY_HASH = createHash("sha256")
   .update(CALLER_C_PLAINTEXT)
   .digest("hex");
 
+describe("concurrency e2e: rate-limit isolation across callers", () => {
+  let app: SpawnedApp | undefined;
