@@ -322,3 +322,4 @@ describe("client-facing model echo e2e: the response names what the caller asked
 
   test("/v1/responses streamed: a final frame the upstream never terminated still echoes the alias", async (ctx) => {
     if (!etcdReachable || !app || !seed) return void ctx.skip();
+

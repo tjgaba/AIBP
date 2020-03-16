@@ -133,3 +133,7 @@ pub fn resolve(spec: &AwsAuthSpec) -> AwsAuth {
             },
             None,
         ) => AwsAuth::SigV4(SharedCredentialsProvider::new(Credentials::new(
+            access_key_id,
+            secret_access_key,
+            session_token.clone(),
+            None,
