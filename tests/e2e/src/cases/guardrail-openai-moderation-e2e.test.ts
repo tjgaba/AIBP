@@ -57,3 +57,4 @@ async function startModerationMock(): Promise<ModerationMock> {
       requests.push({ auth: req.headers.authorization, model, input });
 
       if (input.includes(ERROR_MARKER)) {
+        res.statusCode = 500;

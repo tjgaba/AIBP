@@ -64,3 +64,6 @@ const PROBES: Probe[] = [
   { model: DIRECT_MODEL, stream: false, marker: "gbf-direct-nonstream-4a91" },
   { model: DIRECT_MODEL, stream: true, marker: "gbf-direct-stream-7c02" },
   { model: GROUP_MODEL, stream: false, marker: "gbf-group-nonstream-2e58" },
+  { model: GROUP_MODEL, stream: true, marker: "gbf-group-stream-9b13" },
+];
+
