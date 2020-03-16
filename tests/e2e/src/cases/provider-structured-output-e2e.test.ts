@@ -130,3 +130,7 @@ describe("chat response_format → Gemini and Bedrock", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
