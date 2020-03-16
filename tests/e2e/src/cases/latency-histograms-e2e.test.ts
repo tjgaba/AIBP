@@ -100,3 +100,4 @@ describe("latency histograms e2e: bucketed TTFT + e2e latency (#1011)", () => {
     responsesBridgeUpstream = await startOpenAiUpstream({
       streamEvents: [
         JSON.stringify({
+          id: "chatcmpl-histo-bridge",

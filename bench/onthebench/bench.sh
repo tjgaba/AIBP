@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# One command: build -> deploy to the rig -> pin -> run every load point ->
+# collect results. Run from any checkout; the tree you run it from is the tree
+# that gets measured.
+#
+#   bench/onthebench/bench.sh <user@rig-host> [local-results-dir]
+#   BENCH_RIG=user@rig-host bench/onthebench/bench.sh
+#
+# The rig only needs to be a fresh Ubuntu 24.04 arm64 box with passwordless
+# ssh + sudo; rig-setup.sh provisions everything else idempotently. The rig
+# address is never committed here: this is a public repository, and a default
+# target would publish a live passwordless-sudo box.
+set -euo pipefail
+
+RIG="${1:-${BENCH_RIG:-}}"
