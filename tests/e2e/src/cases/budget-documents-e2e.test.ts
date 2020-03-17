@@ -95,3 +95,6 @@ describe("budgets pushed as documents decide requests locally", () => {
     upA = await startOpenAiUpstream();
     upB = await startOpenAiUpstream();
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = (name: string, up: OpenAiUpstream) =>

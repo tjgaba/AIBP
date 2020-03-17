@@ -345,3 +345,4 @@ impl SemanticGuardrail {
             let best = judged.allow.map_or(f32::NEG_INFINITY, |(_, score)| score);
             if best < self.cfg.allow_threshold {
                 judged.verdict = Some(GuardrailVerdict::block(format!(
+                    "no semantic allow example matched (best similarity {best:.3} \

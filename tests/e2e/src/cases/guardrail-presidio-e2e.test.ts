@@ -80,3 +80,7 @@ async function startPresidioMock(): Promise<PresidioMock> {
         if (text.includes(ERROR_MARKER)) {
           res.statusCode = 503;
           res.end("mock presidio outage");
+          return;
+        }
+        const results: Array<Record<string, unknown>> = [];
+        const emailAt = text.indexOf(EMAIL);
