@@ -194,3 +194,6 @@ describe("guardrail enforced hits on the LLM handler family", () => {
       },
     });
     // Deliberately no usage object: /v1/rerank historically dropped the
+    // entire event here, including a mask that already happened on input.
+    const rerankUp = await startOpenAiUpstream({
+      nonStreamBody: {

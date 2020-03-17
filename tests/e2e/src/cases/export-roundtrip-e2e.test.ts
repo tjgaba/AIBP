@@ -49,3 +49,7 @@ function placeholderVars(yaml: string): string[] {
 }
 
 describe("aibp export: etcd → export → file round-trip", () => {
+  let etcdApp: SpawnedApp | undefined;
+  let fileApp: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
