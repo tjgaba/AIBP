@@ -205,3 +205,4 @@ describe("trace hierarchy e2e (AIBP-Cloud#1279)", () => {
     await createOpenAiModel("trace-hier-primary", primary);
     await createOpenAiModel("trace-hier-secondary", secondary);
     await seed.createModel({
+      display_name: "trace-hier-virtual",
