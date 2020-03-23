@@ -93,3 +93,6 @@ etcd:
   # no listener is bound is `dial_timeout_ms x endpoints x 2`, because
   # boot dials two providers one after the other. It defaults to 5000,
   # because boot awaits the dial before binding any listener: a control
+  # plane that accepts the connection and then answers nothing would
+  # otherwise hold the proxy and metrics ports closed indefinitely, with
+  # the snapshot cache unread behind it. Set `0` for the old unbounded

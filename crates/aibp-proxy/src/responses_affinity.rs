@@ -106,3 +106,5 @@ impl Boundary {
     }
 
     pub(crate) fn contains(&self, target_id: &str, target_provider_key_id: Option<&str>) -> bool {
+        self.is_origin(target_id)
+            || (self.provider_key_id.is_some()
