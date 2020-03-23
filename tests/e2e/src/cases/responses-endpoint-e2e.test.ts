@@ -62,3 +62,5 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
     seed = new SeedClient(etcd, app.etcdPrefix);
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });

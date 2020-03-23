@@ -152,3 +152,7 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
         },
       }),
     ],
+  },
+  "parity-empty-stream": { streamEvents: ["[DONE]"] },
+  // Headers, then the connection drops before the first chunk.
+  "parity-cut-before-first-chunk": {
