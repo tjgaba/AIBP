@@ -79,3 +79,5 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
   let embeddingModelID = "";
   let targetModelID = "";
   let guardrailModelID = "";
+  let cacheModelID = "";
+
