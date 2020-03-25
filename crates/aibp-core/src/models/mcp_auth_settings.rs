@@ -148,3 +148,4 @@ pub struct McpAnonymousAccess {
     /// is set: that entry closing on an empty ceiling is a rule only
     /// this release knows, and no `servers` value can carry it back.
     ///
+    /// It cannot express "every server": each entry names one server

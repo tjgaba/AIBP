@@ -162,3 +162,7 @@ pub(crate) fn anthropic_native_request<'a>(
     );
     if let (true, Some(required)) = (sends_max_tokens, budget.required_max_tokens) {
         root.insert("max_tokens".to_string(), required.into());
+    }
+    (Cow::Owned(outbound), MappedEffort::AsWritten)
+}
+

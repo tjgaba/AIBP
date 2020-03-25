@@ -188,3 +188,7 @@ admin:
   #   key_file:  "/etc/aibp/tls/admin.key"
 
 observability:
+  # Also the `service.name` resource attribute on every trace an `otlp_http`
+  # observability exporter sends.
+  service_name: "aibp"
+  log_level: "info"
