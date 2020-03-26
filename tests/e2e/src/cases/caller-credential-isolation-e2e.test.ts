@@ -45,3 +45,7 @@ import {
 //   - `docs/api-proxy.md` §1 (auth) and §6 (provider auth shapes)
 //   - OpenAI Python SDK pin a fresh Bearer per request
 //     <https://github.com/openai/openai-python/blob/main/src/openai/_client.py>
+
+const CALLER_PLAINTEXT = "sk-cred-isolation-caller-PLAINTEXT-MARKER";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)

@@ -385,3 +385,5 @@ fn empty_and_multi_document_files_are_load_errors() {
 #[test]
 fn interpolation_error_names_kind_entry_and_field_path() {
     let contents = r#"
+_format_version: "1"
+provider_keys:
