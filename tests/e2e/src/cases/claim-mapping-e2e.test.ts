@@ -105,3 +105,6 @@ async function waitForSpan(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     // Attempt carriers only: since AIBP-Cloud#1279 the export also ships
+    // the trace's structural SERVER / logical spans, which share
+    // `aibp.request_id` but carry no per-attempt usage attributes.
+    const hit = recv.spans.find(

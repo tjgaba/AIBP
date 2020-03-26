@@ -50,3 +50,6 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
 
     // DeepSeek-reasoner non-streaming response: message carries both
     // `content` (final answer) and `reasoning_content` (chain-of-thought).
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-ds-reasoner",
