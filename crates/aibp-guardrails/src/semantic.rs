@@ -346,3 +346,7 @@ impl SemanticGuardrail {
             if best < self.cfg.allow_threshold {
                 judged.verdict = Some(GuardrailVerdict::block(format!(
                     "no semantic allow example matched (best similarity {best:.3} \
+                     < threshold {:.3})",
+                    self.cfg.allow_threshold
+                )));
+            }

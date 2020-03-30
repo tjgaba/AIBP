@@ -77,3 +77,7 @@ pub async fn rewrite_request_uri(
 ) -> Response {
     let host = crate::host::inbound_host(&request);
     let fired = state.url_rewrites.iter().find_map(|rule| {
+        if let Some(hosts) = &rule.hosts {
+            if !host
+                .as_deref()
+                .is_some_and(|host| aibp_core::host::matches(hosts, host))
