@@ -122,3 +122,5 @@
           "type": "object"
         },
         "default_headers": {
+          "additionalProperties": {
+            "type": "string"
