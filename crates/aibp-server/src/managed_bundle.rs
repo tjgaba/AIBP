@@ -55,3 +55,7 @@ pub fn read_env_id(mtls_dir: impl AsRef<Path>) -> anyhow::Result<String> {
     Ok(trimmed)
 }
 
+pub async fn persist_dp_id_for_provisioning(
+    cfg: &ManagedConfig,
+    dp_id: &str,
+    env_id: &str,
