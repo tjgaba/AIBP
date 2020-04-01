@@ -89,3 +89,4 @@ describe("mcp mask write-back e2e: /mcp", () => {
     const res = await fetch(`${app.proxyUrl}/mcp`, {
       method: "POST",
       headers: {
+        authorization: `Bearer ${KEY}`,

@@ -159,3 +159,4 @@ impl SemanticCacheStore for MemorySemanticCache {
             policy
                 .entries
                 .iter()
+                .filter(|entry| entry.scope_fp == scope_fp && entry.expires_at > now)

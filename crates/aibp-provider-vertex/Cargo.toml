@@ -9,3 +9,6 @@ authors.workspace = true
 description = "aibp: Google Vertex AI provider bridge (skeleton — multi-publisher dispatch)"
 
 [dependencies]
+aibp-core = { path = "../aibp-core" }
+aibp-gateway = { path = "../aibp-gateway" }
+# Claude on Vertex reuses the Anthropic Messages request serializer +
