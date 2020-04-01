@@ -1,0 +1,157 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: /v1/rerank end-to-end. Per gateway docs `docs/api-proxy.md`
+// §4.7:
+//
+//   > Cohere-style rerank. Routed to `{base}/v1/rerank`. The Model's
+//   > provider supplies the API key; the request body is forwarded
+//   > verbatim after rewriting the `model` field.
+//
+// Prior to this file, the gateway had **zero** e2e coverage on
+// /v1/rerank. Rerank is the standard relevance-scoring step in
+// modern RAG pipelines: a retriever returns N candidate documents,
+// rerank scores them against the query, the top-K go to the LLM.
+// Without e2e coverage, regressions on this path would silently
+// corrupt RAG quality.
+//
+// User journeys pinned:
+//
+//   1. OpenAI provider — caller POSTs Cohere-shape rerank request
+//      to /v1/rerank against an OpenAI-provider Model. Gateway
+//      forwards verbatim to upstream's /v1/rerank with only the
+//      `model` field rewritten.
+//   2. Cohere provider (#213 Phase 1) — caller POSTs against a
+//      Cohere-provider Model. Gateway dispatches to Cohere's native
+//      `/v2/rerank` with Bearer auth + the rewritten model.
+//   3. Jina provider (#213 Phase 2) — caller POSTs against a
+//      Jina-provider Model. Gateway dispatches to Jina's
+//      `/v1/rerank` (https://api.jina.ai/v1/rerank). Jina's wire
+//      shape is identity-mapped to Cohere's (same body fields,
+//      same Bearer auth, same `results: [...]` response), so the
+//      gateway forwards verbatim with only the `model` field
+//      rewritten.
+//   4. Non-{OpenAI, Cohere, Jina} provider — gateway rejects at
+//      the boundary with 400 + `error.type: "invalid_request_error"`,
+//      upstream NOT hit (#212 / #168).
+//
+// References:
+// - Gateway's own /v1/rerank contract: `docs/api-proxy.md` §4.7
+// - Cohere Rerank API spec: <https://docs.cohere.com/reference/rerank>
+
+const CALLER_PLAINTEXT = "sk-rerank-e2e-caller";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)
+  .digest("hex");
+
+describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    // Mock upstream returns a canned Cohere-shape rerank response
+    // so a regression that synthesised different scores or shuffled
+    // results would surface here.
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "rerank-resp-01",
+        results: [
+          { index: 2, relevance_score: 0.92 },
+          { index: 0, relevance_score: 0.78 },
+          { index: 1, relevance_score: 0.31 },
+        ],
+        meta: {
+          api_version: { version: "1" },
+          billed_units: { search_units: 1 },
+        },
+      },
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "rerank-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "rerank-e2e",
+      provider: "openai",
+      model_name: "rerank-english-v3.0",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["rerank-e2e"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("Cohere-shape rerank: caller's body verbatim + model translated, response byte-for-byte", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const headers = {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+    };
+
+    // Readiness gate: poll /v1/rerank until 200 with the canned
+    // body. A 200 with a different shape would be the gateway
+    // interfering (which §4.7 says it must not — "forwarded
+    // verbatim").
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await fetch(`${app!.proxyUrl}/v1/rerank`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: "rerank-e2e",
+            query: "ready-probe",
+            documents: ["doc"],
+          }),
+        });
+        if (r.status !== 200) {
+          await r.text();
+          return false;
+        }
+        const j = (await r.json()) as { id?: unknown };
+        return j.id === "rerank-resp-01";
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+    const requestPayload = {
+      model: "rerank-e2e",
+      query: "What is the capital of France?",
+      documents: [
+        "Berlin is the capital of Germany.",
+        "London is the capital of the United Kingdom.",
+        "Paris is the capital of France.",
+      ],
+      top_n: 3,
+    };
+    const res = await fetch(`${app.proxyUrl}/v1/rerank`, {
