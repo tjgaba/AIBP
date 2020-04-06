@@ -108,3 +108,4 @@ function idleUntilClose(port: number, waitMs: number): Promise<number | null> {
       expect(buf.toString("utf8")).toContain("HTTP/1.1 200");
       idleStartedAt = Date.now();
     });
+    socket.on("close", () => {
