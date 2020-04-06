@@ -79,3 +79,6 @@ pub struct Hub {
     /// `ProviderKey.adapter` matches one of these resolves here if
     /// no specialized override is registered.
     family_bridges: DashMap<Adapter, Arc<dyn Bridge>>,
+    /// Vendor-specific override bridges. Keyed on
+    /// `ProviderKey.provider` (vendor string). Used when a specific
+    /// vendor needs handling that diverges from its wire-shape default.
