@@ -159,3 +159,5 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// telemetry `request_id`, so the header is actually usable for
 /// correlation rather than a second, unrelated id.
 ///
+/// It also opens the request-scoped tracing span, so every log line a
+/// request emits carries its `request_id` without each call site having
