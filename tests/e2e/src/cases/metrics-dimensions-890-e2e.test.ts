@@ -75,3 +75,7 @@ describe("metrics dimensions #890 e2e", () => {
       api_base: `${streamUpstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: STREAM_MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: stPk.id,

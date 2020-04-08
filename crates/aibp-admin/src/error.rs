@@ -27,3 +27,6 @@ pub enum AdminError {
 }
 
 impl AdminError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            AdminError::Unauthorized => StatusCode::UNAUTHORIZED,
