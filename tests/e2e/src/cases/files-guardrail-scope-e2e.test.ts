@@ -79,3 +79,4 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
       const raw = Buffer.concat(chunks);
       if (req.method === "POST" && path === "/v1/files") {
         uploads.push(raw);
+        const echoed =

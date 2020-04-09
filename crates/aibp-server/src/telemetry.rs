@@ -726,3 +726,7 @@ async fn send(
     let status = resp.status();
     if status.is_success() {
         // A body that is not the expected answer reads as nothing rejected:
+        // the batch was accepted, and there is no count to report.
+        let rejected = resp
+            .text()
+            .await
