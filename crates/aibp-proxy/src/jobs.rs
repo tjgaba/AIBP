@@ -822,3 +822,4 @@ fn finish(
                 auth,
                 &target,
                 status,
+                elapsed,
