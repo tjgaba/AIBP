@@ -1,0 +1,17 @@
+//! aibp-cache — response cache for chat completions: an exact-match
+//! layer, plus an embedding-similarity (semantic) layer for policies
+//! that configure one.
+//!
+//! The proxy looks up the cache before dispatching to the upstream
+//! Bridge. On hit it returns the cached `ChatResponse` directly with an
+//! `x-aibp-cache: hit` header; on miss it falls through to the bridge
+//! and stores the response with `x-aibp-cache: miss`. When the matched
+//! policy carries a `semantic` block, an exact miss additionally probes
+//! [`SemanticCacheStore`] with the request's embedding.
+//!
+//! Backends:
+//! - [`MemoryCache`] / [`MemorySemanticCache`] (in-process) — always
+//!   available.
+//! - `RedisCache` (behind the `redis` feature) — built when the boot
+//!   config carries `cache.redis`.
+//!

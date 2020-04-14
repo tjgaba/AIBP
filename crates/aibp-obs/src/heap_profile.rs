@@ -98,3 +98,4 @@ fn dump_locked(scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
         // persistent dump volume.
         let _ = std::fs::remove_file(&path);
         DumpError::Failed(format!("prof.dump to {}: {e}", path.display()))
+    })?;

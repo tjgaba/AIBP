@@ -91,3 +91,4 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
     path: string,
     token: string | undefined,
   ): Promise<number> => {
+    const init = await post(path, token, {
