@@ -51,3 +51,4 @@ describe("mcp scoped endpoint e2e: /mcp/{server}", () => {
   let seed: SeedClient;
 
   const post = async (
+    path: string,
