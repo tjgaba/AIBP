@@ -66,3 +66,5 @@ const PARALLEL_STREAM = sse([
 ]);
 const TRUNCATED_STREAM = sse([chunk({ tool_calls: [PARIS] }), chunk({}, "length")]);
 
+const PARALLEL_REPLY = {
+  id: "ZYnNas-XL_fyqtsPzceKiA9",
