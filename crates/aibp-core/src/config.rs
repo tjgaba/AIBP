@@ -1379,3 +1379,7 @@ impl ObservabilityConfig {
                  cost the control plane records for each request.",
             );
         }
+        out
+    }
+
+    fn default_service_name() -> String {

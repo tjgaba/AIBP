@@ -92,3 +92,7 @@ fn watch_response_frame(
     frame.extend(msg);
     frame
 }
+
+/// How the fake etcd answers each watch create.
+#[derive(Clone, Copy)]
+enum WatchAnswer {
