@@ -31,3 +31,6 @@ sudo -n DEBIAN_FRONTEND=noninteractive apt-get update -q
 # kernel-versioned linux-tools package (absent for some AWS kernels) with the
 # build deps would silently drop ALL of them and fail much later in the build.
 sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
+    git curl build-essential pkg-config libssl-dev protobuf-compiler \
+    python3 linux-tools-common iproute2 procps
+sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q "linux-tools-$(uname -r)" ||

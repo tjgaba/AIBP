@@ -1,0 +1,30 @@
+<svg viewBox="0 0 1080 700" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ttl dsc" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="ttl">AIBP OSS architecture</title>
+  <desc id="dsc">Your apps speak one OpenAI- or Anthropic-compatible API to the AIBP gateway, which applies API key auth, rate limiting and budgets, guardrails, caching, routing and failover, and observability, then dispatches to providers including OpenAI, Anthropic, Google Gemini, AWS Bedrock, Azure OpenAI, DeepSeek, and any OpenAI-compatible endpoint.</desc>
+  <defs>
+    <marker id="arw" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2f54eb"/>
+    </marker>
+  </defs>
+  <style>
+    .bg{fill:#f6f8fc;}
+    .zlabel{fill:#6b7280;font-size:16px;font-weight:700;letter-spacing:2px;}
+    .pill{fill:#ffffff;stroke:#dfe3ee;stroke-width:1.5;}
+    .ptext{fill:#1f2733;font-size:18px;font-weight:600;}
+    .cap{fill:#8a909c;font-size:15px;}
+    .gw{fill:#ffffff;stroke:#2f54eb;stroke-width:2.5;}
+    .gwtitle{fill:#2f54eb;font-size:27px;font-weight:800;}
+    .gwsub{fill:#8a909c;font-size:15.5px;font-weight:600;}
+    .chip{fill:#eef2ff;stroke:#c7d2fe;stroke-width:1.5;}
+    .ctext{fill:#1e2746;font-size:18px;font-weight:700;}
+    .csub{fill:#6b7280;font-size:14px;}
+    .obs{fill:#f0f4ff;stroke:#c7d2fe;stroke-width:1.5;}
+    .otext{fill:#3a4668;font-size:16px;font-weight:600;}
+    .flow{stroke:#2f54eb;stroke-width:3;fill:none;}
+    .dot{fill:#2f54eb;}
+  </style>
+
+  <rect class="bg" x="0" y="0" width="1080" height="700" rx="22"/>
+
+  <!-- LEFT: apps -->
+  <text class="zlabel" x="40" y="62">YOUR APPS &amp; AGENTS</text>

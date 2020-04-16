@@ -307,3 +307,4 @@ pub(crate) async fn resolve(
         }
     };
 
+    let (attempt, route_name): (AttemptModel, Option<String>) = match pick.winner {
