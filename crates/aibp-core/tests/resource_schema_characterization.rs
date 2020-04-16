@@ -481,3 +481,4 @@ fn provider_key_corpus() {
     );
 }
 
+#[test]
