@@ -86,3 +86,6 @@ describe("guardrail call failure logs its underlying cause", () => {
         provider: "openai",
         model_name: "gpt-4o-mini",
         provider_key_id: pk.id,
+      });
+      const guardrail = await seed.createGuardrail(
+        {

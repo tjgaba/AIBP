@@ -150,3 +150,6 @@ impl OpenaiModerationGuardrail {
             .post(&url)
             .bearer_auth(&self.api_key)
             .json(&body)
+            .send();
+
+        let resp = match clock.within(future).await {

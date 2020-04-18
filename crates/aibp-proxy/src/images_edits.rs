@@ -248,3 +248,6 @@ pub async fn image_edits(
                 crate::operation::IMAGE_EDIT,
                 &request_id,
                 &attributed.requested_model,
+                &api_key_id,
+                &client,
+                &crate::usage_attr::applied_guardrails(&audit),
