@@ -124,3 +124,6 @@ fn model_list(state: &ProxyState, auth: &AuthenticatedKey) -> Json<ModelList> {
         .collect();
 
     // Stable ordering so clients see a deterministic list.
+    data.sort_by(|a, b| a.id.cmp(&b.id));
+
+    Json(ModelList {

@@ -1,0 +1,18 @@
+import { EtcdClient, etcdEndpoint, etcdEndpointForPool, onCI } from "./etcd.js";
+import { configuredEtcdEndpoints, forkBudget } from "./forks.js";
+
+/**
+ * Probe one endpoint, retrying before calling it dead.
+ *
+ * A generous single timeout buys nothing against the failure this
+ * actually guards: a container still opening its listener REFUSES the
+ * connection in a few milliseconds rather than hanging, so a 5s budget
+ * returns false just as fast as a 50ms one. Only a retry spans a cold
+ * start — and it has to, because a false negative here fails the whole
+ * merge-blocking e2e leg before a single test runs. ping() escalates the
+ * same way on CI for the same reason.
+ */
+async function reachableWithRetry(endpoint: string): Promise<boolean> {
+  const client = new EtcdClient(endpoint);
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if (await client.reachable(2000)) return true;
