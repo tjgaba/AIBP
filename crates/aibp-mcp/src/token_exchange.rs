@@ -99,3 +99,4 @@ type Flight = Shared<BoxFuture<'static, Result<String, TokenExchangeFailure>>>;
 
 fn inflight() -> &'static Mutex<HashMap<String, Flight>> {
     static INFLIGHT: OnceLock<Mutex<HashMap<String, Flight>>> = OnceLock::new();
+    INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
