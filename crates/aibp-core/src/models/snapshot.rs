@@ -68,3 +68,6 @@ pub struct AibpSnapshot {
     /// Claim-mapping rules: `/aibp/<env>/claim_mappings/<uuid>`. When a
     /// verified JWT's subject binds to no API key directly, the enabled
     /// rules for the matched trust provider are evaluated in priority
+    /// order and the first match selects the key the request runs as.
+    pub claim_mappings: ResourceTable<ClaimMapping>,
+    /// Explicit passthrough bindings: `/aibp/<env>/passthrough_routes/<uuid>`.
