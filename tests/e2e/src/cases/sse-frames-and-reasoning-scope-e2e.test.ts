@@ -258,3 +258,7 @@ export async function checkInput(ctx) {
         `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"m","delta":"hello"}\n\n`,
         `event: response.completed\ndata: {"type":"response.completed",\ndata: "response":{"id":"resp_split","object":"response","status":"completed","model":"upstream-model-x",\ndata: "usage":{"input_tokens":${PROVIDER_PROMPT_TOKENS},"output_tokens":${PROVIDER_COMPLETION_TOKENS},"total_tokens":${PROVIDER_PROMPT_TOKENS + PROVIDER_COMPLETION_TOKENS}}}}\n\n`,
       ],
+    });
+    await seedScenario("split-frame-usage", upstream, "openai");
+
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
