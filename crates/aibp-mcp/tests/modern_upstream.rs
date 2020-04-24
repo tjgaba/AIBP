@@ -95,3 +95,6 @@ async fn stub_mcp(
     };
     let method_not_found = |what: &str| {
         (
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            serde_json::json!({
+                "jsonrpc": "2.0",

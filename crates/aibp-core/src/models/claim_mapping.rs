@@ -71,3 +71,6 @@ pub struct ClaimResolve {
 pub struct ClaimMapping {
     /// Human-readable mapping name, unique within the environment.
     #[schemars(length(min = 1))]
+    pub name: String,
+
+    /// Name of the OIDC provider whose tokens this mapping applies to.

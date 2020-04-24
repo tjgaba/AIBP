@@ -61,3 +61,6 @@ function chat(proxyUrl: string, headers: Record<string, string> = {}): Promise<R
     body: JSON.stringify({
       model: "drain-obs",
       messages: [{ role: "user", content: "hi" }],
+    }),
+  });
+}

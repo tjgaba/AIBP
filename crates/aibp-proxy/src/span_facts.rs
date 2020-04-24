@@ -52,3 +52,5 @@ pub(crate) fn upstream_facts(
             .as_deref()
             .and_then(|id| snap.provider_keys.get_by_id(id));
         let pk = pk.as_ref().map(|e| &e.value);
+        let vendor = pk
+            .map(|p| p.provider.as_str())
