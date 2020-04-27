@@ -48,3 +48,7 @@ async function startCountingUpstream(): Promise<CountingUpstream> {
     res.statusCode = 200;
     res.setHeader("content-type", "application/json");
     res.end(
+      JSON.stringify({
+        id: "cmpl-pool",
+        object: "chat.completion",
+        created: 0,
