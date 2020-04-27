@@ -459,3 +459,4 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
     "mcp",
     "a2a",
     "unknown",
+    "files",
