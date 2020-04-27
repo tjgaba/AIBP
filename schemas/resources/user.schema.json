@@ -8,3 +8,5 @@
       "type": "string"
     },
     "tags": {
+      "additionalProperties": {
+        "maxLength": 128,

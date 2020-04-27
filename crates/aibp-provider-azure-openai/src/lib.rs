@@ -23,3 +23,6 @@
 //!   `{tenant_id, client_id, client_secret}`) by checking the leading
 //!   character. The AAD path mints + caches tokens in-process via the
 //!   client_credentials grant (no JWT signing) and sends
+//!   `Authorization: Bearer <token>` instead of the `api-key:` header.
+//!   Backward-compatible — existing api-key deployments keep working
+//!   unchanged.
