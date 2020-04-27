@@ -58,3 +58,4 @@ interface MockSls {
 async function startMockSls(): Promise<MockSls> {
   const requests: CapturedPutLogs[] = [];
   const server: Server = createServer((req, res) => {
+    // Only the byte count matters here (lz4+protobuf decoding lives in the

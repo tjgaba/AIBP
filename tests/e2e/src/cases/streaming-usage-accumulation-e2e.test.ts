@@ -63,3 +63,6 @@ const NON_STREAM_BODY = {
     total_tokens: TOTAL_TOKENS,
   },
 };
+
+const STREAM_EVENTS = [
+  '{"id":"chatcmpl-stream-1","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}],"usage":null}',
