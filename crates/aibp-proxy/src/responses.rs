@@ -1545,3 +1545,4 @@ async fn responses_to_target(
                     if !saw_chunk && read_to.is_some() {
                         let err = crate::cooldown::note_failure(
                             &state.runtime_status,
+                            model_id,

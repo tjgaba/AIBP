@@ -45,3 +45,7 @@ pub(crate) fn synth_chat_response(model: &str, text: String) -> ChatResponse {
 pub(crate) struct EosOutputScan {
     chain: Arc<aibp_guardrails::GuardrailChain>,
     upstream_model: String,
+}
+
+impl EosOutputScan {
+    pub(crate) fn new(
