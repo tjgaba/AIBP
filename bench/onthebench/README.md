@@ -22,3 +22,7 @@ disposable; a rebuilt box only needs passwordless ssh + sudo and this harness.
 
 ## Methodology
 
+Replicates the published onthebench setup (https://onthebench.ai/gateways/performance):
+
+- **Core split** — three disjoint pinned groups via `taskset`: gateway `0-3`
+  (4 cores), load generator `4-9` (6), mock upstream `10-15` (6). Neither

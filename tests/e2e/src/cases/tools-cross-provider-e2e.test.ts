@@ -84,3 +84,7 @@ describe("tools cross-provider e2e: OpenAI tools → Anthropic upstream tool_use
           },
         ],
         stop_reason: "tool_use",
+        usage: { input_tokens: 12, output_tokens: 8 },
+      },
+    });
+    app = await spawnApp();
