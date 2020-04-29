@@ -152,3 +152,4 @@ describe("status/config: etcd watch source", () => {
     expect(cfg!.source.observed_revision!).toBeGreaterThanOrEqual(
       cfg!.applied!.applied_revision!,
     );
+    expect(cfg!.source.source_hash).toMatch(/^[0-9a-f]{64}$/);
