@@ -45,3 +45,5 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
   let app: SpawnedApp | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

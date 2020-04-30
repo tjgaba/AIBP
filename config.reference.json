@@ -42,3 +42,5 @@
       "snapshot_cache_enabled": false,
       "snapshot_cache_path": null
     },
+    "observability": {
+      "access_log": true,
