@@ -26,3 +26,6 @@ function startUpstream(received: Received[]): Server {
     req.on("end", () => {
       const body = JSON.parse(raw || "{}") as Record<string, unknown>;
       const model = String(body.model ?? "");
+      received.push({ model, body });
+      if (body.stream_options !== undefined && body.stream !== true) {
+        res.writeHead(400, { "content-type": "application/json" });

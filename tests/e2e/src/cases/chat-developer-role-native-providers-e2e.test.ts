@@ -62,3 +62,5 @@ async function startJsonUpstream(reply: unknown): Promise<RecordingUpstream> {
   };
 }
 
+describe("chat developer role → native provider instruction slots", () => {
+  let app: SpawnedApp | undefined;
