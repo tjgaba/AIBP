@@ -63,3 +63,5 @@ interface ProviderCase {
   readonly upstreamModelId: string;
   readonly displayName: string;
   // The wire shape the upstream sends back on a 400. Each provider
+  // has its OWN native shape; the gateway must translate to OpenAI.
+  readonly nativeErrorBody: unknown;

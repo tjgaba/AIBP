@@ -1,0 +1,25 @@
+// Encoder for the AWS event-stream wire (`application/vnd.amazon.eventstream`)
+// that Bedrock's ConverseStream answers with, so a mock upstream can serve
+// a real-shaped stream to the gateway's AWS SDK client.
+//
+// Frame: total length (u32 BE) | headers length (u32 BE) | prelude CRC32 |
+// headers | payload | message CRC32. Each header is name length (u8) | name |
+// value type (u8, 7 = string) | value length (u16 BE) | value.
+// https://docs.aws.amazon.com/transcribe/latest/dg/streaming-setting-up.html#streaming-event-stream
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (const byte of buf) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
