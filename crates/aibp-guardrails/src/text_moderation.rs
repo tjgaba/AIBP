@@ -206,3 +206,4 @@ impl TextModerationGuardrail {
     /// Apply the threshold + blocklist policy to one analyze response.
     /// Returns the block reason, or `None` when the chunk is clean.
     fn violation_reason(&self, resp: &AnalyzeResponse) -> Option<String> {
+        for cat in &resp.categories_analysis {
