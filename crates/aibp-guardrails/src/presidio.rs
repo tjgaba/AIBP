@@ -238,3 +238,5 @@ impl PresidioGuardrail {
             if crate::too_large::body_says_too_large(&response_body) {
                 tracing::error!(
                     guardrail_name = %self.row_name,
+                    http_status = status.as_u16(),
+                    response_body = %response_body,

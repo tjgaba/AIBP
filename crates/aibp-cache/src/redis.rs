@@ -45,3 +45,7 @@ impl std::fmt::Debug for RedisCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RedisCache")
             .field("ttl_secs", &self.ttl_secs)
+            .field("prefix", &self.prefix)
+            .finish_non_exhaustive()
+    }
+}
