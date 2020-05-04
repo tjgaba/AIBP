@@ -38,3 +38,6 @@ interface Mock {
 async function startMock(): Promise<Mock> {
   const received = new Map<string, number>();
   const server = createServer(async (req: IncomingMessage, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));

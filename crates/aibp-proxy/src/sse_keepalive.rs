@@ -26,3 +26,6 @@ static INTERVAL: OnceLock<Option<Duration>> = OnceLock::new();
 
 /// Install the process-wide heartbeat interval. `None` disables it.
 /// Called once during boot, before any streaming response is built; later
+/// calls are ignored.
+pub fn init(interval: Option<Duration>) {
+    let _ = INTERVAL.set(interval);

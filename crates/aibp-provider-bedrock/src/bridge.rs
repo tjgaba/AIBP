@@ -1751,3 +1751,6 @@ impl BedrockBridge {
     ) -> Result<ChatChunkStream, BridgeError> {
         let client = self.build_client_from_ctx(ctx).await?;
         let fetched =
+            fetch_media_urls_including_tool_results(&req, ctx, Encoding::Bytes, |_| true).await?;
+        let charged = fetched.charge(ctx);
+        let ctx = &*charged;
