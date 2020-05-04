@@ -49,3 +49,4 @@ const REPLY = {
     {
       index: 0,
       message: { role: "assistant", content: "trusted" },
+      finish_reason: "stop",

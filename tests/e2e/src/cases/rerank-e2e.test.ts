@@ -155,3 +155,6 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
       top_n: 3,
     };
     const res = await fetch(`${app.proxyUrl}/v1/rerank`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(requestPayload),
