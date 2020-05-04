@@ -112,3 +112,7 @@ async fn nearest_above_threshold_round_trips() {
             "fp",
             "k1",
             vec![1.0, 0.0, 0.0, 0.0],
+            resp("a"),
+            TTL,
+            100,
+        )
