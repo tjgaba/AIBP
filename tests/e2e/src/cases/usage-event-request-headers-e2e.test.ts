@@ -76,3 +76,7 @@ describe("exporters record the request and upstream response headers they list",
           },
         },
         (res) => {
+          res.resume();
+          res.on("end", () =>
+            resolve({
+              status: res.statusCode ?? 0,

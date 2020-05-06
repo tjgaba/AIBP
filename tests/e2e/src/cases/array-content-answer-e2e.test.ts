@@ -81,3 +81,4 @@ const reasoningReply = (part: unknown, withUsage = true) => ({
 const LONG_THINKING = "Considering every European capital in turn before settling on one. ".repeat(20);
 
 interface OtlpReceiver {
+  url: string;
