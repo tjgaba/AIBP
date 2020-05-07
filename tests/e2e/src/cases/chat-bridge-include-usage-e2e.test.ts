@@ -74,3 +74,7 @@ const ANTHROPIC_FIELDS = new Set([
 // Claude on Vertex AI takes the version in the body and the model in the URL.
 const VERTEX_CLAUDE_FIELDS = new Set([...ANTHROPIC_FIELDS, "anthropic_version"]);
 
+function anthropicStream(): string {
+  return [
+    {
+      type: "message_start",

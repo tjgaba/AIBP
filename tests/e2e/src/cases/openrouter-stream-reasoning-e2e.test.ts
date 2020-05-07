@@ -30,3 +30,5 @@ const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
 
+const REASONING_A = "Let me think. ";
+const REASONING_B = "6 * 7 = 42.";
