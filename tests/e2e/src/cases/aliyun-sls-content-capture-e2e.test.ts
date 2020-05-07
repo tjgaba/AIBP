@@ -71,3 +71,6 @@ async function seedRouting(
     api_base: `${streamUpstream.baseUrl}/v1`,
   });
   await seed.createModel({
+    display_name: "content-capture-stream-model",
+    provider: "openai",
+    model_name: "gpt-4o-mini",

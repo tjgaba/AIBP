@@ -8,3 +8,5 @@ repository.workspace = true
 authors.workspace = true
 description = "aibp: etcd config provider with watch supervisor"
 
+[dependencies]
+aibp-core = { path = "../aibp-core" }
