@@ -155,3 +155,5 @@ async function startBatchUpstream() {
       }
       if (req.method === "GET" && path === "/v1/batches/batch_tt") {
         return json({
+          id: "batch_tt",
+          object: "batch",

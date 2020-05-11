@@ -11,3 +11,5 @@ use crate::error::AdminError;
 use crate::state::AdminState;
 
 pub async fn list_observability_exporters(
+    _auth: AdminAuth,
+    State(state): State<AdminState>,
