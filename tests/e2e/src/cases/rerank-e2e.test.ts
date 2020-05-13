@@ -158,3 +158,5 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
       method: "POST",
       headers,
       body: JSON.stringify(requestPayload),
+    });
+
