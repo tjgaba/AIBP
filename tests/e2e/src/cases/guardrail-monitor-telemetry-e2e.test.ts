@@ -47,3 +47,4 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

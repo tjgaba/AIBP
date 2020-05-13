@@ -118,3 +118,5 @@ async function waitForSpans(
 }
 
 const OK_BODY = {
+  id: "cmpl-client-reqid",
+  object: "chat.completion",

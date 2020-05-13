@@ -99,3 +99,7 @@ impl PricingIndex {
     /// names, then the model's own inline `cost`, then nothing.
     ///
     /// Every reader of a model's price goes through here, so ranking and
+    /// the usage events cannot disagree about what a model costs.
+    pub fn resolve<'a>(&'a self, model: &'a Model) -> Option<&'a ModelCost> {
+        model
+            .pricing_key

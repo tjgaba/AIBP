@@ -34,3 +34,7 @@ test("a line that has not been written yet is waited for, not missed", async () 
     "the completion line",
   );
   expect(hit).toContain("status=200");
+});
+
+test("a line already in the output is returned on the first read", async () => {
+  const app = fakeApp(() => "proxy request completed status=200\n");
