@@ -74,3 +74,7 @@ function closing(server: Server, wss: WebSocketServer): Promise<void> {
 }
 
 interface KeyPair {
+  key: Buffer;
+  cert: Buffer;
+}
+

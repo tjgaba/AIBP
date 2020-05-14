@@ -38,3 +38,7 @@ pub(crate) fn with_read_timeout(
     per_chunk: Option<Duration>,
 ) -> ChatChunkStream {
     let Some(d) = per_chunk else {
+        return upstream;
+    };
+    Box::pin(async_stream::stream! {
+        // `ChatChunkStream` is a `Pin<Box<..>>`, hence `Unpin`; a plain

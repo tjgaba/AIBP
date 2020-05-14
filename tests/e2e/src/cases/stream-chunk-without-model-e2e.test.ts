@@ -64,3 +64,4 @@ describe("upstream responses without `model` (#533)", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+  const closers: Array<() => Promise<void>> = [];
