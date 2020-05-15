@@ -323,3 +323,7 @@ describe("client-facing model echo e2e: the response names what the caller asked
   test("/v1/responses streamed: a final frame the upstream never terminated still echoes the alias", async (ctx) => {
     if (!etcdReachable || !app || !seed) return void ctx.skip();
 
+    // Mid-stream a fragment is a frame still arriving and must be held. At
+    // EOF it is a frame the upstream never closed — and on this surface that
+    // is `response.completed`, the event an SDK builds its final Response
+    // object from. No guardrail here: this is the ordinary configuration, so

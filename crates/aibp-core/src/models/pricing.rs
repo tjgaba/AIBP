@@ -103,3 +103,5 @@ impl PricingIndex {
     pub fn resolve<'a>(&'a self, model: &'a Model) -> Option<&'a ModelCost> {
         model
             .pricing_key
+            .as_deref()
+            .and_then(|key| self.get(key))

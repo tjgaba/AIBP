@@ -207,3 +207,4 @@ impl TextModerationGuardrail {
     /// Returns the block reason, or `None` when the chunk is clean.
     fn violation_reason(&self, resp: &AnalyzeResponse) -> Option<String> {
         for cat in &resp.categories_analysis {
+            let threshold = self

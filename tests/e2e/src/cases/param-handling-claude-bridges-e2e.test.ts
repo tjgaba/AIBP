@@ -139,3 +139,6 @@ async function startUpstream() {
           stopReason: "end_turn",
           usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 },
           metrics: { latencyMs: 1 },
+        });
+      }
+      json(404, { message: `no route ${path}` });
