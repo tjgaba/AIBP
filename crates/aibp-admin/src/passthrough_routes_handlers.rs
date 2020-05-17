@@ -1,0 +1,11 @@
+//! Read handlers for `/admin/v1/passthrough_routes`: list and get-by-id,
+//! same shape as [`crate::mcp_servers_handlers`]. Cross-field coupling
+//! (match dimensions, target shape, per-mode required companions) lives in
+//! the canonical schema, enforced on every declarative write path.
+
+use aibp_core::resource::ResourceEntry;
+use aibp_core::PassthroughRoute;
+use axum::extract::{Path, State};
+use axum::Json;
+
+use crate::auth::AdminAuth;

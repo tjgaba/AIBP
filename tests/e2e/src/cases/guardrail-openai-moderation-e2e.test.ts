@@ -58,3 +58,7 @@ async function startModerationMock(): Promise<ModerationMock> {
 
       if (input.includes(ERROR_MARKER)) {
         res.statusCode = 500;
+        res.end("mock moderation outage");
+        return;
+      }
+
