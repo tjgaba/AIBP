@@ -49,3 +49,7 @@ impl std::fmt::Debug for RedisCache {
             .finish_non_exhaustive()
     }
 }
+
+impl RedisCache {
+    /// Connect on a policy of this cache's own.
+    ///
