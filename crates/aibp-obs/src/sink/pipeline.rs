@@ -233,3 +233,4 @@ impl SinkHandle {
     }
 }
 
+/// The per-sink worker: drains the queue, batches, and delivers with
