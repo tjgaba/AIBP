@@ -60,3 +60,6 @@
         "reason": {
           "allOf": [
             {
+              "$ref": "#/definitions/BudgetReason"
+            }
+          ],

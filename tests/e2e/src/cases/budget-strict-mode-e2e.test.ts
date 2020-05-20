@@ -37,3 +37,5 @@ describe("strict budget mode follows usage delivery", () => {
   let upstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
 
+  const chat = (key: string, model: string) =>
+    new ProxyClient(app!.proxyUrl, key).chat({ model, messages: [{ role: "user", content: "hi" }] });
