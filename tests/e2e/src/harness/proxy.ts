@@ -18,3 +18,5 @@ export interface ProxyResponse {
  * where we want to inspect raw status codes, headers, or non-OpenAI
  * endpoints (e.g. `/v1/messages`, `/passthrough/...`).
  */
+export class ProxyClient {
+  constructor(

@@ -35,3 +35,6 @@ const HEADERS = {
 };
 
 /** Model whose bridge implements chat and nothing else. */
+const CHAT_ONLY = "capability-gap-model";
+/** Same bridge, but declared `provider: openai` so `/v1/images/generations` dispatches. */
+const CHAT_ONLY_IMAGES = "capability-gap-images";

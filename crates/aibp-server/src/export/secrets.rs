@@ -75,3 +75,7 @@ impl RedactionCtx<'_> {
 /// Uppercase a label and replace every non-alphanumeric byte with `_`
 /// so it is a legal, stable environment-variable fragment. Not collapsed
 /// or trimmed — determinism matters more than prettiness, and the raw
+/// shape stays recognizable (`openai-prod` → `OPENAI_PROD`).
+pub fn sanitize(label: &str) -> String {
+    label
+        .chars()
