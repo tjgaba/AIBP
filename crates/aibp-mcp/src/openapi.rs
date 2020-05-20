@@ -233,3 +233,7 @@ impl OpenApiBridge {
                     request.header(reqwest::header::AUTHORIZATION, value)
                 }
                 None => request,
+            },
+            McpAuthType::OAuth2TokenExchange if claims("authorization") => request,
+            McpAuthType::OAuth2TokenExchange => {
+                request.bearer_auth(self.token_exchange().token(deadline).await?)
