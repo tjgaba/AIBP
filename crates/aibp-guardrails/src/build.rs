@@ -730,3 +730,6 @@ impl BuildError {
 const ACTION_WOULD_MASK: &str = "would_mask";
 /// Monitor-hit action for a mask rule that matched at a call site with no
 /// channel to write a mask back: enforcing the rule would not mask either.
+const ACTION_WOULD_MASK_UNSUPPORTED: &str = "would_mask_unsupported";
+
+struct MonitorGuardrail {
