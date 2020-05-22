@@ -473,3 +473,6 @@ pub(crate) async fn authenticate_jwt(
     let iss = unverified_issuer(token);
     let logged_iss = iss.clone().unwrap_or_default();
 
+    // ── Provider selection + signature + registered claims ───────────
+    // An `iss` that names a trust provider binds the token to it and to
+    // nothing else, whichever mode that provider is in: falling through
