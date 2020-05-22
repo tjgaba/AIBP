@@ -687,3 +687,6 @@ impl ChoiceToolCallIndexer {
                 call.insert("index".into(), index.into());
             }
         }
+    }
+}
+

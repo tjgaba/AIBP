@@ -1,0 +1,21 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  EtcdClient,
+  SeedClient,
+  spawnApp,
+  startOpenAiUpstream,
+  waitConfigPropagation,
+  type OpenAiUpstream,
+  type SpawnedApp,
+} from "../harness/index.js";
+
+// E2E: non-streaming /v1/messages runs OUTPUT guardrails (#448 #22).
+// Pre-fix the /v1/messages response was returned without any output
+// check. Here a cross-provider /v1/messages request (Anthropic protocol →
+// OpenAI bridge) gets the mock's canned "mock reply"; an output guardrail
+// blocking the literal "reply" must reject the response rather than
+// return it.
+
+const CALLER = "sk-msgout-gr-caller";
+const HASH = createHash("sha256").update(CALLER).digest("hex");

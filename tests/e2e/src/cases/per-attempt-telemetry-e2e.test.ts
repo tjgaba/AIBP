@@ -152,3 +152,6 @@ async function waitForAttemptSpans(
   throw new Error(
     `expected ${count} attempt spans for request_id=${requestId}, ` +
       `saw ${matching().length}`,
+  );
+}
+
