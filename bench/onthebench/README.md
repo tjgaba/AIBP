@@ -26,3 +26,6 @@ Replicates the published onthebench setup (https://onthebench.ai/gateways/perfor
 
 - **Core split** — three disjoint pinned groups via `taskset`: gateway `0-3`
   (4 cores), load generator `4-9` (6), mock upstream `10-15` (6). Neither
+  instrument can starve the gateway or bottleneck it.
+- **Instruments** — the prebuilt `otb` load generator and `mock` upstream
+  from the public benchmark rig release
