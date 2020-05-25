@@ -1,0 +1,24 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createServer, type ServerResponse } from "node:http";
+import { once } from "node:events";
+import { expect, test } from "vitest";
+import {
+  EtcdClient, ProxyClient, spawnApp, waitConfigPropagation, type SpawnedApp,
+} from "../harness/index.js";
+
+test("configuration replacement preserves held requests and accepts cancellation", async (ctx) => {
+  const etcd = new EtcdClient();
+  if (!(await etcd.ping())) {
+    ctx.skip();
+    return;
+  }
+  const held: ServerResponse[] = [];
+  const upstream = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => held.push(res));
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  const address = upstream.address();
+  if (!address || typeof address === "string") throw new Error("missing upstream port");
+  let app: SpawnedApp | undefined;
