@@ -10,3 +10,5 @@ ACCEPT="application/vnd.oci.image.index.v1+json,application/vnd.docker.distribut
 manifest() { curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: $ACCEPT" "https://ghcr.io/v2/api7/aibp/manifests/$1"; }
 
 # Published tags are multi-arch indexes, and GHCR serves the index whatever
+# the Accept header asks for — so resolve this sandbox's architecture to the
+# single-platform manifest that actually carries the layers.

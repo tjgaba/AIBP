@@ -22,3 +22,5 @@ use sha2::{Digest, Sha256};
 /// credentials with the same fingerprint are interchangeable, which is
 /// what lets provider keys backed by one credential share a token
 /// slot.
+pub fn credential_fingerprint(fields: &[&str]) -> String {
+    let mut hasher = Sha256::new();

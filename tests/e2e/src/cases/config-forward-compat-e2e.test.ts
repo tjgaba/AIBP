@@ -96,3 +96,4 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
       model_name: "gpt-4o-mini",
       provider_key_id: pk.id,
     });
+  });
