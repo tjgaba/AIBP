@@ -32,3 +32,6 @@ function okBody(content: string) {
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
 }
+
+describe("latency-aware (least_latency) routing e2e", () => {
+  let app: SpawnedApp | undefined;

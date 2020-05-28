@@ -62,3 +62,7 @@ async fn watch_stream_delivers_events_after_put() {
 
     // Write a key via a separate client so the watch should see it.
     let mut writer = Client::connect([url.as_str()], None)
+        .await
+        .expect("writer connect");
+    let test_key = format!("{prefix}/models/watch-test");
+    let test_value = br#"{"display_name":"t","provider":"openai","model_name":"gpt-4o","provider_key_id":"11111111-1111-1111-1111-111111111111"}"#;

@@ -16,3 +16,4 @@
 # crates/aibp-core/src/version.rs. The cargo target dir is always this
 # checkout's own `target/`, never one shared with another worktree.
 #
+# pgo runs the three phases, FAIL-CLOSED — any phase failing fails the script

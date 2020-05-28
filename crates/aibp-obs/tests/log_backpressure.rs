@@ -18,3 +18,6 @@ const CHILD_ENV: &str = "AIBP_LOG_BACKPRESSURE_CHILD";
 const EVENTS: usize = 200_000;
 /// Marker the child writes to stdout once every event has been emitted.
 const EMITTED: &str = "child-emitted-after-ms=";
+
+#[test]
+fn a_log_consumer_that_stops_reading_costs_lines_not_progress() {
