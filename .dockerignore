@@ -2,3 +2,4 @@
 # so the build context carries only what the Dockerfile copies.
 *
 !bin/aibp-*
+!bin/pgo-verified-*.json

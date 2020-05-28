@@ -127,3 +127,7 @@ fn model_list(state: &ProxyState, auth: &AuthenticatedKey) -> Json<ModelList> {
     data.sort_by(|a, b| a.id.cmp(&b.id));
 
     Json(ModelList {
+        object: "list",
+        data,
+    })
+}
