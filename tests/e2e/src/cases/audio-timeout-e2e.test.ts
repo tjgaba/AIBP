@@ -40,3 +40,4 @@ function chatReply(content: string): unknown {
       { index: 0, message: { role: "assistant", content }, finish_reason: "stop" },
     ],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };

@@ -569,3 +569,7 @@ pub struct UsageEvent {
     pub applied_guardrails: Vec<AppliedGuardrail>,
 
     /// Per-detector count of spans a `kind: "pii"` guardrail masked on this
+    /// request (input + output merged), e.g. `{"email": 2}`. Detector names
+    /// only — masked values are never captured (#932), so a compliance audit
+    /// sees THAT redaction happened without the event becoming a PII sink.
+    /// Empty (no redaction) is omitted from the wire; cp-api's `/dp/telemetry`

@@ -37,3 +37,5 @@ const ZERO_USAGE = {
   prompt_tokens: 7,
   completion_tokens: 3,
   total_tokens: 10,
+  prompt_tokens_details: { cached_tokens: 0, audio_tokens: 0 },
+  completion_tokens_details: {

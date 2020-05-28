@@ -58,3 +58,6 @@ const VEC_HELLO = [0.11, 0.22, 0.33, 0.44, 0.55];
 const VEC_WORLD = [-0.5, -0.4, -0.3, -0.2, -0.1];
 const VEC_FOO = [0.01, 0.02, 0.03, 0.04, 0.05];
 
+describe("embeddings e2e: /v1/embeddings dispatch + response passthrough", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
