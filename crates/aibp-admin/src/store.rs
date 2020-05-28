@@ -72,3 +72,7 @@ pub trait ConfigStore: Send + Sync + 'static {
         &self,
     ) -> Result<Vec<ResourceEntry<PassthroughRoute>>, StoreError>;
 }
+
+/// In-memory store. Thread-safe via DashMap; mainly used by tests, but
+/// also a viable fallback for single-process development runs.
+#[derive(Debug, Default)]

@@ -58,3 +58,7 @@ describe("gauge retirement e2e: a deleted key stops reporting", () => {
   /** The `aibp_ratelimit_remaining_requests` line for the seeded key. */
   function remainingLine(scrape: string): string | undefined {
     return scrape
+      .split("\n")
+      .find(
+        (l) =>
+          l.startsWith("aibp_ratelimit_remaining_requests{") &&
