@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 # Build a local gateway image of this checkout, through the same path CI uses:
 # scripts/build-image-binary.sh compiles `aibp` on the host (thin-LTO
+# `release-thin` profile, never PGO) into this worktree's own target/, and the
