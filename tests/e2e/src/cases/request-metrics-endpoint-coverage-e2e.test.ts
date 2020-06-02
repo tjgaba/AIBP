@@ -47,3 +47,5 @@ describe("request metrics endpoint coverage e2e", () => {
     const seed = new SeedClient(etcd, app.etcdPrefix);
 
     const pk = await seed.createProviderKey({
+      display_name: `${MODEL}-pk`,
+      secret: "sk-mock",

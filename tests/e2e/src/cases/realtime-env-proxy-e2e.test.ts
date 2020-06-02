@@ -78,3 +78,6 @@ interface KeyPair {
   cert: Buffer;
 }
 
+/** A self-signed certificate for `PROXIED_HOST` and `localhost`, or
+ * `undefined` without openssl. */
+function selfSigned(): KeyPair | undefined {
