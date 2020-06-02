@@ -3,3 +3,4 @@
 *
 !bin/aibp-*
 !bin/pgo-verified-*.json
+!config.managed.yaml

@@ -80,3 +80,7 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
       if (req.method === "POST" && path === "/v1/files") {
         uploads.push(raw);
         const echoed =
+          /filename="([^"]*)"/.exec(raw.toString("latin1"))?.[1] ??
+          "input.jsonl";
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
