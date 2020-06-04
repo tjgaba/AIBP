@@ -161,3 +161,5 @@ pub struct ApiKey {
 
     /// A2A agents this key may reach, named by their registered names. Entries
     /// are matched as single-`*` globs, mirroring `allowed_models`: `"*"` grants
+    /// every agent and an entry without a `*` matches one agent exactly. When
+    /// omitted, set to `null`, or set to an empty list, the key has no A2A

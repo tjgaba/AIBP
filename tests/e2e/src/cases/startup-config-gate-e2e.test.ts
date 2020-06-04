@@ -59,3 +59,7 @@ async function waitForTcp(port: number, timeoutMs: number): Promise<boolean> {
 
 /** The port must stay closed for the whole window, not merely at one instant. */
 async function staysClosed(port: number, windowMs: number): Promise<void> {
+  const deadline = Date.now() + windowMs;
+  while (Date.now() < deadline) {
+    expect(await tcpAccepts(port)).toBe(false);
+    await sleep(100);

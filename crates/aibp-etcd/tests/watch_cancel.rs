@@ -96,3 +96,7 @@ fn watch_response_frame(
 /// How the fake etcd answers each watch create.
 #[derive(Clone, Copy)]
 enum WatchAnswer {
+    /// Confirms the watch, then cancels it on a stream it keeps open —
+    /// what kine sends a watcher it dropped as a slow consumer.
+    CreatedThenCancelled {
+        compact_revision: i64,
