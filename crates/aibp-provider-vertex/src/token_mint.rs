@@ -95,3 +95,6 @@ impl ServiceAccountKey {
         }
         if self.token_uri.is_empty() {
             return Err(BridgeError::InvalidUpstreamCredentials(
+                "vertex service_account_json.token_uri is empty".into(),
+            ));
+        }

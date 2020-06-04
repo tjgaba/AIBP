@@ -28,3 +28,5 @@
       "type": "array"
     },
     "bound_claims": {
+      "additionalProperties": {
+        "$ref": "#/definitions/BoundClaimExpect"
