@@ -460,3 +460,7 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
     "a2a",
     "unknown",
     "files",
+    "batches",
+    "fine_tuning",
+];
+

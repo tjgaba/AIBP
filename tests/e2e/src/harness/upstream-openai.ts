@@ -59,3 +59,7 @@ export interface OpenAiUpstreamOptions {
    */
   rawBody?: string | Buffer;
   /**
+   * `rawBody` split into chunks written one at a time, `eventDelayMs`
+   * apart, so a spec can tell a relayed body from a buffered one: an
+   * upstream that trickles its bytes is only visibly trickling
+   * downstream if the gateway forwards them as they arrive. Takes

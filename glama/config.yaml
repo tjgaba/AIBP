@@ -1,3 +1,4 @@
 resources_file: /app/glama/resources.yaml
 
 proxy:
+  addr: "127.0.0.1:3000"
