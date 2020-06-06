@@ -58,3 +58,7 @@ async function startModerationMock(): Promise<{ baseUrl: string; close(): Promis
         server.close((err) => (err ? reject(err) : resolve())),
       ),
   };
+}
+
+function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({

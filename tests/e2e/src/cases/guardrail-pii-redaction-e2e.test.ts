@@ -87,3 +87,5 @@ describe("pii guardrail e2e: mask + block on request and response", () => {
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     const pk = await seed.createProviderKey({
+      display_name: "pii-e2e-pk",
+      secret: "sk-mock",

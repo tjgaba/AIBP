@@ -53,3 +53,5 @@ describe("cache policy e2e: identical request hits cache", () => {
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: "cache-e2e",

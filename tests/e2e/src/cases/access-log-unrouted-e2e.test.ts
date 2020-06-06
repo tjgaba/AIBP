@@ -39,3 +39,7 @@ const LOGGED: readonly Probe[] = [
   },
   {
     label: "OAuth discovery, surface dormant",
+    method: "GET",
+    path: "/.well-known/oauth-protected-resource",
+    auth: false,
+    status: 404,
