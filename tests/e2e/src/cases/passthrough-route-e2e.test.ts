@@ -310,3 +310,4 @@ describe("passthrough-route e2e: explicit routes, BYO credentials, unclaimed pat
       "x-aibp-api-key": CRED_PLAINTEXT,
       authorization: "Basic dXNlcjpwdw==",
     });
+    expect(migrated.status).toBe(200);

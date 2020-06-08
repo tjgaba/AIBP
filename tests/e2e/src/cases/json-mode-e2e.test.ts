@@ -45,3 +45,6 @@ import {
 // References:
 // - OpenAI structured-outputs guide
 //   <https://platform.openai.com/docs/guides/structured-outputs>
+// - OpenAI Chat Completions API spec, response_format param
+//   <https://platform.openai.com/docs/api-reference/chat/create#chat-create-response_format>
+
