@@ -387,3 +387,6 @@ fn interpolation_error_names_kind_entry_and_field_path() {
     let contents = r#"
 _format_version: "1"
 provider_keys:
+  - display_name: pk
+    api_key: ${MISSING_KEY}
+"#;
