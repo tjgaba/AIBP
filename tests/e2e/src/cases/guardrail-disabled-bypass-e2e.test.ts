@@ -41,3 +41,4 @@ import {
 const CALLER_PLAINTEXT = "sk-gr-disabled-caller";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
+  .digest("hex");
