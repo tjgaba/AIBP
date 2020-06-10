@@ -487,3 +487,5 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
     } else {
         format!("{trimmed}/v1{path}")
     }
+}
+

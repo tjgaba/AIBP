@@ -101,3 +101,7 @@
         "rpd": {
           "description": "Tool calls per 86,400-second window.",
           "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
