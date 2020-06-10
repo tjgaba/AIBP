@@ -68,3 +68,6 @@ const stalled: ServerResponse[] = [];
 
 function startUpstream(): Server {
   return createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {

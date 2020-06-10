@@ -43,3 +43,6 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
     let mut chunks: Vec<String> = Vec::new();
     let mut start = 0usize;
     while start < chars.len() {
+        let hard_end = (start + max_chars).min(chars.len());
+        // Break after the last whitespace in the window so the separator
+        // stays with the chunk it followed — dropping it would make the
