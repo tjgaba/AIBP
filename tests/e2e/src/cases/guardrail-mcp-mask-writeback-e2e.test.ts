@@ -90,3 +90,7 @@ describe("mcp mask write-back e2e: /mcp", () => {
       method: "POST",
       headers: {
         authorization: `Bearer ${KEY}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify(body),

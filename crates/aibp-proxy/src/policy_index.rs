@@ -1,0 +1,47 @@
+use std::{collections::HashMap, sync::Arc};
+
+use aibp_core::{
+    models::{
+        ConditionInput, ConditionLogic, ConditionNode, ConditionOperator, ConditionValue,
+        PolicyDimension, PolicyScope, RateLimitPolicy,
+    },
+    resource::ResourceEntry,
+    snapshot::ResourceTable,
+};
+use arc_swap::ArcSwapOption;
+
+type Entry = Arc<ResourceEntry<RateLimitPolicy>>;
+
+pub(crate) struct PolicyIndex {
+    generation: u64,
+    entries: Vec<Entry>,
+    by_value: HashMap<PolicyDimension, HashMap<String, Vec<usize>>>,
+    fallback: Vec<usize>,
+}
+
+impl PolicyIndex {
+    fn build(table: &ResourceTable<RateLimitPolicy>) -> Self {
+        let mut index = Self {
+            generation: table.generation(),
+            entries: table.entries(),
+            by_value: HashMap::new(),
+            fallback: Vec::new(),
+        };
+        for (position, entry) in index.entries.iter().enumerate() {
+            if let Some((dimension, values)) = selector(&entry.value) {
+                let by_value = index.by_value.entry(dimension).or_default();
+                for value in values {
+                    by_value.entry(value).or_default().push(position);
+                }
+            } else {
+                index.fallback.push(position);
+            }
+        }
+        index
+    }
+
+    /// A superset of matching policies. Full conditions, schedules and the
+    /// request/target reservation phase still decide whether each one applies.
+    /// Model selectors include both dispatched target and caller-addressed parent.
+    pub(crate) fn candidates(&self, input: &ConditionInput<'_>) -> impl Iterator<Item = &Entry> {
+        let mut positions = self.fallback.clone();

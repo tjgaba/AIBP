@@ -41,3 +41,4 @@ const OUTPUT_TOKENS = 12;
 // streamed transcription came to bill zero tokens against the real
 // provider while this spec passed against an LF mock (#998 follow-up).
 const FRAME_END = "\r\n\r\n";
+const TRANSCRIPT_SSE = [

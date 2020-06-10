@@ -32,3 +32,5 @@ describe("graceful shutdown drains in-flight requests", () => {
   let sawRequest = () => {};
   const upstreamGotRequest = new Promise<void>((resolve) => {
     sawRequest = resolve;
+  });
+
