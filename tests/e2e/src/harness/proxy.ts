@@ -20,3 +20,7 @@ export interface ProxyResponse {
  */
 export class ProxyClient {
   constructor(
+    private readonly baseUrl: string,
+    private readonly apiKey: string,
+  ) {}
+

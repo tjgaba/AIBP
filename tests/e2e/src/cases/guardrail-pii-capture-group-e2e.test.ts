@@ -38,3 +38,5 @@ const NEGATIVES =
   "Elapsed: 12.345s Memory: 4.2 GB node 0.13um top.v:12:1 ip 10.2.255.1";
 
 // Mixed prompt: an English hit, the negatives, and a Chinese hit.
+const PROMPT = `EDA version: 12.1 ${NEGATIVES} 工具版本：2022.4 结束`;
+const PROMPT_MASKED = `EDA version: *** ${NEGATIVES} 工具版本：*** 结束`;

@@ -92,3 +92,7 @@ function openAiBody(): unknown {
       prompt_tokens: OAI_PROMPT_TOKENS,
       completion_tokens: OAI_COMPLETION_TOKENS,
       total_tokens: OAI_PROMPT_TOKENS + OAI_COMPLETION_TOKENS,
+      prompt_tokens_details: { cached_tokens: OAI_CACHED_TOKENS },
+    },
+  };
+}
