@@ -45,3 +45,5 @@ const ANTHROPIC_CALLER_KEY_HASH = createHash("sha256")
 describe("api_base tolerance e2e: endpoint suffix is stripped before dispatch", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  const upstreams: OpenAiUpstream[] = [];

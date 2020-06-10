@@ -350,3 +350,5 @@ struct HeartbeatBody<'a> {
     /// Resources served with unknown fields ignored, aggregated per
     /// (kind, field) with row counts (#871). Omitted when empty for the
     /// same historical-shape tolerance as `rejected_resources`; cp-api's
+    /// heartbeat handler accepts unknown fields, so an older CP simply
+    /// ignores this until AIBP-Cloud#1227 surfaces it.

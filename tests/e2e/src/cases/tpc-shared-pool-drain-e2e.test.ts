@@ -67,3 +67,7 @@ async function startMock(): Promise<Mock> {
     );
   });
   server.keepAliveTimeout = 120_000;
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { server, port: (server.address() as AddressInfo).port, received };
+}
+
