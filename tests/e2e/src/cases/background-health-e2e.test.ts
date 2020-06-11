@@ -47,3 +47,5 @@ describe("background health e2e", () => {
         id: "cmpl-stable-bg",
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [

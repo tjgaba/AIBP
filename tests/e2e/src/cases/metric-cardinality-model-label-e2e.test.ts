@@ -24,3 +24,6 @@ const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
 
+// Unique unknown model names; none of these is a configured model.
+const BOGUS_PREFIX = "cardinality-bomb-model-";
+const BOGUS_COUNT = 25;
