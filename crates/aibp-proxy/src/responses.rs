@@ -1546,3 +1546,6 @@ async fn responses_to_target(
                         let err = crate::cooldown::note_failure(
                             &state.runtime_status,
                             model_id,
+                            model.cooldown.as_ref(),
+                            aibp_gateway::BridgeError::StreamAborted,
+                        );

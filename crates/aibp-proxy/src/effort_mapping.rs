@@ -166,3 +166,5 @@ pub(crate) fn anthropic_native_request<'a>(
     (Cow::Owned(outbound), MappedEffort::AsWritten)
 }
 
+/// Whether the request turned reasoning off outright.
+fn thinking_is_disabled(body: &Value) -> bool {

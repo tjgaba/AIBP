@@ -90,3 +90,5 @@ describe("deployment-wide upstream timeout default", () => {
   let etcdReachable = false;
 
   let stalling: OpenAiUpstream | undefined;
+  let slowOk: OpenAiUpstream | undefined;
+  let streamStall: OpenAiUpstream | undefined;
