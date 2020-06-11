@@ -119,3 +119,4 @@ describe("applied_guardrails on every guardrail-governed surface", () => {
       endpoint: sls.url,
       project: SLS_PROJECT,
       logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,

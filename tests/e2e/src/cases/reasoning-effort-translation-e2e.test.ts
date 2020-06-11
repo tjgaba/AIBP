@@ -72,3 +72,7 @@ describe("Anthropic Messages → OpenAI upstream: effort tier reaches the upstre
     await seed.createModel({
       display_name: "effort-xprov",
       provider: "openai",
+      model_name: "gpt-4o",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({

@@ -168,3 +168,4 @@ describe("jwt auth e2e: OIDC trust providers + jwt_subject key binding", () => {
       allowed_models: ["*"],
       jwt_subject: "agent-disabled",
       jwt_provider: "mock-idp",
+      disabled: true,

@@ -45,3 +45,4 @@ impl PolicyIndex {
     /// Model selectors include both dispatched target and caller-addressed parent.
     pub(crate) fn candidates(&self, input: &ConditionInput<'_>) -> impl Iterator<Item = &Entry> {
         let mut positions = self.fallback.clone();
+        for (dimension, by_value) in &self.by_value {
