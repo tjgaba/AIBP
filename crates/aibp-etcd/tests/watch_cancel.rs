@@ -100,3 +100,6 @@ enum WatchAnswer {
     /// what kine sends a watcher it dropped as a slow consumer.
     CreatedThenCancelled {
         compact_revision: i64,
+        reason: &'static str,
+    },
+    /// Refuses the watch in the create response itself.
