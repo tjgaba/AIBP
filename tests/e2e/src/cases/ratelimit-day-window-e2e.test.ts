@@ -47,3 +47,5 @@ const CHAT_BODY = {
   ],
   usage: { prompt_tokens: 8, completion_tokens: 8, total_tokens: 16 },
 };
+
+describe("rate limit e2e: day window (#771)", () => {
