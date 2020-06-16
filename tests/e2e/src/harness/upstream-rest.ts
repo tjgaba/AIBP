@@ -25,3 +25,5 @@ export interface RestUpstream {
  * live interop partner its generated tools are called against.
  */
 export async function startRestUpstream(): Promise<RestUpstream> {
+  const token = "tok-erp-e2e";
+
