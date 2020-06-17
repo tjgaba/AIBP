@@ -134,3 +134,7 @@ describe("chat response_format → Gemini and Bedrock", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    gemini = await startJsonUpstream(() => ({
+      candidates: [
+        {
+          content: { role: "model", parts: [{ text: ANSWER }] },

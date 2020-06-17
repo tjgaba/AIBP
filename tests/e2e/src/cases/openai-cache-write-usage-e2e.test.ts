@@ -43,3 +43,7 @@ describe("OpenAI cache-write usage survives every supported entry point", () => 
       const details = { cached_tokens: 19, ...(write === undefined ? {} : { cache_write_tokens: write }) };
       const responses = req.url === "/v1/responses";
       const usage = responses
+        ? { input_tokens: 101, output_tokens: 11, total_tokens: 112, input_tokens_details: details }
+        : { prompt_tokens: 101, completion_tokens: 11, total_tokens: 112, prompt_tokens_details: details };
+      const response = responses ? {
+        id: "resp-write", object: "response", model: request.model, status: "completed",
