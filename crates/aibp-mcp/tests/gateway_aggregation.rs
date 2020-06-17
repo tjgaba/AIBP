@@ -200,3 +200,6 @@ async fn aggregates_and_routes_across_upstreams() {
         "unknown server must error"
     );
     assert!(
+        client.call_tool(call("echo", "x")).await.is_err(),
+        "prefixless tool name must error"
+    );
