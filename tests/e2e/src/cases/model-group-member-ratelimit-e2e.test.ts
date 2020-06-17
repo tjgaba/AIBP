@@ -99,3 +99,7 @@ function anthropicMessageBody(text: string) {
 }
 
 type ChatResult = {
+  status: number;
+  body: {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message?: string };

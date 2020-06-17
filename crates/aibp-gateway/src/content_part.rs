@@ -109,3 +109,4 @@ pub(crate) fn normalize_mime_type(mime_type: &str) -> String {
 fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
     let image_url = block.get("image_url");
     // Some clients send `image_url` as the bare URL string.
+    let (url, explicit) = match image_url {
