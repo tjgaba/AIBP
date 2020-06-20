@@ -71,3 +71,4 @@ describe("fallback edge cases e2e", () => {
     }
 
     // First target returns a 400 with an OpenAI-shape error envelope.
+    // The point of fallback is to insulate callers from upstream

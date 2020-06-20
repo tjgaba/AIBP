@@ -509,3 +509,7 @@ struct ConfigStatusInner {
     last_failure: Option<StickyFailure>,
 
     // Retained rejections, keyed by source identity to keep first_seen stable.
+    rejected: BTreeMap<String, RetainedRejection>,
+    rejected_counts: BTreeMap<String, usize>,
+
+    // Rows whose `kind` segment this build does not know, kept apart from
