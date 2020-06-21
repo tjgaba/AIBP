@@ -160,3 +160,5 @@ async function startUpstream(): Promise<RecordingUpstream> {
         return;
       }
       const reply = path.endsWith("/converse")
+        ? CONVERSE_REPLY
+        : path.endsWith("/chat/completions")

@@ -64,3 +64,7 @@ interface SeededApp {
  *   scoped to it, created AFTER the redis policy.
  *
  * etcd delivers watch events in revision order, so once the canary
+ * policy is observable (its responses carry `x-aibp-cache`), the
+ * earlier redis policy is in the snapshot too. Without that positive
+ * signal, the "no caching happened" assertions below could pass
+ * vacuously while the policy simply hadn't propagated yet.
