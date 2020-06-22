@@ -70,3 +70,6 @@ describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub
   let memberAUp: OpenAiUpstream | undefined;
   let memberBUp: OpenAiUpstream | undefined;
   let judgeNsUp: OpenAiUpstream | undefined;
+  let judgeStUp: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
