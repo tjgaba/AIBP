@@ -40,3 +40,6 @@ interface OtlpReceiver {
   errors: string[];
   close(): Promise<void>;
 }
+
+async function startOtlpReceiver(): Promise<OtlpReceiver> {
+  const spanAttrs: Array<Record<string, string>> = [];
