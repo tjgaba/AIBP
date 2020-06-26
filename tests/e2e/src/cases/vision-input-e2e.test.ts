@@ -64,3 +64,7 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({

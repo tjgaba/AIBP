@@ -390,3 +390,6 @@ provider_keys:
   - display_name: pk
     api_key: ${MISSING_KEY}
 "#;
+    let errs = errors_of(load(contents, &env_of(&[])));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].starts_with("provider_keys[0]"), "{errs:?}");
