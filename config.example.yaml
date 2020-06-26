@@ -192,3 +192,4 @@ observability:
   # observability exporter sends.
   service_name: "aibp"
   log_level: "info"
+  # One access-log line ("proxy request completed") per request, written at

@@ -49,3 +49,7 @@ export interface MockOtlpOptions {
    * the batch is dropped on its first attempt rather than after the
    * pipeline's retry budget — which is minutes, and not something a test
    * can wait out.
+   */
+  failStatus?: number;
+  /** Loopback address to listen on; `127.0.0.1` by default. */
+  host?: string;
