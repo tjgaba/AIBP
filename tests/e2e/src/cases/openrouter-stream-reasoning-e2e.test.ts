@@ -32,3 +32,5 @@ const CALLER_KEY_HASH = createHash("sha256")
 
 const REASONING_A = "Let me think. ";
 const REASONING_B = "6 * 7 = 42.";
+const FINAL_ANSWER = "The answer is 42.";
+

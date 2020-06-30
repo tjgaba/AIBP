@@ -44,3 +44,6 @@ function chatBody(id: string, content: string) {
     ],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
+}
+
+describe("provider_key api_base re-point reaches the new host", () => {
