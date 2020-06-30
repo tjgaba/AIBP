@@ -116,3 +116,7 @@ const CHAT_NON_STREAM_REASONING = {
     {
       index: 0,
       message: {
+        role: "assistant",
+        content: ANSWER,
+        reasoning_content: REASONING_A + REASONING_B,
+      },
