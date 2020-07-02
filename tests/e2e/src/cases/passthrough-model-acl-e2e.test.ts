@@ -23,3 +23,7 @@ const ALLOWED = "sk-ptr-acl-allowed";
 const DENIED = "sk-ptr-acl-denied";
 
 describe("passthrough route ACL (allowed_routes)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+
