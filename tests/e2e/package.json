@@ -6,3 +6,5 @@
   "description": "End-to-end test harness for the aibp AI Gateway (spec §12).",
   "scripts": {
     "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage"
