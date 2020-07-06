@@ -101,3 +101,4 @@ pub fn decide_cooldown(
         // status-less one is an unspecified provider fault and follows
         // the transport-error gate.
         BridgeError::UpstreamInBand {
+            status: Some(status),
