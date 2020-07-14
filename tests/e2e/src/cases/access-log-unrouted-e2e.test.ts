@@ -43,3 +43,4 @@ const LOGGED: readonly Probe[] = [
     path: "/.well-known/oauth-protected-resource",
     auth: false,
     status: 404,
+  },
