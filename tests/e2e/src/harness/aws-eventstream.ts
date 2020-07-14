@@ -23,3 +23,6 @@ function crc32(buf: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+function stringHeader(name: string, value: string): Buffer {
+  const n = Buffer.from(name, "utf8");
+  const v = Buffer.from(value, "utf8");
