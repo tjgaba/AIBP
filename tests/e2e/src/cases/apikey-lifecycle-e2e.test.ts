@@ -92,3 +92,4 @@ describe("api key lifecycle e2e: expired/disabled keys fail closed, secret swap 
 
   /** Seed a key and wait until the gateway's snapshot can see it.
    * Lifecycle-rejected keys never return 200, so propagation is
+   * confirmed by the response being the expected lifecycle 401
