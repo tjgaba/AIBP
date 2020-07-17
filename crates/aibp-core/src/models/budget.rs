@@ -84,3 +84,7 @@ impl BudgetScope {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Org => "org",
+            Self::Environment => "environment",
+            Self::ApiKey => "api_key",
+            Self::Member => "member",
+            Self::Team => "team",

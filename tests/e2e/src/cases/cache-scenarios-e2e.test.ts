@@ -26,3 +26,4 @@ import {
 // Reference: OpenAI Chat Completions API spec
 // (https://platform.openai.com/docs/api-reference/chat/create) for
 // the request/response shape; the gateway's `x-aibp-cache:
+// hit|miss|disabled` response header is its own published contract
