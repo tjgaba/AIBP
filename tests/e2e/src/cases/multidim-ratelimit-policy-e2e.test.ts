@@ -68,3 +68,4 @@ const KEY_PROBE = "sk-892-probe";
 function chatBody(content: string, totalTokens = 8) {
   return {
     id: "cmpl-892",
+    object: "chat.completion",

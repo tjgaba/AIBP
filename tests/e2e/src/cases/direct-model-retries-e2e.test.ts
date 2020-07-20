@@ -49,3 +49,6 @@ describe("direct model retries e2e: a model outside a group has a retry budget",
     // the budget the gateway applied.
     upstream = await startOpenAiUpstream({
       status: 503,
+      errorBody: { error: { message: "always down", type: "server_error" } },
+    });
+

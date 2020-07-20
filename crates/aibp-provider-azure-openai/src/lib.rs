@@ -26,3 +26,5 @@
 //!   `Authorization: Bearer <token>` instead of the `api-key:` header.
 //!   Backward-compatible — existing api-key deployments keep working
 //!   unchanged.
+//! - [ ] D6.4 — Per-PK `api_version` override. Today the bridge pins
+//!   `AzureUpstreamRef::DEFAULT_API_VERSION` (GA). Follow-up will
