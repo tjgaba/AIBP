@@ -142,3 +142,5 @@ async function startEmbeddingMock(
 
 interface CountingUpstream {
   baseUrl: string;
+  callCount(): number;
+  close(): Promise<void>;

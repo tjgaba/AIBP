@@ -33,3 +33,4 @@ const STREAM_EVENTS = [
     type: "message_start",
     message: {
       id: "msg_chat_450",
+      role: "assistant",

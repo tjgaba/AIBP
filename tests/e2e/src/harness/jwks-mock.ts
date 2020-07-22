@@ -38,3 +38,6 @@ export interface MockIdp {
 }
 
 export interface SignOpts {
+  /** Override the `kid` placed in the JOSE header (default: current key). */
+  kid?: string;
+  /** Sign with a specific retired key instead of the current one. */
