@@ -31,3 +31,7 @@ const CALLER_KEY_HASH = createHash("sha256")
 const FLOAT_VECTOR = [0.1, -0.2, 0.3];
 
 // Jina-shape response: `usage` carries `total_tokens` only.
+const JINA_SHAPE_RESPONSE = {
+  object: "list",
+  model: "jina-embeddings-v5-text-small",
+  data: [{ index: 0, object: "embedding", embedding: FLOAT_VECTOR }],

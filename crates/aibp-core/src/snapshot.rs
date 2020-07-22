@@ -103,3 +103,4 @@ impl<T: Resource> ResourceTable<T> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }

@@ -63,3 +63,5 @@ function anthropicMessageBody(usage: Record<string, number>) {
 const STREAM_EVENTS = [
   JSON.stringify({
     type: "message_start",
+    message: {
+      id: "msg_995s",
