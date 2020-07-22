@@ -36,3 +36,5 @@ const MODEL = "proxy-listeners";
 
 // The listener's certificate is generated per run and trusted by nobody.
 const insecureAgent = new Agent({ connect: { rejectUnauthorized: false } });
+
+describe("proxy.listeners e2e: HTTPS and plaintext HTTP side by side", () => {
