@@ -62,3 +62,7 @@ async function startModerationMock(): Promise<{ baseUrl: string; close(): Promis
 
 function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
   return JSON.stringify({
+    id: "chatcmpl-phase",
+    object: "chat.completion.chunk",
+    model: "deepseek-chat",
+    choices: [{ index: 0, delta, ...extra }],
