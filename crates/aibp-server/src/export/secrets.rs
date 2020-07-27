@@ -79,3 +79,6 @@ impl RedactionCtx<'_> {
 pub fn sanitize(label: &str) -> String {
     label
         .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
