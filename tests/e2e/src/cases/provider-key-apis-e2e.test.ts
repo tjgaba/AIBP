@@ -130,3 +130,7 @@ async function startDualProtocolUpstream(): Promise<DualProtocolUpstream> {
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }
+
+function callGateway(
+  app: SpawnedApp,
+  path: string,

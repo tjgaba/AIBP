@@ -14,3 +14,4 @@ use crate::resource::Resource;
 ///
 /// The document's id is the value API keys carry in `team_id`. The gateway
 /// reads the name only to label telemetry, as the `team_name` metric label,
+/// and the tags only to attribute requests and to match `tag:` rate-limit
