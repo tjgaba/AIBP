@@ -823,3 +823,6 @@ fn finish(
                 &target,
                 status,
                 elapsed,
+                client,
+                monitor_hits,
+                applied,
