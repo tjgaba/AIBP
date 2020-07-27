@@ -43,3 +43,7 @@ const CALLER_PLAINTEXT = "sk-pt-mrl-e2e-caller";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
+
+const VIDEO_MODEL = "pt-rl-video-model";
+const SYNTH_PATH = "api/v1/services/aigc/video-generation/video-synthesis";
+
