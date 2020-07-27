@@ -31,3 +31,7 @@ describe("runtime status e2e", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    flakyUpstream = await startOpenAiUpstream({
+      scriptedResponses: [
