@@ -53,3 +53,6 @@ export interface MockOtlpOptions {
   failStatus?: number;
   /** Loopback address to listen on; `127.0.0.1` by default. */
   host?: string;
+}
+
+export interface MockOtlp {
