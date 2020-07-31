@@ -60,3 +60,5 @@ async function startEmbeddingMock(): Promise<{ baseUrl: string; close(): Promise
   });
   const port = await pickFreePort();
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
