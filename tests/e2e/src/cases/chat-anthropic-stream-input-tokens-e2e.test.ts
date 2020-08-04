@@ -34,3 +34,7 @@ const STREAM_EVENTS = [
     message: {
       id: "msg_chat_450",
       role: "assistant",
+      content: [],
+      model: "claude-3-5-haiku-20241022",
+      stop_reason: null,
+      usage: { input_tokens: INPUT_TOKENS, output_tokens: 1 },

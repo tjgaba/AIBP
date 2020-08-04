@@ -1460,3 +1460,5 @@ pub fn translate_openai_tools_to_anthropic(
     let arr = tools.as_array()?;
     let translated: Vec<serde_json::Value> = arr
         .iter()
+        .filter_map(|t| {
+            // OpenAI: `{type: "function", function: {name, description,
