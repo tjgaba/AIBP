@@ -87,3 +87,5 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
       provider_key_id: providerKey.id,
       ...extra,
     });
+  }
+

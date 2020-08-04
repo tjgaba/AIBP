@@ -54,3 +54,5 @@ describe("openai SDK compat: drive gateway through real client", () => {
 
     compatUpstream = await startOpenAiUpstream();
 
+    app = await spawnApp({});
+    const seed = new SeedClient(etcd, app.etcdPrefix);
