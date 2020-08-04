@@ -31,3 +31,7 @@ pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool
     let gpt_reasoning = name.contains("gpt-5") || name.contains("gpt-6");
     match family {
         ReasoningFamily::Openai => {
+            let mut chars = name.chars();
+            let o_series =
+                chars.next() == Some('o') && chars.next().is_some_and(|c| c.is_ascii_digit());
+            o_series || (gpt_reasoning && !name.starts_with("gpt-5-chat"))

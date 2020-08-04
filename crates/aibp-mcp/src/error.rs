@@ -17,3 +17,6 @@ pub enum McpError {
 
     /// The session is established but an MCP request (`tools/list`,
     /// `tools/call`) failed at the protocol layer.
+    #[error("upstream MCP request failed: {0}")]
+    Request(String),
+
