@@ -92,3 +92,7 @@ describe("a usage event for every request", () => {
     // A video provider the gateway does not implement: it answers 501
     // itself, with no upstream call.
     const videoPk = await seed.createProviderKey({
+      display_name: "every-request-video",
+      secret: "sk-mock",
+      provider: "minimax",
+      api_base: "http://127.0.0.1:9",

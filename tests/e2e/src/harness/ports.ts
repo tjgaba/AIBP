@@ -1,0 +1,12 @@
+import { createServer } from "node:net";
+
+// Port allocation for everything the harness binds (spawned `aibp`
+// listeners and mock upstreams).
+//
+// The old implementation asked the OS for an ephemeral port (bind :0,
+// read, close) and handed it to the caller to re-bind. That is a
+// check-then-use race: with vitest running two forks, a port picked in
+// fork A could be re-issued by the kernel to fork B (or grabbed by a
+// mock server) before `aibp` — whose bind happens a spawn later —
+// got to it. Observed as startup flakes where `aibp` exits 1 with
+// AddrInUse while the readiness probe sees a *different* instance
