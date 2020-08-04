@@ -28,3 +28,6 @@ pub(crate) fn json_to_document(value: &Value) -> Document {
             // non-negative integers as u64, negatives as i64, the rest
             // as f64; mirror that into Smithy's `Number`.
             if let Some(u) = n.as_u64() {
+                Document::Number(Number::PosInt(u))
+            } else if let Some(i) = n.as_i64() {
+                Document::Number(Number::NegInt(i))
