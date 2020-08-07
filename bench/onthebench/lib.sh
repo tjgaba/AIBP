@@ -174,3 +174,6 @@ wait_http_200() { # wait_http_200 <url> <label> [max_s]
 #
 # Response-shape fingerprinting deliberately not used: a stand-in mock built
 # from the same semantics answers byte-identically, so a fingerprint cannot
+# tell the two apart. The listening pid can.
+assert_listener() { # assert_listener <port> <pid> <label>
+    local port="$1" want="$2" label="$3" listing owners p anc hops mine

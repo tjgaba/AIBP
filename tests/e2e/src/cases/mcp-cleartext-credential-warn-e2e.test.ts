@@ -25,3 +25,6 @@ describe("mcp cleartext credential warning e2e", () => {
   let upstream: McpUpstream | undefined;
   let etcdReachable = false;
 
+  const initialize = async (): Promise<number> => {
+    const res = await fetch(`${app!.proxyUrl}/mcp`, {
+      method: "POST",
