@@ -43,3 +43,4 @@ fn context_window_code(message: &str) -> Option<String> {
 /// `x-amzn-errortype` header carries (`ValidationException:http://…`).
 pub(crate) fn exception_name(raw: &str) -> &str {
     raw.split(':').next().unwrap_or(raw).trim()
+}

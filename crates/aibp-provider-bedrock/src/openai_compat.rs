@@ -131,3 +131,7 @@ pub(crate) fn needs_converse(req: &ChatFormat, model_id: &str) -> bool {
     // effort. Grok takes them here with any effort.
     has_tools
         && !is_grok(model_id)
+        && req.extra.get("reasoning_effort").and_then(Value::as_str) != Some("none")
+}
+
+/// Whether this request is served by the Chat Completions endpoint.
