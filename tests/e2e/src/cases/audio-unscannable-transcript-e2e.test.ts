@@ -63,3 +63,4 @@ async function startAudioUpstream(): Promise<AudioUpstream> {
     req.resume();
     req.on("end", () => {
       if (req.url?.startsWith("/v1/audio/transcriptions")) {
+        res.writeHead(200, { "content-type": "text/plain" });

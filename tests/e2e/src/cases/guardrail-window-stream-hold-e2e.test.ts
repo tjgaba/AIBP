@@ -178,3 +178,7 @@ async function startMockAzure(): Promise<{ url: string; close: () => Promise<voi
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+

@@ -70,3 +70,7 @@ const PNG_BLUE_BASE64 =
 const DATA_URL_RED = `data:image/png;base64,${PNG_RED_BASE64}`;
 const DATA_URL_BLUE = `data:image/png;base64,${PNG_BLUE_BASE64}`;
 const REMOTE_URL =
+  "https://example.com/fixture/vision-test-image.png";
+
+const NON_STREAM_BODY = {
+  id: "chatcmpl-vision-edges-1",

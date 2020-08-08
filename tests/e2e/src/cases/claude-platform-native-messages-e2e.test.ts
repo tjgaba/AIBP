@@ -227,3 +227,4 @@ async function startUpstream(): Promise<Upstream> {
           "amazon-bedrock-invocationMetrics": { inputTokenCount: UNCACHED_IN, outputTokenCount: 5 },
         };
         res.end(Buffer.concat(events.map(invokeChunk)));
+        return;
