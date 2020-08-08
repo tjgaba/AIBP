@@ -209,3 +209,5 @@ fn match_conditional_layer(
     ) {
         return None;
     }
+    // Bucket: `policy:v2:<policy_id>` plus one `:<dim>=<value>` segment
+    // per `group_by` dimension, in canonical order so the declared
