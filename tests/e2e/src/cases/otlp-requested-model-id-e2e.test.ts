@@ -44,3 +44,7 @@ const OK_BODY = {
 
 function streamChunk(json: Record<string, unknown>): string {
   return JSON.stringify({
+    id: "chatcmpl-rmid-stream",
+    object: "chat.completion.chunk",
+    created: 1_700_000_000,
+    model: "gpt-4o-mini",

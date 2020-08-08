@@ -52,3 +52,7 @@ function anthropicMessageBody(usage: Record<string, number>) {
     id: "msg_1002",
     type: "message",
     role: "assistant",
+    content: [{ type: "text", text: "hello from cache" }],
+    model: "claude-3-5-haiku-20241022",
+    stop_reason: "end_turn",
+    usage,

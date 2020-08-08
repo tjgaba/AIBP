@@ -13,3 +13,5 @@
 //! <https://docs.cohere.com/reference/rerank>
 
 /// Path of Cohere's OpenAI-compatible surface under the host root.
+pub const COMPATIBILITY_PATH: &str = "/compatibility/v1";
+
