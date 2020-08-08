@@ -66,3 +66,5 @@ pub struct Provisioned {
 ///
 /// Idempotent: re-running with the same inputs over an existing
 /// `mtls_dir` is safe; the atomic-write helper truncates+rewrites
+/// the targets.
+pub async fn provision(cfg: &ManagedConfig) -> anyhow::Result<Provisioned> {

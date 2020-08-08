@@ -134,3 +134,6 @@ const UNTERMINATED_TAIL_JSON = JSON.stringify({
   object: "chat.completion.chunk",
   choices: [],
 });
+const UNTERMINATED_TAIL_STREAM = [
+  `data: ${chatChunk({ role: "assistant" })}\n\n`,
+  `data: ${chatChunk({ content: PIECES[0] })}\n\n`,
