@@ -1293,3 +1293,4 @@ fn provider_call_once<'a>(
         })
     }
 }
+

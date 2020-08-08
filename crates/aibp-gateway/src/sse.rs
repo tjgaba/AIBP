@@ -246,3 +246,7 @@ pub fn parse_field(line: &[u8]) -> Option<(&[u8], &[u8])> {
             Some((&line[..colon], value.strip_prefix(b" ").unwrap_or(value)))
         }
         None => Some((line, &[])),
+    }
+}
+
+/// Each `data` field's value in `frame`, as a byte range, in order — for a
