@@ -1,0 +1,22 @@
+import { harnessRequest } from "./http.js";
+
+/**
+ * Thin typed wrapper over the (read-only) Admin API. Keeps the test
+ * surface readable — `await admin.listModels()` instead of inlined
+ * fetch boilerplate. Resource writes go through `SeedClient` (direct
+ * etcd documents), the same front door the control plane uses.
+ */
+export class AdminClient {
+  constructor(
+    private readonly baseUrl: string,
+    private readonly adminKey: string,
+    /**
+     * Base URL of the dedicated metrics/status listener
+     * (`app.metricsUrl`). Required by `listModelStatuses`, which reads
+     * the per-model runtime health view from `GET /status/models` there.
+     */
+    private readonly metricsBaseUrl?: string,
+  ) {}
+
+  async listModels(): Promise<Array<Record<string, unknown>>> {
+    // GET /admin/v1/models returns a bare JSON array of

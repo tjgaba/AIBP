@@ -18,3 +18,4 @@ import { spawnApp, type SpawnedApp } from "../harness/index.js";
 // value that is no http(s) URL stops the boot instead of booting into a
 // gateway that cannot reach its control plane.
 
+describe("managed.cp_base_url scheme handling", () => {
