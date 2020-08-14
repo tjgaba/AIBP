@@ -42,3 +42,5 @@ const OUTPUT_TOKENS = 12;
 // provider while this spec passed against an LF mock (#998 follow-up).
 const FRAME_END = "\r\n\r\n";
 const TRANSCRIPT_SSE = [
+  `data: ${JSON.stringify({ type: "transcript.text.delta", delta: "hello" })}`,
+  `data: ${JSON.stringify({ type: "transcript.text.delta", delta: " world" })}`,

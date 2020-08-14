@@ -52,3 +52,6 @@ const INVOKE_REPLY = {
 const SYSTEM = "You are a coding assistant.";
 const QUESTION = "Find TODO in src.";
 const TOOL_OUTPUT = "src/main.rs:3: // TODO";
+const PARAMETERS = {
+  type: "object",
+  properties: {
