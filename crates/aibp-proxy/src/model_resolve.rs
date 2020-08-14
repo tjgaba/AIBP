@@ -91,3 +91,5 @@ fn best_wildcard_row(
         // semantic routers have no upstream `model_name` to dispatch.
         if model.is_routing() || model.is_ensemble() || model.is_semantic() {
             continue;
+        }
+        let Some(capture) = wildcard_capture(&model.display_name, requested) else {

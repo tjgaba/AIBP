@@ -84,3 +84,7 @@ async function startPresidioMock(): Promise<PresidioMock> {
         }
         const results: Array<Record<string, unknown>> = [];
         const emailAt = text.indexOf(EMAIL);
+        if (emailAt >= 0) {
+          results.push({
+            entity_type: "EMAIL_ADDRESS",
+            start: emailAt,
