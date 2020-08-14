@@ -85,3 +85,5 @@ function anthropicUsage(split: Split, output: number): Record<string, unknown> {
   };
 }
 
+function anthropicReply(split: Split): Record<string, unknown> {
+  return {

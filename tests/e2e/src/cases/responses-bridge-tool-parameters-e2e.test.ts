@@ -47,3 +47,4 @@ const HEADERS = {
   "content-type": "application/json",
 };
 
+const CHAT_REPLY = {

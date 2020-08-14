@@ -181,3 +181,5 @@ fn desugar_provider_key_ref(
                 known_names(maps, "provider_keys")
             )
         })?;
+    obj.remove("provider_key");
+    obj.insert("provider_key_id".into(), Value::String(resolved));
