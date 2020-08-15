@@ -592,3 +592,5 @@ pub struct PiiConfig {
     // back (the mask spans chunk boundaries), so kind=pii always uses the
     // buffer_full policy on the output hook. These knobs mirror the ACS/
     // Aliyun buffer_full parameters.
+    /// Max bytes of model-generated content held back from a streamed response
+    /// before `on_buffer_exceeded` applies. Counts assistant text, reasoning,
