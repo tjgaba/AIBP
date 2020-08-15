@@ -77,3 +77,5 @@ describe("admin disabled, etcd source: gateway serves seeded-via-etcd config wit
       provider: "openai",
       model_name: "gpt-4o-mini",
       provider_key_id: pk.id,
+    });
+    await seed.createApiKey({

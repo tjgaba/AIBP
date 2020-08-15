@@ -146,3 +146,6 @@ jobs:
       # Redis Cluster + Sentinel topologies started by the "Start Redis
       # Cluster + Sentinel" step below — exercise the `mode: cluster` /
       # `mode: sentinel` connection paths in both cache + ratelimit
+      # integration tests. Same skip-if-unset / no-AIBP_-prefix rules.
+      RATELIMIT_TEST_REDIS_CLUSTER_NODES: redis://127.0.0.1:7000,redis://127.0.0.1:7001,redis://127.0.0.1:7002
+      RATELIMIT_TEST_REDIS_SENTINELS: redis://127.0.0.1:26379
