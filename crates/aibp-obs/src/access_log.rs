@@ -215,3 +215,5 @@ pub struct AccessLog<'a> {
     pub response_body_bytes: Option<u64>,
 }
 
+/// The response-cache half of an access-log line (AIBP-Cloud#1571).
+///

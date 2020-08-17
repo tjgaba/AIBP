@@ -165,3 +165,7 @@ describe("model references by resource id", () => {
     chatPkId = chatPk.id;
     const embedPk = await seed.createProviderKey({
       display_name: "mr-embed-pk",
+      secret: "sk-mock",
+      api_base: `${embedMock.baseUrl}/v1`,
+    });
+    const failPk = await seed.createProviderKey({

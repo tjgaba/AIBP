@@ -38,3 +38,5 @@ fn unique_prefix() -> String {
 
 fn host_port(url: &str) -> String {
     url.trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/')
