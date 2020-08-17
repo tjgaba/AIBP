@@ -28,3 +28,4 @@ import {
 // which is the trade the queue makes, and `aibp_log_lines_dropped_total`
 // is how that loss is visible.
 //
+// The batch has to write more than the pipe holds to mean anything: at
