@@ -43,3 +43,4 @@ const ZERO_USAGE = {
     audio_tokens: 0,
     accepted_prediction_tokens: 0,
     rejected_prediction_tokens: 0,
+  },
