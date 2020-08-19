@@ -197,3 +197,6 @@ describe("guardrail enforced hits on the LLM handler family", () => {
     // entire event here, including a mask that already happened on input.
     const rerankUp = await startOpenAiUpstream({
       nonStreamBody: {
+        id: "rerank-enforced-5",
+        results: [],
+      },

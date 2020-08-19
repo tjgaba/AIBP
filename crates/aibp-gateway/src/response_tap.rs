@@ -68,3 +68,5 @@ pub const PROVIDER_REQUEST_ID_HEADERS: &[&str] = &[
 pub fn provider_request_id(headers: &http::HeaderMap) -> String {
     PROVIDER_REQUEST_ID_HEADERS
         .iter()
+        .find_map(|name| {
+            let value: String = headers

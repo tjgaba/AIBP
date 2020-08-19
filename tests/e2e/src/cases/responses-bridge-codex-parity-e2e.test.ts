@@ -158,3 +158,4 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
   "parity-cut-before-first-chunk": {
     streamEvents: [chunk({ content: "never sent" }), chunk({}, "stop", USAGE), "[DONE]"],
     disconnectAfterEvents: 0,
+    // Lets the headers reach the socket before the connection is destroyed.

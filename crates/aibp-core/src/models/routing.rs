@@ -167,3 +167,4 @@ pub struct RoutingTarget {
     /// Defaulted at the type level and required by the schemas instead —
     /// as one half of a "`model` or `model_id`" alternative, so a target
     /// naming its model by id alone validates while one naming it neither
+    /// way is still rejected.
