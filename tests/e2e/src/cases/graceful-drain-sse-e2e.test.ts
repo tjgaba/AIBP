@@ -39,3 +39,4 @@ async function tcpAccepts(proxyUrl: string): Promise<boolean> {
   }
 }
 
+describe("graceful drain e2e: a live SSE stream holds the listener open", () => {

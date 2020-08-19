@@ -160,3 +160,5 @@ impl SemanticCacheStore for MemorySemanticCache {
                 .entries
                 .iter()
                 .filter(|entry| entry.scope_fp == scope_fp && entry.expires_at > now)
+                .map(|entry| (entry, entry.embedding.as_slice())),
+        );

@@ -2,3 +2,4 @@
 
 Files used by [Glama](https://glama.ai/mcp/servers/api7/aibp) to build and
 health-check the AIBP MCP gateway in its sandbox (which wraps a **stdio**
+MCP server and cannot run Docker):
