@@ -439,3 +439,7 @@ async fn dispatch(
             reservation,
         )
         .await;
+    }
+    let _reservation = reservation;
+
+    let bridge = HttpBridge::new(upstream).with_forwarded_client_headers(forwarded);

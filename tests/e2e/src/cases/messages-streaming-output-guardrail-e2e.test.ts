@@ -43,3 +43,6 @@ describe("streaming /v1/messages output guardrail (#448)", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
     upstream = await startOpenAiUpstream({ streamEvents: STREAM_EVENTS, eventDelayMs: 2 });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({

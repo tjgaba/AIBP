@@ -56,3 +56,5 @@ function anthropicMessageBody(usage: Record<string, number>) {
     model: "claude-3-5-haiku-20241022",
     stop_reason: "end_turn",
     usage,
+  };
+}

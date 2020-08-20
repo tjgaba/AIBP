@@ -23,3 +23,5 @@ aibp-mcp = { path = "../aibp-mcp" }
 # `overrides::apply_*` primitives so the PK `request.*` block (param
 # renames, constraints, default body fields, default headers) takes
 # effect on outbound `/v1/messages` requests — without this the
+# override pipeline silently no-ops on the Anthropic path (#335 /
+# #337). These two crates, plus the Azure one below (used for its
