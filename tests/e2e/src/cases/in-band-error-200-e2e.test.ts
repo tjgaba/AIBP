@@ -99,3 +99,7 @@ const MODELS: Record<string, Seeded> = {
     kind: "responses-bridge",
   },
   "ib-messages-native-ns": {
+    upstream: {
+      nonStreamBody: {
+        type: "error",
+        error: { type: "overloaded_error", message: "Overloaded right now" },

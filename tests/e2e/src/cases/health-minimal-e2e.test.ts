@@ -31,3 +31,6 @@ describe("livez e2e: public liveness route is /livez and /health is gone", () =>
     }
 
     const proxyLivez = await harnessRequest(`${app.proxyUrl}/livez`, { method: "GET" });
+    expect(proxyLivez.statusCode).toBe(200);
+    expect(await proxyLivez.body.text()).toBe("ok");
+

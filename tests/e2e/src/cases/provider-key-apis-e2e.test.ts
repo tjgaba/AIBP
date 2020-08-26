@@ -134,3 +134,4 @@ async function startDualProtocolUpstream(): Promise<DualProtocolUpstream> {
 function callGateway(
   app: SpawnedApp,
   path: string,
+  body: unknown,
