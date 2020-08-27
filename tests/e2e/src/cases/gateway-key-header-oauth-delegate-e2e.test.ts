@@ -57,3 +57,7 @@ function systemServerSpec(): Record<string, unknown> {
 }
 
 describe("x-aibp-api-key + oauth_delegate e2e", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let mcpUpstream: McpUpstream | undefined;
+  let otherUpstream: McpUpstream | undefined;
