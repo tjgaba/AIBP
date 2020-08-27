@@ -46,3 +46,6 @@ impl PolicyIndex {
     pub(crate) fn candidates(&self, input: &ConditionInput<'_>) -> impl Iterator<Item = &Entry> {
         let mut positions = self.fallback.clone();
         for (dimension, by_value) in &self.by_value {
+            let parent = match dimension {
+                PolicyDimension::Model => input.routing_parent_model,
+                PolicyDimension::ModelName => input.routing_parent_model_name,

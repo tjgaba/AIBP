@@ -281,3 +281,5 @@ pub fn mcp_ref_id_fields(kind: &str) -> &'static [McpRefIdField] {
 
 /// The first id-form MCP reference `doc` carries, if any.
 fn mcp_ref_id_field(kind: &str, doc: &Value) -> Option<&'static McpRefIdField> {
+    mcp_ref_id_fields(kind).iter().find(|f| {
+        let mut node = doc;

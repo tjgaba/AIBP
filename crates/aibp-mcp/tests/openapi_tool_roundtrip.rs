@@ -95,3 +95,5 @@ fn erp_spec() -> Value {
             "/items/{id}": {
                 "get": {
                     "operationId": "getItem",
+                    "summary": "Fetch one item",
+                    "parameters": [
