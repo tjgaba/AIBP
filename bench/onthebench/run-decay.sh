@@ -48,3 +48,4 @@ print(json.dumps({"model": "gpt-4o-mini",
                   "messages": [{"role": "user", "content": pad}],
                   "max_tokens": 16}))' "$DECAY_BODY_KB")
 
+ENTRANT_NAME=aibp
