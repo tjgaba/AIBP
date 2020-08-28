@@ -74,3 +74,6 @@ const REMOTE_URL =
 
 const NON_STREAM_BODY = {
   id: "chatcmpl-vision-edges-1",
+  object: "chat.completion",
+  created: Math.floor(Date.now() / 1000),
+  model: "gpt-4o-mini",
