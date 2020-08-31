@@ -533,3 +533,5 @@ async fn dispatch(
                     Some(client_ctx),
                 );
                 if let Some(d) = timeouts.request {
+                    ctx = ctx.with_deadline(d);
+                }
