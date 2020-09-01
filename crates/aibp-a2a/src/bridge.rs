@@ -206,3 +206,7 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
         tracing::warn!(
             agent = %agent.name,
             url = %agent.url,
+            "the gateway-held A2A agent credential is sent over cleartext http; anyone \
+             on the network path can read it — serve this agent over https"
+        );
+    }

@@ -23,3 +23,7 @@ impl<S: Send + Sync> Retired for Option<Arc<S>> {
     }
 }
 
+type Snapshot = Box<dyn Retired>;
+
+/// Retired snapshots the reclaimer is still waiting on a reader to let go
+/// of. Each one holds a whole configuration's worth of memory.
