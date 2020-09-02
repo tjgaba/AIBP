@@ -150,3 +150,7 @@ impl SnapshotCache {
 
     /// Read the cached snapshot, or `None` if no usable file exists.
     /// "Usable" means: the file is present, parses as JSON, declares a
+    /// recognised [`FORMAT_VERSION`], and every entry's value decodes.
+    /// Anything else is logged and treated as cache-miss so a corrupt
+    /// file can never wedge the DP.
+    pub fn load(&self) -> Option<CachedSnapshot> {

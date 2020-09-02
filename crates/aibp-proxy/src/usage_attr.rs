@@ -464,3 +464,5 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
     "fine_tuning",
 ];
 
+/// The `(model, upstream_model)` label pair for the emit chokepoint —
+/// COLLAPSE-ONLY: a name only a wildcard row serves folds to the row's
