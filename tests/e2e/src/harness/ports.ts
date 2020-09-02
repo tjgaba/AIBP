@@ -10,3 +10,6 @@ import { createServer } from "node:net";
 // mock server) before `aibp` — whose bind happens a spawn later —
 // got to it. Observed as startup flakes where `aibp` exits 1 with
 // AddrInUse while the readiness probe sees a *different* instance
+// answer 404 on the stolen port, then ECONNREFUSED.
+//
+// Instead, carve a disjoint port range per vitest fork
