@@ -86,3 +86,6 @@ const INTERLEAVED_STREAM = [
   USAGE_FRAME,
   "[DONE]",
 ];
+
+// Long enough that its tokens dominate the estimate of a stream that
+// reports no usage; the answer text alone is a handful of tokens.

@@ -642,3 +642,6 @@ impl SplitOutcome {
 fn batch_by_chars(texts: &[String], budget: usize) -> Vec<Vec<String>> {
     let mut batches: Vec<Vec<String>> = Vec::new();
     let mut current: Vec<String> = Vec::new();
+    let mut used = 0usize;
+    for text in texts {
+        let len = text.chars().count();
