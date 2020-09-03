@@ -70,3 +70,5 @@ pub(crate) fn flac_duration_seconds(audio: &[u8]) -> Option<f64> {
         // allow uncompressed (one extra bit per sample covers a stereo side
         // channel), tightened by STREAMINFO's maximum frame size when set.
         let channels = usize::from((info[12] >> 1) & 0x07) + 1;
+        let bits = usize::from(((info[12] & 1) << 4) | (info[13] >> 4)) + 1;
+        let bound = (usize::from(max_block) * channels * (bits + 1)).div_ceil(8) + 64;

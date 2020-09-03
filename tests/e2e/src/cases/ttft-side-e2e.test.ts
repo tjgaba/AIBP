@@ -72,3 +72,5 @@ const CHAT_EVENTS = [
 
 const MESSAGES_EVENTS = [
   JSON.stringify({
+    type: "message_start",
+    message: {

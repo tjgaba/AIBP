@@ -46,3 +46,7 @@ pub enum OrderingScope {
     /// Records must be delivered in order within a channel (warehouse stream).
     PerChannel,
     /// No cross-record ordering requirement (independent HTTP posts).
+    None,
+}
+
+/// What unit the pipeline uses to bound a batch handed to this sink.
