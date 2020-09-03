@@ -23,3 +23,4 @@ import {
 // to be configured), matching the JSON endpoints' own posture (serde
 // rejects invalid UTF-8 bodies).
 //
+// One journey per wired route: /v1/audio/transcriptions,

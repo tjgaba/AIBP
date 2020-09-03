@@ -31,3 +31,5 @@ export class SeedClient {
   ): Promise<{ id: string; value: Record<string, unknown> }> {
     return this.put("models", model);
   }
+
+  async createApiKey(
