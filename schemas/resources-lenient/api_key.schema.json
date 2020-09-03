@@ -110,3 +110,6 @@
       "type": "object"
     },
     "RateLimit": {
+      "properties": {
+        "concurrency": {
+          "description": "Max concurrent in-flight requests.",

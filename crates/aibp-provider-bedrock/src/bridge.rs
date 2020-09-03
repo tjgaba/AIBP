@@ -1754,3 +1754,4 @@ impl BedrockBridge {
             fetch_media_urls_including_tool_results(&req, ctx, Encoding::Bytes, |_| true).await?;
         let charged = fetched.charge(ctx);
         let ctx = &*charged;
+        let publisher = BedrockPublisher::from_model_id(upstream_id);

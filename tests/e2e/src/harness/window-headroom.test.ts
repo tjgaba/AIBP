@@ -24,3 +24,6 @@ describe("awaitWindowHeadroom", () => {
 
     let settled = false;
     const pending = awaitWindowHeadroom(10).then(() => {
+      settled = true;
+    });
+    // No timer advance at all: the helper must not have scheduled a wait.
