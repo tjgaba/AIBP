@@ -10,3 +10,6 @@
 /// Vertex pins the API mode via path *and* via the `alt` query
 /// parameter; a misconfigured override block must not redirect SSE
 /// streaming to JSON or vice versa.
+///
+/// Returned by value (not a const slice) to keep the public surface
+/// import-free for callers that only need to iterate — the list is
