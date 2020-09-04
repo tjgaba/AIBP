@@ -2,3 +2,5 @@
 
 use axum::extract::Request;
 use axum::http::header;
+
+/// The URI authority takes precedence over `Host` for absolute-form requests

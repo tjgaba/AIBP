@@ -115,3 +115,6 @@ const TOOL_CALLS_NONSTREAM_BODY = {
   usage: { prompt_tokens: 12, completion_tokens: 9, total_tokens: 21 },
 };
 
+// Streaming tool_calls — issue #202's contract. OpenAI's documented
+// fragmenting: chunk 1 carries id/type/function.name + first
+// arguments fragment; subsequent chunks carry arguments fragments
