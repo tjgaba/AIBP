@@ -50,3 +50,5 @@
         "week",
         "month"
       ],
+      "type": "string"
+    },
