@@ -22,3 +22,6 @@ const FORBIDDEN = "forbiddenmsgword";
 
 describe("/v1/messages input guardrail (#448)", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
