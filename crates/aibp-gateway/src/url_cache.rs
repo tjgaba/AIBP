@@ -144,3 +144,5 @@ pub fn cached_model_endpoint_url<E>(
     buf.push_str(endpoint);
     buf.push(KEY_SEP);
     buf.push_str(upstream_model);
+    let resolved = resolve(&rows, &buf, fingerprint, build);
+    ROW_KEY.with(|cell| cell.replace(buf));
