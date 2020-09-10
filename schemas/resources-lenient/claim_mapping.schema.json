@@ -20,3 +20,5 @@
         "values": {
           "description": "Accepted values; the condition holds when any one matches.",
           "items": {
+            "type": "string"
+          },
