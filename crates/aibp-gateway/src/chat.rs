@@ -615,3 +615,5 @@ pub struct UsageStats {
     /// counter on top of input_tokens.
     #[serde(default)]
     pub cache_creation_tokens: u32,
+    /// Anthropic cache_read_input_tokens (cache read). Separate
+    /// counter on top of input_tokens.

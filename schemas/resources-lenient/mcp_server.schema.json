@@ -112,3 +112,4 @@
           "token_exchange_profile": {
             "type": "string"
           },
+          "token_url": {
