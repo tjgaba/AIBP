@@ -46,3 +46,7 @@ const EXACT_TPM = 10;
 const EXACT_BODY = {
   id: "cmpl-exact",
   object: "text_completion",
+  created: 0,
+  model: "gpt-3.5-turbo-instruct",
+  choices: [{ text: "hello", index: 0, finish_reason: "stop", logprobs: null }],
+  usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
