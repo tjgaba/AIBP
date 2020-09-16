@@ -30,3 +30,6 @@ const USAGE = {
   prompt_tokens_details: { audio_tokens: PROMPT_AUDIO_TOKENS },
   completion_tokens_details: { audio_tokens: COMPLETION_AUDIO_TOKENS },
 };
+const JSON_BODY = JSON.stringify({ text: "hello world", usage: USAGE });
+const FRAME_END = "\r\n\r\n";
+const SSE_BODY = [
