@@ -154,3 +154,6 @@ describe("file resource source: smoke + read-only admin surface", () => {
 
   test("playground forwards through the proxy stack in file mode", async () => {
     if (!app) throw new Error("setup failed");
+    // The playground endpoint lives on the admin listener but
+    // authenticates with a *proxy* caller key — a POST that must keep
+    // working on the otherwise read-only admin listener.
