@@ -182,3 +182,6 @@ async function startMockAzure(): Promise<{ url: string; close: () => Promise<voi
   };
 }
 
+type Variant = "block" | "clean" | "closed" | "open" | "fold" | "mixed";
+const variants = ["block", "clean", "closed", "open", "fold", "mixed"] as const;
+const piecesFor = (v: Variant) =>

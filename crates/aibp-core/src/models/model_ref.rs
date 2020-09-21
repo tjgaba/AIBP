@@ -17,3 +17,6 @@ use std::borrow::Cow;
 
 /// Resolve a model reference written as a display name plus an optional
 /// resource id, yielding the name the models table is keyed by.
+///
+/// The id decides whenever it is present: it is looked up in the models
+/// table and the entry's CURRENT display name is returned, so renaming the

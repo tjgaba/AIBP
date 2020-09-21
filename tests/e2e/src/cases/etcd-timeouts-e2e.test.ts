@@ -94,3 +94,6 @@ async function waitForChat(app: SpawnedApp, model: string, timeoutMs: number): P
     }
     await sleep(500);
   }
+}
+
+describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
