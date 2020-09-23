@@ -170,3 +170,4 @@ end
 return {0, 0, 0, 0, 0}
 "#;
 
+/// Refresh one live streaming member's concurrency lease. The member must

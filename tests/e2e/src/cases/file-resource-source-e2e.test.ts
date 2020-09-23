@@ -157,3 +157,6 @@ describe("file resource source: smoke + read-only admin surface", () => {
     // The playground endpoint lives on the admin listener but
     // authenticates with a *proxy* caller key — a POST that must keep
     // working on the otherwise read-only admin listener.
+    const res = await fetch(`${app.adminUrl}/playground/chat/completions`, {
+      method: "POST",
+      headers: {
