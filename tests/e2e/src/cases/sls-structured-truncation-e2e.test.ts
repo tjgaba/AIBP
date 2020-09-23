@@ -79,3 +79,6 @@ function parseContentPair(buf: Buffer): [string, string] {
   while (pos < buf.length) {
     const [tag, p] = readVarint(buf, pos);
     pos = p;
+    const field = tag >>> 3;
+    const wireType = tag & 7;
+    if (wireType === 2) {

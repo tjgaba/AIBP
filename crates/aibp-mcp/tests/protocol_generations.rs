@@ -156,3 +156,7 @@ async fn initialize_falls_back_to_2025_11_25() {
 
 /// The deliberate DNS-rebinding-allowlist opt-out (`allowed_hosts` cleared)
 /// survives the upgrade: a request whose `Host` is the deployment's real DNS
+/// name is served, not 403'd. rmcp's DEFAULT config would reject this.
+#[tokio::test]
+async fn non_loopback_host_is_served() {
+    let addr = spawn_gateway().await;
