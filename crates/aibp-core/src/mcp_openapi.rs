@@ -97,3 +97,5 @@ pub struct Generation {
 /// `application/json` variant, an unresolvable parameter ref) skip or degrade
 /// that operation only; the error path is reserved for a document that has no
 /// usable `paths` object at all.
+pub fn generate(spec: &Value) -> Result<Generation, String> {
+    let paths = spec

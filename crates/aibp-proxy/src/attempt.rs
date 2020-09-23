@@ -202,3 +202,4 @@ impl RoutingTelemetry {
         self.last_target = Some(target.display_name.to_string());
         // Mint the attempt's span id and stamp its start at the real
         // dispatch boundary (AIBP-Cloud#1279).
+        if let Some(trace) = &self.trace {
