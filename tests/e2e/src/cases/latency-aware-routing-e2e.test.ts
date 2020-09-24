@@ -35,3 +35,7 @@ function okBody(content: string) {
 
 describe("latency-aware (least_latency) routing e2e", () => {
   let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  const upstreams: OpenAiUpstream[] = [];
+
