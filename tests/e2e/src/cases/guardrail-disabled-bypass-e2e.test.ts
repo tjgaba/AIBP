@@ -44,3 +44,5 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 const FORBIDDEN_WORD = "supersecret";
+
+describe("guardrail disabled-bypass e2e: enabled:false → no block", () => {
