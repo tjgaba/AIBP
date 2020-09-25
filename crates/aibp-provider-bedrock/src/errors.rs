@@ -44,3 +44,6 @@ fn context_window_code(message: &str) -> Option<String> {
 pub(crate) fn exception_name(raw: &str) -> &str {
     raw.split(':').next().unwrap_or(raw).trim()
 }
+
+/// An upstream HTTP error, classified by its AWS exception name.
+/// `code` is a code the upstream named itself (the Chat Completions

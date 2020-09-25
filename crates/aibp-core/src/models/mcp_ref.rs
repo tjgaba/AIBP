@@ -43,3 +43,7 @@ use crate::snapshot::ResourceTable;
 /// an empty `tool` glob covers no tool name the gateway exposes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct McpToolRef {
+    /// Resource id of the registered MCP server (`mcp_servers/<id>`) this
+    /// entry refers to. An id matching no registered server refers to
+    /// nothing: the entry never matches, and the other entries are
+    /// unaffected.
