@@ -89,3 +89,5 @@ describe("guardrail call failure logs its underlying cause", () => {
       });
       const guardrail = await seed.createGuardrail(
         {
+          name: `${row.model}-guard`,
+          enabled: true,

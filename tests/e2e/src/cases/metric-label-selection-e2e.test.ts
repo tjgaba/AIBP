@@ -27,3 +27,7 @@ const streams: Record<string, unknown[]> = {
     { type: "response.completed", response: { id: "resp-labels", model: "upstream", status: "completed", output: [], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } } },
   ],
   anthropic: [
+    { type: "message_start", message: { id: "msg-labels", model: "upstream", type: "message", role: "assistant", content: [], usage: { input_tokens: 10, output_tokens: 0 } } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
+    { type: "message_stop" },

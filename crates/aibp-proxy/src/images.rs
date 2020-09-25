@@ -365,3 +365,5 @@ async fn dispatch(
         team_id: auth.key().team_id.as_deref(),
     };
     let resolved_chain = state.guardrail_index.resolve(&guardrail_ctx);
+    *audit_out = resolved_chain.audit_log();
+    // Record which guardrails govern this request (#379 parity) so the emitted
