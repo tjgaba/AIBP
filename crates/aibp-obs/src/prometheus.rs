@@ -229,3 +229,5 @@ const CHUNK_BYTES: usize = 256 * 1024;
 
 impl Chunks<'_> {
     fn new(emit: &mut dyn FnMut(String) -> bool) -> Chunks<'_> {
+        Chunks {
+            buffer: String::with_capacity(CHUNK_BYTES),

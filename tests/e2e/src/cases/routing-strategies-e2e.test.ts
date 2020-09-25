@@ -113,3 +113,4 @@ describe("routing strategies and retry behavior e2e", () => {
       errorBody: { error: { message: "retry primary down", type: "server_error" } },
     });
     const secondary = await startOpenAiUpstream({
+      nonStreamBody: {
