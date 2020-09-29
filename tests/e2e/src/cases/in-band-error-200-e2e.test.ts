@@ -103,3 +103,4 @@ const MODELS: Record<string, Seeded> = {
       nonStreamBody: {
         type: "error",
         error: { type: "overloaded_error", message: "Overloaded right now" },
+      },

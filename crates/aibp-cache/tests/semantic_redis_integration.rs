@@ -116,3 +116,7 @@ async fn nearest_above_threshold_round_trips() {
             TTL,
             100,
         )
+        .await
+        .unwrap();
+    let hit = lookup_hit(
+        &store,
