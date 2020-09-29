@@ -74,3 +74,4 @@ gh_read() {
   for what; do [ "${what#-}" = "$what" ] && break; done
   until gh api "$@" > "$work/gh.out" 2> "$work/gh.err"; do
     if [ "$attempt" -ge "$GH_ATTEMPTS" ] || ! retryable "$(cat "$work/gh.err")"; then
+      cat "$work/gh.err" >&2
