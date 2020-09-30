@@ -78,3 +78,5 @@ provider_keys:
   - display_name: openai-main
     provider: openai
     api_key: ${OPENAI_API_KEY}        # interpolated from the environment
+
+models:

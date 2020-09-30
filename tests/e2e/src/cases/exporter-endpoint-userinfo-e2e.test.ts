@@ -51,3 +51,5 @@ function authorizationLines(req: IncomingMessage): string[] {
 async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver> {
   const seen: Recorded[] = [];
   const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
