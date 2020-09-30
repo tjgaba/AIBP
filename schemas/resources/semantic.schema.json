@@ -106,3 +106,5 @@
             {
               "required": [
                 "on_embedding_failure"
+              ]
+            },

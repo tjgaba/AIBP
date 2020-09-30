@@ -130,3 +130,7 @@ describe("reasoning effort → Claude families without effort support: thinking 
     });
 
     // Seeded last, so this key authenticating implies the whole seed set
+    // has reached the gateway's snapshot.
+    await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {

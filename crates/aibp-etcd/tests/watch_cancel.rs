@@ -103,3 +103,4 @@ enum WatchAnswer {
         reason: &'static str,
     },
     /// Refuses the watch in the create response itself.
+    RefusedAtCreate,
