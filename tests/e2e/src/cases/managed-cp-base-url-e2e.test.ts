@@ -19,3 +19,5 @@ import { spawnApp, type SpawnedApp } from "../harness/index.js";
 // gateway that cannot reach its control plane.
 
 describe("managed.cp_base_url scheme handling", () => {
+  // This one pins that the new validation is not over-strict: it is
+  // green on `main` too, because the gateway spawned here is NOT in

@@ -12,3 +12,7 @@ manifest() { curl -fsSL -H "Authorization: Bearer $TOKEN" -H "Accept: $ACCEPT" "
 # Published tags are multi-arch indexes, and GHCR serves the index whatever
 # the Accept header asks for — so resolve this sandbox's architecture to the
 # single-platform manifest that actually carries the layers.
+case "$(uname -m)" in
+  x86_64) ARCH=amd64 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;

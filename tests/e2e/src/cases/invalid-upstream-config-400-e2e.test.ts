@@ -27,3 +27,4 @@ const CALLER_KEY_HASH = createHash("sha256")
 
 describe("invalid upstream config maps to 400 e2e", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

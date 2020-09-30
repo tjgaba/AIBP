@@ -258,3 +258,6 @@ describe("cooldown contract (M1) — 429 cools down even when retry_on_429=false
         cooldown: { enabled: true },
       })
     ).id;
+    await seed.createModel({
+      display_name: "m1-stable-model",
+      provider: "openai",
