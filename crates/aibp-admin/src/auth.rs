@@ -44,3 +44,4 @@ where
 pub(crate) fn is_admin_authorized(headers: &axum::http::HeaderMap, admin_keys: &[String]) -> bool {
     match extract_bearer(headers) {
         Ok(token) => admin_keys.iter().any(|k| k == &token),
+        Err(_) => false,
