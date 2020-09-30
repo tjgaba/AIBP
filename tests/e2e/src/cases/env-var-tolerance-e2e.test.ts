@@ -29,3 +29,6 @@ const SERVICE_LINKS: Record<string, string> = {
   AIBP_OSS_PORT_9090_TCP_PROTO: "tcp",
   AIBP_OSS_PORT_9090_TCP_PORT: "9090",
   AIBP_OSS_PORT_9090_TCP_ADDR: "10.96.0.12",
+};
+
+// The file source keeps this spec off etcd: its subject is the boot

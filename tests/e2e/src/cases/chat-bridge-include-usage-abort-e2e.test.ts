@@ -71,3 +71,4 @@ function startUpstream(): Server {
     let raw = "";
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
+      const path = req.url ?? "";
