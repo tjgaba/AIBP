@@ -7,3 +7,4 @@
 //! Limits come from [`aibp_core::RateLimit`] — currently attached to
 //! `ApiKey` entries. RPM/RPD are checked-and-incremented up front so
 //! burst traffic fails fast; TPM/TPD are checked-only up front and
+//! incremented on commit because the token cost is only known after

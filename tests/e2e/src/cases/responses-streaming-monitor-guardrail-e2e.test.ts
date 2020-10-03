@@ -80,3 +80,6 @@ function counterValue(scrape: string, series: string): number {
     .filter((value) => !Number.isNaN(value))
     .reduce((sum, value) => sum + value, 0);
 }
+
+function metricValue(
+  scrape: string,

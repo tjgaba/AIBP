@@ -54,3 +54,7 @@ describe("metric name labels resolve from the named documents", () => {
     app = await spawnApp({ extraEnv: {
       AIBP_OBSERVABILITY__METRICS__LABELS: JSON.stringify({
         aibp_proxy_requests_total: ["endpoint", ...CALLER],
+        aibp_llm_input_tokens_total: CALLER,
+        aibp_deployment_requests_total: ["model", "provider_key_id", "provider_key_name"],
+        aibp_ratelimit_rejections_total: ["layer", "policy_id", "policy_name"],
+        aibp_ratelimit_remaining_requests: ["api_key_id", "api_key_name", "model"],
