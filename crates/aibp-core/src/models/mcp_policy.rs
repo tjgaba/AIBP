@@ -66,3 +66,6 @@ pub struct McpPolicy {
     /// by server name, so renaming a server does not change what the layer
     /// allows. Each entry names one MCP server by the id it is registered
     /// under and one tool by name, the tool matched as a single-`*` glob
+    /// against the bare tool name.
+    ///
+    /// Present — including as an empty array — it is authoritative and
