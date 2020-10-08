@@ -54,3 +54,4 @@ rm -f "$PGO_DIR"/*.profraw "$PGO_DIR"/merged-*.profdata "$PGO_DIR"/train-manifes
 # Shape list comes from the trainer itself — one source of truth; a drift
 # between this loop and the trainer's table is impossible by construction.
 mapfile -t SHAPES < <("$TRAINER" --list-shapes)
+[ "${#SHAPES[@]}" -ge 12 ] || { echo "FATAL: trainer lists ${#SHAPES[@]} shapes, expected >= 12" >&2; exit 1; }

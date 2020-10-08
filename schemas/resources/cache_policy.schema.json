@@ -50,3 +50,6 @@
               },
               "required": [
                 "embedding_model_id"
+              ]
+            }
+          ]
