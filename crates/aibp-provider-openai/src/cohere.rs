@@ -15,3 +15,4 @@
 /// Path of Cohere's OpenAI-compatible surface under the host root.
 pub const COMPATIBILITY_PATH: &str = "/compatibility/v1";
 
+/// Whether `provider` (a Provider Key or Model vendor id) names Cohere.

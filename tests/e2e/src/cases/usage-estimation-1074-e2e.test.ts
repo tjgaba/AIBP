@@ -127,3 +127,4 @@ describe("usage estimation e2e (AIBP-Cloud#1074): missing upstream usage is loca
 
     sls = await startMockSls();
     chatStreamUpstream = await startOpenAiUpstream({
+      streamEvents: CHAT_STREAM_EVENTS_NO_USAGE,

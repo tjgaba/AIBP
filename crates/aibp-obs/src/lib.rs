@@ -72,3 +72,7 @@ pub use usage_delivery::UsageDeliveryHealth;
 pub enum ObsError {
     #[error("invalid log filter directive {directive:?}: {source}")]
     Filter {
+        directive: String,
+        #[source]
+        source: tracing_subscriber::filter::ParseError,
+    },
