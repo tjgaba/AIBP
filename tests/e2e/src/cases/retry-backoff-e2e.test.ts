@@ -35,3 +35,6 @@ const CALLER_KEY_HASH = createHash("sha256")
 // so jitter/scheduling noise can't push a correct run under the threshold.
 const MIN_EXPECTED_MS = 600;
 
+describe("retry backoff e2e: same-target retries wait before re-hitting upstream", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

@@ -138,3 +138,4 @@ describe("chat response_format → Gemini and Bedrock", () => {
       candidates: [
         {
           content: { role: "model", parts: [{ text: ANSWER }] },
+          finishReason: "STOP",
