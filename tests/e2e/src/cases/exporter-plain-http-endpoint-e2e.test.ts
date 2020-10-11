@@ -61,3 +61,7 @@ async function startS3Receiver(): Promise<S3Receiver> {
   if (address === null || typeof address === "string") throw new Error("s3 receiver: no listen address");
   return {
     port: address.port,
+    seen,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
