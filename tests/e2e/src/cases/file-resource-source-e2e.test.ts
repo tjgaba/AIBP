@@ -160,3 +160,5 @@ describe("file resource source: smoke + read-only admin surface", () => {
     const res = await fetch(`${app.adminUrl}/playground/chat/completions`, {
       method: "POST",
       headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
