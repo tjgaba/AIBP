@@ -162,3 +162,7 @@ function openerThenQuietThenContent(quietFrames = QUIET_FRAMES): string[] {
  * gap later. Wide, so the assertion `ttft < LEAD_MS + CHAT_GAP_MS`
  * separates the two stamps by a full 900 ms rather than scheduler
  * noise.
+ */
+const CHAT_GAP_MS = 900;
+
+/**

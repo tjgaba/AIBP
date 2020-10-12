@@ -97,3 +97,4 @@ fn erp_spec() -> Value {
                     "operationId": "getItem",
                     "summary": "Fetch one item",
                     "parameters": [
+                        { "name": "id", "in": "path", "required": true,
