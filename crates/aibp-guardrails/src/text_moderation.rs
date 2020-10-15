@@ -208,3 +208,4 @@ impl TextModerationGuardrail {
     fn violation_reason(&self, resp: &AnalyzeResponse) -> Option<String> {
         for cat in &resp.categories_analysis {
             let threshold = self
+                .severity_threshold_by_category

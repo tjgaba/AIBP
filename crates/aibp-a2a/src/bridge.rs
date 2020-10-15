@@ -210,3 +210,4 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
              on the network path can read it — serve this agent over https"
         );
     }
+}

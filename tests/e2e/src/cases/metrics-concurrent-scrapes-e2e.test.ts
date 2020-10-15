@@ -31,3 +31,7 @@ ${KEYS.map((key, i) => `  - display_name: metrics-caller-${i}
     allowed_models: ${JSON.stringify([MODEL, ...ESCAPED_MODELS])}`).join("\n")}
 `;
 }
+
+describe("concurrent and cancelled metric scrapes preserve request observations", () => {
+  let app: SpawnedApp;
+  let upstream: OpenAiUpstream;
