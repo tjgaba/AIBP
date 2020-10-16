@@ -114,3 +114,4 @@ describe("a2a gateway e2e: /a2a/{agent}", () => {
       enabled: true,
     });
     await seed.update("a2a_agents", randomUUID(), {
+      name: "legacy",

@@ -52,3 +52,4 @@ async function startAliyunMock(): Promise<{ baseUrl: string; close(): Promise<vo
         content = typeof sp.content === "string" ? sp.content : "";
       } catch {
         // leave default
+      }
