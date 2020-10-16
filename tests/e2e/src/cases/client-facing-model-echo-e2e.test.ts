@@ -327,3 +327,5 @@ describe("client-facing model echo e2e: the response names what the caller asked
     // EOF it is a frame the upstream never closed — and on this surface that
     // is `response.completed`, the event an SDK builds its final Response
     // object from. No guardrail here: this is the ordinary configuration, so
+    // it is the likelier way to meet the bug, not the exotic one.
+    //

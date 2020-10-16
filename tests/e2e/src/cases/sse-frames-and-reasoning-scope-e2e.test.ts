@@ -262,3 +262,5 @@ export async function checkInput(ctx) {
     await seedScenario("split-frame-usage", upstream, "openai");
 
     const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: HEADERS,
