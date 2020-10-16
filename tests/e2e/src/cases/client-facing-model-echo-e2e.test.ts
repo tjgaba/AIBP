@@ -329,3 +329,7 @@ describe("client-facing model echo e2e: the response names what the caller asked
     // object from. No guardrail here: this is the ordinary configuration, so
     // it is the likelier way to meet the bug, not the exotic one.
     //
+    // That the LIVE relay serves this is a property of the suite, not of the
+    // assertions — the buffered branch would satisfy them too. It holds
+    // because this describe seeds no guardrail and `seedAlias` creates only a
+    // provider key, a model and a caller key, so `runs_on_output` is false.
