@@ -24,3 +24,6 @@ const METHODS = new Set<HttpMethod>([
   "DELETE",
   "PATCH",
   "HEAD",
+  "OPTIONS",
+  "TRACE",
+  "CONNECT",

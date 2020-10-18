@@ -28,3 +28,4 @@ describe("mcp cleartext credential warning e2e", () => {
   const initialize = async (): Promise<number> => {
     const res = await fetch(`${app!.proxyUrl}/mcp`, {
       method: "POST",
+      headers: {
