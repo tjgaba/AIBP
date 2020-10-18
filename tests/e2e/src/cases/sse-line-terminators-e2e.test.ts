@@ -53,3 +53,6 @@ describe("sse line terminators e2e: a CR-framed upstream is read like any other"
   async function seedAlias(
     alias: string,
     upstream: OpenAiUpstream,
+    provider: "openai" | "anthropic" = "openai",
+  ): Promise<void> {
+    const pk = await seed!.createProviderKey({

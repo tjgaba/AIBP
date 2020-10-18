@@ -120,3 +120,7 @@ async function waitForSpans(
 const OK_BODY = {
   id: "cmpl-client-reqid",
   object: "chat.completion",
+  created: 1,
+  model: "gpt-4o-mini",
+  choices: [
+    {

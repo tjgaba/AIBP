@@ -73,3 +73,5 @@ export async function startMockSls(): Promise<MockSls> {
       const logstore = logstoreFromPath((req.url ?? "").split("?")[0]);
       if (logstore) {
         const rawSizeHeader = req.headers["x-log-bodyrawsize"];
+        const rawSize = Number(Array.isArray(rawSizeHeader) ? rawSizeHeader[0] : rawSizeHeader);
+        requests.push({ logstore, rawSize, body: Buffer.concat(chunks) });
