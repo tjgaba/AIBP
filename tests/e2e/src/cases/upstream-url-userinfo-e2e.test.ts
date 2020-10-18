@@ -15,3 +15,4 @@ import {
 // used as configured — the request reaches the upstream, with the
 // userinfo turned into whatever the HTTP client makes of it.
 
+const CALLER = "sk-upstream-url-userinfo";

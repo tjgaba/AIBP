@@ -1294,3 +1294,4 @@ fn provider_call_once<'a>(
     }
 }
 
+/// Poll the provider task for a decoded video id and reduce it to the

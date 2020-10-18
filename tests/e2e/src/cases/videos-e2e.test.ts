@@ -75,3 +75,5 @@ describe("videos e2e: unified submit/poll/content surface", () => {
 
   // The happy-path upstream serves a scripted DashScope task lifecycle:
   // submit → PENDING, first poll → RUNNING, second poll (the content
+  // route) → SUCCEEDED with the video URL.
+  let happyUpstream: OpenAiUpstream | undefined;
