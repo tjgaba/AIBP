@@ -119,3 +119,4 @@ async fn a_wrong_password_field_reads_as_a_refusal() {
         return;
     };
     let cfg = RedisConnConfig {
+        password: Some("definitely-not-the-password".into()),

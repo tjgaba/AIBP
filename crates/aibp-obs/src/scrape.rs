@@ -114,3 +114,7 @@ impl Scrape {
     }
 }
 
+/// Give one piece to the response, waiting for it to take an earlier
+/// one. `false` means stop rendering: the response is gone, or it has
+/// stopped taking pieces for longer than any live scrape would.
+///
