@@ -7,3 +7,4 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 description = "aibp: fixed-window rate limiter (commit/read-only modes) + semaphore-based concurrency"
+

@@ -14,3 +14,7 @@
       "type": "string"
     }
   },
+  "description": "Guardrail attachment that scopes one guardrail to an environment, model, MCP server, caller API key, or team. AIBP loads attachments with the guardrail definitions and uses `scope_type` plus `scope_id` to decide which guardrails apply to each request.",
+  "properties": {
+    "enabled": {
+      "default": true,
