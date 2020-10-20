@@ -53,3 +53,5 @@ async function startAliyunMock(): Promise<{ baseUrl: string; close(): Promise<vo
       } catch {
         // leave default
       }
+      const code = content.includes(QUOTA_MARKER)
+        ? 588

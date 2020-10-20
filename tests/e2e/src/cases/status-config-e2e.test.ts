@@ -154,3 +154,6 @@ describe("status/config: etcd watch source", () => {
     );
     expect(cfg!.source.source_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(cfg!.applied!.config_hash).toMatch(/^[0-9a-f]{64}$/);
+    // Clean load: applied hash equals the observed source hash.
+    expect(cfg!.applied!.config_hash).toBe(cfg!.source.source_hash);
+    expect(cfg!.applied!.resource_counts.models).toBe(1);
