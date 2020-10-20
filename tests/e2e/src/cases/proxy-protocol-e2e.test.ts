@@ -91,3 +91,7 @@ interface RawResponse {
 }
 
 /**
+ * One HTTP/1.1 request on a fresh connection that opens with `preamble`.
+ * Written by hand because no HTTP client lets a test put bytes ahead of
+ * the request (or ahead of the TLS ClientHello).
+ */
