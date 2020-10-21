@@ -60,3 +60,7 @@ const MESSAGES_EVENTS = [
   JSON.stringify({ type: "content_block_stop", index: 0 }),
   JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } }),
   JSON.stringify({ type: "message_stop" }),
+];
+const RESPONSE = {
+  id: "resp-side",
+  object: "response",
