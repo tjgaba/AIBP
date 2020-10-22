@@ -47,3 +47,4 @@ pub struct PanelMember {
 
 impl PanelMember {
     /// The display name of the model this member points at, resolved
+    /// against the current configuration: `model_id` when it is set,

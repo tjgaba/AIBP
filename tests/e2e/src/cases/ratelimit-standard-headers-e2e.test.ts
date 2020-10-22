@@ -72,3 +72,7 @@ async function rawChat(
       messages: [{ role: "user", content: "hi" }],
     }),
   });
+  // Drain so the connection is not left half-read between calls.
+  await res.body.text();
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(res.headers)) {
