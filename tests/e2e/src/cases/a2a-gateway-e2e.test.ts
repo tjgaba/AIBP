@@ -115,3 +115,5 @@ describe("a2a gateway e2e: /a2a/{agent}", () => {
     });
     await seed.update("a2a_agents", randomUUID(), {
       name: "legacy",
+      url: rootHosted.url,
+      protocol_version: "0.3",

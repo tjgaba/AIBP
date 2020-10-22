@@ -107,3 +107,4 @@
             "type": "array"
           },
           "secret": {
+            "minLength": 1,
