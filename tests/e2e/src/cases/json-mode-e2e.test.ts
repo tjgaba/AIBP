@@ -48,3 +48,6 @@ import {
 // - OpenAI Chat Completions API spec, response_format param
 //   <https://platform.openai.com/docs/api-reference/chat/create#chat-create-response_format>
 
+const CALLER_PLAINTEXT = "sk-jsonmode-e2e-caller";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)

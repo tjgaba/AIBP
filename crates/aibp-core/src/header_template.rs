@@ -58,3 +58,7 @@ pub struct HeaderVars<'a> {
     pub api_key_id: Option<&'a str>,
     pub api_key_name: Option<&'a str>,
     pub api_key_team_id: Option<&'a str>,
+    pub api_key_user_id: Option<&'a str>,
+    pub model_id: Option<&'a str>,
+    pub model_name: Option<&'a str>,
+    pub provider_key_id: Option<&'a str>,
