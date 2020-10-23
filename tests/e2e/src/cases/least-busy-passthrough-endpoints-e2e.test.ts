@@ -57,3 +57,4 @@ function responsesShapeBody(text: string) {
         content: [{ type: "output_text", text }],
       },
     ],
+    usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },

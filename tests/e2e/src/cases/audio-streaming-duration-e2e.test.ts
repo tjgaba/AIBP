@@ -90,3 +90,4 @@ function transcriptSse(usage: Record<string, unknown>): string {
     .concat(FRAME_END);
 }
 
+interface OtlpReceiver {
