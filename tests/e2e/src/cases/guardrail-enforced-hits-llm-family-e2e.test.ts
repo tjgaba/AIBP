@@ -200,3 +200,5 @@ describe("guardrail enforced hits on the LLM handler family", () => {
         id: "rerank-enforced-5",
         results: [],
       },
+    });
+    upstreams.push(chatUp, chatStreamUp, messagesUp, responsesUp, rerankUp);
