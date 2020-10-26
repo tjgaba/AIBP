@@ -46,3 +46,6 @@ impl FixedWindowCounter {
 
     /// Check whether `delta` more units would fit under `limit`. If yes,
     /// commit them (increment counter) and return `Ok`. If no, return
+    /// `Full` with seconds until the window rolls over.
+    pub fn check_and_increment(&mut self, now_secs: u64, delta: u64, limit: u64) -> WindowCheck {
+        self.roll_if_stale(now_secs);

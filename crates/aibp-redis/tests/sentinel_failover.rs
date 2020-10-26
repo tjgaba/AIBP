@@ -50,3 +50,7 @@ async fn master_addr(sentinel_url: &str, master: &str) -> (String, String) {
 /// unreachable mid-failover does not end the test.
 async fn sentinel_query<T: redis::FromRedisValue>(
     sentinel_url: &str,
+    cmd: &redis::Cmd,
+) -> redis::RedisResult<T> {
+    let mut conn = redis::Client::open(sentinel_url)?
+        .get_multiplexed_async_connection()

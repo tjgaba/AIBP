@@ -1744,3 +1744,5 @@ impl Metrics {
 
     /// Add the `rejected` count a control plane reported for a batch it
     /// otherwise accepted.
+    pub fn record_usage_events_rejected(&self, rejected: u64) {
+        self.cached_counter(

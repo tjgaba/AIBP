@@ -70,3 +70,4 @@ pub fn provider_request_id(headers: &http::HeaderMap) -> String {
         .iter()
         .find_map(|name| {
             let value: String = headers
+                .get(*name)?
