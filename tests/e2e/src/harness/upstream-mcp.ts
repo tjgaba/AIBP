@@ -58,3 +58,6 @@ export interface McpUpstreamOptions {
    * upstream. The request is still recorded first, so a suite can see what
    * was refused.
    */
+  rejectAuthorization?: (authorization: string | undefined) => boolean;
+}
+
