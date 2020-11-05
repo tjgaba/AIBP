@@ -42,3 +42,7 @@ const OPENAI_SEQUENCE = [
         index: 0,
         delta: { role: "assistant", content: null, audio: { id: "audio_1", transcript: "Hel" } },
         finish_reason: null,
+      },
+    ],
+  }),
+  chunk({ choices: [{ index: 0, delta: { audio: { data: "AAAA" } }, finish_reason: null }] }),

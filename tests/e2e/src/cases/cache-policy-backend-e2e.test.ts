@@ -68,3 +68,7 @@ interface SeededApp {
  * earlier redis policy is in the snapshot too. Without that positive
  * signal, the "no caching happened" assertions below could pass
  * vacuously while the policy simply hadn't propagated yet.
+ */
+async function seedApp(
+  app: SpawnedApp,
+  upstreamBase: string,

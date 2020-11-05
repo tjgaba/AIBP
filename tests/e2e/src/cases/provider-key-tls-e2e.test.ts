@@ -58,3 +58,5 @@ interface Ca {
   keyPath: string;
   certPath: string;
 }
+
+let dir = "";
