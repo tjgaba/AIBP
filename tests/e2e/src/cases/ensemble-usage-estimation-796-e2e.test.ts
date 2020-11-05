@@ -73,3 +73,6 @@ describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub
   let judgeStUp: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

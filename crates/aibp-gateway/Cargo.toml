@@ -1,0 +1,14 @@
+[package]
+name = "aibp-gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: Hub-and-Bridge gateway core (ChatFormat, BridgeContext, SSE parser)"
+
+[dependencies]
+aibp-core = { path = "../aibp-core" }
+tokio.workspace = true
+futures.workspace = true
