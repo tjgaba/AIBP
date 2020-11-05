@@ -14,3 +14,6 @@
 //!   before the upstream-reported expiry.
 //! - [x] D5.2.a — Gemini publisher chat dispatch
 //!   (`publishers/google/models/<model>:generateContent`)
+//! - [x] D5.2.b — Gemini streaming via
+//!   `:streamGenerateContent?alt=sse` (SSE chunks, no `[DONE]`
+//!   sentinel — Gemini closes the connection cleanly)

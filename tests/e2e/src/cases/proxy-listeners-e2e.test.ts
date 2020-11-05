@@ -38,3 +38,6 @@ const MODEL = "proxy-listeners";
 const insecureAgent = new Agent({ connect: { rejectUnauthorized: false } });
 
 describe("proxy.listeners e2e: HTTPS and plaintext HTTP side by side", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let dir: string | undefined;

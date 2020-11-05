@@ -326,3 +326,4 @@ impl AliyunTextModerationGuardrail {
             return (Err(clock.fail(AliyunFailure::Throttled)), diag);
         }
         if status.is_server_error() {
+            return (Err(clock.fail(AliyunFailure::ServerError)), diag);
