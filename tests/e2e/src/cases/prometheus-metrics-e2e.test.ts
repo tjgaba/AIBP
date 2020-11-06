@@ -72,3 +72,4 @@ describe("prometheus metrics e2e", () => {
 
     expect(text).toContain("aibp_proxy_requests_total");
     expect(text).toContain("aibp_llm_requests_total");
+    expect(text).toContain("aibp_llm_input_tokens_total");

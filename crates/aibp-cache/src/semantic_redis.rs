@@ -169,3 +169,5 @@ impl RedisSemanticCache {
         if !env_id.is_empty() {
             self.prefix = format!("{}:{}", self.prefix, env_id);
         }
+        self
+    }
