@@ -59,3 +59,7 @@ async function startMockSls(): Promise<MockSls> {
   const requests: CapturedPutLogs[] = [];
   const server: Server = createServer((req, res) => {
     // Only the byte count matters here (lz4+protobuf decoding lives in the
+    // Rust round-trip test), so accumulate length instead of the bytes.
+    let bodyLen = 0;
+    req.on("data", (c: Buffer) => {
+      bodyLen += c.length;

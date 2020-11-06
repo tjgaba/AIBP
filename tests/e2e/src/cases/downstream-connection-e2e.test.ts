@@ -109,3 +109,7 @@ function idleUntilClose(port: number, waitMs: number): Promise<number | null> {
       idleStartedAt = Date.now();
     });
     socket.on("close", () => {
+      clearTimeout(timer);
+      if (!responded) {
+        reject(new Error("connection closed before the response arrived"));
+        return;
