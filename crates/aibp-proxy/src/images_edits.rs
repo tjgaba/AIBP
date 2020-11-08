@@ -251,3 +251,4 @@ pub async fn image_edits(
                 &api_key_id,
                 &client,
                 &crate::usage_attr::applied_guardrails(&audit),
+                &routing.attempts,
