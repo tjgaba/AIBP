@@ -66,3 +66,5 @@ function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = 
     object: "chat.completion.chunk",
     model: "deepseek-chat",
     choices: [{ index: 0, delta, ...extra }],
+  });
+}

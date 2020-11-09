@@ -202,3 +202,4 @@ impl PromptShieldGuardrail {
         Ok(attacked)
     }
 
+    fn handle_failure(

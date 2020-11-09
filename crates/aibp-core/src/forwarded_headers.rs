@@ -114,3 +114,7 @@ pub const NEVER_FORWARD_FROM_CLIENT: &[&str] = &[
 ///
 /// `x-stainless-*` is the calling SDK's self-description; relaying one
 /// SDK's version headers to a provider that reads them for its own SDK
+/// breaks the call. Mainstream gateways exclude it from their forwarding
+/// for the same reason.
+pub const NEVER_FORWARD_FROM_CLIENT_PREFIXES: &[&str] = &["x-stainless-"];
+
