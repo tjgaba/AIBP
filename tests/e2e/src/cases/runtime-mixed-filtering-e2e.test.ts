@@ -33,3 +33,7 @@ describe("runtime mixed filtering e2e", () => {
 
     unhealthyUpstream = await startOpenAiUpstream({
       status: 503,
+      errorBody: { error: { message: "unhealthy target", type: "server_error" } },
+    });
+    cooldownUpstream = await startOpenAiUpstream({
+      scriptedResponses: [

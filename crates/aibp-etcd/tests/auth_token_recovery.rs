@@ -83,3 +83,7 @@ fn unique_suffix() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
+        .unwrap_or_default()
+}
+
+fn unique_prefix() -> String {
