@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ObjectStoreAuthMode": {
+      "description": "How the gateway obtains credentials for the object-storage bucket.",
+      "oneOf": [
+        {
+          "description": "Resolve `credential_ref` to static keys from gateway environment variables named `OBJSTORE_CRED_<SLUG>_<FIELD>`.",
+          "enum": [
+            "credential_ref"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Use the gateway host's attached cloud identity. Supported for S3 and GCS only.",
+          "enum": [
+            "cloud_identity"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ObjectStoreCompression": {
+      "description": "File compression for object-storage uploads.",
+      "oneOf": [
+        {
+          "description": "gzip compression as defined by RFC 1952. Accepted by Snowpipe and Auto Loader.",
+          "enum": [
+            "gzip"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "No compression. Emits raw NDJSON.",
+          "enum": [
+            "none"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "ObjectStoreProvider": {
+      "description": "Object-storage backend selector. The sink builds one backend client per variant. Batching, key layout, and retry behavior are shared.",
+      "enum": [
+        "s3",
+        "gcs",
+        "azure_blob"
+      ],
+      "type": "string"
+    },
+    "SlsContentMode": {
+      "description": "Content-capture mode for an observability exporter.",
+      "oneOf": [
+        {
+          "description": "Operational metadata only. Prompt and response content are omitted.",
+          "enum": [
+            "metadata_only"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Metadata plus the captured request prompt and assembled response.",
+          "enum": [
+            "full"
+          ],
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "description": "Telemetry exporter configuration.",
+  "oneOf": [
+    {
+      "description": "OTLP/HTTP trace exporter configuration.",
+      "properties": {
+        "content_max_bytes": {
+          "default": 131072,
+          "description": "Maximum bytes per captured prompt or response field when `content_mode` is `full`.",
+          "format": "uint32",
+          "maximum": 1048576.0,
+          "minimum": 1.0,
+          "type": "integer"
+        },
+        "content_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SlsContentMode"
+            }
+          ],
+          "default": "metadata_only",
+          "description": "Controls whether spans include prompt and response content. `metadata_only` omits content. `full` includes content truncated by `content_max_bytes`."
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this exporter is active. Disabled exporters remain configured but do not receive telemetry.",
+          "type": "boolean"
+        },
+        "endpoint": {
+          "description": "Full `http://` or `https://` URL of the OTLP/HTTP traces endpoint. Include the receiver's expected path, such as `/v1/traces`.",
+          "pattern": "^https?://.+",
+          "type": "string"
+        },

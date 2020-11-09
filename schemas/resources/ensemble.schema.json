@@ -30,3 +30,7 @@
           ]
         }
       ],
+      "description": "The judge model that synthesizes the panel responses into one answer. The judge model is named either by `model` (its display name) or by `model_id` (its resource id); the judge must carry at least one of the two.",
+      "properties": {
+        "model": {
+          "description": "Model alias for the direct model that synthesizes panel responses. Read only when `model_id` is absent.",

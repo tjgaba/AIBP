@@ -330,3 +330,5 @@ pub fn build_export_document(snapshot: &AibpSnapshot, reveal_secrets: bool) -> E
     // of its callers authenticates with.
     push_kind(
         &mut collections,
+        "oidc_providers",
+        emit_entries(
