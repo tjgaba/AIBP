@@ -309,3 +309,7 @@ pub enum EmbedFailure {
     /// The alias names no `embedding`-kind Model in this environment, or
     /// the model has no usable provider credential.
     Unresolved,
+    /// The embedding call did not answer inside the configured deadline.
+    Timeout,
+    /// The embedding call reached the provider and failed there, or
+    /// answered with an unusable vector.

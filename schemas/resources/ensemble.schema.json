@@ -34,3 +34,4 @@
       "properties": {
         "model": {
           "description": "Model alias for the direct model that synthesizes panel responses. Read only when `model_id` is absent.",
+          "minLength": 1,
