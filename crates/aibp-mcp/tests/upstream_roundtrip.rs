@@ -105,3 +105,5 @@ struct RequiredHeader {
     name: &'static str,
     expected: String,
     www_authenticate: bool,
+}
+

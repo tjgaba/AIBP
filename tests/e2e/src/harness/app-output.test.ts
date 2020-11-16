@@ -16,3 +16,4 @@ async function failingProcess(source: string) {
   dirs.push(dir);
   const executable = join(dir, "process.cjs");
   await writeFile(executable, `#!/usr/bin/env node\n${source}`);
+  await chmod(executable, 0o755);
