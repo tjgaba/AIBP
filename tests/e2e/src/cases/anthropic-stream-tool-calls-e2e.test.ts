@@ -104,3 +104,7 @@ const STREAMS = {
     ...toolUseBlock(1, "toolu_weather", "get_weather", WEATHER_ARGS, 2),
   ]),
 } as const;
+
+const TOOLS = [
+  {
+    type: "function",

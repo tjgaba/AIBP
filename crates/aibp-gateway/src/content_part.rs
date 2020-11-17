@@ -110,3 +110,7 @@ fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
     let image_url = block.get("image_url");
     // Some clients send `image_url` as the bare URL string.
     let (url, explicit) = match image_url {
+        Some(Value::String(url)) => (Some(url.as_str()), None),
+        Some(obj @ Value::Object(_)) => (
+            obj.get("url").and_then(Value::as_str),
+            explicit_mime_type(obj),
