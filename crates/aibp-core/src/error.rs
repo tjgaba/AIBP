@@ -83,3 +83,7 @@ impl ProxyError {
             Self::RateLimitExceeded { .. } | Self::BudgetExceeded => 429,
             Self::RequestTimeout(_) => 504,
             Self::ProviderError(_) => 502,
+            Self::Internal(_) => 500,
+        }
+    }
+

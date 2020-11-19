@@ -130,3 +130,6 @@ describe("streamed responses record their terminal status", () => {
       });
       await seed.createModel({
         display_name: name,
+        provider: "openai",
+        model_name: UPSTREAM_MODEL,
+        provider_key_id: pk.id,
