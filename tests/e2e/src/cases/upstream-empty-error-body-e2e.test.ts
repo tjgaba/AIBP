@@ -30,3 +30,6 @@ const CALLER_KEY_HASH = createHash("sha256")
 describe("upstream error with no message → caller sees the upstream status (#952)", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  const closers: Array<() => Promise<void>> = [];
+
