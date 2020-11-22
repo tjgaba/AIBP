@@ -33,3 +33,6 @@ const USAGE = {
 const JSON_BODY = JSON.stringify({ text: "hello world", usage: USAGE });
 const FRAME_END = "\r\n\r\n";
 const SSE_BODY = [
+  `data: ${JSON.stringify({ type: "transcript.text.delta", delta: "hello world" })}`,
+  `data: ${JSON.stringify({ type: "transcript.text.done", text: "hello world", usage: USAGE })}`,
+  "data: [DONE]",

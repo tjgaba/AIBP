@@ -304,3 +304,7 @@ impl UpstreamConnection {
     ///
     /// [`ProviderKey::upstream_connection`] already answers `None` in that
     /// case, but the fields are public and the constructor is not the only
+    /// way to reach [`client_for_provider_key`]: a value that configures
+    /// nothing must not split the connection pool, and must not lose the
+    /// per-worker pool it would otherwise dispatch on.
+    ///

@@ -19,3 +19,7 @@ static BYTES: AtomicUsize = AtomicUsize::new(0);
 pub fn in_flight_request_bodies() -> (usize, usize) {
     (
         BODIES.load(Ordering::Relaxed),
+        BYTES.load(Ordering::Relaxed),
+    )
+}
+
