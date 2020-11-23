@@ -65,3 +65,5 @@ const STREAM_EVENTS = [
     type: "message_start",
     message: {
       id: "msg_995s",
+      model: "claude-3-5-haiku-20241022",
+      usage: {
