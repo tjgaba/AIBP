@@ -74,3 +74,5 @@ pub struct ClaimMapping {
     pub name: String,
 
     /// Name of the OIDC provider whose tokens this mapping applies to.
+    /// A mapping never matches a token verified by a different
+    /// provider, so two providers cannot select each other's keys.

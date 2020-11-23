@@ -71,3 +71,7 @@ async function startMock(): Promise<Mock> {
   return { server, port: (server.address() as AddressInfo).port, received };
 }
 
+function resources(port: number): string {
+  return `
+_format_version: "1"
+provider_keys:

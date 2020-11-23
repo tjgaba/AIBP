@@ -59,3 +59,5 @@ const CASES: ReadonlyArray<MatrixCase> = [
   },
   {
     provider: "deepseek",
+    upstreamModelId: "deepseek-chat",
+    displayPrefix: "matrix-deepseek",
