@@ -89,3 +89,5 @@ impl DnsCache {
             Claim::Wait(waiting) => waiting,
         };
         loop {
+            if let Some(answer) = waiting.borrow_and_update().clone() {
+                return answer;
