@@ -28,3 +28,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 fn allocations<T>(f: impl FnOnce() -> T) -> (T, usize) {
     ALLOCATIONS.with(|count| count.set(Some(0)));
+    let result = f();
+    let count = ALLOCATIONS.with(|count| count.replace(None).unwrap());
+    (result, count)
+}

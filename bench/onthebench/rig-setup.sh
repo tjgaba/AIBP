@@ -34,3 +34,4 @@ sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
     git curl build-essential pkg-config libssl-dev protobuf-compiler \
     python3 linux-tools-common iproute2 procps
 sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q "linux-tools-$(uname -r)" ||
+    sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-tools-aws

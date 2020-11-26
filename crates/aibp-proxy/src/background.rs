@@ -55,3 +55,6 @@ pub async fn run_background_model_check_once(
             continue;
         }
         let Some(cfg) = model.background_model_check.as_ref() else {
+            continue;
+        };
+        if !cfg.enabled {
