@@ -51,3 +51,7 @@ async fn serve(bind: IpAddr, respond: Responder) -> (SocketAddr, Arc<AtomicUsize
                     reply.push_str(&format!("{k}: {v}\r\n"));
                 }
                 reply.push_str("\r\n");
+                reply.push_str(&body);
+                let _ = sock.write_all(reply.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });

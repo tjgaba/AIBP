@@ -23,3 +23,7 @@ impl Default for ExpBackoff {
 }
 
 impl ExpBackoff {
+    pub const fn new(base_ms: u64, max_ms: u64) -> Self {
+        Self {
+            current_ms: base_ms,
+            base_ms,
