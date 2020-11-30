@@ -42,3 +42,4 @@ pub(crate) fn with_read_timeout(
     };
     Box::pin(async_stream::stream! {
         // `ChatChunkStream` is a `Pin<Box<..>>`, hence `Unpin`; a plain
+        // `mut` binding is enough to poll it via `StreamExt::next`.

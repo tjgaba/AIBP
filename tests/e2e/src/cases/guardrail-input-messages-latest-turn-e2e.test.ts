@@ -146,3 +146,6 @@ describe("guardrail input_messages: latest_turn (AIBP-Cloud#1558)", () => {
     });
     await lane(scriptAll, {
       name: "lt-script-all-row",
+      enabled: true,
+      hook_point: "input",
+      fail_open: false,
