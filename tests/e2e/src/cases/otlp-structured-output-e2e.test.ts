@@ -130,3 +130,6 @@ const CHAT_BODY = {
       finish_reason: "tool_calls",
     },
   ],
+  usage: { prompt_tokens: 9, completion_tokens: 12, total_tokens: 21 },
+};
+

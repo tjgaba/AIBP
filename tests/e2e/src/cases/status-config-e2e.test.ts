@@ -157,3 +157,6 @@ describe("status/config: etcd watch source", () => {
     // Clean load: applied hash equals the observed source hash.
     expect(cfg!.applied!.config_hash).toBe(cfg!.source.source_hash);
     expect(cfg!.applied!.resource_counts.models).toBe(1);
+    expect(cfg!.applied!.resource_counts.provider_keys).toBe(1);
+    expect(cfg!.applied!.resource_counts.api_keys).toBe(1);
+    expect(cfg!.last_reload?.successful).toBe(true);

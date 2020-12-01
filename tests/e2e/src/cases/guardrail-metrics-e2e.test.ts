@@ -144,3 +144,7 @@ function counterValue(
     if (line !== series && !line.startsWith(`${series}{`) && !line.startsWith(`${series} `)) {
       continue;
     }
+    if (!Object.entries(labels).every(([k, v]) => line.includes(`${k}="${v}"`))) {
+      continue;
+    }
+    const value = Number(line.trim().split(/\s+/).at(-1));
