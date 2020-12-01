@@ -1549,3 +1549,7 @@ async fn responses_to_target(
                             model.cooldown.as_ref(),
                             aibp_gateway::BridgeError::StreamAborted,
                         );
+                        return Err(ProxyError::Bridge(err));
+                    }
+                    break;
+                };
