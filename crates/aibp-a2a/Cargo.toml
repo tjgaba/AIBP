@@ -7,3 +7,6 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 description = "aibp: A2A (Agent-to-Agent) gateway — upstream JSON-RPC client behind the A2aBridge trait"
+
+[dependencies]
+aibp-core = { path = "../aibp-core" }
