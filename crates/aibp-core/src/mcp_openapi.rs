@@ -99,3 +99,7 @@ pub struct Generation {
 /// usable `paths` object at all.
 pub fn generate(spec: &Value) -> Result<Generation, String> {
     let paths = spec
+        .get("paths")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "openapi spec has no `paths` object".to_string())?;
+

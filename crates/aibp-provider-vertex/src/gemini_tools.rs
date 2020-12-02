@@ -190,3 +190,4 @@ pub(crate) fn gemini_tools(
         let Some(name) = function.get("name").and_then(Value::as_str) else {
             return Err(BridgeError::InvalidRequest(format!(
                 "tools[{i}].function.name is required"
+            )));

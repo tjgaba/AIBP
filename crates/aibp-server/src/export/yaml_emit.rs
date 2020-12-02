@@ -45,3 +45,7 @@ pub fn emit_yaml(document: &ExportDocument) -> Result<String, String> {
 /// Convert a JSON value to the `yaml-rust2` tree, preserving object key
 /// order. Numbers that exceed `i64` fall back to their textual form as a
 /// YAML real, which re-parses to the same number.
+fn json_to_yaml(value: &Value) -> Yaml {
+    match value {
+        Value::Null => Yaml::Null,
+        Value::Bool(b) => Yaml::Boolean(*b),
