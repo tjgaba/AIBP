@@ -35,3 +35,6 @@ sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
     python3 linux-tools-common iproute2 procps
 sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q "linux-tools-$(uname -r)" ||
     sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q linux-tools-aws
+perf --version
+# The harness asserts that the process it measures is the one it started, and
+# that assertion reads ss and ps; without them the check degrades to a warning

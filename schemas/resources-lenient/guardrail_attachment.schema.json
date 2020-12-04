@@ -18,3 +18,7 @@
   "properties": {
     "enabled": {
       "default": true,
+      "description": "When `false`, AIBP ignores this attachment.",
+      "type": "boolean"
+    },
+    "env_id": {

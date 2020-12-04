@@ -48,3 +48,5 @@ admin:
   admin_keys:
     - "aibp-admin-dummy"
 EOF
+cat > "$OUT/resources.yaml" <<EOF
+_format_version: "1"
