@@ -17,3 +17,4 @@ const MIN_CUT_PREFIX: usize = 4;
 /// Matching is exact, on the configured value: text the receiver wrote is
 /// otherwise kept as-is.
 #[derive(Debug, Clone, Default)]
+pub struct ErrorRedactor {

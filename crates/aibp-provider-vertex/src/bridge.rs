@@ -2095,3 +2095,4 @@ fn gemini_chunk_into_chat_chunks(
                 call
             })
             .collect();
+        if emit_role {
