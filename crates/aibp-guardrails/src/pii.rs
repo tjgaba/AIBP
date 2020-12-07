@@ -267,3 +267,6 @@ fn china_id_checksum(s: &str) -> bool {
     const CHECK: [u8; 11] = *b"10X98765432";
     let mut sum = 0u32;
     for (i, b) in bytes[..17].iter().enumerate() {
+        if !b.is_ascii_digit() {
+            return false;
+        }
