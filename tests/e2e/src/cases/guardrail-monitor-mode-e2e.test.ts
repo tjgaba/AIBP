@@ -28,3 +28,4 @@ const CALLER_KEY_HASH = createHash("sha256")
 const FORBIDDEN_WORD = "supersecret";
 
 function guardrailBody(enforcementMode: "block" | "monitor") {
+  return {

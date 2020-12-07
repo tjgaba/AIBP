@@ -72,3 +72,7 @@ pub(crate) fn flac_duration_seconds(audio: &[u8]) -> Option<f64> {
         let channels = usize::from((info[12] >> 1) & 0x07) + 1;
         let bits = usize::from(((info[12] & 1) << 4) | (info[13] >> 4)) + 1;
         let bound = (usize::from(max_block) * channels * (bits + 1)).div_ceil(8) + 64;
+        let declared_max =
+            (usize::from(info[7]) << 16) | (usize::from(info[8]) << 8) | usize::from(info[9]);
+        let max_frame = if declared_max == 0 {
+            bound
