@@ -40,3 +40,5 @@ const MESSAGE_ITEM = {
   role: "assistant",
   status: "completed",
   content: [{ type: "output_text", text: ANSWER, annotations: [] }],
+};
+
