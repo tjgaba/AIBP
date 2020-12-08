@@ -98,3 +98,5 @@ fn erp_spec() -> Value {
                     "summary": "Fetch one item",
                     "parameters": [
                         { "name": "id", "in": "path", "required": true,
+                          "schema": { "type": "integer" } },
+                        { "name": "verbose", "in": "query",

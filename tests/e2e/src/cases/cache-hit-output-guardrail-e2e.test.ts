@@ -38,3 +38,7 @@ describe("cache hit runs output guardrails (#448)", () => {
     upstream = await startOpenAiUpstream();
     app = await spawnApp({ exposeDebugHeaders: true });
     seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
+      display_name: "cache-gr-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
