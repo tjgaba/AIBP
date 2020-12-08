@@ -96,3 +96,5 @@ impl BedrockBridge {
                     cause: String::new(),
                 })?,
             None => resp.body.recv().await,
+        };
+        let first = match first {

@@ -69,3 +69,4 @@ describe("cost-aware (least_cost) routing e2e", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: displayName,

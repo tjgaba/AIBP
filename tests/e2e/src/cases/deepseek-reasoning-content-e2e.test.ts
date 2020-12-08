@@ -53,3 +53,4 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
     upstream = await startOpenAiUpstream({
       nonStreamBody: {
         id: "cmpl-ds-reasoner",
+        object: "chat.completion",
