@@ -27,3 +27,7 @@ const GEMINI_REPLY = {
   usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 1, totalTokenCount: 10 },
   modelVersion: "gemini-2.5-flash",
 };
+
+describe("Vertex Gemini: a system-only chat request", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: Server | undefined;

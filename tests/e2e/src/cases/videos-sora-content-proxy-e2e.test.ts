@@ -49,3 +49,5 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
   let etcdReachable = false;
   let soraErrModelId = "";
   let soraProbeId = "";
+  const upstreams: OpenAiUpstream[] = [];
+

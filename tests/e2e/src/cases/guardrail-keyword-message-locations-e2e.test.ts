@@ -116,3 +116,6 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
     async (ctx) => {
       if (!etcdReachable || !app || !upstream) {
         ctx.skip();
+        return;
+      }
+
