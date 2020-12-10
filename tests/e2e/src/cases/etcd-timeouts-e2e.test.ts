@@ -97,3 +97,6 @@ async function waitForChat(app: SpawnedApp, model: string, timeoutMs: number): P
 }
 
 describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
+  let etcd: EtcdClient | undefined;
+  let etcdReachable = false;
+  let upstream: OpenAiUpstream | undefined;

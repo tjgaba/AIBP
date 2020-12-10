@@ -206,3 +206,6 @@ function field(line: string, name: string): string | undefined {
   if (!m) return undefined;
   return m[1].startsWith('"') ? (JSON.parse(m[1]) as string) : m[1];
 }
+
+describe("semantic classifier e2e", () => {
+  let app: SpawnedApp | undefined;
