@@ -17,3 +17,6 @@ import {
 // `Retry-After` value to the client, so SDKs back off on the provider's
 // actual cool-down instead of a default (#144). Before the fix the
 // gateway forwarded the 429 but dropped the header.
+
+const CALLER_PLAINTEXT = "sk-retry-after-passthrough";
+const CALLER_KEY_HASH = createHash("sha256")

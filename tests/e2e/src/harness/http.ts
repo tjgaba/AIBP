@@ -27,3 +27,4 @@ const METHODS = new Set<HttpMethod>([
   "OPTIONS",
   "TRACE",
   "CONNECT",
+]);
