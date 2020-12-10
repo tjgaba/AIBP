@@ -126,3 +126,6 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
  * without a close frame on the first client event — a session the upstream
  * cut off mid-flight.
  */
+async function startDroppingUpstream(): Promise<{
+  port: number;
+  /** Client events the upstream received before dropping the session. */

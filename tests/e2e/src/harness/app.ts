@@ -200,3 +200,7 @@ export interface AppOverrides {
    * (#871) without managed mode. Point two sequential apps (same
    * `etcdPrefix`) at one path to exercise cache-restored restarts.
    * The caller owns the file's lifecycle.
+   */
+  snapshotCachePath?: string;
+}
+
