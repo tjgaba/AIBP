@@ -52,3 +52,4 @@ impl KeyState {
 /// Per-process fixed-window store.
 pub struct LocalStore<C: Clock = SystemClock> {
     states: DashMap<String, Arc<Mutex<KeyState>>>,
+    clock: C,

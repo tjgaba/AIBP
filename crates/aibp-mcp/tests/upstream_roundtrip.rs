@@ -107,3 +107,7 @@ struct RequiredHeader {
     www_authenticate: bool,
 }
 
+async fn require_exact_header(
+    axum::extract::State(required): axum::extract::State<RequiredHeader>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
