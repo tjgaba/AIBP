@@ -51,3 +51,5 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
   let soraProbeId = "";
   const upstreams: OpenAiUpstream[] = [];
 
+  const headers = {
+    authorization: `Bearer ${CALLER_PLAINTEXT}`,

@@ -54,3 +54,5 @@ async fn sentinel_query<T: redis::FromRedisValue>(
 ) -> redis::RedisResult<T> {
     let mut conn = redis::Client::open(sentinel_url)?
         .get_multiplexed_async_connection()
+        .await?;
+    cmd.query_async(&mut conn).await
