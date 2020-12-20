@@ -124,3 +124,4 @@ const OK_BODY = {
   model: "gpt-4o-mini",
   choices: [
     {
+      index: 0,
