@@ -94,3 +94,6 @@ pub struct WatchedPrefix {
     pub prefix: String,
     pub scope: PrefixScope,
 }
+
+impl WatchedPrefix {
+    pub fn environment(prefix: impl Into<String>) -> Self {

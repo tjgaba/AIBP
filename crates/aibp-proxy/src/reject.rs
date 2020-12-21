@@ -109,3 +109,5 @@ pub(crate) fn reject_before_dispatch(
         },
         status,
         elapsed,
+    );
+    match envelope {
