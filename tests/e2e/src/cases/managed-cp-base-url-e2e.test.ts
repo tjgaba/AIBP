@@ -21,3 +21,5 @@ import { spawnApp, type SpawnedApp } from "../harness/index.js";
 describe("managed.cp_base_url scheme handling", () => {
   // This one pins that the new validation is not over-strict: it is
   // green on `main` too, because the gateway spawned here is NOT in
+  // managed mode (no cert bundle, so `managed.enabled` stays false and
+  // nothing reads the value) — the reject spec below is the one that

@@ -1755,3 +1755,4 @@ impl BedrockBridge {
         let charged = fetched.charge(ctx);
         let ctx = &*charged;
         let publisher = BedrockPublisher::from_model_id(upstream_id);
+        let native = crate::converse_req::NativeBlocks::from_request(&req)?;
