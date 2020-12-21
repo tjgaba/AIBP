@@ -71,3 +71,4 @@ async function startGuardMock(): Promise<GuardMock> {
         const messages: Array<{ content?: string }> = Array.isArray(body.messages)
           ? body.messages
           : [];
+        flagged = messages.some((m) => (m.content ?? "").includes(BLOCK_MARKER));

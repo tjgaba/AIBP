@@ -93,3 +93,7 @@ fn best_wildcard_row(
             continue;
         }
         let Some(capture) = wildcard_capture(&model.display_name, requested) else {
+            continue;
+        };
+        // Specificity = literal (non-`*`) length; longest wins, first on a tie.
+        let specificity = model.display_name.len() - 1;
