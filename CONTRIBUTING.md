@@ -1,0 +1,27 @@
+# Contributing to AIBP
+
+Thanks for your interest in AIBP! Contributions of every kind are welcome —
+bug reports, feature requests, docs fixes, and code.
+
+## Where to start
+
+- **Bug reports & feature requests** — open a
+  [GitHub issue](https://github.com/api7/aibp/issues). For bugs, include the
+  gateway version (`aibp --version`), your config shape (redact secrets), and
+  a minimal reproduction.
+- **Questions & ideas** — ask on
+  [Discord](https://discord.gg/dUmRZ7Rvf); rough ideas are welcome there
+  before they harden into an issue.
+- **Roadmap** — see [ROADMAP.md](ROADMAP.md) for where the project is headed.
+
+## Development setup
+
+Prerequisites: the Rust toolchain pinned in `rust-toolchain.toml` (rustup picks
+it up automatically), plus Docker (for etcd).
+
+```bash
+cargo check --workspace
+cargo fmt --check
+cargo clippy --workspace -- -D warnings
+cargo test --workspace
+

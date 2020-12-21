@@ -162,3 +162,7 @@ describe("file resource source: smoke + read-only admin surface", () => {
       headers: {
         authorization: `Bearer ${CALLER_PLAINTEXT}`,
         "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "file-allowed",
+        messages: [{ role: "user", content: "playground in file mode" }],
