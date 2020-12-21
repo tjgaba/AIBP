@@ -209,3 +209,7 @@ impl TextModerationGuardrail {
         for cat in &resp.categories_analysis {
             let threshold = self
                 .severity_threshold_by_category
+                .get(&cat.category)
+                .copied()
+                .unwrap_or(self.severity_threshold);
+            if cat.severity >= threshold {
