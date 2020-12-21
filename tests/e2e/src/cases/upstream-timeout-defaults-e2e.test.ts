@@ -92,3 +92,6 @@ describe("deployment-wide upstream timeout default", () => {
   let stalling: OpenAiUpstream | undefined;
   let slowOk: OpenAiUpstream | undefined;
   let streamStall: OpenAiUpstream | undefined;
+  let groupStalling: OpenAiUpstream | undefined;
+
+  beforeAll(async () => {

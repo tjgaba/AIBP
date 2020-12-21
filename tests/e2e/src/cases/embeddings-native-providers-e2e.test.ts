@@ -50,3 +50,7 @@ async function startJsonUpstream(
         body,
         headers: Object.fromEntries(
           Object.entries(req.headers).map(([k, v]) => [
+            k,
+            Array.isArray(v) ? v.join(",") : (v ?? ""),
+          ]),
+        ),
