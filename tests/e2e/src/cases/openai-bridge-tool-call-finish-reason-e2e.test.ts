@@ -68,3 +68,7 @@ const TRUNCATED_STREAM = sse([chunk({ tool_calls: [PARIS] }), chunk({}, "length"
 
 const PARALLEL_REPLY = {
   id: "ZYnNas-XL_fyqtsPzceKiA9",
+  object: "chat.completion",
+  created: 1791854951,
+  model: "gemini-3.6-flash",
+  choices: [

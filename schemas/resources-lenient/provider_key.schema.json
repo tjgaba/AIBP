@@ -81,3 +81,5 @@
               "$ref": "#/definitions/ApiEndpoint"
             },
             {
+              "type": "null"
+            }

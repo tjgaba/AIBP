@@ -49,3 +49,6 @@ import {
 const CALLER_PLAINTEXT = "sk-cred-isolation-caller-PLAINTEXT-MARKER";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
+  .digest("hex");
+
+const PROVIDER_SECRET = "sk-mock-provider-secret";
