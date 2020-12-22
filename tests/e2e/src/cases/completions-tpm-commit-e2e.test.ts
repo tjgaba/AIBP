@@ -51,3 +51,7 @@ const EXACT_BODY = {
   choices: [{ text: "hello", index: 0, finish_reason: "stop", logprobs: null }],
   usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
 };
+
+describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

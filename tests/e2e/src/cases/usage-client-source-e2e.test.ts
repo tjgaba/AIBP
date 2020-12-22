@@ -65,3 +65,6 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
           }
         }
       } catch {
+        // ignore malformed bodies — assertions fail on missing spans
+      }
+      res.statusCode = 200;

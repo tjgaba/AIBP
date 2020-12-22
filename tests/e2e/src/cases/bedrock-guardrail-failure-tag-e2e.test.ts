@@ -58,3 +58,5 @@ async function startDenyingSts(): Promise<{ url: string; server: Server; calls: 
   return { url: `http://127.0.0.1:${addr.port}`, server, calls: () => calls };
 }
 
+async function startFailingBedrock(): Promise<{ url: string; server: Server }> {
+  const server = createServer((req, res) => {

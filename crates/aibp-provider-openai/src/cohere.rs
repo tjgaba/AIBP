@@ -16,3 +16,7 @@
 pub const COMPATIBILITY_PATH: &str = "/compatibility/v1";
 
 /// Whether `provider` (a Provider Key or Model vendor id) names Cohere.
+pub fn is_cohere(provider: &str) -> bool {
+    provider.trim().eq_ignore_ascii_case("cohere")
+}
+
