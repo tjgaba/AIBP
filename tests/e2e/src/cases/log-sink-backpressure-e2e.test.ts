@@ -29,3 +29,4 @@ import {
 // is how that loss is visible.
 //
 // The batch has to write more than the pipe holds to mean anything: at
+// `info` the gateway emits an access-log line and a usage line per

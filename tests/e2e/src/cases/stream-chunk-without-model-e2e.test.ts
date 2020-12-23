@@ -67,3 +67,5 @@ describe("upstream responses without `model` (#533)", () => {
   const closers: Array<() => Promise<void>> = [];
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
