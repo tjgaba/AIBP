@@ -283,3 +283,7 @@ where
             }),
         },
     }
+}
+
+/// Build this bridge's outbound `HeaderMap`.
+///

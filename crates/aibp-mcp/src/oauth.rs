@@ -135,3 +135,4 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
         joined_scopes = cfg.scopes.join(" ");
         form.push(("scope", joined_scopes.as_str()));
     }
+

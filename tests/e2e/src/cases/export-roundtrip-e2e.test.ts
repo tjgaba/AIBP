@@ -53,3 +53,5 @@ describe("aibp export: etcd → export → file round-trip", () => {
   let fileApp: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
