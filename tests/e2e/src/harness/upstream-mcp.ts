@@ -61,3 +61,7 @@ export interface McpUpstreamOptions {
   rejectAuthorization?: (authorization: string | undefined) => boolean;
 }
 
+/**
+ * A real MCP upstream server built on the official TypeScript SDK, speaking
+ * the stateless Streamable HTTP transport with JSON responses — the exact
+ * interop partner of the gateway's per-operation ephemeral MCP client.

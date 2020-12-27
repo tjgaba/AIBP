@@ -61,3 +61,7 @@ function chatBody(text: string) {
     model: "mock-model",
     choices: [
       { index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" },
+    ],
+    usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+  };
+}

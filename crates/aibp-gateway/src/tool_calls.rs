@@ -92,3 +92,7 @@ pub fn strip_thought_signatures_in_body(body: &mut Value) {
                 match (key.as_str(), &*value) {
                     ("id" | "call_id" | "tool_call_id" | "tool_use_id", _) => {
                         strip_in_place(Some(value))
+                    }
+                    ("arguments", _) | ("input", Value::Object(_)) => {}
+                    _ => strip_thought_signatures_in_body(value),
+                }
