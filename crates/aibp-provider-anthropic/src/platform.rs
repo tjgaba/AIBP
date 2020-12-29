@@ -251,3 +251,5 @@ pub fn claude_name(upstream_id: &str) -> &str {
 /// written into the body, on Vertex AI the caller sends them as the
 /// header. `betas` are the request's own (`anthropic-beta` headers).
 pub fn shape_request(
+    body: &mut Value,
+    platform: Platform,

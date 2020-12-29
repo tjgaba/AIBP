@@ -183,3 +183,5 @@ fn desugar_provider_key_ref(
         })?;
     obj.remove("provider_key");
     obj.insert("provider_key_id".into(), Value::String(resolved));
+    Ok(())
+}
