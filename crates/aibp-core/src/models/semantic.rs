@@ -113,3 +113,7 @@ impl SemanticRoute {
 
 /// Matching parameters shared across every route in a semantic router.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+pub struct SemanticMatch {
+    /// Similarity metric. v1: cosine.
+    #[serde(default)]
+    pub distance_metric: DistanceMetric,

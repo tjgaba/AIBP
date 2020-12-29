@@ -48,3 +48,5 @@ const HEADERS = {
 };
 
 const CHAT_REPLY = {
+  id: "chatcmpl-tool-parameters",
+  object: "chat.completion",

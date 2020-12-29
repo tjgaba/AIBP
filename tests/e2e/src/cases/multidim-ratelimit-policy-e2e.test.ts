@@ -69,3 +69,5 @@ function chatBody(content: string, totalTokens = 8) {
   return {
     id: "cmpl-892",
     object: "chat.completion",
+    created: 0,
+    model: "gpt-4o-mini",
