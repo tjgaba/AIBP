@@ -12,3 +12,4 @@
 #         -e AIBP_CONFIG_PATH=/etc/aibp/config.managed.yaml \
 #         -e AIBP_MANAGED__CP_BASE_URL \
 #         -e AIBP_MANAGED__CP_ETCD_ENDPOINT \
+#         -e AIBP_MANAGED__CP_CERT_PEM \
