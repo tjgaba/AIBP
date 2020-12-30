@@ -76,3 +76,7 @@ async function rawChat(
   await res.body.text();
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(res.headers)) {
+    headers[k.toLowerCase()] = Array.isArray(v) ? v.join(", ") : String(v ?? "");
+  }
+  return { status: res.statusCode, headers };
+}

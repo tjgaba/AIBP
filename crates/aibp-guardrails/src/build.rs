@@ -733,3 +733,5 @@ const ACTION_WOULD_MASK: &str = "would_mask";
 const ACTION_WOULD_MASK_UNSUPPORTED: &str = "would_mask_unsupported";
 
 struct MonitorGuardrail {
+    row_name: String,
+    /// Code-owned discriminator used to replace the inner Block reason in
