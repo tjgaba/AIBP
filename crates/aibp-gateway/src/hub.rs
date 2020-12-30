@@ -82,3 +82,7 @@ pub struct Hub {
     /// Vendor-specific override bridges. Keyed on
     /// `ProviderKey.provider` (vendor string). Used when a specific
     /// vendor needs handling that diverges from its wire-shape default.
+    specialized_bridges: DashMap<String, Arc<dyn Bridge>>,
+}
+
+impl Hub {

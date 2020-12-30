@@ -118,3 +118,4 @@ impl Scrape {
 /// one. `false` means stop rendering: the response is gone, or it has
 /// stopped taking pieces for longer than any live scrape would.
 ///
+/// The wait is a real wait, not a poll. Looking again on a timer costs

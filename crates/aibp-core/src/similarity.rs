@@ -46,3 +46,6 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 /// that came before it. Skipping keeps the surviving prototypes'
 /// verdict. `None` still means "no prototype scored", which now also
 /// covers "every prototype scored non-finite".
+pub fn best_similarity<'a>(
+    probe: &[f32],
+    prototypes: impl IntoIterator<Item = &'a [f32]>,
