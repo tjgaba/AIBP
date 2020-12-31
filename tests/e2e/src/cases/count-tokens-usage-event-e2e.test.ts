@@ -64,3 +64,5 @@ describe("count_tokens usage e2e: served and refused requests both leave a row (
   let sls: MockSls | undefined;
   let app: SpawnedApp | undefined;
   let etcdReachable = false;
+
+  async function countTokens(

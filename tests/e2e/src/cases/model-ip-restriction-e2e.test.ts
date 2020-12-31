@@ -60,3 +60,7 @@ async function chat(
   return fetch(`${app.proxyUrl}/v1/chat/completions`, {
     method: "POST",
     headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+      "x-forwarded-for": forwardedFor,
+    },

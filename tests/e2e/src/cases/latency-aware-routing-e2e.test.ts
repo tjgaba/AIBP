@@ -39,3 +39,7 @@ describe("latency-aware (least_latency) routing e2e", () => {
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
