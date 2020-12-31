@@ -1,0 +1,23 @@
+# Real-cloud object_store smoke e2e — KEYLESS cloud_identity path.
+#
+# Proves `build_object_store_ambient` writes to real S3 with NO static keys: the
+# runner mints a GitHub OIDC token to assume an AWS IAM role
+# (aws-actions/configure-aws-credentials), and the object_store ambient chain
+# (AWS `from_env`) picks it up — exactly what a cloud-deployed DP does via an EC2
+# instance role / EKS IRSA. The static-key credential_ref path is covered by
+# objstore-real-cloud.yml.
+#
+# Scope note — GCS keyless is NOT exercised here. On a non-GCE GitHub runner,
+# object_store's GCS Application Default Credentials resolution targets the GCE
+# metadata server (169.254.169.254), which the runner doesn't have; it does not
+# consume the Workload Identity Federation credentials file. GCS cloud_identity
+# works on a real GKE/GCE deployment (the metadata path that
+# build_object_store_ambient(Gcs, …) uses in production); its real-runner
+# round-trip is tracked in #573. objstore_smoke_gcs_cloud_identity self-skips here.
+#
+# Gated: never on a normal push. workflow_dispatch / the schedule below /
+# same-repo PR labeled `objstore real cloud`. S3 self-skips when its OIDC is
+# unconfigured.
+#
+# Required repository secrets (identifiers, not static keys):
+#   AIBP_E2E_OIDC_AWS_ROLE_ARN   IAM role to assume (trusts repo:api7/aibp via GitHub OIDC)

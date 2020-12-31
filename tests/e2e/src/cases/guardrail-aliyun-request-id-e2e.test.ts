@@ -102,3 +102,7 @@ async function startAliyunMock(): Promise<AliyunMock> {
       let content = "";
       try {
         const sp = JSON.parse(params.get("ServiceParameters") ?? "{}");
+        content = typeof sp.content === "string" ? sp.content : "";
+      } catch {
+        // leave default
+      }
