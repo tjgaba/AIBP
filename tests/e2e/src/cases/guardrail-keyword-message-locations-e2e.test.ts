@@ -119,3 +119,7 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
         return;
       }
 
+      const client = new OpenAI({
+        apiKey: CALLER_PLAINTEXT,
+        baseURL: `${app.proxyUrl}/v1`,
+        maxRetries: 0,
