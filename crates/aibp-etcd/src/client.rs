@@ -217,3 +217,7 @@ impl ConnectError {
 ///
 /// `InvalidArgument` is not only that, though, which is why two of its
 /// members are named by message below. See [`STALE_TOKEN_MESSAGES`].
+pub(crate) fn classify(err: &EtcdError) -> ConnectError {
+    let detail = format_etcd_error(err);
+    match err {
+        // The call never reached a server.

@@ -110,3 +110,5 @@ async function startUpstream(): Promise<{ server: Server; baseUrl: string }> {
         { "x-goog-request-id": "goog-generate" },
         { error: { code: 400, message: "Invalid argument.", status: "INVALID_ARGUMENT" } },
       );
+    }
+    // Azure OpenAI sends two ids; `x-request-id` is the one asked for first.
