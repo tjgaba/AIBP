@@ -64,3 +64,7 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["*"],
     });
+  });
+
+  afterAll(async () => {
+    await app?.exit();

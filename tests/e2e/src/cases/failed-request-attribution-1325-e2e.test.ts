@@ -108,3 +108,6 @@ describe("failed-request upstream attribution #1325 e2e", () => {
     await seedPair(WILD_PK, WILD_ROW, failing, "*");
     // `/v1/messages/count_tokens` is Anthropic-only and refuses a
     // non-Anthropic adapter at the boundary, so it needs a key that claims
+    // one to reach an upstream at all.
+    const ctPk = await seed.createProviderKey({
+      display_name: CT_PK,
