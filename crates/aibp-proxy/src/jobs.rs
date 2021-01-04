@@ -826,3 +826,6 @@ fn finish(
                 client,
                 monitor_hits,
                 applied,
+                enforced_hits,
+                scores,
+                bypass,
