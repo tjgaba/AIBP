@@ -27,3 +27,6 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 function smokeResources(upstreamBase: string): string {
+  return `
+_format_version: "1"
+provider_keys:

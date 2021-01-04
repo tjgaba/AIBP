@@ -12,3 +12,4 @@ description = "aibp: Hub-and-Bridge gateway core (ChatFormat, BridgeContext, SSE
 aibp-core = { path = "../aibp-core" }
 tokio.workspace = true
 futures.workspace = true
+async-trait.workspace = true
