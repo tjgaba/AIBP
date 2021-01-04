@@ -46,3 +46,6 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
         let hard_end = (start + max_chars).min(chars.len());
         // Break after the last whitespace in the window so the separator
         // stays with the chunk it followed — dropping it would make the
+        // concatenation lossy. No whitespace in range means a long token:
+        // split it at the hard limit rather than overshoot.
+        let end = if hard_end == chars.len() {

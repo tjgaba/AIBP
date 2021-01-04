@@ -53,3 +53,5 @@ impl KeyState {
 pub struct LocalStore<C: Clock = SystemClock> {
     states: DashMap<String, Arc<Mutex<KeyState>>>,
     clock: C,
+}
+
