@@ -108,3 +108,7 @@
                 "on_embedding_failure"
               ]
             },
+            {
+              "required": [
+                "match"
+              ]

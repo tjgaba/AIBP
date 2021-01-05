@@ -50,3 +50,7 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
     proxy(plaintext).chat({
       model,
       messages: [{ role: "user", content: "hello" }],
+    });
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

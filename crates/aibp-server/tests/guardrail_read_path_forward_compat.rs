@@ -9,3 +9,5 @@
 //! guardrail's config it used to cost the whole row instead, which for a
 //! content policy means it stops enforcing: PII flows through unmasked
 //! until the data plane is upgraded. This pins the loader and the guardrail
+//! build together, because either one alone can still drop the row.
+
