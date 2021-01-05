@@ -205,3 +205,7 @@ impl Default for Upstream<'_> {
         Self {
             provider: UNKNOWN,
             model: UNKNOWN,
+            upstream_model: UNKNOWN,
+            pk: PkLabels::default(),
+            stream: false,
+            is_fallback: false,

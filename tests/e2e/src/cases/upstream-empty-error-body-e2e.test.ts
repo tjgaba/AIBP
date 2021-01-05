@@ -33,3 +33,6 @@ describe("upstream error with no message → caller sees the upstream status (#9
   let etcdReachable = false;
   const closers: Array<() => Promise<void>> = [];
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

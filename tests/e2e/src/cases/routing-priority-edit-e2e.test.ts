@@ -40,3 +40,6 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 const BATCH = 15;
+
+function upstreamBody(content: string, id: string): Record<string, unknown> {
+  return {
