@@ -20,3 +20,4 @@ export async function scrapeMetrics(
   path = "/metrics",
 ): Promise<MetricSample[]> {
   const res = await fetch(`${metricsUrl}${path}`);
+  if (!res.ok) {

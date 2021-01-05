@@ -42,3 +42,7 @@ const modelName = (kind: Kind, stream: boolean) => `details-${kind}${stream ? "-
 
 const completion = (usage: Record<string, unknown>) => ({
   id: "chatcmpl-details",
+  object: "chat.completion",
+  model: "gpt-4o-mini",
+  choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }],
+  usage,

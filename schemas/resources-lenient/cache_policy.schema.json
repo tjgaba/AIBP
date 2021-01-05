@@ -43,3 +43,7 @@
               ]
             },
             {
+              "properties": {
+                "embedding_model_id": {
+                  "type": "string"
+                }
