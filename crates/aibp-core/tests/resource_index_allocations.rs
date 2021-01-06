@@ -32,3 +32,4 @@ fn allocations<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let count = ALLOCATIONS.with(|count| count.replace(None).unwrap());
     (result, count)
 }
+
