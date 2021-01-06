@@ -154,3 +154,5 @@ describe("Model Group dispatch on the single-shot endpoints (AIBP-Cloud#1111)", 
       "/v1/images/edits",
       (m) => multipart("/v1/images/edits", { model: m, prompt: "a hat" }, "image"),
     ],
+    [
+      "audio/transcriptions",

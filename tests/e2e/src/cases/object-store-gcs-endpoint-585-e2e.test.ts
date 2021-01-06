@@ -73,3 +73,4 @@ async function startGcsReceiver(status = 200): Promise<GcsReceiver> {
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ error: { code: status, message: "invalid uploadType" } }));
       }
+    });
