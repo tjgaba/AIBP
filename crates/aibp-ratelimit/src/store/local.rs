@@ -55,3 +55,7 @@ pub struct LocalStore<C: Clock = SystemClock> {
     clock: C,
 }
 
+impl LocalStore<SystemClock> {
+    pub fn new() -> Self {
+        Self::with_clock(SystemClock)
+    }
