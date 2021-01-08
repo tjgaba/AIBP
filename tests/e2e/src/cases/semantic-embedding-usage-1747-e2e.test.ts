@@ -256,3 +256,6 @@ function embeddingCalls(row: Map<string, string>): GatewayEmbeddingCall[] {
   const raw = row.get("gateway_embedding_calls");
   expect(raw, `usage row carried no embedding audit: ${[...row.keys()].join(",")}`).toBeDefined();
   return JSON.parse(raw!) as GatewayEmbeddingCall[];
+}
+
+function expectSucceededCall(

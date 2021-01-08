@@ -1808,3 +1808,7 @@ async fn dispatch(
         let fallback_statuses: &[u16] = virtual_entry
             .value
             .routing
+            .as_ref()
+            .map(|r| r.fallback_on_statuses_or_default())
+            .unwrap_or(&[]);
+        let is_routing_request =

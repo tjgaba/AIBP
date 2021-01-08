@@ -51,3 +51,7 @@ describe("cache TTL eviction e2e: entry expires after ttl_seconds", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
