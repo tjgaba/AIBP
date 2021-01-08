@@ -87,3 +87,6 @@ fn unique_suffix() -> u128 {
 }
 
 fn unique_prefix() -> String {
+    format!("/aibp-token-it-{}", unique_suffix())
+}
+
