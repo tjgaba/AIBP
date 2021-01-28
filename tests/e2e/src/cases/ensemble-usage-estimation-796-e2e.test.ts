@@ -76,3 +76,6 @@ describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+

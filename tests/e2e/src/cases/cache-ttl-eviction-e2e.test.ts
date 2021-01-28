@@ -55,3 +55,6 @@ describe("cache TTL eviction e2e: entry expires after ttl_seconds", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
+    // No admin listener: every resource here is seeded straight to etcd.
