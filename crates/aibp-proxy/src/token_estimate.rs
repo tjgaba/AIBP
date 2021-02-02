@@ -378,3 +378,7 @@ fn count_responses_prompt(bpe: &CoreBPE, body: &Value) -> u32 {
     let mut n: u32 = 0;
     let mut has_system = false;
     if let Some(instructions) = body.get("instructions").and_then(|i| i.as_str()) {
+        has_system = true;
+        n = n.saturating_add(TOKENS_PER_MESSAGE);
+        n = n.saturating_add(enc(bpe, "system"));
+        n = n.saturating_add(enc(bpe, instructions));

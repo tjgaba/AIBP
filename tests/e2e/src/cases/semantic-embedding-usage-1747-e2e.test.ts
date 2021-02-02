@@ -259,3 +259,6 @@ function embeddingCalls(row: Map<string, string>): GatewayEmbeddingCall[] {
 }
 
 function expectSucceededCall(
+  call: GatewayEmbeddingCall,
+  purpose: GatewayEmbeddingCall["purpose"],
+  embeddingModelID: string,
