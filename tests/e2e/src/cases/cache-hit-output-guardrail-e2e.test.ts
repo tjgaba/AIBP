@@ -42,3 +42,4 @@ describe("cache hit runs output guardrails (#448)", () => {
       display_name: "cache-gr-pk",
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
+    });
