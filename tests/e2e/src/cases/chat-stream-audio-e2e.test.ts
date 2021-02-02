@@ -46,3 +46,7 @@ const OPENAI_SEQUENCE = [
     ],
   }),
   chunk({ choices: [{ index: 0, delta: { audio: { data: "AAAA" } }, finish_reason: null }] }),
+  chunk({ choices: [{ index: 0, delta: { audio: { transcript: "lo" } }, finish_reason: null }] }),
+  chunk({ choices: [{ index: 0, delta: { audio: { data: "BBBB" } }, finish_reason: null }] }),
+  chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+  // No `choices` key at all.

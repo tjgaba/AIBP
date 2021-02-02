@@ -150,3 +150,7 @@ async function startAigMock(): Promise<AigMock> {
 describe("aliyun AI guardrail e2e: MultiModalGuard suggestion drives the verdict", () => {
   let app: SpawnedApp | undefined;
   let benignUpstream: OpenAiUpstream | undefined;
+  let riskyOutputUpstream: OpenAiUpstream | undefined;
+  let maskOutputUpstream: OpenAiUpstream | undefined;
+  let streamUpstream: OpenAiUpstream | undefined;
+  let aig: AigMock | undefined;
