@@ -1,0 +1,28 @@
+name: release-draft
+
+# Create a draft GitHub Release whenever a release tag (vX.Y.Z) is pushed —
+# the skeleton a maintainer polishes into curated notes before publishing
+# (see RELEASING.md). Draft releases do not notify watchers, so nothing goes
+# out until a human publishes.
+#
+# The draft body leads with a fixed "Get started + Download" header
+# (.github/release-notes-header.md, version-stamped from the tag), then a
+# commented curated-notes scaffold (themed-section skeleton the maintainer
+# fills in), then GitHub's auto-generated "What's Changed" list.
+#
+# No-op if a release for the tag already exists (e.g. created manually).
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-draft-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
