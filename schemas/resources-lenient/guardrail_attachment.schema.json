@@ -26,3 +26,7 @@
       "type": [
         "string",
         "null"
+      ]
+    },
+    "guardrail_id": {
+      "description": "UUID of the guardrail definition this attachment points to.",

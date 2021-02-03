@@ -57,3 +57,4 @@ describe("URL rewrite precedes every route and respects host scope", () => {
       },
     });
     const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
