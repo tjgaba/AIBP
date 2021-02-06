@@ -88,3 +88,7 @@ describe("tools cross-provider e2e: OpenAI tools → Anthropic upstream tool_use
       },
     });
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    // Anthropic api_base = bare host; bridge composes /v1/messages
+    // (mirrors anthropic-upstream-e2e convention).
