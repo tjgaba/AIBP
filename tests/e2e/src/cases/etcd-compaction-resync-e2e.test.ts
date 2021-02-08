@@ -38,3 +38,7 @@ const WRITTEN_AFTER = "compaction-written-after-model";
 const WRITTEN_LATER = "compaction-written-later-model";
 
 const RESYNC_LINE = "etcd compaction detected";
+const BACKOFF_LINE = "etcd watch failed; backing off";
+
+// Enough filler to exceed any flow-control window plus etcd's 128-response
+// per-stream buffer many times over; the loop stops as soon as the watcher

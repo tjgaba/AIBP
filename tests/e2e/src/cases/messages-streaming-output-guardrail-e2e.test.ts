@@ -46,3 +46,5 @@ describe("streaming /v1/messages output guardrail (#448)", () => {
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
     const pk = await seed.createProviderKey({
+      display_name: "msgstream-gr-pk",
+      secret: "sk-anth-mock",
