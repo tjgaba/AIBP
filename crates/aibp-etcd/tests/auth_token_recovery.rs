@@ -90,3 +90,5 @@ fn unique_prefix() -> String {
     format!("/aibp-token-it-{}", unique_suffix())
 }
 
+impl AuthEtcd {
+    fn credentials(&self) -> ConnectOptions {

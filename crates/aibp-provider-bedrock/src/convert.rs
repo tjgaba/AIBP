@@ -31,3 +31,5 @@ pub(crate) fn json_to_document(value: &Value) -> Document {
                 Document::Number(Number::PosInt(u))
             } else if let Some(i) = n.as_i64() {
                 Document::Number(Number::NegInt(i))
+            } else {
+                Document::Number(Number::Float(n.as_f64().unwrap_or_default()))
