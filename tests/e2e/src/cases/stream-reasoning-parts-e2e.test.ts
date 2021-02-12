@@ -89,3 +89,6 @@ const INTERLEAVED_STREAM = [
 
 // Long enough that its tokens dominate the estimate of a stream that
 // reports no usage; the answer text alone is a handful of tokens.
+const LONG_THINKING = "Considering every European capital in turn before settling on one. ".repeat(20);
+const NO_USAGE_STREAM = [
+  frame({ delta: { role: "assistant", content: [reasoningPart("mistral", LONG_THINKING)] } }),

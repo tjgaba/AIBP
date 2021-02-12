@@ -49,3 +49,6 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
         // concatenation lossy. No whitespace in range means a long token:
         // split it at the hard limit rather than overshoot.
         let end = if hard_end == chars.len() {
+            hard_end
+        } else {
+            chars[start..hard_end]

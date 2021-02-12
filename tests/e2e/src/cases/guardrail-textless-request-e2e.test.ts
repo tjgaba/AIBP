@@ -67,3 +67,7 @@ interface RpcReply {
   };
 }
 
+/** One gateway plus its upstreams, wired with a single guardrail row. */
+interface Env {
+  app: SpawnedApp;
+  llm: OpenAiUpstream;
