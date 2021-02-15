@@ -72,3 +72,6 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
         hook_point: "input",
         fail_open: false,
         kind: "custom",
+        script: SCRIPT,
+        timeout_ms: 5000,
+      },

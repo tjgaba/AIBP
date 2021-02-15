@@ -48,3 +48,7 @@ pub struct PanelMember {
 impl PanelMember {
     /// The display name of the model this member points at, resolved
     /// against the current configuration: `model_id` when it is set,
+    /// `model` otherwise.
+    pub fn model_ref<'a>(&'a self, snapshot: &super::AibpSnapshot) -> std::borrow::Cow<'a, str> {
+        super::resolve_model_ref(snapshot, &self.model, self.model_id.as_deref())
+    }

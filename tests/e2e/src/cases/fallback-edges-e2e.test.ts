@@ -72,3 +72,7 @@ describe("fallback edge cases e2e", () => {
 
     // First target returns a 400 with an OpenAI-shape error envelope.
     // The point of fallback is to insulate callers from upstream
+    // *infrastructure* failures (timeouts, 5xx, connection resets) —
+    // not from the caller's own bad input. A 400 means "your request
+    // is malformed"; falling over to a different upstream and getting
+    // a 200 there would tell the caller "you know what, try again, it
