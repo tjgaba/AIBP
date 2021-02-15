@@ -239,3 +239,6 @@ async function startUpstream(): Promise<{ baseUrl: string; close(): Promise<void
         res.setHeader("content-type", "video/mp4");
         return res.end(MP4);
       }
+      // Files / batches / fine-tuning.
+      if (method === "POST" && path === "/files") {
+        return json(200, { id: "file-par-in", object: "file", purpose: "batch", filename: "in.jsonl", bytes: 1 });

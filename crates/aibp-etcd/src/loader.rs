@@ -377,3 +377,7 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
             }
             "observability_exporters" => {
                 if let Some(entry) = validate_and_parse::<ObservabilityExporter>(
+                    &raw.key,
+                    raw.revision,
+                    parsed,
+                    &value,
