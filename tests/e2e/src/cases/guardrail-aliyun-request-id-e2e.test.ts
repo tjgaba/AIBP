@@ -106,3 +106,5 @@ async function startAliyunMock(): Promise<AliyunMock> {
       } catch {
         // leave default
       }
+      const isInput = service === "llm_query_moderation";
+      const requestId = isInput ? INPUT_REQUEST_ID : OUTPUT_REQUEST_ID;
