@@ -30,3 +30,5 @@ describe("awaitWindowHeadroom", () => {
     await pending;
     expect(settled).toBe(true);
   });
+
+  test("waits past the boundary when the window is nearly over", async () => {

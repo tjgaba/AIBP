@@ -39,3 +39,6 @@ const BODY = {
 
 // The third form is the native versioned base an operator may have set by
 // hand (`https://api.cohere.com/v2`), which rerank used to append to.
+type BaseForm = "bare host" | "compatibility base" | "versioned base";
+const forms: BaseForm[] = ["bare host", "compatibility base", "versioned base"];
+const apiBase = (form: BaseForm, base: string) =>
