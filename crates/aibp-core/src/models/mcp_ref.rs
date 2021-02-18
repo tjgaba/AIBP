@@ -47,3 +47,7 @@ pub struct McpToolRef {
     /// entry refers to. An id matching no registered server refers to
     /// nothing: the entry never matches, and the other entries are
     /// unaffected.
+    #[serde(default)]
+    pub server_id: String,
+
+    /// Tool on that server, matched as a single-`*` glob against the bare

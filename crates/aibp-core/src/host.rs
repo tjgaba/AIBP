@@ -5,3 +5,4 @@ pub const HOST_PATTERN: &str = r"^(\*\.)?([A-Za-z0-9-]+\.)+[A-Za-z0-9-]+$|^[A-Za
 
 /// Match a normalized host (lowercase, no port) against configured patterns.
 pub fn matches(hosts: &[String], host: &str) -> bool {
+    hosts.iter().any(|pattern| {

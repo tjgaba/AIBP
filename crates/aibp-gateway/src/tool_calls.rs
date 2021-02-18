@@ -96,3 +96,6 @@ pub fn strip_thought_signatures_in_body(body: &mut Value) {
                     ("arguments", _) | ("input", Value::Object(_)) => {}
                     _ => strip_thought_signatures_in_body(value),
                 }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_thought_signatures_in_body),

@@ -55,3 +55,7 @@ function chatOverH2(session: http2.ClientHttp2Session): Promise<H2Response> {
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
       "content-type": "application/json",
     });
+    let status = 0;
+    const chunks: Buffer[] = [];
+    stream.on("response", (headers) => {
+      status = Number(headers[":status"] ?? 0);
