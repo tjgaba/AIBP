@@ -163,3 +163,4 @@ pub(crate) fn splice_sse_frame(
     }
     out.extend_from_slice(&frame[cursor..]);
     Some(out)
+}

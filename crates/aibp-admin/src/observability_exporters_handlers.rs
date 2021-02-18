@@ -13,3 +13,4 @@ use crate::state::AdminState;
 pub async fn list_observability_exporters(
     _auth: AdminAuth,
     State(state): State<AdminState>,
+) -> Result<Json<Vec<ResourceEntry<ObservabilityExporter>>>, AdminError> {
