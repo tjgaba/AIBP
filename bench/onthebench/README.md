@@ -29,3 +29,6 @@ Replicates the published onthebench setup (https://onthebench.ai/gateways/perfor
   instrument can starve the gateway or bottleneck it.
 - **Instruments** — the prebuilt `otb` load generator and `mock` upstream
   from the public benchmark rig release
+  (https://github.com/GetBusbar/benchmarking). That release is rolling, so
+  `rig-setup.sh` fetches each by release asset id — a replaced asset gets a
+  new id instead of new bytes under the old one — and verifies its sha256, so

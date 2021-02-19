@@ -262,3 +262,6 @@ function expectSucceededCall(
   call: GatewayEmbeddingCall,
   purpose: GatewayEmbeddingCall["purpose"],
   embeddingModelID: string,
+  promptTokens: number,
+): void {
+  expect(call.count).toBe(1);

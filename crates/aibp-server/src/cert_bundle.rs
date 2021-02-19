@@ -68,3 +68,6 @@ pub struct Provisioned {
 /// `mtls_dir` is safe; the atomic-write helper truncates+rewrites
 /// the targets.
 pub async fn provision(cfg: &ManagedConfig) -> anyhow::Result<Provisioned> {
+    let cert_pem = load_pem(
+        "cert",
+        cfg.cp_cert_pem.as_deref(),
