@@ -70,3 +70,5 @@ fn read_vint(data: &[u8], pos: usize, keep_marker: bool) -> Option<VInt> {
     };
     for byte in &data[pos + 1..pos + width] {
         value = (value << 8) | u64::from(*byte);
+    }
+    Some(VInt { value, width })

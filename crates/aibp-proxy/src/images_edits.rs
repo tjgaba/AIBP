@@ -252,3 +252,5 @@ pub async fn image_edits(
                 &client,
                 &crate::usage_attr::applied_guardrails(&audit),
                 &routing.attempts,
+                failed_terminal,
+                err.is_guardrail_block(),
