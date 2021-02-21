@@ -3615,3 +3615,5 @@ mod tests {
             .uri("/v1/chat/completions")
             .header("authorization", "Bearer sk-caller")
             .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"model":"my-gpt4","messages":[{"role":"user","content":"hi"}]}"#,

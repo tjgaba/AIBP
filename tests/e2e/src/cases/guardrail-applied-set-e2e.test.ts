@@ -120,3 +120,7 @@ describe("applied_guardrails on every guardrail-governed surface", () => {
       project: SLS_PROJECT,
       logstore: LOGSTORE,
       credential_ref: CREDENTIAL_REF,
+      content_mode: "metadata_only",
+    });
+
+    const openaiPk = await seed.createProviderKey({
