@@ -174,3 +174,6 @@ fn base_client_builder() -> reqwest::ClientBuilder {
     if let Some(d) = cfg.tcp_keepalive_interval {
         b = b.tcp_keepalive_interval(d);
     }
+    if let Some(n) = cfg.tcp_keepalive_retries {
+        b = b.tcp_keepalive_retries(n);
+    }
