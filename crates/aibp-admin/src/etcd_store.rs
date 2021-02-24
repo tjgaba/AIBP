@@ -90,3 +90,6 @@ impl EtcdConfigStore {
     /// Full key for a single entity: `{prefix}/{kind}/{id}`.
     pub(crate) fn key_for(&self, kind: &str, id: &str) -> String {
         format!("{}/{}/{}", self.prefix, kind, id)
+    }
+
+    /// Trailing-slash form used on prefix scans.

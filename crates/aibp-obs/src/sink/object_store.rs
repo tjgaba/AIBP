@@ -396,3 +396,4 @@ pub fn build_object_store(
         (provider, _) => Err(SinkError::Permanent(format!(
             "object_store: credentials do not match provider {provider:?}"
         ))),
+    }
