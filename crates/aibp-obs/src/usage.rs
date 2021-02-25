@@ -573,3 +573,4 @@ pub struct UsageEvent {
     /// only — masked values are never captured (#932), so a compliance audit
     /// sees THAT redaction happened without the event becoming a PII sink.
     /// Empty (no redaction) is omitted from the wire; cp-api's `/dp/telemetry`
+    /// binds JSON leniently, so older CP images ignore the unknown field.
