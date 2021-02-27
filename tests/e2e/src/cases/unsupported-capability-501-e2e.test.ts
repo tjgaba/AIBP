@@ -38,3 +38,7 @@ const HEADERS = {
 const CHAT_ONLY = "capability-gap-model";
 /** Same bridge, but declared `provider: openai` so `/v1/images/generations` dispatches. */
 const CHAT_ONLY_IMAGES = "capability-gap-images";
+
+describe("unsupported capability e2e: an adapter that lacks the operation answers 501", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

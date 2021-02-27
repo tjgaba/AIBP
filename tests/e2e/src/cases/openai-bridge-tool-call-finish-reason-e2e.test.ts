@@ -72,3 +72,6 @@ const PARALLEL_REPLY = {
   created: 1791854951,
   model: "gemini-3.6-flash",
   choices: [
+    {
+      index: 0,
+      message: { role: "assistant", content: null, tool_calls: [PARIS, ROME] },
