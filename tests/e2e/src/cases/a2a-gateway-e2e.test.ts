@@ -117,3 +117,5 @@ describe("a2a gateway e2e: /a2a/{agent}", () => {
       name: "legacy",
       url: rootHosted.url,
       protocol_version: "0.3",
+      auth_type: "bearer",
+      secret: "upstream-secret-tok",

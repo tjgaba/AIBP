@@ -381,3 +381,6 @@ impl CustomGuardrail {
     /// One invocation in a brand-new sandbox. `Ok(None)` means the module
     /// does not export `func`, which is an Allow rather than an error.
     async fn invoke(&self, func: &str, ctx_json: String) -> Result<ScriptOutcome, ScriptFailure> {
+        let runtime = rquickjs::AsyncRuntime::new().map_err(|e| {
+            tracing::error!(guardrail_name = %self.row_name, error = %e, "custom guardrail engine start failed");
+            ScriptFailure::Engine

@@ -48,3 +48,7 @@ describe("request latency labels survive buffering and configuration reloads", (
 
   async function authorize(app: SpawnedApp, seed: SeedClient, models: string[]) {
     const apiKey = await seed.createApiKey({
+      team_id: "original-team", user_id: "original-user", user_name: "Original User",
+      key_hash: createHash("sha256").update(KEY).digest("hex"), allowed_models: models,
+    });
+    const client = new ProxyClient(app.proxyUrl, KEY);
