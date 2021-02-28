@@ -113,3 +113,6 @@ const bufferedResponse = {
             id: "call_media_buffered",
             type: "function",
             function: { name: "lookup", arguments: BUFFERED_TOOL },
+          },
+        ],
+      },
