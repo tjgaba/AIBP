@@ -52,3 +52,5 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
             hard_end
         } else {
             chars[start..hard_end]
+                .iter()
+                .rposition(|c| c.is_whitespace())

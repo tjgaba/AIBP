@@ -327,3 +327,7 @@ impl AliyunTextModerationGuardrail {
         }
         if status.is_server_error() {
             return (Err(clock.fail(AliyunFailure::ServerError)), diag);
+        }
+        if !status.is_success() {
+            // Report the provider's error CODE (e.g. `InvalidAccessKeyId.NotFound`)
+            // — a bare status can't tell a wrong access key from a wrong

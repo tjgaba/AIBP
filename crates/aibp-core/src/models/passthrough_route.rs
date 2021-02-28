@@ -120,3 +120,5 @@ pub struct PassthroughRoute {
     /// list in the coupling is exhaustive; credential-bearing names
     /// (`authorization`, `cookie`, …) are rejected outright — their value
     /// on the usage event would be credential retention, not identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(regex(pattern = "^[!#$%&'*+.^_`|~0-9a-z-]+$"), length(min = 1))]

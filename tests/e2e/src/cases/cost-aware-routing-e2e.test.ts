@@ -70,3 +70,4 @@ describe("cost-aware (least_cost) routing e2e", () => {
     });
     await seed.createModel({
       display_name: displayName,
+      provider: "openai",
