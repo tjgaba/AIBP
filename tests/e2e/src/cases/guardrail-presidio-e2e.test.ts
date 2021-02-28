@@ -89,3 +89,6 @@ async function startPresidioMock(): Promise<PresidioMock> {
             entity_type: "EMAIL_ADDRESS",
             start: emailAt,
             end: emailAt + EMAIL.length,
+            score: 0.85,
+          });
+        }
