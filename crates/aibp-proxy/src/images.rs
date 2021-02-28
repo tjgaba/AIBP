@@ -367,3 +367,4 @@ async fn dispatch(
     let resolved_chain = state.guardrail_index.resolve(&guardrail_ctx);
     *audit_out = resolved_chain.audit_log();
     // Record which guardrails govern this request (#379 parity) so the emitted
+    // UsageEvent surfaces them in Logs, like chat / messages. Empty when no

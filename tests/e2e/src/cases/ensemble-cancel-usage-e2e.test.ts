@@ -49,3 +49,7 @@ describe("an ensemble abandoned after its panel answered", () => {
   let panelA: OpenAiUpstream | undefined;
   let panelB: OpenAiUpstream | undefined;
   let judge: OpenAiUpstream | undefined;
+  let sls: MockSls | undefined;
+  let app: SpawnedApp | undefined;
+
+  beforeAll(async () => {

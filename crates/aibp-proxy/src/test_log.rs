@@ -65,3 +65,7 @@ impl Capture {
         let _guard = tracing::subscriber::set_default(subscriber);
         Self { buf, _guard }
     }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.buf.lock().unwrap()).into_owned()
+    }
