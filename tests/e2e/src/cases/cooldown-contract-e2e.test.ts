@@ -261,3 +261,6 @@ describe("cooldown contract (M1) — 429 cools down even when retry_on_429=false
     await seed.createModel({
       display_name: "m1-stable-model",
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: stablePk.id,
+    });

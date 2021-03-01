@@ -41,3 +41,4 @@ const downstreamLatency = (row: Map<string, string>) =>
 
 describe("rows that reached no upstream carry no upstream latency", () => {
   let etcdReachable = false;
+  let app: SpawnedApp | undefined;

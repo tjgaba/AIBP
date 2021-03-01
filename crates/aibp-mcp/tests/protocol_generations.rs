@@ -160,3 +160,7 @@ async fn initialize_falls_back_to_2025_11_25() {
 #[tokio::test]
 async fn non_loopback_host_is_served() {
     let addr = spawn_gateway().await;
+    let (status, _headers, body) = post_raw(
+        addr,
+        &[("host", "aibp.example.com")],
+        initialize_body("2025-11-25"),
