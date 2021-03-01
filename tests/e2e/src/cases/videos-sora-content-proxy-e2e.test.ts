@@ -53,3 +53,5 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
 
   const headers = {
     authorization: `Bearer ${CALLER_PLAINTEXT}`,
+    "content-type": "application/json",
+  };

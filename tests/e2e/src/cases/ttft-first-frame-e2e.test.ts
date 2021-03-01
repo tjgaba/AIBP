@@ -166,3 +166,7 @@ function openerThenQuietThenContent(quietFrames = QUIET_FRAMES): string[] {
 const CHAT_GAP_MS = 900;
 
 /**
+ * The Azure GPT-5.x /v1/responses shape from the second #1225 report:
+ * `response.created` arrives with the headers, the whole thinking phase
+ * emits only bookkeeping events (no reasoning summaries on that
+ * deployment), and the visible output lands as a late burst just before

@@ -42,3 +42,6 @@ const CHAT_ONLY_IMAGES = "capability-gap-images";
 describe("unsupported capability e2e: an adapter that lacks the operation answers 501", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {

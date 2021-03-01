@@ -75,3 +75,7 @@ const PARALLEL_REPLY = {
     {
       index: 0,
       message: { role: "assistant", content: null, tool_calls: [PARIS, ROME] },
+      finish_reason: "stop",
+    },
+  ],
+  usage: { prompt_tokens: 30, completion_tokens: 20, total_tokens: 50 },
