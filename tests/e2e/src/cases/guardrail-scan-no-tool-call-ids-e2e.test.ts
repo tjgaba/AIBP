@@ -64,3 +64,7 @@ function chatReply(stream: boolean): string {
             content: null,
             tool_calls: [{ id: OUT_CHAT_ID, type: "function", function: { name: TOOL, arguments: OUT_ARGS } }],
           },
+          finish_reason: "tool_calls",
+        },
+      ],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },

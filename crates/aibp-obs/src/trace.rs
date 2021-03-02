@@ -205,3 +205,7 @@ impl TraceClock {
 
     /// Nanoseconds since the Unix epoch, now.
     pub fn now_unix_nanos(&self) -> u64 {
+        self.base_unix_nanos
+            .saturating_add(self.base.elapsed().as_nanos().min(u64::MAX as u128) as u64)
+    }
+}

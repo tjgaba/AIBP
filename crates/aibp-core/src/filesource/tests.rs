@@ -393,3 +393,5 @@ provider_keys:
     let errs = errors_of(load(contents, &env_of(&[])));
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].starts_with("provider_keys[0]"), "{errs:?}");
+    assert!(errs[0].contains("field `api_key`"), "{errs:?}");
+    assert!(errs[0].contains("`MISSING_KEY`"), "{errs:?}");

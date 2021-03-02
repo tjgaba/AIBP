@@ -99,3 +99,6 @@ fn dump_locked(scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
         let _ = std::fs::remove_file(&path);
         DumpError::Failed(format!("prof.dump to {}: {e}", path.display()))
     })?;
+    let file = std::fs::File::open(&path);
+    let _ = std::fs::remove_file(&path);
+    let file = file.map_err(|e| DumpError::Failed(e.to_string()))?;
