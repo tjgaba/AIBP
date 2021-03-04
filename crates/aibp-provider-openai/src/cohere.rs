@@ -20,3 +20,4 @@ pub fn is_cohere(provider: &str) -> bool {
     provider.trim().eq_ignore_ascii_case("cohere")
 }
 
+/// The host root of a Cohere `api_base`: trailing slashes and a

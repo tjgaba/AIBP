@@ -1462,3 +1462,5 @@ pub fn translate_openai_tools_to_anthropic(
         .iter()
         .filter_map(|t| {
             // OpenAI: `{type: "function", function: {name, description,
+            // parameters}}`. Skip entries that don't fit this shape
+            // (defensive — non-function tools have no Anthropic mapping).
