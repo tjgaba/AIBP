@@ -133,3 +133,4 @@ const CHAT_BODY = {
   usage: { prompt_tokens: 9, completion_tokens: 12, total_tokens: 21 },
 };
 
+const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;

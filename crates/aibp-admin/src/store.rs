@@ -76,3 +76,7 @@ pub trait ConfigStore: Send + Sync + 'static {
 /// In-memory store. Thread-safe via DashMap; mainly used by tests, but
 /// also a viable fallback for single-process development runs.
 #[derive(Debug, Default)]
+pub struct InMemoryStore {
+    models: DashMap<String, ResourceEntry<Model>>,
+    apikeys: DashMap<String, ResourceEntry<ApiKey>>,
+    provider_keys: DashMap<String, ResourceEntry<ProviderKey>>,
