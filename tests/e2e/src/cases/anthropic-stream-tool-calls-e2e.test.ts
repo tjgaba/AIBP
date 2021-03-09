@@ -108,3 +108,7 @@ const STREAMS = {
 const TOOLS = [
   {
     type: "function",
+    function: {
+      name: "get_weather",
+      parameters: { type: "object", properties: { city: { type: "string" }, unit: { type: "string" } } },
+    },

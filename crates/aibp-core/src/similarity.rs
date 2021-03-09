@@ -49,3 +49,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 pub fn best_similarity<'a>(
     probe: &[f32],
     prototypes: impl IntoIterator<Item = &'a [f32]>,
+) -> Option<f32> {
+    best_similarity_by(probe, prototypes.into_iter().map(|p| ((), p))).map(|(_, score)| score)
+}
+
