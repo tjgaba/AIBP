@@ -217,3 +217,7 @@ pub struct AccessLog<'a> {
 
 /// The response-cache half of an access-log line (AIBP-Cloud#1571).
 ///
+/// Only `/v1/chat/completions` caches responses, and only its buffered
+/// exit reports one: a streamed response is never cached, and a line
+/// written before the handler produced a response — an error, a `499` —
+/// had no cache decision to report at all.

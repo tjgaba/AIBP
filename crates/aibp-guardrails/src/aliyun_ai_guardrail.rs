@@ -382,3 +382,6 @@ impl AliyunAiGuardrail {
             return SegmentsOutcome {
                 verdict: GuardrailVerdict::Allow,
                 masked: Some(vec![masked]),
+                counts,
+                monitor_hits: Vec::new(),
+            };

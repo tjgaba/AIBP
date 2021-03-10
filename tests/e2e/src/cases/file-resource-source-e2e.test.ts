@@ -166,3 +166,6 @@ describe("file resource source: smoke + read-only admin surface", () => {
       body: JSON.stringify({
         model: "file-allowed",
         messages: [{ role: "user", content: "playground in file mode" }],
+      }),
+    });
+    expect(res.status).toBe(200);
