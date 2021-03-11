@@ -254,3 +254,7 @@ pub async fn image_edits(
                 &routing.attempts,
                 failed_terminal,
                 err.is_guardrail_block(),
+                Vec::new(),
+                crate::redact::RedactionCounts::new(),
+                &audit,
+            );
