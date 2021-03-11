@@ -100,3 +100,4 @@ fn erp_spec() -> Value {
                         { "name": "id", "in": "path", "required": true,
                           "schema": { "type": "integer" } },
                         { "name": "verbose", "in": "query",
+                          "schema": { "type": "boolean" } }
