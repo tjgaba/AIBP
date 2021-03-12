@@ -83,3 +83,6 @@ impl ServerHandler for LabeledEcho {
         info.capabilities = ServerCapabilities::builder().enable_tools().build();
         info
     }
+}
+
+/// Start a labeled upstream echo server; return its bound address.

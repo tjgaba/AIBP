@@ -691,3 +691,4 @@ where
         for attempt_idx in 0..=budget.attempts {
             if attempt_idx > 0 {
                 let hint = last_err.as_ref().and_then(|e| match e {
+                    ProxyError::Bridge(be) => retry_after_hint(be),

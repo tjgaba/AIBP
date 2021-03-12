@@ -11,3 +11,7 @@ export {
   type OpenAiUpstreamOptions,
   type ReceivedRequest,
 } from "./upstream-openai.js";
+export {
+  startMcpUpstream,
+  type McpUpstream,
+  type McpUpstreamOptions,
