@@ -117,3 +117,7 @@ function idleUntilClose(port: number, waitMs: number): Promise<number | null> {
       resolve(Date.now() - idleStartedAt);
     });
     socket.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });

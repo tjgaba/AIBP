@@ -164,3 +164,6 @@ async fn non_loopback_host_is_served() {
         addr,
         &[("host", "aibp.example.com")],
         initialize_body("2025-11-25"),
+    )
+    .await;
+    assert_eq!(
