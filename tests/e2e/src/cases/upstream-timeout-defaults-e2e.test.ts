@@ -95,3 +95,7 @@ describe("deployment-wide upstream timeout default", () => {
   let groupStalling: OpenAiUpstream | undefined;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+

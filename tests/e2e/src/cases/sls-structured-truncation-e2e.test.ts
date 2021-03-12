@@ -82,3 +82,5 @@ function parseContentPair(buf: Buffer): [string, string] {
     const field = tag >>> 3;
     const wireType = tag & 7;
     if (wireType === 2) {
+      const [len, q] = readVarint(buf, pos);
+      const bytes = buf.subarray(q, q + len);
