@@ -388,3 +388,6 @@ async fn screen_input(
         // pass more text, so the gap would have widened.
         &mut screening.monitor_hits,
         signed_reasoning,
+        |g| crate::redact::redact_anthropic_request(g, body),
+    )
+    .await;

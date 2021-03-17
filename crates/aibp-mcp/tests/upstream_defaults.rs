@@ -74,3 +74,6 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
             let result = serde_json::json!({
                 "protocolVersion": "2025-11-25",
                 "capabilities": { "tools": {} },
+                "serverInfo": { "name": "stub", "version": "0.0.0" },
+            });
+            // The expired-session scenario needs session-BEARING requests,
