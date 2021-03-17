@@ -434,3 +434,4 @@ describe("direct-model effort mapping", () => {
 
   afterAll(async () => {
     await app?.exit();
+    await openai?.close();

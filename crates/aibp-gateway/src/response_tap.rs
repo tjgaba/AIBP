@@ -74,3 +74,4 @@ pub fn provider_request_id(headers: &http::HeaderMap) -> String {
                 .to_str()
                 .ok()?
                 .chars()
+                .filter(|c| !c.is_control())

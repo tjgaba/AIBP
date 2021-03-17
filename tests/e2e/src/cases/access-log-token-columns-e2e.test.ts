@@ -61,3 +61,6 @@ const SINGLE_SHOT_BODY = {
   choices: [{ index: 0, text: "hi", finish_reason: "stop" }],
   data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2], url: "https://example.com/i.png" }],
   results: [{ index: 0, relevance_score: 0.9 }],
+  usage: {
+    prompt_tokens: 3,
+    completion_tokens: 2,

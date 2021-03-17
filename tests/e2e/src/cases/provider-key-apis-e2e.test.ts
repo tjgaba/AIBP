@@ -135,3 +135,5 @@ function callGateway(
   app: SpawnedApp,
   path: string,
   body: unknown,
+): Promise<Response> {
+  return fetch(`${app.proxyUrl}${path}`, {
