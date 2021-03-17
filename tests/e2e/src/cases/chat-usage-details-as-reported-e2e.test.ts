@@ -46,3 +46,6 @@ const completion = (usage: Record<string, unknown>) => ({
   model: "gpt-4o-mini",
   choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }],
   usage,
+});
+
+/** The mock streams whenever it has stream events, so each mode gets its own. */

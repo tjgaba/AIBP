@@ -58,3 +58,7 @@ fn tool(name: &str, description: &str) -> Tool {
 }
 
 /// The `(content, is_error)` each conformance tool must answer with.
+fn conformance_result(name: &str) -> Option<(serde_json::Value, bool)> {
+    match name {
+        "test_simple_text" => Some((
+            serde_json::json!([
