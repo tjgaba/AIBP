@@ -1297,3 +1297,7 @@ fn provider_call_once<'a>(
 /// Poll the provider task for a decoded video id and reduce it to the
 /// unified view. Shared by the two GET routes. Charset-guards the
 /// decoded (attacker-suppliable) task id before interpolating it into
+/// the upstream URL.
+async fn poll_task(
+    state: &ProxyState,
+    target: &VideoTarget,

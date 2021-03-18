@@ -65,3 +65,6 @@ function chatBody(text: string) {
     usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
   };
 }
+
+function responsesBody(text: string) {
+  return {
