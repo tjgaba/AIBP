@@ -43,3 +43,7 @@ describe("cache hit runs output guardrails (#448)", () => {
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: "cache-gr",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
