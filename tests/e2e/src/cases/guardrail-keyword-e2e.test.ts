@@ -50,3 +50,5 @@ describe("guardrail e2e: keyword block returns 422 and skips upstream", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "gr-e2e",
+      provider: "openai",

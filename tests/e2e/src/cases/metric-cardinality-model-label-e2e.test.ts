@@ -27,3 +27,5 @@ const CALLER_KEY_HASH = createHash("sha256")
 // Unique unknown model names; none of these is a configured model.
 const BOGUS_PREFIX = "cardinality-bomb-model-";
 const BOGUS_COUNT = 25;
+
+function chatReply(content: string): unknown {
