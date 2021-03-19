@@ -121,3 +121,4 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
     });
     const openaiModel = await seed.createModel({
       display_name: "hdrctx-openai-model",
+      provider: "openai",

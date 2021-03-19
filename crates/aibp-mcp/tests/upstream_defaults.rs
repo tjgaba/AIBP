@@ -77,3 +77,7 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
                 "serverInfo": { "name": "stub", "version": "0.0.0" },
             });
             // The expired-session scenario needs session-BEARING requests,
+            // so its handshake mints a session id like a stateful server.
+            if matches!(stub.call_behavior, Some(CallBehavior::ExpiredSession)) {
+                return (
+                    [

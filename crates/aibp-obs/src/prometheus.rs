@@ -231,3 +231,6 @@ impl Chunks<'_> {
     fn new(emit: &mut dyn FnMut(String) -> bool) -> Chunks<'_> {
         Chunks {
             buffer: String::with_capacity(CHUNK_BYTES),
+            emit,
+            wanted: true,
+        }
