@@ -120,3 +120,7 @@ async fn nearest_above_threshold_round_trips() {
         .unwrap();
     let hit = lookup_hit(
         &store,
+        &policy,
+        0,
+        "fp",
+        &[1.0, 0.0, 0.0, 0.0],

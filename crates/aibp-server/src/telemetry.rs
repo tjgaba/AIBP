@@ -730,3 +730,5 @@ async fn send(
         let rejected = resp
             .text()
             .await
+            .ok()
+            .and_then(|body| serde_json::from_str::<TelemetryAnswer>(&body).ok())

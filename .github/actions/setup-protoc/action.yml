@@ -15,3 +15,7 @@ runs:
     - name: install protoc ${{ inputs.version }}
       shell: bash
       run: |
+        set -euo pipefail
+        case "$(uname -m)" in
+          x86_64) asset=linux-x86_64 ;;
+          aarch64) asset=linux-aarch_64 ;;

@@ -81,3 +81,7 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
   let guardrailModelID = "";
   let cacheModelID = "";
 
+  async function chat(model: string, prompt: string): Promise<{
+    status: number;
+    requestId: string;
+    servedBy: string | null;
