@@ -133,3 +133,6 @@ const RESPONSES_PARTIAL_IMAGES = [
   JSON.stringify({
     type: "response.created",
     response: { id: "resp_raw", object: "response", status: "in_progress", model: "gpt-4o-mini", output: [] },
+  }),
+  ...Array.from({ length: Math.ceil(RAW_TARGET / B64.length) }, (_, i) =>
+    JSON.stringify({

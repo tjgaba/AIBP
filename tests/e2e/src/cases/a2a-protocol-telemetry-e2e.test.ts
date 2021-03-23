@@ -99,3 +99,4 @@ describe("a2a protocol telemetry e2e (AIBP-Cloud#1215)", () => {
       kind: "otlp_http",
       endpoint: otlp.url,
     });
+    // A second exporter that opts into content. Both receive every event, so
