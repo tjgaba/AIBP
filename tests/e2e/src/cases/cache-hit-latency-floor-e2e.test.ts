@@ -47,3 +47,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
   const server: Server = createServer((req, res) => {
     let raw = "";
     req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
+    req.on("end", () => {

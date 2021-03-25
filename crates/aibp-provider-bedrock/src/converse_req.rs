@@ -158,3 +158,4 @@ pub(crate) fn caller_additional_fields(req: &ChatFormat, model_id: &str) -> Map<
 /// `additionalModelResponseFieldPaths`: the JSON pointers into the model's
 /// response that Converse returns as `additionalModelResponseFields`.
 fn additional_response_field_paths(req: &ChatFormat) -> Result<Option<Vec<String>>, BridgeError> {
+    const WANT: &str = "must be an array of strings";

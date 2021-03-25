@@ -148,3 +148,7 @@ function counterValue(
       continue;
     }
     const value = Number(line.trim().split(/\s+/).at(-1));
+    if (!Number.isNaN(value)) sum += value;
+  }
+  return sum;
+}
