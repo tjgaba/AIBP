@@ -333,3 +333,4 @@ describe("client-facing model echo e2e: the response names what the caller asked
     // assertions — the buffered branch would satisfy them too. It holds
     // because this describe seeds no guardrail and `seedAlias` creates only a
     // provider key, a model and a caller key, so `runs_on_output` is false.
+    // Adding a guardrail to this describe would silently move the coverage.

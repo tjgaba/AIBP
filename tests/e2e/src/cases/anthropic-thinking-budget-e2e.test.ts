@@ -135,3 +135,4 @@ describe("reasoning effort → Claude families without effort support: thinking 
     await waitConfigPropagation(async () => {
       const res = await fetch(`${app!.proxyUrl}/v1/models`, {
         headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });

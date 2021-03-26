@@ -44,3 +44,5 @@ const ZERO_USAGE = {
     accepted_prediction_tokens: 0,
     rejected_prediction_tokens: 0,
   },
+};
+type Kind = "audio" | "plain" | "zero";
