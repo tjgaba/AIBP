@@ -27,3 +27,7 @@ impl ExpBackoff {
         Self {
             current_ms: base_ms,
             base_ms,
+            max_ms,
+        }
+    }
+

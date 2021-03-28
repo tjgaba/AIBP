@@ -67,3 +67,6 @@ function parseNamedSse(raw: string): SseEvent[] {
   const events: SseEvent[] = [];
   for (const frame of raw.split("\n\n")) {
     const lines = frame.split("\n");
+    const event = lines.find((l) => l.startsWith("event: "))?.slice(7);
+    const data = lines.find((l) => l.startsWith("data: "))?.slice(6);
+    if (!event || !data) continue;

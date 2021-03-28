@@ -74,3 +74,5 @@ async function seedRouting(
     display_name: "content-capture-stream-model",
     provider: "openai",
     model_name: "gpt-4o-mini",
+    provider_key_id: streamPk.id,
+  });

@@ -29,3 +29,5 @@ const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
 pub(crate) fn token_lifetime(expires_in: Option<u64>) -> Duration {
     expires_in
         .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_TOKEN_LIFETIME)
+        .min(MAX_TOKEN_LIFETIME)
