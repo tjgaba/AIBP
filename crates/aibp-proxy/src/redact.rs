@@ -973,3 +973,6 @@ pub fn redact_responses_request(chain: &dyn Guardrail, body: &mut Value) -> Reda
         }
         Some(Value::Array(items)) => {
             let window_from = responses_latest_turn_start(items);
+            for (i, item) in items.iter_mut().enumerate() {
+                let dir =
+                    Direction::input_window(i >= window_from && !responses_item_is_system(item));
