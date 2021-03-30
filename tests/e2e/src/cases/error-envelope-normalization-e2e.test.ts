@@ -65,3 +65,5 @@ interface ProviderCase {
   // The wire shape the upstream sends back on a 400. Each provider
   // has its OWN native shape; the gateway must translate to OpenAI.
   readonly nativeErrorBody: unknown;
+  // A distinctive substring of the upstream's error message that
+  // should reach the caller (the gateway can rewrap the envelope
