@@ -50,3 +50,4 @@ describe("provider_key api_base re-point reaches the new host", () => {
   let app: SpawnedApp | undefined;
   let hostA: OpenAiUpstream | undefined;
   let hostB: OpenAiUpstream | undefined;
+  let etcd: EtcdClient | undefined;
