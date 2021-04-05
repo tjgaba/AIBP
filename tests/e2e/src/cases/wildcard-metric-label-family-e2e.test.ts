@@ -36,3 +36,4 @@ const OK_BODY = {
   text: "served",
   choices: [{ index: 0, text: "served", finish_reason: "stop", message: { role: "assistant", content: "served" } }],
   content: [{ type: "text", text: "served" }],
+  role: "assistant",
