@@ -35,3 +35,4 @@ ${KEYS.map((key, i) => `  - display_name: metrics-caller-${i}
 describe("concurrent and cancelled metric scrapes preserve request observations", () => {
   let app: SpawnedApp;
   let upstream: OpenAiUpstream;
+

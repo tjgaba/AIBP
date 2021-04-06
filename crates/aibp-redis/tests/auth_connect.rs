@@ -127,3 +127,4 @@ async fn a_wrong_password_field_reads_as_a_refusal() {
         .expect_err("a refused credential must fail the connect");
     assert_eq!(
         classify_connect_failure(&err),
+        ConnectFailure::Refused,

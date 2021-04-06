@@ -47,3 +47,5 @@ const STREAM_EVENTS = [
   }),
   "[DONE]",
 ];
+
+interface Sent {
