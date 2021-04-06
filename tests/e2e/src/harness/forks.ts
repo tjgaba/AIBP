@@ -13,3 +13,5 @@ export function configuredEtcdEndpoints(): string[] {
 /**
  * How many vitest forks this run may use.
  *
+ * One per etcd cluster, because that is the constraint that forced
+ * two forks in the first place (#157: every fork's gateway watching one

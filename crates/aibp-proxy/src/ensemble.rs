@@ -250,3 +250,7 @@ impl ModelCaller for ProxyModelCaller<'_> {
             let attempt_req = req();
             let upstream_req = match crate::effort_mapping::chat_request(&attempt_req, model) {
                 std::borrow::Cow::Owned(mapped) => mapped,
+                std::borrow::Cow::Borrowed(_) => attempt_req,
+            };
+            bridge.chat_cow(std::borrow::Cow::Owned(upstream_req), &ctx)
+        })

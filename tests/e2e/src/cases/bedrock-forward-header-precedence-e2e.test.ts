@@ -50,3 +50,4 @@ interface MockBedrock {
 
 /** Answers Titan's embed shape and records every request's headers. */
 async function startMockBedrock(): Promise<MockBedrock> {
+  const received: Received[] = [];
