@@ -1,0 +1,12 @@
+[package]
+name = "aibp-provider-azure-openai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: Azure OpenAI Service provider bridge (skeleton — deployment-keyed dispatch)"
+
+[dependencies]
+aibp-core = { path = "../aibp-core" }

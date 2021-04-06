@@ -92,3 +92,6 @@ fn unique_prefix() -> String {
 
 impl AuthEtcd {
     fn credentials(&self) -> ConnectOptions {
+        ConnectOptions::new().with_user(self.user.clone(), self.password.clone())
+    }
+

@@ -242,3 +242,5 @@ async function startUpstream(): Promise<{ baseUrl: string; close(): Promise<void
       // Files / batches / fine-tuning.
       if (method === "POST" && path === "/files") {
         return json(200, { id: "file-par-in", object: "file", purpose: "batch", filename: "in.jsonl", bytes: 1 });
+      }
+      if (method === "GET" && path === "/files") return json(200, { object: "list", data: [] });
