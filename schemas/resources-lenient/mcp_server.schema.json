@@ -114,3 +114,6 @@
           },
           "token_url": {
             "minLength": 1,
+            "type": "string"
+          }
+        },

@@ -133,3 +133,6 @@ describe("streamed responses record their terminal status", () => {
         provider: "openai",
         model_name: UPSTREAM_MODEL,
         provider_key_id: pk.id,
+        // A failure must not take the model out of rotation for the next
+        // scenario that reuses nothing but its config.
+        cooldown: { enabled: false },

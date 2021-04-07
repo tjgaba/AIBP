@@ -352,3 +352,5 @@ struct HeartbeatBody<'a> {
     /// same historical-shape tolerance as `rejected_resources`; cp-api's
     /// heartbeat handler accepts unknown fields, so an older CP simply
     /// ignores this until AIBP-Cloud#1227 surfaces it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    partially_compatible_resources: Vec<PartialCompatWire>,
