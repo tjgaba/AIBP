@@ -98,3 +98,7 @@ impl BedrockBridge {
             None => resp.body.recv().await,
         };
         let first = match first {
+            Ok(Some(event)) => event_bytes(event),
+            Ok(None) => return Err(BridgeError::StreamAborted),
+            Err(e) => return Err(stream_error(&e).into_bridge_error()),
+        };

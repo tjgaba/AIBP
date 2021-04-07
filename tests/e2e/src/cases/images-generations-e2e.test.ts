@@ -76,3 +76,7 @@ describe("images generations e2e: /v1/images/generations verbatim forward + mode
     });
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
+      allowed_models: ["img-e2e"],
+    });
+  });
+
