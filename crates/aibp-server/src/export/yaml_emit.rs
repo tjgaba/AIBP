@@ -53,3 +53,5 @@ fn json_to_yaml(value: &Value) -> Yaml {
             if let Some(i) = n.as_i64() {
                 Yaml::Integer(i)
             } else {
+                Yaml::Real(n.to_string())
+            }

@@ -489,3 +489,7 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
     }
 }
 
+/// Reject a multipart `prompt` field that is not valid UTF-8 (#1016).
+///
+/// The guardrail scan and mask passes read `prompt` through
+/// `std::str::from_utf8` and SKIP a field that fails to decode, while

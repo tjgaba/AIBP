@@ -384,3 +384,6 @@ fn prepare_outbound_body<T: serde::Serialize>(
 fn apply_outbound_overrides(
     body: &mut Value,
     reasoning_model: bool,
+    request: Option<&RequestOverrides>,
+    response: Option<&ResponseOverrides>,
+) {

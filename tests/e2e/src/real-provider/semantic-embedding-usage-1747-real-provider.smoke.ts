@@ -85,3 +85,6 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
     status: number;
     requestId: string;
     servedBy: string | null;
+    cache: string | null;
+    cacheLayer: string | null;
+  }> {
