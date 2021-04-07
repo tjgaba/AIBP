@@ -349,3 +349,7 @@ pub enum BridgeError {
     /// the structured fields and [`wire`] to produce a client-shape
     /// envelope; `message` is kept around for logs and as a
     /// last-resort fallback if a parsed field is missing.
+    #[error("upstream returned HTTP {status}: {message}")]
+    UpstreamStatus {
+        status: u16,
+        message: String,

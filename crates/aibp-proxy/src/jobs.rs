@@ -832,3 +832,4 @@ fn finish(
             );
             if let Ok(hv) = HeaderValue::from_str(&request_id) {
                 resp.headers_mut().insert("x-aibp-request-id", hv);
+            }
