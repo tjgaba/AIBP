@@ -80,3 +80,4 @@ provider_keys:
     api_key: ${OPENAI_API_KEY}        # interpolated from the environment
 
 models:
+  - display_name: my-model

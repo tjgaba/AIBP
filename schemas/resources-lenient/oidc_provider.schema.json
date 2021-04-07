@@ -34,3 +34,4 @@
       "description": "Additional claim requirements, all of which must hold. Keys name claims (dots traverse nested objects, e.g. `\"realm_access.roles\"`); each requirement is satisfied when the claim equals — or, for array claims, contains — one of the expected values.",
       "type": "object"
     },
+    "enabled": {

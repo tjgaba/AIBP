@@ -137,3 +137,7 @@ impl<'a> UpstreamHeaderContext<'a> {
 
     pub fn with_vars(mut self, vars: HeaderVars<'a>) -> Self {
         self.vars = vars;
+        self
+    }
+
+    pub fn with_client_headers(mut self, headers: &'a HeaderMap) -> Self {
