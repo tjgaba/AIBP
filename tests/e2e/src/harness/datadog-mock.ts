@@ -16,3 +16,4 @@ export async function startMockDatadog(): Promise<MockDatadog> {
   const logs: Record<string, unknown>[] = [];
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
