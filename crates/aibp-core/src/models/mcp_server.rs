@@ -168,3 +168,5 @@ pub struct McpServer {
     /// caller may split `cookie` across several header fields, and only
     /// the first of them is forwarded.
     ///
+    /// A header named here reaches the server whatever the gateway would
+    /// otherwise do with it. Naming the credential slot `auth_type` would

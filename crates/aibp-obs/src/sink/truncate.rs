@@ -78,3 +78,6 @@ pub(crate) fn truncate_content(s: &str, max_bytes: usize) -> (Cow<'_, str>, bool
     let (cut, _) = truncate_on_char_boundary(s, max_bytes);
     (Cow::Borrowed(cut), true)
 }
+
+/// One pass over the tree: the largest string (bytes) and largest array
+/// (element count) anywhere — used to skip ladder rungs that cannot

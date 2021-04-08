@@ -163,3 +163,7 @@ pub struct ApiKey {
     /// are matched as single-`*` globs, mirroring `allowed_models`: `"*"` grants
     /// every agent and an entry without a `*` matches one agent exactly. When
     /// omitted, set to `null`, or set to an empty list, the key has no A2A
+    /// agent access — access is granted explicitly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_agents: Option<Vec<String>>,
+

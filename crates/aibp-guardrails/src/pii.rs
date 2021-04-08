@@ -270,3 +270,6 @@ fn china_id_checksum(s: &str) -> bool {
         if !b.is_ascii_digit() {
             return false;
         }
+        sum += u32::from(b - b'0') * WEIGHTS[i];
+    }
+    let expected = CHECK[(sum % 11) as usize];
