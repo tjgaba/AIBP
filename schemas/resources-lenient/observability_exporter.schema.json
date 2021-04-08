@@ -100,3 +100,4 @@
           "pattern": "^https?://.+",
           "type": "string"
         },
+        "headers": {

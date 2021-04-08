@@ -817,3 +817,7 @@ impl Guardrail for GuardrailChain {
     fn bind_score_log(&self, log: &Arc<GuardrailAuditLog>) -> Option<Arc<dyn Guardrail>> {
         let mut bound = self.clone();
         let mut any = false;
+        for m in &mut bound.members {
+            if let Some(g) = m.guardrail.bind_score_log(log) {
+                m.guardrail = g;
+                any = true;
