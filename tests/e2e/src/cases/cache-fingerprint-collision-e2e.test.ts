@@ -63,3 +63,4 @@ const TOOL_DEF = {
 
 describe("cache fingerprint collision e2e: extras change → distinct cache key", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
