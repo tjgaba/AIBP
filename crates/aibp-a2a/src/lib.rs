@@ -12,3 +12,5 @@
 //! Unlike the MCP gateway, there is no official A2A Rust SDK, so the JSON-RPC
 //! plumbing is hand-rolled here on the workspace HTTP client. The bridge
 //! forwards requests verbatim and does NOT translate between the A2A 0.3 and
+//! 1.0 wire formats — version normalization is a later step; a single agent is
+//! reached in whichever version it speaks (pinned on the `A2aAgent` resource).

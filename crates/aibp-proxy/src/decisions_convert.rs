@@ -344,3 +344,5 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
                     "question `{name}`: a noul question needs instructions or criteria"
                 ));
             }
+            Kind::Predicate { criteria }
+        }
