@@ -18,3 +18,7 @@ const MIN_CUT_PREFIX: usize = 4;
 /// otherwise kept as-is.
 #[derive(Debug, Clone, Default)]
 pub struct ErrorRedactor {
+    /// `(needle, replacement)`, longest needle first so a secret that
+    /// contains another is replaced whole.
+    rules: Vec<(String, &'static str)>,
+}
