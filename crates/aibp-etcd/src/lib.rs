@@ -9,3 +9,7 @@
 //! 2. Performs a full range read under the configured prefix
 //! 3. Opens a watch stream from the next revision
 //! 4. Applies Put / Delete events by copy-on-write replacing the snapshot
+//! 5. Triggers a full resync on compaction
+//! 6. Reconnects with exponential backoff (1→60s) on transport failure
+//!
+//! The [`ConfigProvider`] trait is the seam tests use to plug in an

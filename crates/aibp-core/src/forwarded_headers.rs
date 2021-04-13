@@ -118,3 +118,5 @@ pub const NEVER_FORWARD_FROM_CLIENT: &[&str] = &[
 /// for the same reason.
 pub const NEVER_FORWARD_FROM_CLIENT_PREFIXES: &[&str] = &["x-stainless-"];
 
+/// Headers whose value is, or travels as part of, a caller credential.
+///

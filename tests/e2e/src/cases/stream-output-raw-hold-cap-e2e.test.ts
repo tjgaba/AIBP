@@ -136,3 +136,7 @@ const RESPONSES_PARTIAL_IMAGES = [
   }),
   ...Array.from({ length: Math.ceil(RAW_TARGET / B64.length) }, (_, i) =>
     JSON.stringify({
+      type: "response.image_generation_call.partial_image",
+      item_id: "ig_raw",
+      output_index: 0,
+      partial_image_index: i,
