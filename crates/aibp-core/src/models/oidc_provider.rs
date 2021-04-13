@@ -160,3 +160,4 @@ pub struct OidcProvider {
     /// omitted, the endpoint is resolved once from the issuer's OIDC
     /// discovery document (`<issuer>/.well-known/openid-configuration`)
     /// and cached. Must be absent when `hmac_secret` is set — a
+    /// shared-secret provider fetches no keys.
