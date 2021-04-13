@@ -122,3 +122,7 @@
           "preserve_host"
         ]
       },
+      "then": {
+        "required": [
+          "hosts"
+        ]

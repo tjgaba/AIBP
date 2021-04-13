@@ -64,3 +64,6 @@ async function chat(
       "content-type": "application/json",
       "x-forwarded-for": forwardedFor,
     },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "user", content: "hello" }],

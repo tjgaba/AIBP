@@ -111,3 +111,7 @@ async function startAliyunMock(): Promise<AliyunMock> {
       const risky = content.includes(RISKY_MARKER);
 
       res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.setHeader("x-acs-request-id", requestId);
+      res.end(
+        JSON.stringify({
