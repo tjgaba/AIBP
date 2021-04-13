@@ -1,0 +1,7 @@
+//! Typed errors for the A2A upstream client.
+//!
+//! Deliberately coarse for the first cut: the gateway only needs to
+//! distinguish "could not reach the upstream agent" from "the request reached
+//! it but failed" so the proxy layer can pick a client-visible status. Finer
+//! mapping (per-JSON-RPC-error-code) lands when the `/a2a` endpoint wires A2A
+//! traffic into the shared error-translation path.

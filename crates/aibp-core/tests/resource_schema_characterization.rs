@@ -482,3 +482,4 @@ fn provider_key_corpus() {
 }
 
 #[test]
+fn observability_exporter_corpus() {

@@ -141,3 +141,6 @@ describe("guardrail segment parity e2e: /mcp", () => {
         [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: "mock-secret",
       },
     });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "sls-segment-parity",
