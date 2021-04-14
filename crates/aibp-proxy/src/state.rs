@@ -111,3 +111,7 @@ impl CacheBackends {
             semantic_memory: Arc::new(MemorySemanticCache::new()),
             semantic_redis: Arc::new(SemanticRedisCell::new()),
             redis_warned: Arc::new(DashSet::new()),
+            semantic_redis_warned: Arc::new(DashSet::new()),
+            semantic_resolve_warned: Arc::new(DashSet::new()),
+            exact_degraded: Arc::new(AtomicBool::new(false)),
+            semantic_degraded: Arc::new(AtomicBool::new(false)),

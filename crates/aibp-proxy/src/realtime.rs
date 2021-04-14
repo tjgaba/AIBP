@@ -770,3 +770,7 @@ async fn run_session(
     let Prepared {
         auth,
         model_entry,
+        pk_id,
+        upstream_request,
+        reservation,
+        requested_model,

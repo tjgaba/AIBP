@@ -81,3 +81,6 @@ interface KeyPair {
 /** A self-signed certificate for `PROXIED_HOST` and `localhost`, or
  * `undefined` without openssl. */
 function selfSigned(): KeyPair | undefined {
+  try {
+    execFileSync("openssl", ["version"], { stdio: "ignore" });
+  } catch {
