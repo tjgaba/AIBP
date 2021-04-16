@@ -31,3 +31,5 @@ const GEMINI_REPLY = {
 describe("Vertex Gemini: a system-only chat request", () => {
   let app: SpawnedApp | undefined;
   let upstream: Server | undefined;
+  const received: Array<{ path: string; body: any }> = [];
+  let etcdReachable = false;

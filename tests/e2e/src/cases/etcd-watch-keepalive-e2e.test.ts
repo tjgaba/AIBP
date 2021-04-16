@@ -20,3 +20,7 @@ import {
 // retransmission notices. Only a liveness probe on the connection itself
 // (HTTP/2 PING) can tell a quiet watch from a dead one.
 
+const hash = (plaintext: string) => createHash("sha256").update(plaintext).digest("hex");
+
+describe("etcd watch over a silently dead connection", () => {
+  let app: SpawnedApp | undefined;
