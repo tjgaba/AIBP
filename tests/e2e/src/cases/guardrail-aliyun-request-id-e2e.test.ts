@@ -115,3 +115,4 @@ async function startAliyunMock(): Promise<AliyunMock> {
       res.setHeader("x-acs-request-id", requestId);
       res.end(
         JSON.stringify({
+          Code: 200,

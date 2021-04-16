@@ -32,3 +32,4 @@ const STREAM_EVENTS = [
       id: "msg_726",
       role: "assistant",
       content: [],
+      model: "claude-3-5-haiku-20241022",
