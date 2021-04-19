@@ -26,3 +26,6 @@ import {
 // min-length check, so this drives the post-admit header-bytes guard.)
 
 const CALLER_PLAINTEXT = "sk-invalid-cred-401";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)
+  .digest("hex");
