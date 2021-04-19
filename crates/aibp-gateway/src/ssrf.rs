@@ -120,3 +120,6 @@ fn host_of(url: &Url) -> Option<(String, Option<IpAddr>)> {
     Some(match url.host()? {
         url::Host::Domain(d) => (d.trim_end_matches('.').to_ascii_lowercase(), None),
         url::Host::Ipv4(a) => (a.to_string(), Some(IpAddr::V4(a))),
+        url::Host::Ipv6(a) => (a.to_string(), Some(IpAddr::V6(a))),
+    })
+}

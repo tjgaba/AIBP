@@ -44,3 +44,6 @@ const LOGGED: readonly Probe[] = [
     auth: false,
     status: 404,
   },
+  {
+    label: "OAuth discovery for /mcp, surface dormant",
+    method: "GET",
