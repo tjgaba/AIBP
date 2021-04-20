@@ -114,3 +114,6 @@ async function startUpstream(): Promise<{ server: Server; baseUrl: string }> {
     // Azure OpenAI sends two ids; `x-request-id` is the one asked for first.
     if (path.includes("/openai/deployments/")) {
       return fail(429, { "x-request-id": "azure-chat", "apim-request-id": "azure-apim" }, {
+        error: { code: "429", message: "Rate limit is exceeded." },
+      });
+    }

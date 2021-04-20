@@ -92,3 +92,7 @@ describe("tools cross-provider e2e: OpenAI tools → Anthropic upstream tool_use
 
     // Anthropic api_base = bare host; bridge composes /v1/messages
     // (mirrors anthropic-upstream-e2e convention).
+    const pk = await seed.createProviderKey({
+      display_name: "tools-xprov-pk",
+      provider: "anthropic",
+      adapter: "anthropic",

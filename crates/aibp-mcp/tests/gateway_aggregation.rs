@@ -203,3 +203,5 @@ async fn aggregates_and_routes_across_upstreams() {
         client.call_tool(call("echo", "x")).await.is_err(),
         "prefixless tool name must error"
     );
+}
+
