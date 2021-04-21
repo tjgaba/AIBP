@@ -13,3 +13,5 @@ import { createServer } from "node:net";
 // answer 404 on the stolen port, then ECONNREFUSED.
 //
 // Instead, carve a disjoint port range per vitest fork
+// (`VITEST_POOL_ID`; pid fallback outside vitest) and hand out ports
+// from a monotonic cursor within that range, verifying each is

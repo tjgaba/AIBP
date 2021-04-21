@@ -49,3 +49,4 @@ describe("background health e2e", () => {
         created: Math.floor(Date.now() / 1000),
         model: "gpt-4o-mini",
         choices: [
+          {

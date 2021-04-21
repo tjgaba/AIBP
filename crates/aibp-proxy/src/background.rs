@@ -58,3 +58,5 @@ pub async fn run_background_model_check_once(
             continue;
         };
         if !cfg.enabled {
+            continue;
+        }
