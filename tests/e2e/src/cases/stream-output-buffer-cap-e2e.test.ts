@@ -83,3 +83,6 @@ const CHAT_TEXT_UNDER_CAP = [
   "[DONE]",
 ];
 
+const anthropicStream = (blocks: Array<{ kind: "thinking" | "text"; deltas: string[] }>) => [
+  JSON.stringify({
+    type: "message_start",

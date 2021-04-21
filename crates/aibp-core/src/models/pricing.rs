@@ -105,3 +105,5 @@ impl PricingIndex {
             .pricing_key
             .as_deref()
             .and_then(|key| self.get(key))
+            .or(model.cost.as_ref())
+    }
