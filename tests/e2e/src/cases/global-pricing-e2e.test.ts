@@ -92,3 +92,5 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
   function client(): OpenAI {
     return new OpenAI({
       apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app?.proxyUrl}/v1`,
+      maxRetries: 0,
