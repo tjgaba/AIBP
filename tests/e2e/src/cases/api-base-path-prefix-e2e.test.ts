@@ -85,3 +85,6 @@ models:
     provider: openai
     model_name: sora-2
     provider_key: pk-videos-v2-root
+api_keys:
+  - display_name: apibase-caller
+    key_env: ${CALLER_KEY_ENV}
