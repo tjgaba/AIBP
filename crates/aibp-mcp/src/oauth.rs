@@ -136,3 +136,5 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
         form.push(("scope", joined_scopes.as_str()));
     }
 
+    let response = http_client()
+        .post(&cfg.token_url)
