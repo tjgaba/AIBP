@@ -68,3 +68,5 @@ function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = 
     choices: [{ index: 0, delta, ...extra }],
   });
 }
+
+/** `aibp_guardrail_latency_seconds_count` summed over series matching every label. */

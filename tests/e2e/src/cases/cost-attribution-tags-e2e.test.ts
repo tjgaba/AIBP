@@ -93,3 +93,6 @@ function spanTags(span: CapturedSpan): Record<string, string> {
 }
 
 describe("cost-attribution tags e2e", () => {
+  let etcdReachable = false;
+  let app: SpawnedApp | undefined;
+  let otlp: MockOtlp | undefined;

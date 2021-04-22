@@ -19,3 +19,6 @@ const BIN_PATH =
 // reads from the process.
 
 /** Boot with `extra` merged into a minimal config; return exit code and output. */
+async function boot(
+  extra: Record<string, unknown>,
+  extraEnv: Record<string, string> = {},

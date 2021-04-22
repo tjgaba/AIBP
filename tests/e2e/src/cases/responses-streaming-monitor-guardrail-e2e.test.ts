@@ -83,3 +83,7 @@ function counterValue(scrape: string, series: string): number {
 
 function metricValue(
   scrape: string,
+  series: string,
+  labels: Record<string, string>,
+): number {
+  return scrape
