@@ -315,3 +315,4 @@ pub async fn fetch_urls(
 ) -> Result<FetchedMedia, BridgeError> {
     if !settings().enabled {
         return Ok(FetchedMedia::default());
+    }
