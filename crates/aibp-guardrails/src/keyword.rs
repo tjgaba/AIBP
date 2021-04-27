@@ -94,3 +94,7 @@ impl KeywordBlocklist {
         }
     }
 
+    pub fn output_only(rules: Vec<KeywordRule>) -> Self {
+        Self {
+            rules,
+            check_input_enabled: false,

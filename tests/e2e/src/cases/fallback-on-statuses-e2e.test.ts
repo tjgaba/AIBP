@@ -42,3 +42,6 @@ describe("fallback_on_statuses e2e: opt-in 4xx failover (#1012)", () => {
     // "Overloaded" provider: answers every call with 422 (the shape some
     // model services use for queue-full/overload conditions).
     overloaded = await startOpenAiUpstream({
+      status: 422,
+      errorBody: { error: { message: "model overloaded, try later", type: "overloaded" } },
+    });

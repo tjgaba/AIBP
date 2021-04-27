@@ -29,3 +29,6 @@ const LOGSTORE = "occurred-at-millis";
 const MODEL = "oam-model";
 
 const MILLIS_RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+describe("usage occurred_at has millisecond precision (AIBP-Cloud#1368)", () => {
+  let upstream: OpenAiUpstream | undefined;
