@@ -170,3 +170,6 @@ pub struct McpServer {
     ///
     /// A header named here reaches the server whatever the gateway would
     /// otherwise do with it. Naming the credential slot `auth_type` would
+    /// fill — `authorization` for `bearer` and `oauth2`, `api_key_header`
+    /// for `api_key` — hands the server the caller's own credential in
+    /// place of the gateway's, never both. `oauth_delegate` and

@@ -78,3 +78,5 @@ describe("input guardrails read replayed reasoning content parts", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: MODEL,
+      provider: "openai",

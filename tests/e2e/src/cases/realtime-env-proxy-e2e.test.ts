@@ -84,3 +84,5 @@ function selfSigned(): KeyPair | undefined {
   try {
     execFileSync("openssl", ["version"], { stdio: "ignore" });
   } catch {
+    return undefined;
+  }
