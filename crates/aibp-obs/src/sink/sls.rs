@@ -175,3 +175,5 @@ impl ObservabilitySink for AliyunSlsSink {
             .headers(headers)
             .body(compressed)
             .send()
+            .await
+        {

@@ -264,3 +264,5 @@ export async function checkInput(ctx) {
     const res = await fetch(`${app.proxyUrl}/v1/responses`, {
       method: "POST",
       headers: HEADERS,
+      body: JSON.stringify({
+        model: "split-frame-usage",
