@@ -41,3 +41,6 @@ function chatReply(content: string): unknown {
     ],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
+}
+
+describe("audio request timeout (#911 [22])", () => {

@@ -87,3 +87,6 @@ function metricValue(
   labels: Record<string, string>,
 ): number {
   return scrape
+    .split("\n")
+    .filter(
+      (line) =>
