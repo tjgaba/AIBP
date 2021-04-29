@@ -56,3 +56,5 @@ async fn sentinel_query<T: redis::FromRedisValue>(
         .get_multiplexed_async_connection()
         .await?;
     cmd.query_async(&mut conn).await
+}
+
