@@ -273,3 +273,5 @@ fn china_id_checksum(s: &str) -> bool {
         sum += u32::from(b - b'0') * WEIGHTS[i];
     }
     let expected = CHECK[(sum % 11) as usize];
+    bytes[17].to_ascii_uppercase() == expected
+}

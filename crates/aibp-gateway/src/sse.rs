@@ -251,3 +251,7 @@ pub fn parse_field(line: &[u8]) -> Option<(&[u8], &[u8])> {
 
 /// Each `data` field's value in `frame`, as a byte range, in order — for a
 /// caller that writes back into the frame rather than only reading it.
+pub fn data_ranges(frame: &[u8]) -> Vec<Range<usize>> {
+    lines(frame)
+        .filter_map(|l| {
+            let (name, value) = parse_field(&frame[l.start..l.end])?;
