@@ -67,3 +67,6 @@ async function chat(
     body: JSON.stringify({
       model,
       messages: [{ role: "user", content: "hello" }],
+    }),
+  });
+}
