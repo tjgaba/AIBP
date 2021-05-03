@@ -41,3 +41,6 @@ The published schemas carry the **write contract** for self-managed
 declarative writes: `aibp validate --resources` checks a file offline,
 and the `resources_file` source enforces the same shape at boot and
 SIGHUP. A payload that fails them — including unknown fields, where a
+resource closes them — is rejected on those paths. They are generated
+from the same producers the in-repo strict validators compile, so the
+published files and the gateway's own validators cannot drift.

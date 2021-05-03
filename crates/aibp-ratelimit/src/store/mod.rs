@@ -42,3 +42,4 @@ pub(crate) const DAY_SECS: u64 = 24 * 60 * 60;
 /// `RPM` by the other.
 pub(crate) const DIM_RPS: &str = "rps";
 pub(crate) const DIM_RPM: &str = "rpm";
+pub(crate) const DIM_RPH: &str = "rph";
