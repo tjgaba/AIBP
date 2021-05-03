@@ -101,3 +101,4 @@ describe("aibp_llm_tokens_by_client_total model label (AIBP-Cloud#1044)", () => 
       streamEvents: streamEvents(USAGE_B),
       eventDelayMs: 2,
     });
+    responsesUpstream = await startOpenAiUpstream({

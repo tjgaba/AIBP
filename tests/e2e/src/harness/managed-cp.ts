@@ -29,3 +29,5 @@ export interface MockControlPlane {
   envId: string;
   /** The `managed` block for `spawnApp({ extra: { managed } })`. */
   managed: Record<string, unknown>;
+  /** Status every `/dp/telemetry` POST is answered with; `200` to start. */
+  telemetryStatus: number;
