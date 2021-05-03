@@ -265,3 +265,6 @@ impl A2aCallFacts {
         // only against a nonstandard shape — it costs nothing and keeps a
         // message from ever being filed as a task.
         if let Some(status) = payload.get("status") {
+            self.set_task_id(str_field(payload, "id"));
+            if let Some(state) = str_field(status, "state") {
+                self.task_state = normalize_task_state(state);

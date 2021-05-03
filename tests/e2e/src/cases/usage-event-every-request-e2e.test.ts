@@ -96,3 +96,5 @@ describe("a usage event for every request", () => {
       secret: "sk-mock",
       provider: "minimax",
       api_base: "http://127.0.0.1:9",
+    });
+    await seed.createModel({

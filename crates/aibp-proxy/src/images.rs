@@ -368,3 +368,6 @@ async fn dispatch(
     *audit_out = resolved_chain.audit_log();
     // Record which guardrails govern this request (#379 parity) so the emitted
     // UsageEvent surfaces them in Logs, like chat / messages. Empty when no
+    // guardrail is attached.
+    let applied_guardrails = resolved_chain.applied().to_vec();
+    let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
