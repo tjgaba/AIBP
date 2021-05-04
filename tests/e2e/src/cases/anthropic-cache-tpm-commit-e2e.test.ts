@@ -67,3 +67,4 @@ const STREAM_EVENTS = [
       id: "msg_995s",
       model: "claude-3-5-haiku-20241022",
       usage: {
+        input_tokens: 0,
