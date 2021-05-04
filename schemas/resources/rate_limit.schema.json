@@ -21,3 +21,7 @@
       ]
     },
     "rph": {
+      "description": "Requests per 3,600-second window. There is no per-hour token limit field.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [

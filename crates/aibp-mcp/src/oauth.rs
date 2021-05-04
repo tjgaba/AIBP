@@ -138,3 +138,5 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
 
     let response = http_client()
         .post(&cfg.token_url)
+        .form(&form)
+        .send()
