@@ -212,3 +212,6 @@ fn match_conditional_layer(
     // Bucket: `policy:v2:<policy_id>` plus one `:<dim>=<value>` segment
     // per `group_by` dimension, in canonical order so the declared
     // order never changes the bucket identity. A matched request
+    // missing a split dimension is not subject to the policy (mirrors
+    // `team_member` only applying to keys carrying a `user_id`).
+    let mut group_by: Vec<&GroupByDimension> = policy

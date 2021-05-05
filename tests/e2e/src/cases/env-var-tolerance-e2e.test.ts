@@ -32,3 +32,4 @@ const SERVICE_LINKS: Record<string, string> = {
 };
 
 // The file source keeps this spec off etcd: its subject is the boot
+// itself, and nothing here needs a resource.

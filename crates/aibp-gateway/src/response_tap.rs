@@ -75,3 +75,7 @@ pub fn provider_request_id(headers: &http::HeaderMap) -> String {
                 .ok()?
                 .chars()
                 .filter(|c| !c.is_control())
+                .take(MAX_VALUE_CHARS)
+                .collect();
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.to_string())

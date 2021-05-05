@@ -82,3 +82,5 @@ function keywordVector(text: string): number[] {
 
 interface EmbeddingMock {
   baseUrl: string;
+  close(): Promise<void>;
+}
