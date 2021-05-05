@@ -256,3 +256,7 @@ impl DatadogSink {
         );
 
         // Opt-in captured content: the GenAI conventions' structured
+        // messages as nested JSON, and a side that could not be structured
+        // as flat `gen_ai.prompt` / `gen_ai.completion` text. Absent on the
+        // default metadata-only path, so prompts never leak there.
+        if let Some(content) = &record.content {

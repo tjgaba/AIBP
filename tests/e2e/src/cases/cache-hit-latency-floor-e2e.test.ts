@@ -48,3 +48,5 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
     let raw = "";
     req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
     req.on("end", () => {
+      try {
+        const body = JSON.parse(raw);
