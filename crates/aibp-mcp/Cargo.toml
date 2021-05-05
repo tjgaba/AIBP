@@ -14,3 +14,7 @@ aibp-core = { path = "../aibp-core" }
 # timeout, TCP keepalive, pool expiry) are process-wide, so this
 # crate's outbound calls share them too.
 aibp-gateway = { path = "../aibp-gateway" }
+tokio.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+serde.workspace = true
