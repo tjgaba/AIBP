@@ -5,3 +5,5 @@ mcp_servers:
     url: http://127.0.0.1:13100/mcp
     enabled: true
 
+api_keys:
+  - display_name: anon-principal

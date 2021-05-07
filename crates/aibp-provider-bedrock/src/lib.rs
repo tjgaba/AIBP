@@ -24,3 +24,5 @@
 //!   inference profile answer through bedrock-runtime's OpenAI-compatible
 //!   Chat Completions endpoint (`/openai/v1/chat/completions`, SigV4), and
 //!   fall back to Converse when the request needs a Converse-only feature
+//!   (see `openai_compat`).
+//!

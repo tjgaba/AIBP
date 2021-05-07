@@ -1812,3 +1812,6 @@ async fn dispatch(
             .map(|r| r.fallback_on_statuses_or_default())
             .unwrap_or(&[]);
         let is_routing_request =
+            virtual_entry.value.routing.is_some() || virtual_entry.value.is_semantic();
+        let mut stream_routing = RoutingTelemetry::for_request(&virtual_entry.value.display_name)
+            .with_trace(client.trace.clone());
