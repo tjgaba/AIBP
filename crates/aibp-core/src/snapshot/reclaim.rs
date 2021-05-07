@@ -27,3 +27,7 @@ type Snapshot = Box<dyn Retired>;
 
 /// Retired snapshots the reclaimer is still waiting on a reader to let go
 /// of. Each one holds a whole configuration's worth of memory.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn pending() -> usize {
+    PENDING.load(Ordering::Relaxed)

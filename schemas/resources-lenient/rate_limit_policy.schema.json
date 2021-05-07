@@ -124,3 +124,5 @@
       "type": "object"
     },
     "PolicyDimension": {
+      "description": "Request dimension a condition leaf matches on.",
+      "oneOf": [
