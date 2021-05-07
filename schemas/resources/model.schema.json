@@ -245,3 +245,7 @@
       "required": [
         "judge",
         "panel"
+      ],
+      "type": "object"
+    },
+    "HashOnSource": {

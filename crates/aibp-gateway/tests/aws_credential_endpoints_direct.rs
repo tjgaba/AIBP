@@ -55,3 +55,7 @@ async fn serve(bind: IpAddr, respond: Responder) -> (SocketAddr, Arc<AtomicUsize
                 let _ = sock.write_all(reply.as_bytes()).await;
                 let _ = sock.shutdown().await;
             });
+        }
+    });
+    (addr, hits)
+}
