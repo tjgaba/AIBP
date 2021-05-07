@@ -360,3 +360,6 @@ describe("chat media content parts → native provider media shapes", () => {
           { fileData: { mimeType: "image/jpeg", fileUri: "gs://bucket/cat.jpg" } },
           { fileData: { mimeType: "image/webp", fileUri: "https://img.example/cat" } },
           { inlineData: { mimeType: "audio/wav", data: WAV_B64 } },
+          { inlineData: { mimeType: "application/pdf", data: PDF_B64 } },
+        ],
+      },

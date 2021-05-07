@@ -63,3 +63,6 @@
               "$ref": "#/definitions/BudgetReason"
             }
           ],
+          "description": "What a rejected request is told."
+        }
+      },
