@@ -76,3 +76,6 @@ async function seedRouting(
     model_name: "gpt-4o-mini",
     provider_key_id: streamPk.id,
   });
+  const msgPk = await seed.createProviderKey({
+    display_name: "content-capture-messages-pk",
+    secret: PROVIDER_SECRET,
