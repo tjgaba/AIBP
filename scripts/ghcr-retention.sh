@@ -75,3 +75,4 @@ gh_read() {
   until gh api "$@" > "$work/gh.out" 2> "$work/gh.err"; do
     if [ "$attempt" -ge "$GH_ATTEMPTS" ] || ! retryable "$(cat "$work/gh.err")"; then
       cat "$work/gh.err" >&2
+      return 1
