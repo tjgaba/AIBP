@@ -53,3 +53,5 @@ describe("request metrics endpoint coverage e2e", () => {
     });
     await seed.createModel({
       display_name: MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",

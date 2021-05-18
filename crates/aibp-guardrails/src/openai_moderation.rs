@@ -154,3 +154,6 @@ impl OpenaiModerationGuardrail {
 
         let resp = match clock.within(future).await {
             Err(_elapsed) => return Err(clock.fail(ModerationFailure::Timeout)),
+            Ok(Err(e)) => return Err(clock.fail_with(ModerationFailure::IoError, &e)),
+            Ok(Ok(r)) => r,
+        };
