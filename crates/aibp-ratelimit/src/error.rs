@@ -24,3 +24,4 @@ pub const CONCURRENCY_DIMENSION: &str = "concurrency";
 /// The single limit that produced a rejection, and its state at that
 /// moment. Carries what the caller-facing `x-ratelimit-*` headers on a
 /// 429 report, so the response layer never has to re-derive which of a
+/// key's limits actually fired.

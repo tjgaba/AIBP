@@ -27,3 +27,7 @@ export interface RestUpstream {
 export async function startRestUpstream(): Promise<RestUpstream> {
   const token = "tok-erp-e2e";
 
+  const httpServer: HttpServer = createServer((req, res) => {
+    void handle(token, req, res);
+  });
+  await new Promise<void>((resolve) =>
