@@ -136,3 +136,4 @@ describe("reasoning effort → Claude families without effort support: thinking 
       const res = await fetch(`${app!.proxyUrl}/v1/models`, {
         headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
       });
+      if (res.status !== 200) {
