@@ -47,3 +47,6 @@ describe("cache hit runs output guardrails (#448)", () => {
       display_name: "cache-gr",
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createCachePolicy({

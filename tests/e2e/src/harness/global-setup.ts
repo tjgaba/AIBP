@@ -17,3 +17,6 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
   for (let attempt = 1; attempt <= 5; attempt++) {
     if (await client.reachable(2000)) return true;
     if (attempt < 5) await new Promise((r) => setTimeout(r, 500 * attempt));
+  }
+  return false;
+}
