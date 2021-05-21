@@ -123,3 +123,4 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
         apiKey: CALLER_PLAINTEXT,
         baseURL: `${app.proxyUrl}/v1`,
         maxRetries: 0,
+      });

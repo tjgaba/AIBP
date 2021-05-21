@@ -92,3 +92,6 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
     token: string | undefined,
   ): Promise<number> => {
     const init = await post(path, token, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
