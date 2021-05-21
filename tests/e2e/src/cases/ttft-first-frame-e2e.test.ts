@@ -170,3 +170,4 @@ const CHAT_GAP_MS = 900;
  * `response.created` arrives with the headers, the whole thinking phase
  * emits only bookkeeping events (no reasoning summaries on that
  * deployment), and the visible output lands as a late burst just before
+ * `response.completed`.

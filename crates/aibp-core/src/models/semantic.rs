@@ -117,3 +117,7 @@ pub struct SemanticMatch {
     /// Similarity metric. v1: cosine.
     #[serde(default)]
     pub distance_metric: DistanceMetric,
+    /// Per-example score aggregation. v1: max.
+    #[serde(default)]
+    pub aggregation: Aggregation,
+    /// Default similarity threshold for routes that do not set their own
