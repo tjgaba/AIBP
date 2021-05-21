@@ -29,3 +29,5 @@ describe("mcp cleartext credential warning e2e", () => {
     const res = await fetch(`${app!.proxyUrl}/mcp`, {
       method: "POST",
       headers: {
+        authorization: `Bearer ${KEY}`,
+        "content-type": "application/json",
