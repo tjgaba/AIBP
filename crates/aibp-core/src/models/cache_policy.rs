@@ -117,3 +117,4 @@ fn default_semantic_max_entries() -> u32 {
 /// A prompt-response cache rule. Requests covered by an enabled policy
 /// are served from cache when an identical request was answered before
 /// (exact matching), and — when `semantic` is configured — when a
+/// sufficiently similar request was.

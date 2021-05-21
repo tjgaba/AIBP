@@ -191,3 +191,7 @@ pub(crate) fn gemini_tools(
             return Err(BridgeError::InvalidRequest(format!(
                 "tools[{i}].function.name is required"
             )));
+        };
+        let mut declaration = Map::new();
+        declaration.insert("name".into(), name.into());
+        if let Some(description) = function.get("description").filter(|d| !d.is_null()) {
