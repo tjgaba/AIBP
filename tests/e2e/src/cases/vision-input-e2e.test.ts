@@ -68,3 +68,5 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
     if (!etcdReachable) return;
 
     upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-vision",
