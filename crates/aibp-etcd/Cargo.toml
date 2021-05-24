@@ -10,3 +10,7 @@ description = "aibp: etcd config provider with watch supervisor"
 
 [dependencies]
 aibp-core = { path = "../aibp-core" }
+etcd-client.workspace = true
+tokio.workspace = true
+futures.workspace = true
+async-trait.workspace = true

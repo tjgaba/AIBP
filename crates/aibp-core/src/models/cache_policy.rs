@@ -118,3 +118,5 @@ fn default_semantic_max_entries() -> u32 {
 /// are served from cache when an identical request was answered before
 /// (exact matching), and — when `semantic` is configured — when a
 /// sufficiently similar request was.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+pub struct CachePolicy {

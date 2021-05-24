@@ -1756,3 +1756,6 @@ impl BedrockBridge {
         let ctx = &*charged;
         let publisher = BedrockPublisher::from_model_id(upstream_id);
         let native = crate::converse_req::NativeBlocks::from_request(&req)?;
+        // Only the native structured-output shape reaches this path —
+        // `chat_stream` diverts the tool route before it gets here,
+        // because a tool call cannot be streamed before it is complete.
