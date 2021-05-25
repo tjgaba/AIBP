@@ -25,3 +25,4 @@ aibp-mcp = { path = "../aibp-mcp" }
 # effect on outbound `/v1/messages` requests — without this the
 # override pipeline silently no-ops on the Anthropic path (#335 /
 # #337). These two crates, plus the Azure one below (used for its
+# credential only), are the only provider crates the proxy depends on

@@ -29,3 +29,6 @@ const CALLER_PLAINTEXT = "sk-invalid-cred-401";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
+
+describe("invalid upstream credentials maps to 401 e2e", () => {
+  let app: SpawnedApp | undefined;

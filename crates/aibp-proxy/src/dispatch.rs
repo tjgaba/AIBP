@@ -493,3 +493,5 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
 ///
 /// The guardrail scan and mask passes read `prompt` through
 /// `std::str::from_utf8` and SKIP a field that fails to decode, while
+/// the rebuilt form forwards the original bytes verbatim — so a caller
+/// could smuggle text past a keyword/DLP input guardrail by prefixing
