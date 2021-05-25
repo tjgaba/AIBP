@@ -92,3 +92,5 @@ const INTERLEAVED_STREAM = [
 const LONG_THINKING = "Considering every European capital in turn before settling on one. ".repeat(20);
 const NO_USAGE_STREAM = [
   frame({ delta: { role: "assistant", content: [reasoningPart("mistral", LONG_THINKING)] } }),
+  frame({ delta: { content: [{ type: "text", text: "Paris." }] }, finish_reason: "stop" }),
+  "[DONE]",
