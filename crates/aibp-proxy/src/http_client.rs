@@ -29,3 +29,5 @@ pub fn client() -> &'static Client {
 ///
 /// Every typed passthrough surface goes through here rather than [`client`].
 /// The raw tunnel uses [`raw_relay_client_for`], which applies the same
+/// per-key connection rules while preserving encoded response bytes. A key
+/// configured with a private CA, or with an upstream reachable only at a

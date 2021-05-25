@@ -80,3 +80,6 @@ describe("exporters record the request and upstream response headers they list",
           res.on("end", () =>
             resolve({
               status: res.statusCode ?? 0,
+              requestId: String(res.headers["x-aibp-request-id"] ?? ""),
+            }),
+          );

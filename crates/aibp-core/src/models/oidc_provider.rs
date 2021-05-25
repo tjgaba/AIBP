@@ -161,3 +161,6 @@ pub struct OidcProvider {
     /// discovery document (`<issuer>/.well-known/openid-configuration`)
     /// and cached. Must be absent when `hmac_secret` is set — a
     /// shared-secret provider fetches no keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub jwks_uri: Option<String>,
