@@ -53,3 +53,6 @@ impl std::fmt::Debug for RedisCache {
 impl RedisCache {
     /// Connect on a policy of this cache's own.
     ///
+    /// Only for a standalone exact cache. The gateway's cache subsystem
+    /// also holds a vector-search connection to the same `cache.redis`,
+    /// and the two must cool off together or one request pays the command

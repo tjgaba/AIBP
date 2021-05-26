@@ -10,3 +10,5 @@
 //! incremented on commit because the token cost is only known after
 //! the upstream response lands.
 
+#![forbid(unsafe_code)]
+#![deny(rust_2018_idioms)]
