@@ -67,3 +67,5 @@ describe("a refused request shape is described as a request error", () => {
 
     upstream = createServer((req, res) => {
       upstreamHits += 1;
+      req.resume();
+      res.writeHead(500, { "content-type": "application/json" });

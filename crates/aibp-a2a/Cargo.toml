@@ -10,3 +10,5 @@ description = "aibp: A2A (Agent-to-Agent) gateway — upstream JSON-RPC client b
 
 [dependencies]
 aibp-core = { path = "../aibp-core" }
+# For `client_builder()`: the upstream connection settings (connect
+# timeout, TCP keepalive, pool expiry) are process-wide, so this

@@ -26,3 +26,4 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    app = await spawnApp();
