@@ -224,3 +224,6 @@ async fn spawn_path_hosted_agent() -> SocketAddr {
     async fn card(headers: HeaderMap) -> Json<Value> {
         Json(json!({
             "name": "Path Hosted Agent",
+            "url": "https://upstream.example.com/v3/a2a/serve/agent-42",
+            "protocolVersion": "0.3.0",
+            "echoed_version": seen_version(&headers),

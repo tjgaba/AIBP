@@ -20,3 +20,5 @@ use std::borrow::Cow;
 ///
 /// The id decides whenever it is present: it is looked up in the models
 /// table and the entry's CURRENT display name is returned, so renaming the
+/// referenced model takes effect on the next request with no change to the
+/// referencing document. `name` is not consulted at all in that case.
