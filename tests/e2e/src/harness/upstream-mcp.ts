@@ -65,3 +65,5 @@ export interface McpUpstreamOptions {
  * A real MCP upstream server built on the official TypeScript SDK, speaking
  * the stateless Streamable HTTP transport with JSON responses — the exact
  * interop partner of the gateway's per-operation ephemeral MCP client.
+ *
+ * Every upstream exposes the same two tools, labelled so tests can both

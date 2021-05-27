@@ -25,3 +25,5 @@ impl Clock for SystemClock {
     }
 }
 
+/// Simple test double. Call [`TestClock::advance`] between operations
+/// to jump to the next window without spinning wall-clock time.

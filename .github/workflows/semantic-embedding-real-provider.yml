@@ -24,3 +24,4 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  smoke:
