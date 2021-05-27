@@ -7,3 +7,5 @@ mcp_servers:
 
 api_keys:
   - display_name: anon-principal
+    key_env: ANON_PRINCIPAL_KEY
+    allowed_models: []

@@ -197,3 +197,5 @@ pub fn rewrite_string_values(
                         if !hex.iter().all(|byte| byte.is_ascii_hexdigit()) {
                             return Err(err(i));
                         }
+                        i += 6;
+                    }
