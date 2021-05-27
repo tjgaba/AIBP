@@ -54,3 +54,5 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

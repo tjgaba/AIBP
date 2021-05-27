@@ -8,3 +8,5 @@
     },
     "tags": {
       "additionalProperties": {
+        "type": "string"
+      },
