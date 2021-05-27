@@ -28,3 +28,4 @@
 //!   unchanged.
 //! - [ ] D6.4 — Per-PK `api_version` override. Today the bridge pins
 //!   `AzureUpstreamRef::DEFAULT_API_VERSION` (GA). Follow-up will
+//!   accept an explicit version from `provider_key.api_base` query
