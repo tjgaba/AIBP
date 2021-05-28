@@ -119,3 +119,7 @@ describe("a2a gateway e2e: /a2a/{agent}", () => {
       protocol_version: "0.3",
       auth_type: "bearer",
       secret: "upstream-secret-tok",
+      enabled: true,
+    });
+    await seed.update("a2a_agents", randomUUID(), {
+      name: "tenant",

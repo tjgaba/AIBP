@@ -1301,3 +1301,4 @@ fn provider_call_once<'a>(
 async fn poll_task(
     state: &ProxyState,
     target: &VideoTarget,
+    task_id: &str,
