@@ -44,3 +44,7 @@ interface RpcReply {
 describe("url rewrite e2e: proxy.url_rewrites", () => {
   let app: SpawnedApp | undefined;
   let alpha: McpUpstream | undefined;
+  let etcdReachable = false;
+
+  const post = async (
+    path: string,

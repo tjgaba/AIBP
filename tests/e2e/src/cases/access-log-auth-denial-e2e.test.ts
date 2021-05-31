@@ -49,3 +49,7 @@ const SURFACES: ReadonlyArray<{ method: string; path: string }> = [
   { method: "POST", path: "/mcp" },
   { method: "POST", path: "/a2a/some-agent" },
 ];
+
+interface Sent {
+  method: string;
+  path: string;

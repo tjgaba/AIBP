@@ -13,3 +13,4 @@
 ///
 /// Returned by value (not a const slice) to keep the public surface
 /// import-free for callers that only need to iterate — the list is
+/// tiny so the allocation is negligible.
