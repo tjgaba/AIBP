@@ -9,3 +9,4 @@ use aibp_core::McpServer;
 use axum::extract::{Path, State};
 use axum::Json;
 
+use crate::auth::AdminAuth;

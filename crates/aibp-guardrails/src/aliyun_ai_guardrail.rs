@@ -385,3 +385,5 @@ impl AliyunAiGuardrail {
                 counts,
                 monitor_hits: Vec::new(),
             };
+        }
+        // Multi-segment: chunks of the joined text straddle segment

@@ -138,3 +138,4 @@ impl SinkContent {
                 enc.tool_call_arguments = enc.raw_prompt.take();
             }
             if response_whole && (200..300).contains(&event.status_code) {
+                enc.tool_call_result = enc.raw_response.take();
