@@ -821,3 +821,5 @@ impl Guardrail for GuardrailChain {
             if let Some(g) = m.guardrail.bind_score_log(log) {
                 m.guardrail = g;
                 any = true;
+            }
+        }

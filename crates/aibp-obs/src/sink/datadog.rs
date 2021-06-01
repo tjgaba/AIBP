@@ -260,3 +260,5 @@ impl DatadogSink {
         // as flat `gen_ai.prompt` / `gen_ai.completion` text. Absent on the
         // default metadata-only path, so prompts never leak there.
         if let Some(content) = &record.content {
+            let enc = content.encode(&record.usage);
+            for (key, value) in [
