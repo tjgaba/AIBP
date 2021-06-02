@@ -97,3 +97,5 @@ function openAiBody(): unknown {
   };
 }
 
+function anthropicBody(): unknown {
+  return {

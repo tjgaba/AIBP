@@ -54,3 +54,4 @@ impl LiveJwtBindings {
     pub(crate) fn resolve(
         &self,
         table: &ResourceTable<ApiKey>,
+        provider: &str,
