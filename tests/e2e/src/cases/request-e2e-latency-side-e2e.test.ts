@@ -64,3 +64,5 @@ const MESSAGES_EVENTS = [
 const RESPONSE = {
   id: "resp-side",
   object: "response",
+  status: "completed",
+  model: "gpt-4o-mini",

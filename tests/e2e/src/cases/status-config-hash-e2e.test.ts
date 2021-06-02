@@ -40,3 +40,7 @@ test("configuration digests match the written rows through updates, rejection, d
   const etcd = new EtcdClient();
   if (!(await etcd.ping())) {
     ctx.skip();
+    return;
+  }
+  const upstream = await startOpenAiUpstream();
+  let app: SpawnedApp | undefined;
