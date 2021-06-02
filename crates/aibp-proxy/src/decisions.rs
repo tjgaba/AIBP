@@ -197,3 +197,6 @@ async fn handle(
                 &routing,
                 None,
             );
+            let pk = crate::usage_attr::ResolvedPk::resolve(&snapshot, &success.provider_key_id);
+            crate::request_metrics::record(
+                &state,

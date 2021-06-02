@@ -22,3 +22,5 @@ use std::borrow::Cow;
 /// table and the entry's CURRENT display name is returned, so renaming the
 /// referenced model takes effect on the next request with no change to the
 /// referencing document. `name` is not consulted at all in that case.
+/// Resolution happens per request against the live table rather than being
+/// cached, and the table is the only input, so nothing derived from an

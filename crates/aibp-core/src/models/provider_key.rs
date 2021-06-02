@@ -309,3 +309,4 @@ impl UpstreamConnection {
     /// per-worker pool it would otherwise dispatch on.
     ///
     /// [`client_for_provider_key`]: https://docs.rs/aibp-gateway
+    pub fn is_noop(&self) -> bool {
