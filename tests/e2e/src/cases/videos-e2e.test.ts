@@ -77,3 +77,7 @@ describe("videos e2e: unified submit/poll/content surface", () => {
   // submit → PENDING, first poll → RUNNING, second poll (the content
   // route) → SUCCEEDED with the video URL.
   let happyUpstream: OpenAiUpstream | undefined;
+  // The rate-limit upstream always answers with a PENDING submit shape
+  // (the poll route parses the same envelope, mapping to "queued").
+  let rlUpstream: OpenAiUpstream | undefined;
+

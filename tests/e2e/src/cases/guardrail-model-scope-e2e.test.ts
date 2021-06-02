@@ -71,3 +71,4 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
     });
     await seed.createModel({
       display_name: UNSCOPED_MODEL,
+      provider: "openai",

@@ -38,3 +38,4 @@ sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -q "linux-tools-$(unam
 perf --version
 # The harness asserts that the process it measures is the one it started, and
 # that assertion reads ss and ps; without them the check degrades to a warning
+# nobody reads and the guard is silently off. Verify like perf above.
