@@ -227,3 +227,6 @@ async fn spawn_path_hosted_agent() -> SocketAddr {
             "url": "https://upstream.example.com/v3/a2a/serve/agent-42",
             "protocolVersion": "0.3.0",
             "echoed_version": seen_version(&headers),
+        }))
+    }
+

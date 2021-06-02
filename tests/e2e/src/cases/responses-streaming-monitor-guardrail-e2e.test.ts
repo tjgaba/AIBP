@@ -90,3 +90,4 @@ function metricValue(
     .split("\n")
     .filter(
       (line) =>
+        line.startsWith(`${series}{`) &&
