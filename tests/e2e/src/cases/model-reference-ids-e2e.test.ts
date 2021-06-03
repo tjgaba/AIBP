@@ -169,3 +169,7 @@ describe("model references by resource id", () => {
       api_base: `${embedMock.baseUrl}/v1`,
     });
     const failPk = await seed.createProviderKey({
+      display_name: "mr-embed-fail-pk",
+      secret: "sk-mock",
+      api_base: `${failingEmbedMock.baseUrl}/v1`,
+    });

@@ -62,3 +62,4 @@ impl std::fmt::Debug for ProxyGuardrailEmbedder {
 #[async_trait]
 impl GuardrailEmbedder for ProxyGuardrailEmbedder {
     async fn embed(
+        &self,

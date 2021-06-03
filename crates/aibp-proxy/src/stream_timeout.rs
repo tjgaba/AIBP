@@ -43,3 +43,7 @@ pub(crate) fn with_read_timeout(
     Box::pin(async_stream::stream! {
         // `ChatChunkStream` is a `Pin<Box<..>>`, hence `Unpin`; a plain
         // `mut` binding is enough to poll it via `StreamExt::next`.
+        let mut upstream = upstream;
+        loop {
+            match tokio::time::timeout(d, upstream.next()).await {
+                Ok(Some(item)) => yield item,

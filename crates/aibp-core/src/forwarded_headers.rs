@@ -120,3 +120,4 @@ pub const NEVER_FORWARD_FROM_CLIENT_PREFIXES: &[&str] = &["x-stainless-"];
 
 /// Headers whose value is, or travels as part of, a caller credential.
 ///
+/// Forwardable — an internal upstream reading the end user's own
