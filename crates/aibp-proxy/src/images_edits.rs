@@ -258,3 +258,7 @@ pub async fn image_edits(
                 crate::redact::RedactionCounts::new(),
                 &audit,
             );
+            // A failure no attempt answers for — pre-dispatch, or after the
+            // winner — is one zero-token terminal event.
+            if !failed_terminal {
+                crate::usage_attr::emit_error_usage_event(

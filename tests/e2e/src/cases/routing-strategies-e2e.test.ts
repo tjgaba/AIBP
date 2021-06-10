@@ -114,3 +114,7 @@ describe("routing strategies and retry behavior e2e", () => {
     });
     const secondary = await startOpenAiUpstream({
       nonStreamBody: {
+        id: "cmpl-routing-retry-fallback",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",

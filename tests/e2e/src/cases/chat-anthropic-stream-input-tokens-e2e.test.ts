@@ -46,3 +46,7 @@ const STREAM_EVENTS = [
   JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: OUTPUT_TOKENS } }),
   JSON.stringify({ type: "message_stop" }),
 ];
+
+describe("/v1/chat/completions anthropic streaming input tokens (#450)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
