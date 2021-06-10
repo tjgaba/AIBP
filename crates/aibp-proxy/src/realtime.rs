@@ -774,3 +774,4 @@ async fn run_session(
         upstream_request,
         reservation,
         requested_model,
+        upstream_model,

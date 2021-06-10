@@ -124,3 +124,6 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
         baseURL: `${app.proxyUrl}/v1`,
         maxRetries: 0,
       });
+
+      await waitForGuardrailActive(client, "user");
+

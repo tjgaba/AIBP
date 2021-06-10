@@ -121,3 +121,7 @@ pub const NEVER_FORWARD_FROM_CLIENT_PREFIXES: &[&str] = &["x-stainless-"];
 /// Headers whose value is, or travels as part of, a caller credential.
 ///
 /// Forwardable — an internal upstream reading the end user's own
+/// credential in the slot it already reads is what this capability is for
+/// — and the one set a forwarded value may DISPLACE a gateway-injected
+/// header in. Everything else the gateway put on the request it put there
+/// to make the exchange work, so a forward leaves it alone.

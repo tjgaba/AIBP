@@ -488,3 +488,4 @@ fn normalized_prometheus_path(path: &str) -> String {
 
 /// Takes no [`AdminState`], for the same reason the proxy listener's
 /// does not: see [`aibp_proxy::health::livez_response`].
+async fn livez(
