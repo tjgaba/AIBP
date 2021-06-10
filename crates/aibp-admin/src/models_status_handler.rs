@@ -20,3 +20,5 @@ use crate::state::AdminState;
 pub enum ModelKind {
     Direct,
     Routing,
+    Ensemble,
+    Semantic,

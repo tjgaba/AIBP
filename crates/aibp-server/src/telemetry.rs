@@ -732,3 +732,6 @@ async fn send(
             .await
             .ok()
             .and_then(|body| serde_json::from_str::<TelemetryAnswer>(&body).ok())
+            .map_or(0, |answer| answer.rejected);
+        return Attempt::Delivered { dedup, rejected };
+    }

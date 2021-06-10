@@ -97,3 +97,6 @@ pub(crate) async fn read<S: AsyncRead + Unpin>(
             // signature: nothing to honour, and whatever follows reports
             // the closed connection exactly as it does without a header.
             return Ok((socket_peer, buf));
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    };
