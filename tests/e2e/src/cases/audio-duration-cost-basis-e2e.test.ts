@@ -44,3 +44,4 @@ function wavBytes(seconds: number): Uint8Array {
   buf.write("fmt ", 12, "ascii");
   buf.writeUInt32LE(16, 16);
   buf.writeUInt16LE(1, 20); // PCM
+  buf.writeUInt16LE(1, 22); // mono

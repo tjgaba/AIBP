@@ -240,3 +240,5 @@ impl PresidioGuardrail {
                     guardrail_name = %self.row_name,
                     http_status = status.as_u16(),
                     response_body = %response_body,
+                    "presidio refused the payload for its size",
+                );

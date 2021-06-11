@@ -51,3 +51,4 @@
       "heap_profiling": {
         "auto_dump": {
           "dir": "/var/lib/aibp/heap",
+          "enabled": true,
