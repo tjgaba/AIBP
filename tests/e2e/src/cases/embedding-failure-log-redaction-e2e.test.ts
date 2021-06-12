@@ -69,3 +69,7 @@ describe("embedding failure logs keep the upstream's echo of the prompt out", ()
       nonStreamBody: {
         id: "cmpl-redaction",
         object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {

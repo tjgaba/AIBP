@@ -50,3 +50,4 @@ function chunk(json: Record<string, unknown>): string {
 // OpenAI's real include_usage stream shape: content → stop chunk
 // (no usage) → usage-only frame with empty choices → [DONE].
 const STREAM_WITH_TRAILING_USAGE = [
+  chunk({ choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] }),
