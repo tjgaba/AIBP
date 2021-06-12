@@ -156,3 +156,5 @@ describe("Model Group dispatch on the single-shot endpoints (AIBP-Cloud#1111)", 
     ],
     [
       "audio/transcriptions",
+      "grp-transcriptions",
+      "/v1/audio/transcriptions",

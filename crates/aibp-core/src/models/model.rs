@@ -189,3 +189,4 @@ impl CooldownConfig {
         self.trigger_on_transport.unwrap_or(true)
     }
 }
+

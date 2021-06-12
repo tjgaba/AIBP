@@ -24,3 +24,4 @@ pub trait Resource: Send + Sync + 'static {
     /// string for every entity loaded from etcd — only tests set it. The
     /// trait keeps the method because the snapshot's index construction is
     /// generic over it.
+    fn id(&self) -> &str;
