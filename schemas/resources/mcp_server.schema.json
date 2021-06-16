@@ -108,3 +108,7 @@
           },
           "secret": {
             "minLength": 1,
+            "type": "string"
+          },
+          "token_exchange_profile": {
+            "type": "string"
