@@ -55,3 +55,4 @@ const TOOL_OUTPUT = "src/main.rs:3: // TODO";
 const PARAMETERS = {
   type: "object",
   properties: {
+    pattern: { type: "string" },

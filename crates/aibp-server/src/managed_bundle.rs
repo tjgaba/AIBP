@@ -59,3 +59,5 @@ pub async fn persist_dp_id_for_provisioning(
     cfg: &ManagedConfig,
     dp_id: &str,
     env_id: &str,
+) -> anyhow::Result<()> {
+    persist_dp_id(&cfg.dp_id_file, dp_id).await?;

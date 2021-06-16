@@ -81,3 +81,7 @@ pub(crate) fn truncate_content(s: &str, max_bytes: usize) -> (Cow<'_, str>, bool
 
 /// One pass over the tree: the largest string (bytes) and largest array
 /// (element count) anywhere — used to skip ladder rungs that cannot
+/// change anything.
+fn measure(v: &Value, max_str: &mut usize, max_arr: &mut usize) {
+    match v {
+        Value::String(s) => *max_str = (*max_str).max(s.len()),
