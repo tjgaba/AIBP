@@ -45,3 +45,7 @@ describe("unsupported capability e2e: an adapter that lacks the operation answer
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
