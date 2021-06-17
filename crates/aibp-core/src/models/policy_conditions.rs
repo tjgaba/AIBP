@@ -294,3 +294,4 @@ impl Serialize for GroupByDimension {
         serializer.serialize_str(&self.name())
     }
 }
+
