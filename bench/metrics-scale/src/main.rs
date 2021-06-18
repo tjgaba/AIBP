@@ -40,3 +40,4 @@ fn run() {
     let args = std::env::args().collect::<Vec<_>>();
     let n = match args
         .get(1)
+        .map_or(Ok(53_260), |value| value.parse::<usize>())

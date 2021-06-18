@@ -17,3 +17,5 @@ async function failingProcess(source: string) {
   const executable = join(dir, "process.cjs");
   await writeFile(executable, `#!/usr/bin/env node\n${source}`);
   await chmod(executable, 0o755);
+  vi.stubEnv("AIBP_BIN", executable);
+  vi.resetModules();

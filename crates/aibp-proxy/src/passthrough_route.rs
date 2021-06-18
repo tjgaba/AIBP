@@ -3345,3 +3345,4 @@ fn responses_direct_stream_event(kind: &str) -> Option<ResponsesDirectStreamEven
 
 fn responses_stream_event_is_visible(kind: &str) -> bool {
     responses_direct_stream_event(kind).is_some()
+        || matches!(
