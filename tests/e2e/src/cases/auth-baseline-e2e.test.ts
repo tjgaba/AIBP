@@ -43,3 +43,6 @@ describe("auth baseline e2e: missing/malformed/unknown bearer all fail closed", 
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
