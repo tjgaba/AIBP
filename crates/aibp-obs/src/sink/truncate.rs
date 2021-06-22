@@ -85,3 +85,7 @@ pub(crate) fn truncate_content(s: &str, max_bytes: usize) -> (Cow<'_, str>, bool
 fn measure(v: &Value, max_str: &mut usize, max_arr: &mut usize) {
     match v {
         Value::String(s) => *max_str = (*max_str).max(s.len()),
+        Value::Array(items) => {
+            *max_arr = (*max_arr).max(items.len());
+            for i in items {
+                measure(i, max_str, max_arr);

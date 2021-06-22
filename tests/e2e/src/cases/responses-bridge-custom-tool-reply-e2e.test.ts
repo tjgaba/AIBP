@@ -106,3 +106,6 @@ const CHAT_TOOL_CALL_STREAM_EVENTS = [
         finish_reason: null,
       },
     ],
+  }),
+  JSON.stringify({
+    id: "chatcmpl-custom-tool-stream",
