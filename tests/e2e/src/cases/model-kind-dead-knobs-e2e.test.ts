@@ -24,3 +24,4 @@ import {
 //   declarative-file loader (filesource tests).
 
 const CALLER_PLAINTEXT = "sk-dead-knobs-caller";
+const CALLER_KEY_HASH = createHash("sha256")
