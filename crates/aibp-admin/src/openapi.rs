@@ -1016,3 +1016,7 @@ const OPENAPI_JSON_BASE: &str = r##"{
       ],
       "get": {
         "summary": "Get Cache Policy by ID",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
