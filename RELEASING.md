@@ -39,3 +39,6 @@ build — fails the image build; there is no fallback to a plain build. After
 the push, the workflow asserts the `pgo-verified.json` proof marker inside
 the image (shape count, profile size) before signing. If a release build
 fails in a PGO phase, fix the cause; never ship around it. Each architecture
+trains and asserts its own profile on its own native runner — an instrumented
+binary cannot self-train under emulation, which is why the workflow builds
+natively rather than under QEMU. To inspect a shipped image's marker (the

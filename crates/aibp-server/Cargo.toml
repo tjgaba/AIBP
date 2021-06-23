@@ -36,3 +36,4 @@ h2.workspace = true
 tokio-rustls.workspace = true
 ipnet.workspace = true
 tower.workspace = true
+rustls-pemfile.workspace = true

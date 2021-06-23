@@ -62,3 +62,4 @@ async function startLakeraMock(): Promise<LakeraMock> {
         projectId = body.project_id;
       } catch {
         // leave defaults
+      }
