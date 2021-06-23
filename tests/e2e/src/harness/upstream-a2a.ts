@@ -69,3 +69,4 @@ export interface A2aUpstreamOptions {
    * shape a reference agent produces. Off by default, because it changes the
    * event sequence the streaming-relay suite counts.
    */
+  streamAnswer?: boolean;

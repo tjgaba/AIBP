@@ -32,3 +32,6 @@ import {
 // snapshot; an in-flight request keeps its own snapshot Arc to
 // completion and a watch-applied update CAS-swaps a fresh snapshot —
 // there is no per-provider_key client or pool to tear down. So this is a
+// liveness/smoke pin over the rotate-under-load path (it would catch a
+// future regression that wedged dispatch or broke watch-apply on a PK
+// update) plus a store read-back check — it is not a teardown-race probe.

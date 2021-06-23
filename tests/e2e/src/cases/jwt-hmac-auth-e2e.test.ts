@@ -136,3 +136,4 @@ async function publishedPublicKeyPem(idp: MockIdp): Promise<string> {
   return createPublicKey({ key: jwks.keys[0], format: "jwk" })
     .export({ type: "spki", format: "pem" })
     .toString();
+}
