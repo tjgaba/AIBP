@@ -98,3 +98,6 @@ async fn put_then_get_preserves_null_content_through_cache() {
         serde_json::from_str(r#"{"role":"assistant","content":null}"#).unwrap();
     assert!(message.content.is_none());
     let resp = ChatResponse {
+        logprobs: None,
+        more_choices: Vec::new(),
+        id: "cmpl-null-1".into(),

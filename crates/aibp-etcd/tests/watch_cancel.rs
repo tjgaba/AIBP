@@ -104,3 +104,6 @@ enum WatchAnswer {
     },
     /// Refuses the watch in the create response itself.
     RefusedAtCreate,
+}
+
+/// An etcd over real HTTP/2 whose Range answers revision 1 with no

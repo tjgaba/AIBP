@@ -77,3 +77,4 @@ function chatBody(content: string, totalTokens = 8) {
         message: { role: "assistant", content },
         finish_reason: "stop",
       },
+    ],
