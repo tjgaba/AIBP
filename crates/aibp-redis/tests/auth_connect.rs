@@ -128,3 +128,4 @@ async fn a_wrong_password_field_reads_as_a_refusal() {
     assert_eq!(
         classify_connect_failure(&err),
         ConnectFailure::Refused,
+        "{err}"

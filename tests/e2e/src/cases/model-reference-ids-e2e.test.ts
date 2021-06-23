@@ -173,3 +173,7 @@ describe("model references by resource id", () => {
       secret: "sk-mock",
       api_base: `${failingEmbedMock.baseUrl}/v1`,
     });
+
+    // Each direct model asks its upstream for a DIFFERENT model name, so
+    // the recorded request bodies say which target actually served —
+    // the ensemble sub-calls carry no response header to read.

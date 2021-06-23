@@ -94,3 +94,6 @@ describe("mcp mask write-back e2e: /mcp", () => {
         accept: "application/json, text/event-stream",
       },
       body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let json: RpcReply["json"];
