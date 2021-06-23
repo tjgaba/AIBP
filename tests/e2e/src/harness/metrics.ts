@@ -21,3 +21,6 @@ export async function scrapeMetrics(
 ): Promise<MetricSample[]> {
   const res = await fetch(`${metricsUrl}${path}`);
   if (!res.ok) {
+    throw new Error(`scrape ${metricsUrl}${path} returned ${res.status}`);
+  }
+  const out: MetricSample[] = [];

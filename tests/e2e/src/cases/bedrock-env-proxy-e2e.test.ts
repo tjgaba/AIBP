@@ -57,3 +57,5 @@ async function listen(
   handler: (path: string, raw: string) => Reply,
   tls?: { key: Buffer; cert: Buffer },
 ) {
+  const paths: string[] = [];
+  const onRequest = (req: IncomingMessage, res: import("node:http").ServerResponse) => {
