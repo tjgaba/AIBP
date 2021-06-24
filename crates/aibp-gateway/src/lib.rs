@@ -23,3 +23,7 @@
 //!
 //! Request/response translation lives in the provider crates; this crate
 //! owns only what all of them must agree on.
+
+#![forbid(unsafe_code)]
+#![deny(rust_2018_idioms)]
+
