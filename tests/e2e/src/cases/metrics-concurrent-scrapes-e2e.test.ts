@@ -36,3 +36,6 @@ describe("concurrent and cancelled metric scrapes preserve request observations"
   let app: SpawnedApp;
   let upstream: OpenAiUpstream;
 
+  beforeAll(async () => {
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
