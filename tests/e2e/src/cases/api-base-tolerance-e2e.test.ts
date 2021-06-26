@@ -47,3 +47,6 @@ describe("api_base tolerance e2e: endpoint suffix is stripped before dispatch", 
   let seed: SeedClient | undefined;
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

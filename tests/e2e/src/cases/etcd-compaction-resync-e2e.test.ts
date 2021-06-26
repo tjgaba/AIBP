@@ -42,3 +42,6 @@ const BACKOFF_LINE = "etcd watch failed; backing off";
 
 // Enough filler to exceed any flow-control window plus etcd's 128-response
 // per-stream buffer many times over; the loop stops as soon as the watcher
+// is provably parked.
+const FILLER_VALUE_BYTES = 16 * 1024;
+const MAX_FILLER_PUTS = 4096;
