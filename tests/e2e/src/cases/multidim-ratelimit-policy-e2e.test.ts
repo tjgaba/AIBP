@@ -78,3 +78,6 @@ function chatBody(content: string, totalTokens = 8) {
         finish_reason: "stop",
       },
     ],
+    usage: {
+      prompt_tokens: totalTokens - 3,
+      completion_tokens: 3,

@@ -60,3 +60,6 @@ interface Ca {
 }
 
 let dir = "";
+const openssl = (args: string[]) =>
+  execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] });
+

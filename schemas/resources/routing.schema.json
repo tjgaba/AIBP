@@ -54,3 +54,6 @@
         },
         {
           "description": "The caller's resolved client IP (honouring the trusted-proxy configuration).",
+          "enum": [
+            "client_ip"
+          ],
