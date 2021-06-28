@@ -91,3 +91,4 @@ function transcriptSse(usage: Record<string, unknown>): string {
 }
 
 interface OtlpReceiver {
+  url: string;

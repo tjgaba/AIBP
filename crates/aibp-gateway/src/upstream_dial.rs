@@ -25,3 +25,4 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tower_service::Service;
 
+pub trait Io: AsyncRead + AsyncWrite + Send + Unpin {}

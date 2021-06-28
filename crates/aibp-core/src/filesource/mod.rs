@@ -283,3 +283,7 @@ pub fn mcp_ref_id_fields(kind: &str) -> &'static [McpRefIdField] {
 fn mcp_ref_id_field(kind: &str, doc: &Value) -> Option<&'static McpRefIdField> {
     mcp_ref_id_fields(kind).iter().find(|f| {
         let mut node = doc;
+        for segment in f.path {
+            match node.get(segment) {
+                Some(next) => node = next,
+                None => return false,
