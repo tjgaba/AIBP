@@ -102,3 +102,5 @@ fn dump_locked(scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
     let file = std::fs::File::open(&path);
     let _ = std::fs::remove_file(&path);
     let file = file.map_err(|e| DumpError::Failed(e.to_string()))?;
+    let profile =
+        pprof_util::parse_jeheap(std::io::BufReader::new(file), mappings::MAPPINGS.as_deref())

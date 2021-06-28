@@ -63,3 +63,7 @@ describe("x-aibp-api-key + oauth_delegate e2e", () => {
   let otherUpstream: McpUpstream | undefined;
   let etcdReachable = false;
 
+  const chat = (headers: Record<string, string>): Promise<Response> =>
+    fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },

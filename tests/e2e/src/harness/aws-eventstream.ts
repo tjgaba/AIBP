@@ -26,3 +26,6 @@ function crc32(buf: Buffer): number {
 function stringHeader(name: string, value: string): Buffer {
   const n = Buffer.from(name, "utf8");
   const v = Buffer.from(value, "utf8");
+  const out = Buffer.alloc(1 + n.length + 1 + 2 + v.length);
+  out.writeUInt8(n.length, 0);
+  n.copy(out, 1);

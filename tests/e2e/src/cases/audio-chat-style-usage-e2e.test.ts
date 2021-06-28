@@ -36,3 +36,6 @@ const SSE_BODY = [
   `data: ${JSON.stringify({ type: "transcript.text.delta", delta: "hello world" })}`,
   `data: ${JSON.stringify({ type: "transcript.text.done", text: "hello world", usage: USAGE })}`,
   "data: [DONE]",
+]
+  .join(FRAME_END)
+  .concat(FRAME_END);
