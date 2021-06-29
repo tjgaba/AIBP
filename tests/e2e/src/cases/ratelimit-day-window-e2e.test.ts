@@ -49,3 +49,5 @@ const CHAT_BODY = {
 };
 
 describe("rate limit e2e: day window (#771)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

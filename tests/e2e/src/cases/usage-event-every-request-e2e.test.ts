@@ -98,3 +98,7 @@ describe("a usage event for every request", () => {
       api_base: "http://127.0.0.1:9",
     });
     await seed.createModel({
+      display_name: "every-request-video",
+      provider: "minimax",
+      model_name: "video-01",
+      provider_key_id: videoPk.id,
