@@ -60,3 +60,7 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
       nonStreamBody: {
         // OpenAI Images edit response shape per
         // <https://platform.openai.com/docs/api-reference/images/object>:
+        // gpt-image models return b64_json plus a usage token block.
+        created: 1_700_000_000,
+        data: [{ b64_json: "aGVsbG8=" }],
+        usage: { input_tokens: 50, output_tokens: 1056, total_tokens: 1106 },

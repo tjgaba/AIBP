@@ -58,3 +58,4 @@ const STREAM_EVENTS = [
       role: "assistant",
       content: [],
       model: "claude-3-5-haiku-20241022",
+      stop_reason: null,

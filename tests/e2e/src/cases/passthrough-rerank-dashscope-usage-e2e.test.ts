@@ -102,3 +102,7 @@ const CASES: Case[] = [
       }),
   },
   {
+    route: "ptr-ds-vision-embed",
+    prefix: "/ds-vision-embed",
+    upstream: () =>
+      startOpenAiUpstream({
