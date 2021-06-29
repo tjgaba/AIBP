@@ -310,3 +310,5 @@ impl UpstreamConnection {
     ///
     /// [`client_for_provider_key`]: https://docs.rs/aibp-gateway
     pub fn is_noop(&self) -> bool {
+        self.resolve.is_empty() && self.tls.as_ref().is_none_or(ProviderKeyTls::is_noop)
+    }

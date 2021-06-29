@@ -371,3 +371,7 @@ async fn dispatch(
     // guardrail is attached.
     let applied_guardrails = resolved_chain.applied().to_vec();
     let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
+    if !resolved_chain.is_empty() {
+        let chat = images_input_to_chat(model_name, &body);
+        let (verdict, hits) =
+            aibp_guardrails::Guardrail::check_input_observed(&resolved_chain, &chat).await;

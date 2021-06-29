@@ -72,3 +72,7 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
     await seed.createModel({
       display_name: UNSCOPED_MODEL,
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    // A routing group whose single target is the guardrail-scoped model.
