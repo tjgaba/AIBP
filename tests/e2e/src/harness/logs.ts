@@ -20,3 +20,7 @@ export function completeLines(app: SpawnedApp): string[] {
  * Poll the gateway's captured output for a line satisfying `pred`.
  *
  * **A log line is never readable at the moment the request that produced
+ * it returns.** The gateway hands every event to a bounded queue drained
+ * by a dedicated writer thread, so the request path never blocks on the
+ * log descriptor; the line is then written to a pipe that the harness
+ * drains from its own event loop. Both hops are asynchronous, and neither
