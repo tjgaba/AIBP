@@ -177,3 +177,4 @@ impl ObservabilitySink for AliyunSlsSink {
             .send()
             .await
         {
+            Ok(resp) => resp,

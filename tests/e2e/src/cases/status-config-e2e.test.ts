@@ -160,3 +160,7 @@ describe("status/config: etcd watch source", () => {
     expect(cfg!.applied!.resource_counts.provider_keys).toBe(1);
     expect(cfg!.applied!.resource_counts.api_keys).toBe(1);
     expect(cfg!.last_reload?.successful).toBe(true);
+    expect(cfg!.last_failure).toBeNull();
+    expect(cfg!.rejected).toHaveLength(0);
+  });
+

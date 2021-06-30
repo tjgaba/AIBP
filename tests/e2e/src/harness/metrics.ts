@@ -24,3 +24,7 @@ export async function scrapeMetrics(
     throw new Error(`scrape ${metricsUrl}${path} returned ${res.status}`);
   }
   const out: MetricSample[] = [];
+  for (const line of (await res.text()).split("\n")) {
+    const m = /^([a-z_][a-z0-9_]*)(\{(.*)\})? ([0-9.e+-]+)$/.exec(line.trim());
+    if (!m) continue;
+    const labels: Record<string, string> = {};
