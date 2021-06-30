@@ -99,3 +99,5 @@ describe("deployment-wide upstream timeout default", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    stalling = await startOpenAiUpstream({
+      responseDelayMs: STALL_MS,

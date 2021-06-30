@@ -91,3 +91,7 @@ describe("guardrail call failure logs its underlying cause", () => {
         {
           name: `${row.model}-guard`,
           enabled: true,
+          hook_point: "input",
+          fail_open: true,
+          kind: "aliyun_ai_guardrail",
+          region: "cn-shanghai",
