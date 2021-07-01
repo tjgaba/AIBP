@@ -60,3 +60,7 @@ describe("request id e2e: gateway-generated request IDs are UUIDs", () => {
       display_name: "request-id-chat-pk",
       secret: "sk-mock",
       api_base: `${chatUpstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "request-id-chat",
+      provider: "openai",
