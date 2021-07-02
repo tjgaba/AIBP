@@ -13,3 +13,5 @@
 //! 6. Reconnects with exponential backoff (1→60s) on transport failure
 //!
 //! The [`ConfigProvider`] trait is the seam tests use to plug in an
+//! in-memory provider and avoid a container dependency for unit testing.
+//!

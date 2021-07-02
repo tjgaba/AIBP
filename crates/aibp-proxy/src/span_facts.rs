@@ -54,3 +54,5 @@ pub(crate) fn upstream_facts(
         let pk = pk.as_ref().map(|e| &e.value);
         let vendor = pk
             .map(|p| p.provider.as_str())
+            .filter(|v| !v.is_empty())
+            .or(model.provider.as_deref())

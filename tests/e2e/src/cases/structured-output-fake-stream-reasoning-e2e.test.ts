@@ -70,3 +70,7 @@ function parseNamedSse(raw: string): SseEvent[] {
     const event = lines.find((l) => l.startsWith("event: "))?.slice(7);
     const data = lines.find((l) => l.startsWith("data: "))?.slice(6);
     if (!event || !data) continue;
+    events.push({ event, data: JSON.parse(data) });
+  }
+  return events;
+}
