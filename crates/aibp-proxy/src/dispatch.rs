@@ -495,3 +495,4 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
 /// `std::str::from_utf8` and SKIP a field that fails to decode, while
 /// the rebuilt form forwards the original bytes verbatim — so a caller
 /// could smuggle text past a keyword/DLP input guardrail by prefixing
+/// one invalid byte or using a non-UTF-8 encoding. Fail closed instead:

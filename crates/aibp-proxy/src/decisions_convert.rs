@@ -346,3 +346,4 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
             }
             Kind::Predicate { criteria }
         }
+        Some("choice") => match q.get("criteria") {

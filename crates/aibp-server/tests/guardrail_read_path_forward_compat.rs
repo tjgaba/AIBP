@@ -11,3 +11,6 @@
 //! until the data plane is upgraded. This pins the loader and the guardrail
 //! build together, because either one alone can still drop the row.
 
+use aibp_etcd::loader::{build_snapshot, PartialCompatEntry};
+use aibp_etcd::provider::RawEntry;
+use aibp_guardrails::{build_chain_from_snapshot, Guardrail, GuardrailEmbedderSlot};
