@@ -164,3 +164,5 @@ pub(crate) fn splice_sse_frame(
     out.extend_from_slice(&frame[cursor..]);
     Some(out)
 }
+
+/// Restamp every frame of a COMPLETE, already-buffered SSE document.

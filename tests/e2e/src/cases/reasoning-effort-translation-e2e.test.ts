@@ -76,3 +76,5 @@ describe("Anthropic Messages → OpenAI upstream: effort tier reaches the upstre
       provider_key_id: pk.id,
     });
     await seed.createApiKey({
+      key_hash: ANTHROPIC_IN_KEY_HASH,
+      allowed_models: ["effort-xprov"],
