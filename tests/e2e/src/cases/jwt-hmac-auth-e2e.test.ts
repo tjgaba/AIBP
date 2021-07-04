@@ -137,3 +137,7 @@ async function publishedPublicKeyPem(idp: MockIdp): Promise<string> {
     .export({ type: "spki", format: "pem" })
     .toString();
 }
+
+describe("jwt auth e2e: shared-secret (HMAC) trust providers", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

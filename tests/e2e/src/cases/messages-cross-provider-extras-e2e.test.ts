@@ -91,3 +91,5 @@ describe("Anthropic Messages → OpenAI upstream: Anthropic-only extras are not 
       provider: "openai",
       model_name: "gpt-4o",
       provider_key_id: pk.id,
+    });
+    await seed.createApiKey({

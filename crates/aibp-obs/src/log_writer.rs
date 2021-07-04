@@ -110,3 +110,4 @@ impl Shared {
         // sink is keeping up. A notification that lands in the window
         // between the writer's emptiness check and its park is lost, and
         // costs that line up to `IDLE_POLL`; closing it would need the
+        // producer to take a lock, which is the thing this must not do.

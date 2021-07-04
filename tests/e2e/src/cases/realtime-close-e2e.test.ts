@@ -41,3 +41,5 @@ async function startUpstream(): Promise<CloseUpstream> {
       if (ev.type === "test.drop") socket.terminate();
       // A Close frame written byte by byte, for what `ws` refuses to send:
       // a code that may not be sent, or a control frame over 125 bytes.
+      if (ev.type === "test.close-raw") {
+        const payload = Buffer.concat([
