@@ -287,3 +287,7 @@ fn mcp_ref_id_field(kind: &str, doc: &Value) -> Option<&'static McpRefIdField> {
             match node.get(segment) {
                 Some(next) => node = next,
                 None => return false,
+            }
+        }
+        node.get(f.field).is_some()
+    })

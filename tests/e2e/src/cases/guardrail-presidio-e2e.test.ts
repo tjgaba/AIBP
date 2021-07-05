@@ -92,3 +92,6 @@ async function startPresidioMock(): Promise<PresidioMock> {
             score: 0.85,
           });
         }
+        const ssnAt = text.indexOf(SSN);
+        if (ssnAt >= 0) {
+          results.push({
