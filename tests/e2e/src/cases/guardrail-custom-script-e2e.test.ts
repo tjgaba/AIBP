@@ -79,3 +79,5 @@ async function startScreeningMock(): Promise<ScreeningMock> {
           },
         }),
       );
+    });
+  });

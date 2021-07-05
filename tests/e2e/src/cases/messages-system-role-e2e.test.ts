@@ -34,3 +34,4 @@ describe("anthropic /v1/messages with system role in messages[] (#597)", () => {
     if (!etcdReachable) return;
 
     upstream = await startOpenAiUpstream({
+      nonStreamBody: {

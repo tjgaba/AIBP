@@ -88,3 +88,6 @@ function anthropicUsage(split: Split, output: number): Record<string, unknown> {
 function anthropicReply(split: Split): Record<string, unknown> {
   return {
     id: "msg_ttl",
+    type: "message",
+    role: "assistant",
+    model: "claude-sonnet-4-5-20250929",
