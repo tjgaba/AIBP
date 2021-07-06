@@ -98,3 +98,6 @@ async fn stub_mcp(
             [(axum::http::header::CONTENT_TYPE, "application/json")],
             serde_json::json!({
                 "jsonrpc": "2.0",
+                "id": id.clone(),
+                "error": { "code": -32601, "message": format!("method not found: {what}") }
+            })

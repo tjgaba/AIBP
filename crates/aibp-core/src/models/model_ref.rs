@@ -24,3 +24,6 @@ use std::borrow::Cow;
 /// referencing document. `name` is not consulted at all in that case.
 /// Resolution happens per request against the live table rather than being
 /// cached, and the table is the only input, so nothing derived from an
+/// unrelated resource can hold a stale answer.
+///
+/// An id matching no model yields the id itself. Every caller goes on to
