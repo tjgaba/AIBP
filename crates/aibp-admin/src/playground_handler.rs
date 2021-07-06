@@ -48,3 +48,6 @@ pub async fn playground_chat_completions(
 }
 
 #[cfg(test)]
+mod tests {
+
+    use aibp_core::resource::ResourceEntry;

@@ -138,3 +138,5 @@ describe("semantic router member gates e2e", () => {
     extra: Record<string, unknown> = {},
   ): Promise<void> {
     if (!seed) throw new Error("seed not ready");
+    const pk = await seed.createProviderKey({
+      display_name: `${displayName}-pk`,

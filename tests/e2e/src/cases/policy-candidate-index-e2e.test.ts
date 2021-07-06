@@ -24,3 +24,5 @@ test("policy candidates follow creation, identity edits, fallback conditions and
     const provider = randomUUID();
     const model = randomUUID();
     const policy = `${prefix}/rate_limit_policies/${randomUUID()}`;
+    const callers = [randomUUID(), randomUUID()];
+    const secrets = callers.map((id) => `sk-${id}`);

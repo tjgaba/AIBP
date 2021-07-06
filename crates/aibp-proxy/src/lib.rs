@@ -3618,3 +3618,5 @@ mod tests {
             .body(Body::from(
                 r#"{"model":"my-gpt4","messages":[{"role":"user","content":"hi"}]}"#,
             ))
+            .unwrap();
+        let resp = run(app, req).await;
