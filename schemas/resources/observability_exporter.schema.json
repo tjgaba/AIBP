@@ -109,3 +109,5 @@
           "type": "object"
         },
         "kind": {
+          "enum": [
+            "otlp_http"

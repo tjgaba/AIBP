@@ -126,3 +126,7 @@
     "PolicyDimension": {
       "description": "Request dimension a condition leaf matches on.",
       "oneOf": [
+        {
+          "description": "`ApiKey.team_id` (UUID).",
+          "enum": [
+            "team"
