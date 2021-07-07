@@ -294,3 +294,4 @@ describe("function calling on Vertex's native Gemini wire", () => {
       mode: "ANY",
       allowedFunctionNames: ["get_weather"],
     });
+  });

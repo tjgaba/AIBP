@@ -82,3 +82,5 @@ describe("usage cache-counter passthrough on /v1/chat/completions (#542)", () =>
           { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
         ],
         usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 50,
