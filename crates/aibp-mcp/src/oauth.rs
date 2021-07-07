@@ -140,3 +140,6 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
         .post(&cfg.token_url)
         .form(&form)
         .send()
+        .await
+        .map_err(|e| {
+            // reqwest transport errors describe the connection (and may name

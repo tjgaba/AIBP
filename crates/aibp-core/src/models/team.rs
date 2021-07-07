@@ -16,3 +16,6 @@ use crate::resource::Resource;
 /// reads the name only to label telemetry, as the `team_name` metric label,
 /// and the tags only to attribute requests and to match `tag:` rate-limit
 /// policy dimensions; it never uses either for authentication or routing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Team {
+    /// Display name of the team. An empty name is reported as `unknown`.
