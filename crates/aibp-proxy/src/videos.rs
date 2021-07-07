@@ -1302,3 +1302,6 @@ async fn poll_task(
     state: &ProxyState,
     target: &VideoTarget,
     task_id: &str,
+    request_id: &str,
+) -> Result<PollView, ProxyError> {
+    crate::jobs::require_safe_upstream_id(task_id)?;

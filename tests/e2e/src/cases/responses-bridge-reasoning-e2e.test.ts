@@ -120,3 +120,6 @@ const CHAT_NON_STREAM_REASONING = {
         content: ANSWER,
         reasoning_content: REASONING_A + REASONING_B,
       },
+      finish_reason: "stop",
+    },
+  ],
