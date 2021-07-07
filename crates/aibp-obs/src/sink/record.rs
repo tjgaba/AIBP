@@ -139,3 +139,7 @@ impl SinkContent {
             }
             if response_whole && (200..300).contains(&event.status_code) {
                 enc.tool_call_result = enc.raw_response.take();
+            }
+        } else if let Some(wire) = crate::genai::PromptWire::for_operation(&event.operation) {
+            let structured = crate::genai::structured_content(
+                wire,

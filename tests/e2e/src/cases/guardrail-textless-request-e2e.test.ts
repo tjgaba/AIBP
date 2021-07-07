@@ -71,3 +71,7 @@ interface RpcReply {
 interface Env {
   app: SpawnedApp;
   llm: OpenAiUpstream;
+  mcp: McpUpstream;
+  key: string;
+}
+
