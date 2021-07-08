@@ -42,3 +42,6 @@ const BODY = {
 type BaseForm = "bare host" | "compatibility base" | "versioned base";
 const forms: BaseForm[] = ["bare host", "compatibility base", "versioned base"];
 const apiBase = (form: BaseForm, base: string) =>
+  form === "bare host" ? base : form === "compatibility base" ? `${base}/compatibility/v1` : `${base}/v2`;
+
+const routes = [
