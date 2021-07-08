@@ -115,3 +115,4 @@ describe("model group via passthrough endpoints e2e (#471)", () => {
       provider_key_id: pk.id,
     });
   }
+

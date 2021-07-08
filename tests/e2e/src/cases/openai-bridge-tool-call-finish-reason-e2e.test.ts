@@ -79,3 +79,7 @@ const PARALLEL_REPLY = {
     },
   ],
   usage: { prompt_tokens: 30, completion_tokens: 20, total_tokens: 50 },
+};
+
+const PROMPT = "Weather in Paris and Rome? Call get_weather for each, in parallel.";
+const WEATHER_PARAMS = {
