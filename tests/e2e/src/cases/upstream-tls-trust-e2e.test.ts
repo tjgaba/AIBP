@@ -54,3 +54,6 @@ const REPLY = {
   ],
   usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
 };
+
+interface Pki {
+  dir: string;

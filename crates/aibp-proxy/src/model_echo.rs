@@ -166,3 +166,5 @@ pub(crate) fn splice_sse_frame(
 }
 
 /// Restamp every frame of a COMPLETE, already-buffered SSE document.
+///
+/// The streaming relays splice frame-by-frame as they drain, but a
