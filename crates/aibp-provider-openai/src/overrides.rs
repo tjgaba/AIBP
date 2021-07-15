@@ -164,3 +164,5 @@ pub fn apply_stream_done_marker_policy(
 /// text blocks are concatenated with no separator. Non-text blocks (image_url,
 /// audio, etc.) are skipped — same behavior as the reference — and
 /// if every block is non-text the field is left as-is, since
+/// flattening a vision payload to an empty string would silently
+/// drop user intent.

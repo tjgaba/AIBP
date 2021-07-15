@@ -167,3 +167,4 @@ pub struct ApiKey {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_agents: Option<Vec<String>>,
 
+    /// Passthrough routes this key may use, named by their registered names.
