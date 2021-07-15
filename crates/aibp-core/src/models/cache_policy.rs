@@ -120,3 +120,7 @@ fn default_semantic_max_entries() -> u32 {
 /// sufficiently similar request was.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
 pub struct CachePolicy {
+    /// Operator-facing name that surfaces in metric labels and cache headers.
+    #[schemars(length(min = 1, max = 120))]
+    pub name: String,
+
