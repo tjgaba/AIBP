@@ -382,3 +382,6 @@ fn count_responses_prompt(bpe: &CoreBPE, body: &Value) -> u32 {
         n = n.saturating_add(TOKENS_PER_MESSAGE);
         n = n.saturating_add(enc(bpe, "system"));
         n = n.saturating_add(enc(bpe, instructions));
+    }
+    match body.get("input") {
+        Some(Value::String(text)) => {
