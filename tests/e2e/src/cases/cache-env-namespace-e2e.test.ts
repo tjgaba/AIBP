@@ -59,3 +59,4 @@ async function redisPing(url: string): Promise<boolean> {
     sock.once("connect", () => sock.write("PING\r\n"));
     sock.once("data", (buf: Buffer) => done(buf.toString().startsWith("+PONG")));
     sock.once("error", () => done(false));
+    sock.setTimeout(1000, () => done(false));

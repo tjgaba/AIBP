@@ -363,3 +363,5 @@ describe("chat media content parts → native provider media shapes", () => {
           { inlineData: { mimeType: "application/pdf", data: PDF_B64 } },
         ],
       },
+    ]);
+  });
