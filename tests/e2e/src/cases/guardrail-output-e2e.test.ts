@@ -108,3 +108,7 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
         '{"id":"strm-leak","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',
         // Chunk 2 carries the forbidden literal embedded in a longer
         // assistant message; the buffer-then-check at end-of-stream
+        // accumulates the full text and the keyword guardrail matches.
+        `{"id":"strm-leak","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"sure here it is: ${FORBIDDEN_WORD}"},"finish_reason":null}]}`,
+        '{"id":"strm-leak","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+        "[DONE]",
