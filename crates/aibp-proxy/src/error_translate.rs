@@ -91,3 +91,4 @@ pub(crate) fn render_openai_envelope(
             UpstreamWire::Bedrock => view.code.clone().or(derived_code),
             _ => derived_code,
         },
+        budget: None,

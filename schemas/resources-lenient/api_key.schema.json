@@ -113,3 +113,6 @@
       "properties": {
         "concurrency": {
           "description": "Max concurrent in-flight requests.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
