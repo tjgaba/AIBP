@@ -166,3 +166,7 @@ pub(crate) const POSTURE: &[(&str, Posture)] = &[
     ),
     ("/v1/batches", Posture::Enforced),
     ("/v1/fine_tuning/jobs", Posture::Enforced),
+    (
+        FALLBACK_SURFACE,
+        Posture::EnforcedNotDrivableInCrate(
+            "`passthrough_route::entry`; a passthrough route matches on a configured path prefix \

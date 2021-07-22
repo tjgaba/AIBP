@@ -350,3 +350,7 @@ impl SemanticGuardrail {
                     self.cfg.allow_threshold
                 )));
             }
+        }
+        judged
+    }
+
