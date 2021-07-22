@@ -262,3 +262,5 @@ impl DatadogSink {
         if let Some(content) = &record.content {
             let enc = content.encode(&record.usage);
             for (key, value) in [
+                ("gen_ai.input.messages", &enc.structured.input_messages),
+                (

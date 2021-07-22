@@ -52,3 +52,4 @@ describe("direct model retries e2e: a model outside a group has a retry budget",
       errorBody: { error: { message: "always down", type: "server_error" } },
     });
 
+    app = await spawnApp();
