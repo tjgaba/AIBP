@@ -209,3 +209,6 @@ impl Default for Upstream<'_> {
             pk: PkLabels::default(),
             stream: false,
             is_fallback: false,
+        }
+    }
+}
