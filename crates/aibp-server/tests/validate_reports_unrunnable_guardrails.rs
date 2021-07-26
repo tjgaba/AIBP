@@ -37,3 +37,6 @@ fn validate(body: &str) -> (bool, String, String) {
     )
 }
 
+/// A `kind: custom` row whose script is not a well-formed ES module. The
+/// loader has no opinion on script contents, so this file parses.
+const BROKEN_SCRIPT: &str = r#"

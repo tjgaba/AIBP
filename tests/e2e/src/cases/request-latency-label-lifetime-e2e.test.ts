@@ -52,3 +52,6 @@ describe("request latency labels survive buffering and configuration reloads", (
       key_hash: createHash("sha256").update(KEY).digest("hex"), allowed_models: models,
     });
     const client = new ProxyClient(app.proxyUrl, KEY);
+    await waitConfigPropagation(async () => (await client.listModels()).status === 200);
+    return { client, apiKey };
+  }
