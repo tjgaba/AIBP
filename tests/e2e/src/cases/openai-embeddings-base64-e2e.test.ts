@@ -47,3 +47,7 @@ import {
 // implementation detail; the SDK contract is "embedding can be
 // either array-of-numbers OR base64 string per OpenAI's documented
 // `string | array` union".
+
+const CALLER_PLAINTEXT = "sk-openai-embed-b64-caller";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)

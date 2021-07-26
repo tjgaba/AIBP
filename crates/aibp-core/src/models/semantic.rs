@@ -121,3 +121,4 @@ pub struct SemanticMatch {
     #[serde(default)]
     pub aggregation: Aggregation,
     /// Default similarity threshold for routes that do not set their own
+    /// `threshold`. Higher is stricter.
