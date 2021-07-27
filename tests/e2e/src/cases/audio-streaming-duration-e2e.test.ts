@@ -92,3 +92,4 @@ function transcriptSse(usage: Record<string, unknown>): string {
 
 interface OtlpReceiver {
   url: string;
+  spanAttrs: Array<Record<string, string>>;

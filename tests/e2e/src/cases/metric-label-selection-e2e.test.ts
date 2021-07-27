@@ -31,3 +31,7 @@ const streams: Record<string, unknown[]> = {
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
     { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
     { type: "message_stop" },
+  ],
+};
+
+describe("metric label configuration is applied to real request observations", () => {
