@@ -162,3 +162,4 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// It also opens the request-scoped tracing span, so every log line a
 /// request emits carries its `request_id` without each call site having
 /// to thread one down (AIBP-Cloud#1060). That is what makes a deep
+/// diagnostic — e.g. the Aliyun guardrail's `aliyun_request_id` — join
