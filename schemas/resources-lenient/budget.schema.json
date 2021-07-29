@@ -52,3 +52,7 @@
       ],
       "type": "string"
     },
+    "BudgetReason": {
+      "description": "The detail a request rejected by an exhausted budget is answered with. Amounts are decimal strings in the organization's currency.",
+      "properties": {
+        "code": {

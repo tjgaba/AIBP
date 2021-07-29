@@ -75,3 +75,4 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
         script: SCRIPT,
         timeout_ms: 5000,
       },
+      { attach: false },
