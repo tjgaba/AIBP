@@ -70,3 +70,5 @@ export interface A2aUpstreamOptions {
    * event sequence the streaming-relay suite counts.
    */
   streamAnswer?: boolean;
+  /**
+   * Write each streamed envelope pretty-printed across several `data:` lines,

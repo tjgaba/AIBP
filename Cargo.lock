@@ -1566,3 +1566,4 @@ dependencies = [
 
 [[package]]
 name = "cpufeatures"
+version = "0.3.0"

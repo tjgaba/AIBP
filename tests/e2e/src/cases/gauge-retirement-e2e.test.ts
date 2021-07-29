@@ -62,3 +62,6 @@ describe("gauge retirement e2e: a deleted key stops reporting", () => {
       .find(
         (l) =>
           l.startsWith("aibp_ratelimit_remaining_requests{") &&
+          l.includes(`api_key_id="${keyId}"`),
+      );
+  }
