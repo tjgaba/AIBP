@@ -171,3 +171,7 @@ function decisionsBody(model: string, extra: Record<string, unknown> = {}) {
           { label: "high" },
         ],
       },
+    ],
+    ...extra,
+  };
+}

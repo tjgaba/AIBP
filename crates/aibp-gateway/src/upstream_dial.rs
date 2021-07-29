@@ -26,3 +26,7 @@ use tokio::net::TcpStream;
 use tower_service::Service;
 
 pub trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
+
+pub type UpstreamStream = Box<dyn Io>;
+
