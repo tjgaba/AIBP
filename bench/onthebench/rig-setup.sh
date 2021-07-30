@@ -39,3 +39,7 @@ perf --version
 # The harness asserts that the process it measures is the one it started, and
 # that assertion reads ss and ps; without them the check degrades to a warning
 # nobody reads and the guard is silently off. Verify like perf above.
+command -v ss >/dev/null || { echo "FATAL: iproute2 (ss) missing"; exit 1; }
+command -v ps >/dev/null || { echo "FATAL: procps (ps) missing"; exit 1; }
+
+echo "== rust toolchain =="

@@ -90,3 +90,4 @@ fn parse_forwarded(headers: &axum::http::HeaderMap, header: &str) -> Vec<IpAddr>
     headers
         .get_all(header)
         .iter()
+        .filter_map(|v| v.to_str().ok())

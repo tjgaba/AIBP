@@ -41,3 +41,7 @@ async function startMock(): Promise<Mock> {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const marker: string = body.messages?.[0]?.content ?? "";
+    received.set(marker, (received.get(marker) ?? 0) + 1);
+    res.setHeader("content-type", "application/json");
+    res.end(
