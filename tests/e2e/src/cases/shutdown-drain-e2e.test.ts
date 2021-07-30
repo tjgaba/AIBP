@@ -34,3 +34,6 @@ describe("graceful shutdown drains in-flight requests", () => {
     sawRequest = resolve;
   });
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

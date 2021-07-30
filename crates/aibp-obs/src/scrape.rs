@@ -119,3 +119,7 @@ impl Scrape {
 /// stopped taking pieces for longer than any live scrape would.
 ///
 /// The wait is a real wait, not a poll. Looking again on a timer costs
+/// every full channel the whole interval even when the response drained
+/// it immediately, and at this exposition's size that is thousands of
+/// intervals — measured at 13.6x the time per byte against a reader
+/// that was never actually behind.
