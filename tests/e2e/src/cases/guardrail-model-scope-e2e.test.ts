@@ -76,3 +76,7 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
       provider_key_id: pk.id,
     });
     // A routing group whose single target is the guardrail-scoped model.
+    // Reaching that model THROUGH the group is a different addressed
+    // entry, which is what the scope follows.
+    await seed.createModel({
+      display_name: GROUP_MODEL,
