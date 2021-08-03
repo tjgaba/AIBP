@@ -63,3 +63,5 @@ let dir = "";
 const openssl = (args: string[]) =>
   execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] });
 
+function makeCa(name: string): Ca {
+  const keyPath = join(dir, `${name}.key`);
