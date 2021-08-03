@@ -69,3 +69,6 @@ describe("a refused request shape is described as a request error", () => {
       upstreamHits += 1;
       req.resume();
       res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "upstream must not be reached" } }));
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, "127.0.0.1", resolve));

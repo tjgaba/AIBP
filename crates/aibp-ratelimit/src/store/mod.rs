@@ -47,3 +47,7 @@ pub(crate) const DIM_RPD: &str = "rpd";
 pub(crate) const DIM_TPM: &str = "tpm";
 pub(crate) const DIM_TPD: &str = "tpd";
 
+/// Result of trying to renew a distributed streaming concurrency lease.
+///
+/// Only [`StreamLeaseRefresh::Missing`] is definitive: the member was no
+/// longer present in the shared semaphore. The passthrough SSE relay uses
