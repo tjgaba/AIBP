@@ -103,3 +103,5 @@ pub struct A2aAgent {
     /// otherwise do with it. Naming the credential slot `auth_type` would
     /// fill — `authorization` for `bearer`, `x-api-key` for `api_key` — hands
     /// the agent the caller's own credential in place of the gateway's, never
+    /// both. That is what lets an internal agent that already authorizes on
+    /// the end user's `Authorization` keep doing so unchanged. An agent that

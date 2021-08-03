@@ -20,3 +20,4 @@ export class AdminClient {
 
   async listModels(): Promise<Array<Record<string, unknown>>> {
     // GET /admin/v1/models returns a bare JSON array of
+    // ResourceEntry<Model> objects (`{id, value, revision}`).

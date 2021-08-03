@@ -11,3 +11,5 @@ Cargo.lock.bak
 *.profdata
 /coverage
 
+# Node (tests/e2e harness)
+node_modules
