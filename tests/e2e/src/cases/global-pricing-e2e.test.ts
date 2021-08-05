@@ -94,3 +94,5 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
       apiKey: CALLER_PLAINTEXT,
       baseURL: `${app?.proxyUrl}/v1`,
       maxRetries: 0,
+    });
+  }

@@ -1,0 +1,14 @@
+[package]
+name = "aibp-provider-bedrock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "aibp: AWS Bedrock runtime provider bridge (skeleton — multi-publisher dispatch)"
+
+[dependencies]
+tracing.workspace = true
+aibp-core = { path = "../aibp-core" }
+aibp-gateway = { path = "../aibp-gateway", features = ["aws"] }
