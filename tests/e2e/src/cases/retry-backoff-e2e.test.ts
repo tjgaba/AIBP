@@ -38,3 +38,5 @@ const MIN_EXPECTED_MS = 600;
 describe("retry backoff e2e: same-target retries wait before re-hitting upstream", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;

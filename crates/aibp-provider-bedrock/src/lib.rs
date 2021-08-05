@@ -26,3 +26,6 @@
 //!   fall back to Converse when the request needs a Converse-only feature
 //!   (see `openai_compat`).
 //!
+//! `/v1/messages` and `/v1/messages/count_tokens` for Claude go to
+//! `InvokeModel` / `InvokeModelWithResponseStream` / `CountTokens` with the
+//! caller's Anthropic body (`native.rs`); everything below is the chat
