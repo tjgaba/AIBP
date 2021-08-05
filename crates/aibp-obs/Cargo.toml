@@ -22,3 +22,5 @@ metrics-util.workspace = true
 crossbeam-queue.workspace = true
 quanta.workspace = true
 bytes.workspace = true
+regex.workspace = true
+thiserror.workspace = true

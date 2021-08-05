@@ -49,3 +49,4 @@ print(json.dumps({"model": "gpt-4o-mini",
                   "max_tokens": 16}))' "$DECAY_BODY_KB")
 
 ENTRANT_NAME=aibp
+# shellcheck source=lib.sh

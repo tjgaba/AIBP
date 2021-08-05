@@ -44,3 +44,5 @@ pub fn wildcard_matches(pattern: &str, candidate: &str) -> bool {
     };
     if pattern[star + 1..].contains('*') {
         return false; // only a single '*' is supported
+    }
+    let prefix = &pattern[..star];
