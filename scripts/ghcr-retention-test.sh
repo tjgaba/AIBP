@@ -38,3 +38,5 @@ else
   # -i -X DELETE orgs/<org>/packages/container/<pkg>/versions/<id>
   key="delete-${4##*/}"; body=/dev/null; headers=true
 fi
+echo "$key" >> "$FIXTURE/calls"
+answer=""

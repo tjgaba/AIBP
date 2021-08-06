@@ -242,3 +242,7 @@ impl PresidioGuardrail {
                     response_body = %response_body,
                     "presidio refused the payload for its size",
                 );
+                return Err(clock.fail(PresidioFailure::TooLarge));
+            }
+            return Err(clock.fail(PresidioFailure::ServerError));
+        }

@@ -211,3 +211,5 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
         );
     }
 }
+
+/// Header slots the A2A protocol itself owns on this hop.
