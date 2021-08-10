@@ -102,3 +102,5 @@ pub fn decide_cooldown(
         // the transport-error gate.
         BridgeError::UpstreamInBand {
             status: Some(status),
+            ..
+        } => {

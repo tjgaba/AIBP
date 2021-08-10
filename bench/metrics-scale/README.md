@@ -6,3 +6,5 @@ and six counters per identity. It builds only the recorder dependencies; it does
 not measure HTTP, the label-selection adapter, CP synchronization or proxy traffic.
 
 ```sh
+cargo build --release --locked --manifest-path bench/metrics-scale/Cargo.toml
+# Pick a CPU with no competing benchmark and use the same CPU for both runs.

@@ -1,0 +1,17 @@
+//! [`Cache`] trait — the storage seam every backend implements against.
+//!
+//! Returning `Result<Option<…>, _>` rather than `Result<…, NotFound>`
+//! makes the call site read naturally: cache miss is an expected control
+//! flow, not an error.
+//!
+//! Held behind `Arc<dyn Cache>` in `ProxyState`. Trait objects need
+//! `async_trait` until native async-fn-in-traits become dyn-compatible.
+
+use aibp_gateway::ChatResponse;
+use async_trait::async_trait;
+use std::time::Duration;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CacheError {
+    #[error("cache backend error: {0}")]
+    Backend(String),
