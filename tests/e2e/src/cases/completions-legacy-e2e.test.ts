@@ -86,3 +86,7 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
 
+    const pk = await seed.createProviderKey({
+      display_name: "completions-legacy-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,

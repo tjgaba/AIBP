@@ -5,3 +5,5 @@
 //! it but failed" so the proxy layer can pick a client-visible status. Finer
 //! mapping (per-JSON-RPC-error-code) lands when the `/a2a` endpoint wires A2A
 //! traffic into the shared error-translation path.
+
+/// Error surfaced by an [`crate::A2aBridge`].

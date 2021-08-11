@@ -95,3 +95,5 @@ impl AuthEtcd {
         ConnectOptions::new().with_user(self.user.clone(), self.password.clone())
     }
 
+    /// A client of this cluster that is not the one under test — used to
+    /// seed the configuration the gateway then reads.
