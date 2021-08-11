@@ -50,3 +50,4 @@ fn reclaim_after_last_reader(use_rcu: bool) {
 #[test]
 fn store_reclaims_after_last_reader_without_another_write() {
     reclaim_after_last_reader(false);
+}
