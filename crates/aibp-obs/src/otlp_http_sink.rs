@@ -1051,3 +1051,7 @@ const MAX_SPAN_NAME_TARGET: usize = 64;
 
 /// The name of the GenAI operation span (and of a logical span grouping its
 /// attempts): `{operation} {target}`, where the target is the model the
+/// request was made to, the agent invoked, or the passthrough route, and
+/// MCP's own `{mcp.method.name} {gen_ai.tool.name}`. A target that is absent
+/// or outside [`MAX_SPAN_NAME_TARGET`] leaves the bare operation, which the
+/// conventions name as the fallback.

@@ -265,3 +265,6 @@ function expectSucceededCall(
   promptTokens: number,
 ): void {
   expect(call.count).toBe(1);
+  expect(call.purpose).toBe(purpose);
+  expect(call.embedding_model_id).toBe(embeddingModelID);
+  // These are exactly the response's provider-reported values, not a local
