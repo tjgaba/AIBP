@@ -169,3 +169,6 @@ describe("jwt auth e2e: OIDC trust providers + jwt_subject key binding", () => {
       jwt_subject: "agent-disabled",
       jwt_provider: "mock-idp",
       disabled: true,
+    });
+
+    // The final key proves all JWT bindings are applied without testing JWT auth.
