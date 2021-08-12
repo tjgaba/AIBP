@@ -84,3 +84,6 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
           "input.jsonl";
         res.statusCode = 200;
         res.setHeader("content-type", "application/json");
+        return res.end(
+          JSON.stringify({
+            id: "file-e2e-in",

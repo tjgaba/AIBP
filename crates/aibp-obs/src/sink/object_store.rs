@@ -397,3 +397,6 @@ pub fn build_object_store(
             "object_store: credentials do not match provider {provider:?}"
         ))),
     }
+}
+
+/// Build the backend using the DP host's OWN attached cloud identity, with no
