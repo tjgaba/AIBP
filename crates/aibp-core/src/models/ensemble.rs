@@ -52,3 +52,6 @@ impl PanelMember {
     pub fn model_ref<'a>(&'a self, snapshot: &super::AibpSnapshot) -> std::borrow::Cow<'a, str> {
         super::resolve_model_ref(snapshot, &self.model, self.model_id.as_deref())
     }
+
+    pub fn new(model: impl Into<String>) -> Self {
+        Self {
