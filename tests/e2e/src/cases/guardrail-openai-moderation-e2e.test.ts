@@ -62,3 +62,7 @@ async function startModerationMock(): Promise<ModerationMock> {
         return;
       }
 
+      const risky = input.includes(RISKY_MARKER);
+      const mild = input.includes(MILD_MARKER);
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");

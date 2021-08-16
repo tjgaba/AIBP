@@ -594,3 +594,4 @@ pub struct PiiConfig {
     // Aliyun buffer_full parameters.
     /// Max bytes of model-generated content held back from a streamed response
     /// before `on_buffer_exceeded` applies. Counts assistant text, reasoning,
+    /// and tool-call arguments; SSE and JSON framing is not counted.

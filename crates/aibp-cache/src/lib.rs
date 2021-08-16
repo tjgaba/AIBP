@@ -15,3 +15,4 @@
 //! - `RedisCache` (behind the `redis` feature) — built when the boot
 //!   config carries `cache.redis`.
 //!
+//! The proxy picks the backend per request from the matched
