@@ -157,3 +157,4 @@ impl OpenaiModerationGuardrail {
             Ok(Err(e)) => return Err(clock.fail_with(ModerationFailure::IoError, &e)),
             Ok(Ok(r)) => r,
         };
+        clock.responded(resp.status());
