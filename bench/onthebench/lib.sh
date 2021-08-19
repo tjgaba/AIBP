@@ -177,3 +177,5 @@ wait_http_200() { # wait_http_200 <url> <label> [max_s]
 # tell the two apart. The listening pid can.
 assert_listener() { # assert_listener <port> <pid> <label>
     local port="$1" want="$2" label="$3" listing owners p anc hops mine
+    [ -d "/proc/$want" ] ||
+        { echo "FATAL: $label (pid $want) is not running after readiness - it likely lost the bind race on :$port; something else answered the readiness probe" >&2

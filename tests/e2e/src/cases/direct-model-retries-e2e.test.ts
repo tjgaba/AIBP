@@ -53,3 +53,5 @@ describe("direct model retries e2e: a model outside a group has a retry budget",
     });
 
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+

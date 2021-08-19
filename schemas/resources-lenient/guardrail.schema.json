@@ -447,3 +447,4 @@
           "description": "Guardrail identifier issued by the AWS console.",
           "maxLength": 64,
           "minLength": 1,
+          "type": "string"
