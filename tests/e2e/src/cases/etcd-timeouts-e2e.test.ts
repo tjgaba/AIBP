@@ -104,3 +104,7 @@ describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
   const relays: EtcdRelay[] = [];
 
   beforeAll(async () => {
+    etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    upstream = await startOpenAiUpstream();
