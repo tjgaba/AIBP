@@ -9,3 +9,7 @@
 //!
 //! Such a model can be called directly via `/v1/embeddings` and referenced
 //! by a [`Semantic`](super::Semantic) router as its `embedding_model`. The
+//! presence of this block is what marks the modality; it does not change
+//! the dispatch kind (the model stays `Direct`).
+
+use serde::{Deserialize, Serialize};

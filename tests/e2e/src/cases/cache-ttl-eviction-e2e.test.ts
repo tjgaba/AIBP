@@ -62,3 +62,5 @@ describe("cache TTL eviction e2e: entry expires after ttl_seconds", () => {
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     const pk = await seed.createProviderKey({
+      display_name: "cache-ttl-pk",
+      secret: "sk-mock",

@@ -400,3 +400,7 @@ pub fn build_object_store(
 }
 
 /// Build the backend using the DP host's OWN attached cloud identity, with no
+/// static keys ("cloud identity" auth). **S3** uses the AWS default credential
+/// chain via [`object_store::aws::AmazonS3Builder::from_env`] (env / EKS IRSA
+/// web-identity / ECS task role / EC2 instance profile); a custom `endpoint`
+/// is rejected for S3, since ambient credentials require the provider's
