@@ -21,3 +21,4 @@ describe("vertex provider key with a mistyped secret field", () => {
   let app: SpawnedApp | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
