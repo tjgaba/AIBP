@@ -200,3 +200,7 @@ impl PolicySchedule {
         let minute = local.time().hour() * 60 + local.time().minute();
         let today = local.date_naive();
         if start < end {
+            // Same-day window [start, end).
+            self.selects_day(today) && minute >= start && minute < end
+        } else if start > end {
+            // Cross-midnight window owned by the start day:

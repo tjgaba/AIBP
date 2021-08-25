@@ -216,3 +216,6 @@ describe("Amazon Bedrock: Converse, Chat Completions and errors", () => {
       });
     }
     const azure = await seed.createProviderKey({
+      display_name: "bedrock-cc-e2e-azure",
+      provider: "azure-openai",
+      adapter: "azure-openai",
