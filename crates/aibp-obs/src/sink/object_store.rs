@@ -404,3 +404,7 @@ pub fn build_object_store(
 /// chain via [`object_store::aws::AmazonS3Builder::from_env`] (env / EKS IRSA
 /// web-identity / ECS task role / EC2 instance profile); a custom `endpoint`
 /// is rejected for S3, since ambient credentials require the provider's
+/// metadata service. **GCS** uses
+/// Application Default Credentials (GKE Workload Identity / GCE metadata) by
+/// constructing the builder with no service-account key; a custom `endpoint`
+/// is rejected for GCS too, as the control plane does. **Azure** is not
