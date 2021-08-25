@@ -340,3 +340,7 @@ impl McpUpstream {
             timeout: DEFAULT_UPSTREAM_TIMEOUT,
             protocol: McpProtocol::default(),
             forwarded_client_headers: Vec::new(),
+        }
+    }
+
+    /// Deliver the client headers this server forwards, as already

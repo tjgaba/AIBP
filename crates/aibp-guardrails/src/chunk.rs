@@ -54,3 +54,7 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
             chars[start..hard_end]
                 .iter()
                 .rposition(|c| c.is_whitespace())
+                .map_or(hard_end, |i| start + i + 1)
+        };
+        chunks.push(chars[start..end].iter().collect());
+        start = end;

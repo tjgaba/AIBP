@@ -166,3 +166,5 @@ pub fn apply_stream_done_marker_policy(
 /// if every block is non-text the field is left as-is, since
 /// flattening a vision payload to an empty string would silently
 /// drop user intent.
+pub fn apply_content_list_to_string(body: &mut Value) {
+    let Some(obj) = body.as_object_mut() else {

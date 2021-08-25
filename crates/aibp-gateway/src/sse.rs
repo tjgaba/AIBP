@@ -255,3 +255,7 @@ pub fn data_ranges(frame: &[u8]) -> Vec<Range<usize>> {
     lines(frame)
         .filter_map(|l| {
             let (name, value) = parse_field(&frame[l.start..l.end])?;
+            (name == b"data").then(|| {
+                let from = l.end - value.len();
+                from..l.end
+            })
