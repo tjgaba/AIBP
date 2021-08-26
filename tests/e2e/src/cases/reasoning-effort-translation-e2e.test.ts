@@ -78,3 +78,6 @@ describe("Anthropic Messages → OpenAI upstream: effort tier reaches the upstre
     await seed.createApiKey({
       key_hash: ANTHROPIC_IN_KEY_HASH,
       allowed_models: ["effort-xprov"],
+    });
+
+    // The caller key is seeded last, so it authenticating implies the

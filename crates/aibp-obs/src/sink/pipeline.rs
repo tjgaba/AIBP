@@ -236,3 +236,6 @@ impl SinkHandle {
 /// The per-sink worker: drains the queue, batches, and delivers with
 /// retry/backoff. Build with [`SinkPipeline::new`]; the caller spawns
 /// [`SinkPipeline::run`].
+pub struct SinkPipeline {
+    sink: Arc<dyn ObservabilitySink>,
+    cfg: PipelineConfig,

@@ -215,3 +215,5 @@ fn match_conditional_layer(
     // missing a split dimension is not subject to the policy (mirrors
     // `team_member` only applying to keys carrying a `user_id`).
     let mut group_by: Vec<&GroupByDimension> = policy
+        .group_by
+        .as_deref()

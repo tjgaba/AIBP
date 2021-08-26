@@ -93,3 +93,4 @@ function transcriptSse(usage: Record<string, unknown>): string {
 interface OtlpReceiver {
   url: string;
   spanAttrs: Array<Record<string, string>>;
+  /** Exports that did not parse — answered 400 and surfaced by `waitSpan`. */
