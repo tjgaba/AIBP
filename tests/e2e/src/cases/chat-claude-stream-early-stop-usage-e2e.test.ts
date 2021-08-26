@@ -53,3 +53,4 @@ function startFrames(): string {
     { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "One, " } },
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "two, " } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "three." } },

@@ -123,3 +123,4 @@ const CHAT_NON_STREAM_REASONING = {
       finish_reason: "stop",
     },
   ],
+  usage: {

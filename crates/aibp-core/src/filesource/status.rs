@@ -58,3 +58,4 @@ pub fn load_resources_file_tracked(
                 observed_revision: None,
                 applied: Some(AppliedSnapshot {
                     // All-or-nothing: the applied set is the whole file, so the
+                    // applied hash equals the source hash on a clean load.
