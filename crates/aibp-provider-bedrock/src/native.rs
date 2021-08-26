@@ -102,3 +102,4 @@ impl BedrockBridge {
             Ok(None) => return Err(BridgeError::StreamAborted),
             Err(e) => return Err(stream_error(&e).into_bridge_error()),
         };
+        let frames = async_stream::stream! {
