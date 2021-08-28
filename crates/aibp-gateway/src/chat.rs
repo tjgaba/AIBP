@@ -619,3 +619,5 @@ pub struct UsageStats {
     /// counter on top of input_tokens.
     #[serde(default)]
     pub cache_read_tokens: u32,
+    /// DeepSeek-native `prompt_cache_hit_tokens`, preserved verbatim
+    /// for client passthrough (#542). The canonical `cached_prompt_tokens`

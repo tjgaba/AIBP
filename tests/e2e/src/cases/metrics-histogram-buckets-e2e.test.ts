@@ -57,3 +57,7 @@ function edgesOf(body: string, series: string): string[] {
 }
 
 async function streamOnce(app: SpawnedApp): Promise<void> {
+  const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
