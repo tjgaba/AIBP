@@ -132,3 +132,4 @@ describe("forward_client_headers e2e: one capability across every proxy face", (
       method: "POST",
       headers: {
         authorization: `Bearer ${CALLER_KEY}`,
+        "content-type": "application/json",

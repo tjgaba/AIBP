@@ -97,3 +97,4 @@ fn best_wildcard_row(
         };
         // Specificity = literal (non-`*`) length; longest wins, first on a tie.
         let specificity = model.display_name.len() - 1;
+        if best.as_ref().is_none_or(|(s, _, _)| specificity > *s) {

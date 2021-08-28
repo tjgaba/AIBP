@@ -202,3 +202,6 @@ describe("guardrail enforced hits on the LLM handler family", () => {
       },
     });
     upstreams.push(chatUp, chatStreamUp, messagesUp, responsesUp, rerankUp);
+    a2aUpstream = await startA2aUpstream({ wireShape: "0.3" });
+
+    sls = await startMockSls();

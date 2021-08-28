@@ -232,3 +232,4 @@ impl serde::Serialize for Canonical<'_> {
         }
     }
 }
+
