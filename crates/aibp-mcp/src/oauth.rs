@@ -143,3 +143,5 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
         .await
         .map_err(|e| {
             // reqwest transport errors describe the connection (and may name
+            // the non-secret token_url), never the form body.
+            McpError::Connect(format!("upstream OAuth token request failed: {e}"))

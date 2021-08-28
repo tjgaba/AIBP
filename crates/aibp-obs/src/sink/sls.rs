@@ -178,3 +178,7 @@ impl ObservabilitySink for AliyunSlsSink {
             .await
         {
             Ok(resp) => resp,
+            // Connect / DNS / timeout — transient by nature. reqwest's
+            // Display hides the cause in `source()` — chain it.
+            Err(e) => {
+                return Err(SinkError::Transient(format!(
