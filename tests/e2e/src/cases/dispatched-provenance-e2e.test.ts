@@ -68,3 +68,7 @@ describe("dispatched provenance e2e: a pre-dispatch failure is not upstream heal
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
 
+    // Valid api_base — routing shape is fine — but a secret carrying an
+    // embedded newline, which cannot be an Authorization header value.
+    // The openai bridge's api_key() guard rejects it before dispatch.
+    // (An empty secret is the same error class but never gets this far:

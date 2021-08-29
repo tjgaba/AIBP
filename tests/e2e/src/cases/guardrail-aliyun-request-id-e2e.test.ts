@@ -117,3 +117,7 @@ async function startAliyunMock(): Promise<AliyunMock> {
         JSON.stringify({
           Code: 200,
           Message: "OK",
+          RequestId: requestId,
+          Data: {
+            RiskLevel: risky ? "high" : "none",
+            Result: risky

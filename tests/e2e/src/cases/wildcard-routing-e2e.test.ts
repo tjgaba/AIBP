@@ -56,3 +56,5 @@ describe("wildcard (provider/*) model routing e2e", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);

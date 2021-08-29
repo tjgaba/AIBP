@@ -32,3 +32,5 @@ const STREAM_EVENTS = [
   JSON.stringify({ type: "message_stop" }),
 ];
 
+describe("streaming /v1/messages tool_use output guardrail (#448)", () => {
+  let app: SpawnedApp | undefined;
