@@ -57,3 +57,6 @@ async function readyzStatus(proxyUrl: string): Promise<number | "refused"> {
     const res = await fetch(`${proxyUrl}/readyz`);
     await res.text();
     return res.status;
+  } catch {
+    return "refused";
+  }
