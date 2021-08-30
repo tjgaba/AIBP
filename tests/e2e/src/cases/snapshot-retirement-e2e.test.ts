@@ -22,3 +22,7 @@ test("configuration replacement preserves held requests and accepts cancellation
   const address = upstream.address();
   if (!address || typeof address === "string") throw new Error("missing upstream port");
   let app: SpawnedApp | undefined;
+  const controllers: AbortController[] = [];
+  const finish = (response: ServerResponse) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({

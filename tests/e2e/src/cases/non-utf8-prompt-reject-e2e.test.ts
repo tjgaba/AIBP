@@ -24,3 +24,6 @@ import {
 // rejects invalid UTF-8 bodies).
 //
 // One journey per wired route: /v1/audio/transcriptions,
+// /v1/audio/translations, /v1/images/edits.
+
+const CALLER_PLAINTEXT = "sk-non-utf8-prompt-caller";

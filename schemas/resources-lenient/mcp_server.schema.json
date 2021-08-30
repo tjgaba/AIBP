@@ -117,3 +117,7 @@
             "type": "string"
           }
         },
+        "required": [
+          "secret",
+          "client_id",
+          "token_url",
