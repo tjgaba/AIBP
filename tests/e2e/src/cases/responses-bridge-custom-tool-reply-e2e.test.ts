@@ -109,3 +109,7 @@ const CHAT_TOOL_CALL_STREAM_EVENTS = [
   }),
   JSON.stringify({
     id: "chatcmpl-custom-tool-stream",
+    object: "chat.completion.chunk",
+    model: "relay-mini",
+    choices: [
+      {

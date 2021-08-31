@@ -7,3 +7,5 @@
 //! traffic into the shared error-translation path.
 
 /// Error surfaced by an [`crate::A2aBridge`].
+#[derive(Debug, thiserror::Error)]
+pub enum A2aError {
