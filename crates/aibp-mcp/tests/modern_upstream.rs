@@ -101,3 +101,4 @@ async fn stub_mcp(
                 "id": id.clone(),
                 "error": { "code": -32601, "message": format!("method not found: {what}") }
             })
+            .to_string(),

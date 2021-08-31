@@ -24,3 +24,5 @@ export class ProxyClient {
     private readonly apiKey: string,
   ) {}
 
+  async listModels(): Promise<ProxyResponse> {
+    return this.json("GET", "/v1/models");

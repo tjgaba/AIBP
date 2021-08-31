@@ -49,3 +49,6 @@ impl FixedWindowCounter {
     /// `Full` with seconds until the window rolls over.
     pub fn check_and_increment(&mut self, now_secs: u64, delta: u64, limit: u64) -> WindowCheck {
         self.roll_if_stale(now_secs);
+        let would_be = self.count.saturating_add(delta);
+        if would_be > limit {
+            let remainder = self
