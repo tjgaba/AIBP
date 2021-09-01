@@ -57,3 +57,5 @@
           "enum": [
             "client_ip"
           ],
+          "type": "string"
+        }
