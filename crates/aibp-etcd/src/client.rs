@@ -221,3 +221,6 @@ pub(crate) fn classify(err: &EtcdError) -> ConnectError {
     let detail = format_etcd_error(err);
     match err {
         // The call never reached a server.
+        EtcdError::TransportError(_) | EtcdError::IoError(_) => ConnectError::Unreachable(detail),
+        EtcdError::GRpcStatus(status) => match status.code() as i32 {
+            // `Unavailable` is both what tonic synthesises for every
