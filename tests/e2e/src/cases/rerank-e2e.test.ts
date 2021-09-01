@@ -163,3 +163,5 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       id?: unknown;
+      results?: Array<{ index?: unknown; relevance_score?: unknown }>;
+      meta?: unknown;
