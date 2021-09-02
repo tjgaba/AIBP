@@ -28,3 +28,6 @@ export async function scrapeMetrics(
     const m = /^([a-z_][a-z0-9_]*)(\{(.*)\})? ([0-9.e+-]+)$/.exec(line.trim());
     if (!m) continue;
     const labels: Record<string, string> = {};
+    for (const pair of m[3]?.match(/[a-z_]+="[^"]*"/g) ?? []) {
+      const eq = pair.indexOf("=");
+      labels[pair.slice(0, eq)] = pair.slice(eq + 2, -1);

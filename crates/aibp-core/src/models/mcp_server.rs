@@ -177,3 +177,6 @@ pub struct McpServer {
     /// on such a server has no effect. That is what lets an internal
     /// server that already authorizes on the end user's `Authorization`
     /// keep doing so unchanged. A server that validates the `aud` claim
+    /// will reject a token minted for the gateway.
+    ///
+    /// A credential slot, and `traceparent` / `tracestate`, are forwarded

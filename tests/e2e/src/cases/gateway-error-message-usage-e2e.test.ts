@@ -169,3 +169,6 @@ describe("gateway-side failures name themselves on the usage event", () => {
         object: "text_completion",
         created: 1,
         model: "gpt-3.5-turbo-instruct",
+        choices: [{ index: 0, text: `here is ${FORBIDDEN}`, finish_reason: "stop" }],
+        usage: { prompt_tokens: 3, completion_tokens: 3, total_tokens: 6 },
+      },
