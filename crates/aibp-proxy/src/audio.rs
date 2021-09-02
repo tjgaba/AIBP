@@ -776,3 +776,7 @@ pub async fn speech(
             // real provider landed on `provider="unknown"` while the same
             // key's successes landed on the real one.
             crate::request_metrics::record(
+                &state,
+                "/v1/audio/speech",
+                crate::request_metrics::Caller::new(&auth),
+                last_target.upstream(metric_model.as_ref(), false, routing.fallback_count() > 0),
