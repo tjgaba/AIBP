@@ -147,3 +147,5 @@ fn accept_routing_full() {
 fn strict_rejects_dead_knobs_per_kind_but_lenient_loads_them() {
     // Kind policy (model-kind audit): generic call knobs resolve
     // member → group → deployment default wherever a group slot exists;
+    // model-specific knobs are direct-only. A knob the shape never
+    // resolves is REJECTED at write time — accepted-but-unread config is

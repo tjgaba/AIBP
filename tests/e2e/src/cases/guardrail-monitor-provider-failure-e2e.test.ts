@@ -48,3 +48,5 @@ interface ModerationMock {
 // Mock green-cip endpoint. `mode: "http500"` simulates a provider
 // outage; `mode: "flagAll"` grades every text as RiskLevel "high".
 async function startModerationMock(
+  mode: "http500" | "flagAll",
+): Promise<ModerationMock> {
