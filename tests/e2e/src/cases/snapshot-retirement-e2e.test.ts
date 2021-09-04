@@ -26,3 +26,6 @@ test("configuration replacement preserves held requests and accepts cancellation
   const finish = (response: ServerResponse) => {
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({
+      id: "held-response", object: "chat.completion", model: "gpt-4o-mini",
+      choices: [{ index: 0, message: { role: "assistant", content: "complete" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },

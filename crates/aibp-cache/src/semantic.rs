@@ -162,3 +162,5 @@ impl SemanticCacheStore for MemorySemanticCache {
                 .filter(|entry| entry.scope_fp == scope_fp && entry.expires_at > now)
                 .map(|entry| (entry, entry.embedding.as_slice())),
         );
+        Ok(best.and_then(|(entry, similarity)| {
+            // `> 0.0` (not just `>= threshold`): 0.0 is the degenerate

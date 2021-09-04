@@ -165,3 +165,6 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
       id?: unknown;
       results?: Array<{ index?: unknown; relevance_score?: unknown }>;
       meta?: unknown;
+    };
+    // Caller-side: response byte-for-byte from upstream. Per docs
+    // §4.7 the gateway is a pass-through for the response body;

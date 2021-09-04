@@ -496,3 +496,7 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
 /// the rebuilt form forwards the original bytes verbatim — so a caller
 /// could smuggle text past a keyword/DLP input guardrail by prefixing
 /// one invalid byte or using a non-UTF-8 encoding. Fail closed instead:
+/// the upstream contracts type `prompt` as text, so a compliant caller
+/// loses nothing, and the JSON endpoints already behave this way (serde
+/// rejects invalid UTF-8 bodies with 400). Deliberately UNCONDITIONAL —
+/// not gated on a guardrail chain being configured — so a request's
