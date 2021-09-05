@@ -46,3 +46,6 @@ describe("auth baseline e2e: missing/malformed/unknown bearer all fail closed", 
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+

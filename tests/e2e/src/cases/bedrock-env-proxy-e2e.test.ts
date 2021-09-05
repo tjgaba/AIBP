@@ -59,3 +59,4 @@ async function listen(
 ) {
   const paths: string[] = [];
   const onRequest = (req: IncomingMessage, res: import("node:http").ServerResponse) => {
+    let raw = "";
