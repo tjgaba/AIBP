@@ -31,3 +31,7 @@ export async function startRestUpstream(): Promise<RestUpstream> {
     void handle(token, req, res);
   });
   await new Promise<void>((resolve) =>
+    httpServer.listen(0, "127.0.0.1", resolve),
+  );
+  const address = httpServer.address();
+  if (address === null || typeof address === "string") {

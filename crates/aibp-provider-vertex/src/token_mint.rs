@@ -98,3 +98,5 @@ impl ServiceAccountKey {
                 "vertex service_account_json.token_uri is empty".into(),
             ));
         }
+        Ok(())
+    }

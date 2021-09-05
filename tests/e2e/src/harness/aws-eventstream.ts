@@ -29,3 +29,5 @@ function stringHeader(name: string, value: string): Buffer {
   const out = Buffer.alloc(1 + n.length + 1 + 2 + v.length);
   out.writeUInt8(n.length, 0);
   n.copy(out, 1);
+  out.writeUInt8(7, 1 + n.length);
+  out.writeUInt16BE(v.length, 2 + n.length);
