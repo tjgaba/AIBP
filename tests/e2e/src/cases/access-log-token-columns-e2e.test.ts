@@ -64,3 +64,4 @@ const SINGLE_SHOT_BODY = {
   usage: {
     prompt_tokens: 3,
     completion_tokens: 2,
+    total_tokens: 5,

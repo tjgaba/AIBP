@@ -381,3 +381,4 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                     raw.revision,
                     parsed,
                     &value,
+                    validate_observability_exporter_lenient,
