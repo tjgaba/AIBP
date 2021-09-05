@@ -32,3 +32,5 @@ const CALLER_KEY_HASH = createHash("sha256")
 
 describe("invalid upstream credentials maps to 401 e2e", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

@@ -177,3 +177,7 @@ fn base_client_builder() -> reqwest::ClientBuilder {
     if let Some(n) = cfg.tcp_keepalive_retries {
         b = b.tcp_keepalive_retries(n);
     }
+    if let Some(n) = cfg.pool_max_idle_per_host {
+        b = b.pool_max_idle_per_host(n);
+    }
+    b

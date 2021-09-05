@@ -690,3 +690,7 @@ impl ChoiceToolCallIndexer {
     }
 }
 
+/// The text and reasoning of one streamed choice, as the chunks that carry
+/// them in order: each chunk holds an optional reasoning run followed by an
+/// optional text run, which every renderer writes in that order.
+///
