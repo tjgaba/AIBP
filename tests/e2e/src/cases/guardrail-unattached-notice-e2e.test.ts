@@ -69,3 +69,6 @@ describe("guardrail unattached notice", () => {
     return (
       await proxy!.chat({ model: MODEL, messages: [{ role: "user", content }] })
     ).status;
+  }
+
+  // awaitInForce gates on a guardrail actually screening traffic — its own
