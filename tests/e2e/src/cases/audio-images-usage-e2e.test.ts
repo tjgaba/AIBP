@@ -39,3 +39,6 @@ describe("audio + images UsageEvent emission (#406/#407)", () => {
 
   beforeAll(async () => {
     etcdReachable = await new EtcdClient().ping();
+  });
+
+  test("image generation emits a usage event (handler=images, #407)", async (ctx) => {

@@ -52,3 +52,6 @@ describe("mcp scoped endpoint e2e: /mcp/{server}", () => {
 
   const post = async (
     path: string,
+    token: string,
+    body: unknown,
+  ): Promise<RpcReply> => {

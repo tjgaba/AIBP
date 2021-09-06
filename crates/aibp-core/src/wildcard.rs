@@ -49,3 +49,6 @@ pub fn wildcard_matches(pattern: &str, candidate: &str) -> bool {
     let suffix = &pattern[star + 1..];
     candidate.len() >= prefix.len() + suffix.len()
         && candidate.starts_with(prefix)
+        && candidate.ends_with(suffix)
+}
+
