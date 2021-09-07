@@ -29,3 +29,5 @@ test("configuration replacement preserves held requests and accepts cancellation
       id: "held-response", object: "chat.completion", model: "gpt-4o-mini",
       choices: [{ index: 0, message: { role: "assistant", content: "complete" }, finish_reason: "stop" }],
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }));
+  };

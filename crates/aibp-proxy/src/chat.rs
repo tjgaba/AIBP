@@ -1819,3 +1819,7 @@ async fn dispatch(
         // The un-flattened per-target quota rejection, kept only while it
         // is the loop's LATEST failure: on exhaustion it is surfaced
         // instead of its flattened BridgeError twin so the 429 keeps the
+        // structured `error.policy` attribution (AIBP-Cloud#892).
+        let mut last_reserve_reject: Option<ProxyError> = None;
+
+        struct StreamWin {
