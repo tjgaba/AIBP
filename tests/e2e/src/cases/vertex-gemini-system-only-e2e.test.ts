@@ -33,3 +33,7 @@ describe("Vertex Gemini: a system-only chat request", () => {
   let upstream: Server | undefined;
   const received: Array<{ path: string; body: any }> = [];
   let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
