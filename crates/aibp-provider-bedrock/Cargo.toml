@@ -12,3 +12,7 @@ description = "aibp: AWS Bedrock runtime provider bridge (skeleton — multi-pub
 tracing.workspace = true
 aibp-core = { path = "../aibp-core" }
 aibp-gateway = { path = "../aibp-gateway", features = ["aws"] }
+# Reuse Anthropic Messages request/response wire types for the
+# `anthropic.*` Bedrock publisher (Claude on Bedrock) non-stream
+# /invoke path. The body shape is the Anthropic Messages API minus
+# the API-key header plus `anthropic_version: "bedrock-2023-05-31"`.

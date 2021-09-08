@@ -138,3 +138,7 @@ pub(crate) fn http_status_error(
     match retry_after {
         Some(retry_after) => SinkError::Throttled {
             retry_after,
+            detail,
+        },
+        None => SinkError::Transient(detail),
+    }

@@ -1554,3 +1554,4 @@ pub fn a2a_agent_root_schema() -> Value {
         title_single_value_enum_variants(
             defs,
             "A2aProtocolVersion",
+            &[("1.0", "A2A 1.0"), ("0.3", "A2A 0.3")],
