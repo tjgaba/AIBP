@@ -50,3 +50,6 @@ admin:
 EOF
 cat > "$OUT/resources.yaml" <<EOF
 _format_version: "1"
+provider_keys:
+  - display_name: mock-openai
+    provider: openai

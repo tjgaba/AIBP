@@ -195,3 +195,7 @@ describe("anthropic upstream e2e: OpenAI in, Anthropic out, OpenAI back to calle
 
     // Auth shape: Anthropic uses `x-api-key` + `anthropic-version`,
     // not `Authorization: Bearer`. A regression that forwarded the
+    // OpenAI auth shape to the Anthropic upstream would 401 in
+    // production but pass against the permissive mock here without
+    // these explicit header assertions.
+    expect(messagesReq!.headers["x-api-key"]).toBe("sk-ant-mock");

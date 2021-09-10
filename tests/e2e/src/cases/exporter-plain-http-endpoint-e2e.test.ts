@@ -65,3 +65,6 @@ async function startS3Receiver(): Promise<S3Receiver> {
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
+
+async function waitFor<T>(probe: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 20_000;
