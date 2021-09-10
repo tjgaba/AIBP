@@ -40,3 +40,5 @@ describe("allowed_models e2e: 403 on disallowed model, upstream untouched", () =
 
     upstream = await startOpenAiUpstream();
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+

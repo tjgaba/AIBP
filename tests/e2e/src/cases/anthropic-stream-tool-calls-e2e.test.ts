@@ -112,3 +112,5 @@ const TOOLS = [
       name: "get_weather",
       parameters: { type: "object", properties: { city: { type: "string" }, unit: { type: "string" } } },
     },
+  },
+  { type: "function", function: { name: "get_time", parameters: { type: "object", properties: {} } } },

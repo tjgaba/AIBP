@@ -23,3 +23,7 @@ pub(crate) fn reserved_sigv4_headers() -> &'static [&'static str] {
         // (best case) or break the signature (worst case).
         "authorization",
         "x-amz-date",
+        "x-amz-content-sha256",
+        "x-amz-security-token",
+        "x-amz-target",
+        // Bedrock-specific: the response-stream content-type is a
