@@ -295,3 +295,4 @@ fn mcp_ref_id_field(kind: &str, doc: &Value) -> Option<&'static McpRefIdField> {
 
 /// Call `f` on every object in `doc` that may carry one of
 /// [`model_ref_id_fields`]'s fields, for a document of `kind`.
+///

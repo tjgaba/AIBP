@@ -83,3 +83,7 @@ const PARALLEL_REPLY = {
 
 const PROMPT = "Weather in Paris and Rome? Call get_weather for each, in parallel.";
 const WEATHER_PARAMS = {
+  type: "object",
+  properties: { location: { type: "string" } },
+  required: ["location"],
+};

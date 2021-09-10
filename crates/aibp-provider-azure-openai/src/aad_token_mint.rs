@@ -154,3 +154,5 @@ impl AadCredentials {
             // is a valid origin. A real path segment would silently redirect
             // the token endpoint (e.g. `.../evil/{tenant}/oauth2/v2.0/token`).
             // A bare trailing slash is tolerated for symmetry with the Vertex
+            // `resolve_api_base` check. Backslashes are rejected too: the
+            // WHATWG URL parser the HTTP client uses normalizes `\` to `/` on
