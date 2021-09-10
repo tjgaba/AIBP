@@ -14,3 +14,6 @@ pub async fn list_observability_exporters(
     _auth: AdminAuth,
     State(state): State<AdminState>,
 ) -> Result<Json<Vec<ResourceEntry<ObservabilityExporter>>>, AdminError> {
+    let entries = state.store.list_observability_exporters().await?;
+    Ok(Json(entries))
+}

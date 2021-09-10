@@ -104,3 +104,5 @@ fn dump_locked(scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
     let file = file.map_err(|e| DumpError::Failed(e.to_string()))?;
     let profile =
         pprof_util::parse_jeheap(std::io::BufReader::new(file), mappings::MAPPINGS.as_deref())
+            .map_err(|e| DumpError::Failed(e.to_string()))?;
+    let pprof = profile.to_pprof(("inuse_space", "bytes"), ("space", "bytes"), None);

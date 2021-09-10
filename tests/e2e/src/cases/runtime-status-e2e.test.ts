@@ -35,3 +35,7 @@ describe("runtime status e2e", () => {
 
     flakyUpstream = await startOpenAiUpstream({
       scriptedResponses: [
+        {
+          status: 502,
+          errorBody: { error: { message: "temporary upstream failure", type: "server_error" } },
+        },
