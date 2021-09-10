@@ -163,3 +163,7 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// request emits carries its `request_id` without each call site having
 /// to thread one down (AIBP-Cloud#1060). That is what makes a deep
 /// diagnostic — e.g. the Aliyun guardrail's `aliyun_request_id` — join
+/// back to the `x-aibp-request-id` the caller was handed. The span is
+/// attached to the future rather than entered with a guard: a guard held
+/// across an await would leak the span onto whatever else the executor
+/// runs on this thread.

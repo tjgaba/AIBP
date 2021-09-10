@@ -595,3 +595,6 @@ pub struct PiiConfig {
     /// Max bytes of model-generated content held back from a streamed response
     /// before `on_buffer_exceeded` applies. Counts assistant text, reasoning,
     /// and tool-call arguments; SSE and JSON framing is not counted.
+    #[serde(default = "default_acs_max_buffer_bytes")]
+    #[schemars(range(min = 1))]
+    pub max_buffer_bytes: u64,
