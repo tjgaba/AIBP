@@ -32,3 +32,5 @@ const METHODS = new Set<HttpMethod>([
 export function asMethod(m: string): HttpMethod {
   const upper = m.toUpperCase() as HttpMethod;
   if (!METHODS.has(upper)) throw new Error(`unsupported HTTP method: ${m}`);
+  return upper;
+}
