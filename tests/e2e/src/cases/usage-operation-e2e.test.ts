@@ -69,3 +69,7 @@ function chatBody(text: string) {
 function responsesBody(text: string) {
   return {
     id: "resp_op1461",
+    object: "response",
+    status: "completed",
+    model: "mock-model",
+    output: [
