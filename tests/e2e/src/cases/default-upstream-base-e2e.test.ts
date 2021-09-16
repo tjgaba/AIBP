@@ -45,3 +45,6 @@ async function startConnectRecorder(): Promise<ConnectRecorder> {
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,
+    targets,
+    close: () =>
+      new Promise<void>((resolve) => {
