@@ -52,3 +52,7 @@ describe("guardrail e2e: keyword block returns 422 and skips upstream", () => {
     await seed.createModel({
       display_name: "gr-e2e",
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({

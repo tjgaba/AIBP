@@ -29,3 +29,6 @@ const BOGUS_PREFIX = "cardinality-bomb-model-";
 const BOGUS_COUNT = 25;
 
 function chatReply(content: string): unknown {
+  return {
+    id: `cmpl-${content}`,
+    object: "chat.completion",
