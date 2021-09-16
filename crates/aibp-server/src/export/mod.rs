@@ -50,3 +50,6 @@ const CLI_CONNECT_POLICY: ConnectPolicy = ConnectPolicy {
 };
 
 /// Run the export end to end. Reads etcd, writes the resources file to
+/// `output` (or stdout), and reports the secret-placeholder map and any
+/// warnings on stderr.
+pub async fn run(args: ExportArgs) -> anyhow::Result<()> {

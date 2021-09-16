@@ -50,3 +50,5 @@ interface ModerationMock {
 async function startModerationMock(
   mode: "http500" | "flagAll",
 ): Promise<ModerationMock> {
+  const mock = {
+    requests: 0,
