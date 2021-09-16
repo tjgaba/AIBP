@@ -217,3 +217,4 @@ fn match_conditional_layer(
     let mut group_by: Vec<&GroupByDimension> = policy
         .group_by
         .as_deref()
+        .unwrap_or_default()

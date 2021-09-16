@@ -1198,3 +1198,5 @@ fn response_echo_fields(body: &Value) -> Map<String, Value> {
         number_or("frequency_penalty", json!(0.0)),
     );
     m.insert(
+        "top_logprobs".into(),
+        get("top_logprobs")

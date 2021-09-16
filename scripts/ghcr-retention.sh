@@ -76,3 +76,6 @@ gh_read() {
     if [ "$attempt" -ge "$GH_ATTEMPTS" ] || ! retryable "$(cat "$work/gh.err")"; then
       cat "$work/gh.err" >&2
       return 1
+    fi
+    echo "::warning::gh api $what failed ($(tail -n1 "$work/gh.err")), attempt $attempt of $GH_ATTEMPTS; retrying in ${delay}s" >&2
+    sleep "$delay"

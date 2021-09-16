@@ -83,3 +83,6 @@ async function startEmbeddingMock(opts: { fail?: boolean } = {}): Promise<Embedd
         body = JSON.parse(raw || "{}") as { input?: string | string[] };
       } catch {
         res.statusCode = 400;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ error: { message: "invalid JSON payload" } }));
+        return;
