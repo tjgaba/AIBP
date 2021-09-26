@@ -387,3 +387,7 @@ fn apply_outbound_overrides(
     request: Option<&RequestOverrides>,
     response: Option<&ResponseOverrides>,
 ) {
+    // Before `param_renames`, so an operator's explicit rename wins.
+    if reasoning_model {
+        crate::reasoning::apply_reasoning_token_cap(body);
+    }

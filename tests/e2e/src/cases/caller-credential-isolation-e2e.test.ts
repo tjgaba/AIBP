@@ -52,3 +52,5 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 const PROVIDER_SECRET = "sk-mock-provider-secret";
+
+describe("caller credential isolation e2e: caller key never reaches upstream", () => {

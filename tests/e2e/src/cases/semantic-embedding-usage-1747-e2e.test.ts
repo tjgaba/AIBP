@@ -268,3 +268,6 @@ function expectSucceededCall(
   expect(call.purpose).toBe(purpose);
   expect(call.embedding_model_id).toBe(embeddingModelID);
   // These are exactly the response's provider-reported values, not a local
+  // estimate: the mock returns 10 tokens per input and total = prompt + 1.
+  expect(call.prompt_tokens).toBe(promptTokens);
+  expect(call.total_tokens).toBe(promptTokens + 1);

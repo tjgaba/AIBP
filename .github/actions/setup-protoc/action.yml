@@ -19,3 +19,7 @@ runs:
         case "$(uname -m)" in
           x86_64) asset=linux-x86_64 ;;
           aarch64) asset=linux-aarch_64 ;;
+          *) echo "::error::no protoc release asset for $(uname -m)"; exit 1 ;;
+        esac
+        url="https://github.com/protocolbuffers/protobuf/releases/download/v${{ inputs.version }}/protoc-${{ inputs.version }}-${asset}.zip"
+        # curl's own --retry plus an outer loop: the release CDN 504s are
