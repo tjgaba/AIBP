@@ -35,3 +35,7 @@ import {
 // liveness/smoke pin over the rotate-under-load path (it would catch a
 // future regression that wedged dispatch or broke watch-apply on a PK
 // update) plus a store read-back check — it is not a teardown-race probe.
+//
+// The real remaining facet is #220: asserting the rotated secret
+// actually reaches upstream (old rejected / new accepted). The mock
+// ignores the credential, so that needs a credential-sensitive mock —

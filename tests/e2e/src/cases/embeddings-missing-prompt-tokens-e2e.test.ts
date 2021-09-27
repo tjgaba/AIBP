@@ -36,3 +36,4 @@ const JINA_SHAPE_RESPONSE = {
   model: "jina-embeddings-v5-text-small",
   data: [{ index: 0, object: "embedding", embedding: FLOAT_VECTOR }],
   usage: { total_tokens: 6 },
+};
