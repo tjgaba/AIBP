@@ -102,3 +102,6 @@ describe("a usage event for every request", () => {
       provider: "minimax",
       model_name: "video-01",
       provider_key_id: videoPk.id,
+    });
+
+    const coherePk = await seed.createProviderKey({

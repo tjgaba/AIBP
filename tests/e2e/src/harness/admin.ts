@@ -21,3 +21,7 @@ export class AdminClient {
   async listModels(): Promise<Array<Record<string, unknown>>> {
     // GET /admin/v1/models returns a bare JSON array of
     // ResourceEntry<Model> objects (`{id, value, revision}`).
+    // Callers downstream usually only care about the inner value
+    // (which carries `display_name`, `provider`, etc.), so unwrap it.
+    const entries = await this.json<Array<{ id: string; value: Record<string, unknown> }>>(
+      "GET",
