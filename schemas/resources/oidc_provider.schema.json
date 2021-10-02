@@ -17,3 +17,6 @@
           "type": "array"
         }
       ],
+      "description": "Expected value(s) for one bound claim: a single string, or a list matched as any-of."
+    }
+  },

@@ -212,3 +212,6 @@ impl Default for Upstream<'_> {
         }
     }
 }
+
+/// Whether the caller addressed an ensemble model. See [`LastTarget::new`].
+fn is_ensemble(snap: &AibpSnapshot, requested_model: &str) -> bool {

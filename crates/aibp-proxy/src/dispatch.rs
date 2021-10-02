@@ -500,3 +500,5 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
 /// loses nothing, and the JSON endpoints already behave this way (serde
 /// rejects invalid UTF-8 bodies with 400). Deliberately UNCONDITIONAL —
 /// not gated on a guardrail chain being configured — so a request's
+/// validity does not flip when a guardrail is attached later, matching
+/// the boundary-validation posture content-inspection systems use
