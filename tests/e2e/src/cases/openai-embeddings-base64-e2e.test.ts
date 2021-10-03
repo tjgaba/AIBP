@@ -51,3 +51,7 @@ import {
 const CALLER_PLAINTEXT = "sk-openai-embed-b64-caller";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
+  .digest("hex");
+
+// A short fixed-content embedding response is fine — the test
+// doesn't validate numerical accuracy, just the shape that reaches

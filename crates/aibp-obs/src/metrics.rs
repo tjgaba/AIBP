@@ -1746,3 +1746,5 @@ impl Metrics {
     /// otherwise accepted.
     pub fn record_usage_events_rejected(&self, rejected: u64) {
         self.cached_counter(
+            M_USAGE_EVENTS_REJECTED_TOTAL,
+            rejected,

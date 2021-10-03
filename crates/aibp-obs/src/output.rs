@@ -179,3 +179,6 @@ impl OutputCollector {
 
     /// Room left under the cap for `len` more bytes; past it the capture
     /// is marked cut and stops growing.
+    fn admit(&mut self, len: usize) -> bool {
+        if self.truncated {
+            return false;

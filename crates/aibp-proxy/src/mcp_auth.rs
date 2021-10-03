@@ -183,3 +183,4 @@ pub(crate) fn anonymous_entry(
                 allowlist.admits_server(&state.mcp_servers.for_snapshot(snapshot), server)
             }
             None => anon.aggregate_entry,
+        };
