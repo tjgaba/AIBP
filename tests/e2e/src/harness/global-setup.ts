@@ -20,3 +20,7 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
   }
   return false;
 }
+
+/**
+ * Fail the run when a configured etcd cluster is not answering.
+ *

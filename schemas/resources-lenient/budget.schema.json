@@ -56,3 +56,7 @@
       "description": "The detail a request rejected by an exhausted budget is answered with. Amounts are decimal strings in the organization's currency.",
       "properties": {
         "code": {
+          "description": "Error code. The response always reports `budget_exceeded`.",
+          "type": "string"
+        },
+        "limit_usd": {
