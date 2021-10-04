@@ -84,3 +84,5 @@ function guardrailCount(scrape: string, labels: Record<string, string>): number 
   }
   return sum;
 }
+
+describe("custom guardrail e2e: a broken script is distinguishable from an enforcing policy", () => {

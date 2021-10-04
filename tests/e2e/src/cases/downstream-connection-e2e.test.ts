@@ -121,3 +121,4 @@ function idleUntilClose(port: number, waitMs: number): Promise<number | null> {
       reject(err);
     });
   });
+}

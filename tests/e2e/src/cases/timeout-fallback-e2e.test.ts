@@ -65,3 +65,7 @@ function finish(): string {
     id: "evt",
     object: "chat.completion.chunk",
     model: "gpt-4o-mini",
+    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+  });
+}
+
