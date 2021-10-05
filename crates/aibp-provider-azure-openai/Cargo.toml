@@ -10,3 +10,6 @@ description = "aibp: Azure OpenAI Service provider bridge (skeleton — deployme
 
 [dependencies]
 aibp-core = { path = "../aibp-core" }
+aibp-gateway = { path = "../aibp-gateway" }
+# Azure OpenAI's chat-completions wire shape is the OpenAI shape with
+# a different URL pattern + auth header + a tolerated `content_filter_results`

@@ -218,3 +218,6 @@ fn match_conditional_layer(
         .group_by
         .as_deref()
         .unwrap_or_default()
+        .iter()
+        .collect();
+    group_by.sort_by_key(|dim| dim.canonical_rank());

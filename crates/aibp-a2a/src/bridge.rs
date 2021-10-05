@@ -213,3 +213,7 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
 }
 
 /// Header slots the A2A protocol itself owns on this hop.
+///
+/// `a2a-version` is the gateway's OWN announcement of the wire version the
+/// agent is pinned to in `protocol_version`, and the agent reads it to pick
+/// the envelope shape it answers in. A caller's copy relayed alongside would
