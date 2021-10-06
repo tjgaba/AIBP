@@ -25,3 +25,7 @@ import {
 
 const CALLER_PLAINTEXT = "sk-dead-knobs-caller";
 const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)
+  .digest("hex");
+
+function chatBody(content: string) {

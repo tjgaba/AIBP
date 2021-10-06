@@ -309,3 +309,7 @@ impl ToolAcl {
     /// the id spelling is decided by it alone, an empty array included. The
     /// two spellings mix freely across layers and across the two sides of
     /// one layer, because every layer is resolved against the same
+    /// addressed tool.
+    ///
+    /// With no allow layer at all the ACL grants nothing: MCP access is
+    /// granted explicitly, never by the absence of configuration.

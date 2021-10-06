@@ -114,3 +114,7 @@ describe("failed-request upstream attribution #1325 e2e", () => {
       secret: "sk-mock",
       api_base: `${failing.baseUrl}/v1`,
       provider: "anthropic",
+      adapter: "anthropic",
+    });
+    await seed.createModel({
+      display_name: CT_MODEL,

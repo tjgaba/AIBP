@@ -65,3 +65,6 @@ describe("gauge retirement e2e: a deleted key stops reporting", () => {
           l.includes(`api_key_id="${keyId}"`),
       );
   }
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
