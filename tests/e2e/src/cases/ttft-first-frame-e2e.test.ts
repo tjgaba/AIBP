@@ -171,3 +171,6 @@ const CHAT_GAP_MS = 900;
  * emits only bookkeeping events (no reasoning summaries on that
  * deployment), and the visible output lands as a late burst just before
  * `response.completed`.
+ */
+function responsesSilentThinkingStream(): string[] {
+  return [

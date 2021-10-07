@@ -1383,3 +1383,7 @@ impl ObservabilityConfig {
     }
 
     fn default_service_name() -> String {
+        "aibp".into()
+    }
+    fn default_log_level() -> String {
+        "info".into()
