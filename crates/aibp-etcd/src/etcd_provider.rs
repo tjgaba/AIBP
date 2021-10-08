@@ -250,3 +250,7 @@ fn provider_error(
             // variant, and its own line.
             ConnectError::Unauthenticated(detail) => ProviderError::TokenRefused(detail),
             ConnectError::Unreachable(_) => into_err(format_etcd_error(&err)),
+        },
+    }
+}
+

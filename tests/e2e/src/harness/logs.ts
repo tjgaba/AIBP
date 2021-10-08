@@ -24,3 +24,5 @@ export function completeLines(app: SpawnedApp): string[] {
  * by a dedicated writer thread, so the request path never blocks on the
  * log descriptor; the line is then written to a pipe that the harness
  * drains from its own event loop. Both hops are asynchronous, and neither
+ * is ordered against the HTTP response — a bare `app.output()` read after
+ * an assertion-worthy request therefore passes only because the machine
