@@ -43,3 +43,6 @@ const BATCH = 15;
 
 function upstreamBody(content: string, id: string): Record<string, unknown> {
   return {
+    id,
+    object: "chat.completion",
+    created: Math.floor(Date.now() / 1000),

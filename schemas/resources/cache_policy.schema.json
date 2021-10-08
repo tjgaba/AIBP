@@ -60,3 +60,6 @@
         "embedding_model": {
           "description": "Name of the `embedding` model used to embed requests. The model must exist in the same environment and carry an `embedding` block; its `dimensions` value fixes the vector size for this policy's entries. Read only when `embedding_model_id` is absent.",
           "minLength": 1,
+          "type": "string"
+        },
+        "embedding_model_id": {
