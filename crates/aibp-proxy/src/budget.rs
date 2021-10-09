@@ -159,3 +159,4 @@ impl BudgetIndex {
             .chain(by(&self.api_key, Some(auth.entry.id.as_str())))
             .chain(by(&self.member, key.user_id.as_deref()))
             .chain(by(&self.team, key.team_id.as_deref()))
+            .chain(by(&self.team_member, team_member))

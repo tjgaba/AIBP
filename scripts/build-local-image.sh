@@ -4,3 +4,4 @@
 # `release-thin` profile, never PGO) into this worktree's own target/, and the
 # repository Dockerfile packages it. Tagged `aibp:local-<sha7>`, the binary
 # reporting `dev+sha-<sha7>`; uncommitted changes are built but not reflected
+# in the tag.

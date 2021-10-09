@@ -246,3 +246,6 @@ describe("rate limit is shared across replicas with backend=redis (#798)", () =>
     if (!infraReady || !appA || !appB) {
       ctx.skip();
       return;
+    }
+
+    // The limiter buckets on fixed wall-clock minutes, so a burst that
