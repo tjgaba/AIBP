@@ -46,3 +46,4 @@ command runs the image, so read the other architecture's from a host of that
 architecture):
 
 ```bash
+docker run --rm --entrypoint cat ghcr.io/api7/aibp:X.Y.Z \

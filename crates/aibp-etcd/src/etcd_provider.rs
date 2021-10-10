@@ -254,3 +254,7 @@ fn provider_error(
     }
 }
 
+#[async_trait]
+impl ConfigProvider for EtcdConfigProvider {
+    async fn load_all(&self) -> Result<(Vec<RawEntry>, i64), ProviderError> {
+        // Through `LazyEtcdClient::call`, so the read is bounded, and so

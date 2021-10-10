@@ -64,3 +64,7 @@ fn conformance_result(name: &str) -> Option<(serde_json::Value, bool)> {
             serde_json::json!([
                 { "type": "text", "text": "This is a simple text response for testing." }
             ]),
+            false,
+        )),
+        "test_image_content" => Some((
+            serde_json::json!([
