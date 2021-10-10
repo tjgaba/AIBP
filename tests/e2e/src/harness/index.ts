@@ -15,3 +15,6 @@ export {
   startMcpUpstream,
   type McpUpstream,
   type McpUpstreamOptions,
+} from "./upstream-mcp.js";
+export {
+  startA2aUpstream,
