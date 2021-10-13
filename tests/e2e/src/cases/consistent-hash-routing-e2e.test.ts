@@ -81,3 +81,5 @@ describe("consistent-hash routing + priority tiers e2e", () => {
 
   async function createMember(
     displayName: string,
+    upstream: OpenAiUpstream,
+    extra: Record<string, unknown> = {},

@@ -49,3 +49,6 @@ const completion = (usage: Record<string, unknown>) => ({
 });
 
 /** The mock streams whenever it has stream events, so each mode gets its own. */
+function upstreamReporting(usage: Record<string, unknown>, stream: boolean) {
+  if (!stream) return startOpenAiUpstream({ nonStreamBody: completion(usage) });
+  const chunk = (body: Record<string, unknown>) =>

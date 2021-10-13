@@ -29,3 +29,7 @@
 //! - [ ] D6.4 — Per-PK `api_version` override. Today the bridge pins
 //!   `AzureUpstreamRef::DEFAULT_API_VERSION` (GA). Follow-up will
 //!   accept an explicit version from `provider_key.api_base` query
+//!   string or a dedicated PK field.
+//!
+//! # Why Azure-OpenAI is a separate `Adapter::AzureOpenai` family bridge
+//!

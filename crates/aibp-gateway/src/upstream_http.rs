@@ -181,3 +181,7 @@ fn base_client_builder() -> reqwest::ClientBuilder {
         b = b.pool_max_idle_per_host(n);
     }
     b
+}
+
+/// Layer the outbound trust decision onto a builder. Split out so the
+/// per-ProviderKey clients get byte-for-byte the same treatment as the
