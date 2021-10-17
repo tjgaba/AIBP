@@ -104,3 +104,7 @@ const MODELS: Record<string, Seeded> = {
         type: "error",
         error: { type: "overloaded_error", message: "Overloaded right now" },
       },
+    },
+    kind: "anthropic",
+  },
+  "ib-responses-native-failed-ns": {

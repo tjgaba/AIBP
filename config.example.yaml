@@ -199,3 +199,5 @@ observability:
   access_log: true
   metrics:
     # Complete label lists per metric. Omitted metrics retain their defaults.
+    # Restart after changing labels. [] removes all optional business labels;
+    # gauges retain required identity labels, and the two time-to-first-token
