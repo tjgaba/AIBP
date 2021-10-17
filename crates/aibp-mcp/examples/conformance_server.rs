@@ -68,3 +68,7 @@ fn conformance_result(name: &str) -> Option<(serde_json::Value, bool)> {
         )),
         "test_image_content" => Some((
             serde_json::json!([
+                { "type": "image", "data": TEST_PNG_BASE64, "mimeType": "image/png" }
+            ]),
+            false,
+        )),

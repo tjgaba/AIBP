@@ -68,3 +68,4 @@ describe("gauge retirement e2e: a deleted key stops reporting", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

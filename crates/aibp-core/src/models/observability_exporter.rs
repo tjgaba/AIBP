@@ -175,3 +175,6 @@ fn default_ddsource() -> String {
 /// Default per-field content cap for a Datadog exporter: 128 KiB.
 const fn default_dd_content_max_bytes() -> u32 {
     128 * 1024
+}
+
+/// Object-storage exporter configuration for S3, GCS, Azure Blob, and compatible S3 backends.
