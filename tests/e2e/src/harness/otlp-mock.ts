@@ -56,3 +56,5 @@ export interface MockOtlpOptions {
 }
 
 export interface MockOtlp {
+  url: string;
+  spans: CapturedSpan[];

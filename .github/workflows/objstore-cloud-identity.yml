@@ -23,3 +23,6 @@
 #   AIBP_E2E_OIDC_AWS_ROLE_ARN   IAM role to assume (trusts repo:api7/aibp via GitHub OIDC)
 #   AIBP_E2E_OBJSTORE_S3_BUCKET  the S3 test bucket (reused from the credential_ref job)
 #   AIBP_E2E_OBJSTORE_S3_REGION  the bucket's region (configure-aws-credentials requires it)
+name: objstore-cloud-identity
+
+on:
