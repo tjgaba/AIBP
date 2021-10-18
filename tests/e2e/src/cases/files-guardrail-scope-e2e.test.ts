@@ -87,3 +87,6 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
         return res.end(
           JSON.stringify({
             id: "file-e2e-in",
+            object: "file",
+            purpose: "batch",
+            filename: echoed,

@@ -49,3 +49,6 @@ impl PolicyIndex {
             let parent = match dimension {
                 PolicyDimension::Model => input.routing_parent_model,
                 PolicyDimension::ModelName => input.routing_parent_model_name,
+                _ => None,
+            };
+            for value in [input.get(dimension), parent].into_iter().flatten() {

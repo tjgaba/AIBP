@@ -58,3 +58,7 @@ describe("metric name labels resolve from the named documents", () => {
         aibp_deployment_requests_total: ["model", "provider_key_id", "provider_key_name"],
         aibp_ratelimit_rejections_total: ["layer", "policy_id", "policy_name"],
         aibp_ratelimit_remaining_requests: ["api_key_id", "api_key_name", "model"],
+      }),
+    } });
+    seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.update("teams", teamId, { name: "Platform" });
