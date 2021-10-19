@@ -71,3 +71,6 @@ describe("cost-aware (least_cost) routing e2e", () => {
     await seed.createModel({
       display_name: displayName,
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: providerKey.id,
+      ...extra,

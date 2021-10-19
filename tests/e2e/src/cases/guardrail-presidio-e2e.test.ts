@@ -95,3 +95,7 @@ async function startPresidioMock(): Promise<PresidioMock> {
         const ssnAt = text.indexOf(SSN);
         if (ssnAt >= 0) {
           results.push({
+            entity_type: "US_SSN",
+            start: ssnAt,
+            end: ssnAt + SSN.length,
+            score: 0.9,
