@@ -52,3 +52,6 @@ async function startModerationMock(
 ): Promise<ModerationMock> {
   const mock = {
     requests: 0,
+  } as ModerationMock;
+  const server: Server = createServer((req, res) => {
+    req.on("data", () => {});

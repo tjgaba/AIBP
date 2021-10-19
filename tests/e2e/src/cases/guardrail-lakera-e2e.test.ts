@@ -63,3 +63,6 @@ async function startLakeraMock(): Promise<LakeraMock> {
       } catch {
         // leave defaults
       }
+      requests.push({
+        auth: req.headers.authorization,
+        projectId,
