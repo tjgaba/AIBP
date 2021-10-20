@@ -75,3 +75,5 @@ describe("cache streaming bypass e2e: streaming responses are never cached", () 
     // — keeps the receivedRequests counts unambiguous per path.
     const streamMock = await startOpenAiUpstream({
       streamEvents: SSE_EVENTS,
+    });
+    const nonStreamMock = await startOpenAiUpstream();

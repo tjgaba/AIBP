@@ -116,3 +116,7 @@ describe("model group via passthrough endpoints e2e (#471)", () => {
     });
   }
 
+  async function createAnthropicModel(
+    displayName: string,
+    upstream: OpenAiUpstream,
+  ): Promise<void> {
