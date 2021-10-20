@@ -264,3 +264,7 @@ impl DatadogSink {
             for (key, value) in [
                 ("gen_ai.input.messages", &enc.structured.input_messages),
                 (
+                    "gen_ai.system_instructions",
+                    &enc.structured.system_instructions,
+                ),
+                ("gen_ai.tool.definitions", &enc.structured.tool_definitions),

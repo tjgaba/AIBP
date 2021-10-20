@@ -368,3 +368,5 @@
         "output_per_1k"
       ],
       "type": "object"
+    },
+    "OnEmbeddingFailure": {
