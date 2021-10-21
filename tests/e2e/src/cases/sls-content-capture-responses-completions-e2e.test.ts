@@ -112,3 +112,6 @@ function bridgeStreamEvents(): string[] {
     "[DONE]",
   ];
 }
+
+async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<Response> {
+  return fetch(`${app.proxyUrl}${path}`, {

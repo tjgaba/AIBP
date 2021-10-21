@@ -29,3 +29,6 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 function chatBody(content: string) {
+  return {
+    id: `cmpl-${content}`,
+    object: "chat.completion",
