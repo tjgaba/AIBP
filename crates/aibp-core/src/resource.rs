@@ -25,3 +25,4 @@ pub trait Resource: Send + Sync + 'static {
     /// trait keeps the method because the snapshot's index construction is
     /// generic over it.
     fn id(&self) -> &str;
+

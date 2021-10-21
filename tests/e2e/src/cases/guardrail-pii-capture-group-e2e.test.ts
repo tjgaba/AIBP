@@ -40,3 +40,6 @@ const NEGATIVES =
 // Mixed prompt: an English hit, the negatives, and a Chinese hit.
 const PROMPT = `EDA version: 12.1 ${NEGATIVES} 工具版本：2022.4 结束`;
 const PROMPT_MASKED = `EDA version: *** ${NEGATIVES} 工具版本：*** 结束`;
+
+// The model reply embeds the JSON key-value form.
+const REPLY_JSON = `{"tool":"vcs","version": "12.1","cells":42}`;

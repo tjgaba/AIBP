@@ -78,3 +78,4 @@ describe("passthrough guardrail (#911 [6])", () => {
       display_name: "pt-gr",
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
