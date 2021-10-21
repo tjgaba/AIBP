@@ -131,3 +131,7 @@ fn model_list(state: &ProxyState, auth: &AuthenticatedKey) -> Json<ModelList> {
         data,
     })
 }
+
+#[cfg(test)]
+mod tests {
+
