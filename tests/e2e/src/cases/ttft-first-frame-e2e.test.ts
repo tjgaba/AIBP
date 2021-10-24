@@ -174,3 +174,5 @@ const CHAT_GAP_MS = 900;
  */
 function responsesSilentThinkingStream(): string[] {
   return [
+    JSON.stringify({ type: "response.created", response: { id: "resp_ttft" } }),
+    JSON.stringify({

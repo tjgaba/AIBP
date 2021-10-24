@@ -203,3 +203,4 @@ impl RoutingTelemetry {
         // Mint the attempt's span id and stamp its start at the real
         // dispatch boundary (AIBP-Cloud#1279).
         if let Some(trace) = &self.trace {
+            trace.start_attempt(index);
