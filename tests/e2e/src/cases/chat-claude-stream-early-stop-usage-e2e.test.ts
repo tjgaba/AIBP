@@ -55,3 +55,5 @@ function startFrames(): string {
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "two, " } },
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "three." } },
   ]
+    .map((f) => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`)
+    .join("");

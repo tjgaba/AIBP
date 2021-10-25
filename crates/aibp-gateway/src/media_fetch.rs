@@ -316,3 +316,4 @@ pub async fn fetch_urls(
     if !settings().enabled {
         return Ok(FetchedMedia::default());
     }
+    let mut counts: HashMap<String, usize> = HashMap::new();
