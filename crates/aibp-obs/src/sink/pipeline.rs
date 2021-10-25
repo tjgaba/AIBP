@@ -239,3 +239,7 @@ impl SinkHandle {
 pub struct SinkPipeline {
     sink: Arc<dyn ObservabilitySink>,
     cfg: PipelineConfig,
+    rx: mpsc::Receiver<Arc<SinkRecord>>,
+    stats: Arc<SinkStats>,
+    metrics: Option<Metrics>,
+    redactor: ErrorRedactor,

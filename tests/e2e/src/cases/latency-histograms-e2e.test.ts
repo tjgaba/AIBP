@@ -107,3 +107,7 @@ describe("latency histograms e2e: bucketed TTFT + e2e latency (#1011)", () => {
         }),
         JSON.stringify({
           id: "chatcmpl-histo-bridge",
+          object: "chat.completion.chunk",
+          model: "deepseek-chat",
+          choices: [{ index: 0, delta: { content: "bridged reply" }, finish_reason: null }],
+        }),

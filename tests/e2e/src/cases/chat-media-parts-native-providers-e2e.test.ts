@@ -365,3 +365,6 @@ describe("chat media content parts → native provider media shapes", () => {
       },
     ]);
   });
+
+  test("gemini: an image reaches it through /v1/messages and /v1/responses too", async (ctx) => {
+    if (!ready(ctx)) return;
