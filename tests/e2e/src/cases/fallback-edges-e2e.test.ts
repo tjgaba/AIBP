@@ -76,3 +76,5 @@ describe("fallback edge cases e2e", () => {
     // not from the caller's own bad input. A 400 means "your request
     // is malformed"; falling over to a different upstream and getting
     // a 200 there would tell the caller "you know what, try again, it
+    // worked the second time" — which is misleading.
+    const badRequestUpstream = await startOpenAiUpstream({

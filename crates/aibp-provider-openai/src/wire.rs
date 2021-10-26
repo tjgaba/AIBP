@@ -694,3 +694,4 @@ impl ChoiceToolCallIndexer {
 /// them in order: each chunk holds an optional reasoning run followed by an
 /// optional text run, which every renderer writes in that order.
 ///
+/// A `reasoning_content` (or `reasoning`) field wins over reasoning parts,

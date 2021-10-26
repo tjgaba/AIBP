@@ -116,3 +116,6 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
       eventDelayMs: 50,
     });
     const streamPk = await seed.createProviderKey({
+      display_name: "gr-out-stream-e2e-pk",
+      secret: "sk-mock",
+      api_base: `${streamUpstream.baseUrl}/v1`,
