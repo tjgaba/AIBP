@@ -57,3 +57,5 @@ describe("openai SDK compat: drive gateway through real client", () => {
     app = await spawnApp({});
     const seed = new SeedClient(etcd, app.etcdPrefix);
 
+    // Two ProviderKeys → two Models — keeps `receivedRequests` on each
+    // mock unambiguous so the assertion below proves the SDK hit the

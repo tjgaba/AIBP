@@ -18,3 +18,5 @@ use std::sync::LazyLock;
 
 const BUILD_VERSION_STAMP: Option<&str> = option_env!("AIBP_BUILD_VERSION");
 const BUILD_SHA_STAMP: Option<&str> = option_env!("AIBP_BUILD_SHA");
+
+/// Version the binary reports about itself.

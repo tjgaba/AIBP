@@ -63,3 +63,5 @@ async function startEmbeddingMock(): Promise<{ baseUrl: string; close(): Promise
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     close: () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  };
+}
