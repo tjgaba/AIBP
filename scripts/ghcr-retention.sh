@@ -79,3 +79,7 @@ gh_read() {
     fi
     echo "::warning::gh api $what failed ($(tail -n1 "$work/gh.err")), attempt $attempt of $GH_ATTEMPTS; retrying in ${delay}s" >&2
     sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
+  cat "$work/gh.err" >&2

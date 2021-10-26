@@ -50,3 +50,6 @@ BENCH_FLAMEGRAPH="${BENCH_FLAMEGRAPH:-0}"
 # shellcheck source=/dev/null
 source "$ENTRANT_DIR/entrant.sh"
 # shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+# The name is spliced verbatim into meta.json and every JSONL record; a
