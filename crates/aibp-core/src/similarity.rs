@@ -53,3 +53,6 @@ pub fn best_similarity<'a>(
     best_similarity_by(probe, prototypes.into_iter().map(|p| ((), p))).map(|(_, score)| score)
 }
 
+/// The item whose vector has the highest cosine similarity to `probe`.
+///
+/// This is the keyed form of [`best_similarity`]: callers that need the
