@@ -780,3 +780,6 @@ pub async fn speech(
                 "/v1/audio/speech",
                 crate::request_metrics::Caller::new(&auth),
                 last_target.upstream(metric_model.as_ref(), false, routing.fallback_count() > 0),
+                status,
+                elapsed,
+            );

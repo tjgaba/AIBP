@@ -175,3 +175,6 @@ describe("jwt auth e2e: OIDC trust providers + jwt_subject key binding", () => {
     const readyKey = "sk-jwt-ready-probe";
     await seed.createApiKey({
       key_hash: createHash("sha256").update(readyKey).digest("hex"),
+      allowed_models: [],
+    });
+    const proxy = new ProxyClient(app.proxyUrl, readyKey);
