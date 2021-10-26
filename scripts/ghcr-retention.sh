@@ -83,3 +83,4 @@ gh_read() {
     delay=$((delay * 2))
   done
   cat "$work/gh.err" >&2
+  cat "$work/gh.out"

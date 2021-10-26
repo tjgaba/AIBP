@@ -118,3 +118,5 @@ async function startUpstream(): Promise<{ server: Server; baseUrl: string }> {
       });
     }
     // Anthropic.
+    if (path.startsWith("/ant/")) {
+      if (path.endsWith("/count_tokens")) {

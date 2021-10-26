@@ -91,3 +91,7 @@ impl DnsCache {
         loop {
             if let Some(answer) = waiting.borrow_and_update().clone() {
                 return answer;
+            }
+            if waiting.changed().await.is_err() {
+                // The lookup died without settling. Clear the name so the
+                // next caller starts a new one instead of waiting on a
