@@ -102,3 +102,5 @@ fn inflight() -> &'static Mutex<HashMap<String, Flight>> {
     INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// SHA-256 over every input that shapes the exchanged token, each
+/// length-prefixed so no field value can shift a boundary. Nothing secret

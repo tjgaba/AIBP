@@ -95,3 +95,6 @@ impl DnsCache {
             if waiting.changed().await.is_err() {
                 // The lookup died without settling. Clear the name so the
                 // next caller starts a new one instead of waiting on a
+                // receiver nothing will ever send to.
+                self.names.lock().expect("dns cache").remove(host);
+                return Err(format!("resolving {host} did not finish"));
