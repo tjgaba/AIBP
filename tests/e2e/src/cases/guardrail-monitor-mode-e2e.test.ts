@@ -29,3 +29,6 @@ const FORBIDDEN_WORD = "supersecret";
 
 function guardrailBody(enforcementMode: "block" | "monitor") {
   return {
+    name: "gr-monitor-e2e",
+    enabled: true,
+    hook_point: "input",

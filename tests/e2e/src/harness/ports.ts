@@ -15,3 +15,4 @@ import { createServer } from "node:net";
 // Instead, carve a disjoint port range per vitest fork
 // (`VITEST_POOL_ID`; pid fallback outside vitest) and hand out ports
 // from a monotonic cursor within that range, verifying each is
+// actually bindable. No two in-run processes can be issued the same

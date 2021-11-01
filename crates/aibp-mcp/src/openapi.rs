@@ -238,3 +238,4 @@ impl OpenApiBridge {
             McpAuthType::OAuth2TokenExchange => {
                 request.bearer_auth(self.token_exchange().token(deadline).await?)
             }
+        };

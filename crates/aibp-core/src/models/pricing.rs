@@ -107,3 +107,6 @@ impl PricingIndex {
             .and_then(|key| self.get(key))
             .or(model.cost.as_ref())
     }
+
+    pub fn len(&self) -> usize {
+        self.by_key.len()
