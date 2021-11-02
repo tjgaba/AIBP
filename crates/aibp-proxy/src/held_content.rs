@@ -310,3 +310,7 @@ impl ResponsesHeldContent {
                 ResponsesCarrierMode::Delta,
             ),
             Some("response.mcp_call_arguments.delta") => self.observe_event_tool(
+                event,
+                "mcp_call",
+                "arguments",
+                event.get("delta").and_then(Value::as_str),
