@@ -55,3 +55,6 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
     authorization: `Bearer ${CALLER_PLAINTEXT}`,
     "content-type": "application/json",
   };
+
+  const submit = async (model: string, extra: Record<string, unknown> = {}) =>
+    fetch(`${app!.proxyUrl}/v1/videos`, {

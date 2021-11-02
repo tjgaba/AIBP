@@ -783,3 +783,4 @@ pub async fn speech(
                 status,
                 elapsed,
             );
+            // Per #655 parity: surface the failed request in Logs with a
