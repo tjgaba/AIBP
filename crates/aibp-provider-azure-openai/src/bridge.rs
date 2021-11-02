@@ -558,3 +558,7 @@ fn parse_azure_error_code(body: &[u8]) -> Option<String> {
         code: Option<String>,
         #[serde(rename = "inner_error")]
         inner_error: Option<InnerInner>,
+        innererror: Option<InnerInner>,
+    }
+    #[derive(serde::Deserialize)]
+    struct InnerInner {

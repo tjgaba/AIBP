@@ -168,3 +168,6 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
     };
     // Caller-side: response byte-for-byte from upstream. Per docs
     // §4.7 the gateway is a pass-through for the response body;
+    // any normalisation here would silently change relevance
+    // scores and break RAG ranking.
+    expect(body.id).toBe("rerank-resp-01");
