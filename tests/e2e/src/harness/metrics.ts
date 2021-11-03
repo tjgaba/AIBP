@@ -31,3 +31,5 @@ export async function scrapeMetrics(
     for (const pair of m[3]?.match(/[a-z_]+="[^"]*"/g) ?? []) {
       const eq = pair.indexOf("=");
       labels[pair.slice(0, eq)] = pair.slice(eq + 2, -1);
+    }
+    out.push({ name: m[1], labels, value: Number(m[4]) });

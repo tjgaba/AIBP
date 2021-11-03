@@ -121,3 +121,6 @@ async function startAliyunMock(): Promise<AliyunMock> {
           Data: {
             RiskLevel: risky ? "high" : "none",
             Result: risky
+              ? [
+                  {
+                    Label: "inappropriate_oral",

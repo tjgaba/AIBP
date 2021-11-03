@@ -108,3 +108,7 @@ const MODELS: Record<string, Seeded> = {
     kind: "anthropic",
   },
   "ib-responses-native-failed-ns": {
+    upstream: {
+      nonStreamBody: {
+        id: "resp_failed",
+        object: "response",
