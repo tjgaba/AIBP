@@ -40,3 +40,7 @@ describe("guardrail block log lines name the guardrail", () => {
         choices: [
           {
             index: 0,
+            message: { role: "assistant", content: `here is ${FORBIDDEN}` },
+            finish_reason: "stop",
+          },
+        ],

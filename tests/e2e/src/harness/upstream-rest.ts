@@ -35,3 +35,7 @@ export async function startRestUpstream(): Promise<RestUpstream> {
   );
   const address = httpServer.address();
   if (address === null || typeof address === "string") {
+    throw new Error("rest upstream: no listen address");
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,

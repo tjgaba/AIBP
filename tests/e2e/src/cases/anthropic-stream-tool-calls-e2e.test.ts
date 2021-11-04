@@ -114,3 +114,7 @@ const TOOLS = [
     },
   },
   { type: "function", function: { name: "get_time", parameters: { type: "object", properties: {} } } },
+];
+
+interface AssembledCall {
+  id?: string;
