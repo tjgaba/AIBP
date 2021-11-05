@@ -80,3 +80,5 @@ interface MockDatadog {
 
 /** Stand up a mock Datadog Logs intake on a free loopback port. */
 async function startMockDatadog(): Promise<MockDatadog> {
+  const requests: CapturedLog[] = [];
+  const server: Server = createServer((req, res) => {
