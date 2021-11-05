@@ -73,3 +73,6 @@ describe("embedding failure logs keep the upstream's echo of the prompt out", ()
         model: "gpt-4o-mini",
         choices: [
           {
+            index: 0,
+            message: { role: "assistant", content: "ok" },
+            finish_reason: "stop",

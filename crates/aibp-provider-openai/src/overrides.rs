@@ -168,3 +168,6 @@ pub fn apply_stream_done_marker_policy(
 /// drop user intent.
 pub fn apply_content_list_to_string(body: &mut Value) {
     let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    let Some(messages) = obj.get_mut("messages").and_then(|m| m.as_array_mut()) else {
