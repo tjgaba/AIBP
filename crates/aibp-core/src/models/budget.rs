@@ -88,3 +88,7 @@ impl BudgetScope {
             Self::ApiKey => "api_key",
             Self::Member => "member",
             Self::Team => "team",
+            Self::TeamMember => "team_member",
+            Self::Tag => "tag",
+            Self::ProviderKey => "provider_key",
+        }
