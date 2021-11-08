@@ -72,3 +72,6 @@ describe("a refused request shape is described as a request error", () => {
       res.end(JSON.stringify({ error: { message: "upstream must not be reached" } }));
     });
     await new Promise<void>((resolve) => upstream!.listen(0, "127.0.0.1", resolve));
+    const addr = upstream.address();
+    if (addr === null || typeof addr === "string") throw new Error("no port");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
