@@ -42,3 +42,6 @@ describe("allowed_models e2e: 403 on disallowed model, upstream untouched", () =
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
 
+    // Single ProviderKey + two Models. They share the upstream so
+    // upstream.receivedRequests is a single source of truth — if the
+    // forbidden call leaks through, it will register here.

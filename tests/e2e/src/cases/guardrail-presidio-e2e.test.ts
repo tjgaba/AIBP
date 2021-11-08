@@ -99,3 +99,7 @@ async function startPresidioMock(): Promise<PresidioMock> {
             start: ssnAt,
             end: ssnAt + SSN.length,
             score: 0.9,
+          });
+        }
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");

@@ -94,3 +94,5 @@ describe("api key lifecycle e2e: expired/disabled keys fail closed, secret swap 
    * Lifecycle-rejected keys never return 200, so propagation is
    * confirmed by the response being the expected lifecycle 401
    * (`error.code`) rather than the unknown-token 401 (no code). */
+  async function seedKey(
+    plaintext: string,

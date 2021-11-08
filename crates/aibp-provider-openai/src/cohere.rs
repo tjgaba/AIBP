@@ -21,3 +21,6 @@ pub fn is_cohere(provider: &str) -> bool {
 }
 
 /// The host root of a Cohere `api_base`: trailing slashes and a
+/// `/compatibility/v1`, `/v1` or `/v2` suffix removed.
+pub fn api_root(base: &str) -> &str {
+    let trimmed = base.trim().trim_end_matches('/');
