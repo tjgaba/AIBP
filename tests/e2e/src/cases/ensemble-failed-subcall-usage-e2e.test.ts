@@ -67,3 +67,5 @@ const judgeOk = (stream: boolean) => (stream ? "efs-judge-ok-stream" : "efs-judg
 // row of a failed request names no kind and no model.
 type Row = [string, string, string, string];
 
+interface Scenario {
+  name: string;

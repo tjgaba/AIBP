@@ -52,3 +52,5 @@
         "auto_dump": {
           "dir": "/var/lib/aibp/heap",
           "enabled": true,
+          "keep": 5,
+          "thresholds": [

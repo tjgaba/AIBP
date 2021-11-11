@@ -103,3 +103,5 @@ async function startPresidioMock(): Promise<PresidioMock> {
         }
         res.statusCode = 200;
         res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify(results));
+        return;
