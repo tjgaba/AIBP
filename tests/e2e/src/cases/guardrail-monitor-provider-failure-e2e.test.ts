@@ -55,3 +55,4 @@ async function startModerationMock(
   } as ModerationMock;
   const server: Server = createServer((req, res) => {
     req.on("data", () => {});
+    req.on("end", () => {

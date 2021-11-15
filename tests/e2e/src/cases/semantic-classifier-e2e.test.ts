@@ -209,3 +209,5 @@ function field(line: string, name: string): string | undefined {
 
 describe("semantic classifier e2e", () => {
   let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
