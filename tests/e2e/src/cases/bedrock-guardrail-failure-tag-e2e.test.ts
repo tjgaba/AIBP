@@ -60,3 +60,6 @@ async function startDenyingSts(): Promise<{ url: string; server: Server; calls: 
 
 async function startFailingBedrock(): Promise<{ url: string; server: Server }> {
   const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      const id = /\/guardrail\/([^/]+)\//.exec(req.url ?? "")?.[1] ?? "";

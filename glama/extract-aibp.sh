@@ -16,3 +16,7 @@ case "$(uname -m)" in
   x86_64) ARCH=amd64 ;;
   aarch64|arm64) ARCH=arm64 ;;
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+MANIFEST=$(manifest "${VERSION}")
+SUB=$(printf '%s' "$MANIFEST" | ARCH="$ARCH" python -c 'import os,sys,json
+m = json.load(sys.stdin)
