@@ -112,3 +112,5 @@ impl Boundary {
     }
 }
 
+/// What a request's tags said, recorded while removing them.
+#[derive(Debug, Default)]
