@@ -217,3 +217,6 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
 /// `a2a-version` is the gateway's OWN announcement of the wire version the
 /// agent is pinned to in `protocol_version`, and the agent reads it to pick
 /// the envelope shape it answers in. A caller's copy relayed alongside would
+/// let the caller override that pin — the agent would answer in a format the
+/// operator did not configure, or refuse the call outright — so it is refused
+/// however broad the pattern is.

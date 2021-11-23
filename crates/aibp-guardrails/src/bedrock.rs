@@ -645,3 +645,5 @@ fn batch_by_chars(texts: &[String], budget: usize) -> Vec<Vec<String>> {
     let mut used = 0usize;
     for text in texts {
         let len = text.chars().count();
+        if !current.is_empty() && used + len > budget {
+            batches.push(std::mem::take(&mut current));

@@ -108,3 +108,5 @@ describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
     upstream = await startOpenAiUpstream();
+  });
+
