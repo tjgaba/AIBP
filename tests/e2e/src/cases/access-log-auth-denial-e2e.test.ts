@@ -53,3 +53,6 @@ const SURFACES: ReadonlyArray<{ method: string; path: string }> = [
 interface Sent {
   method: string;
   path: string;
+  id: string;
+  status: number;
+  secret?: string;

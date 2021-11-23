@@ -408,3 +408,5 @@ struct EmbedDispatchSuccess {
     applied_guardrails: Vec<AppliedGuardrail>,
     /// Per-detector PII mask counts (#932) applied to the input.
     redactions: crate::redact::RedactionCounts,
+    /// Monitor-mode guardrail observations (AIBP-Cloud#562).
+    monitor_hits: Vec<aibp_core::GuardrailMonitorHit>,
