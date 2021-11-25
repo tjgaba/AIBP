@@ -310,3 +310,5 @@ fn placeholder_env_var_collision_across_identities_warns() {
 #[test]
 fn default_export_emits_no_live_provider_secret() {
     let snap = AibpSnapshot::new();
+    snap.provider_keys.insert(ResourceEntry::new(
+        "pk-1",

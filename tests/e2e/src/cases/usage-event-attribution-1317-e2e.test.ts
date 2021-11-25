@@ -123,3 +123,5 @@ describe("usage-event and cancel attribution #1317 e2e", () => {
       secret: "sk-mock",
       api_base: `${slow.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: SLOW_MODEL,

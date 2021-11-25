@@ -28,3 +28,7 @@ pub mod models;
 pub mod resource;
 pub mod sched;
 pub mod similarity;
+pub mod snapshot;
+pub mod version;
+pub mod wildcard;
+
