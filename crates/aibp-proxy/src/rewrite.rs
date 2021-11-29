@@ -81,3 +81,5 @@ pub async fn rewrite_request_uri(
             if !host
                 .as_deref()
                 .is_some_and(|host| aibp_core::host::matches(hosts, host))
+            {
+                return None;

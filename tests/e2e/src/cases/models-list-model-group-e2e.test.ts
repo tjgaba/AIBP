@@ -47,3 +47,6 @@ interface ModelListBody {
 }
 
 function idsOf(body: unknown): string[] {
+  const data = (body as ModelListBody | null)?.data ?? [];
+  return data.map((m) => String(m.id));
+}
