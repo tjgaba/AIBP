@@ -25,3 +25,5 @@ export class AdminClient {
     // (which carries `display_name`, `provider`, etc.), so unwrap it.
     const entries = await this.json<Array<{ id: string; value: Record<string, unknown> }>>(
       "GET",
+      "/admin/v1/models",
+    );

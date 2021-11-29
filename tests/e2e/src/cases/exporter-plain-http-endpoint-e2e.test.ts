@@ -68,3 +68,6 @@ async function startS3Receiver(): Promise<S3Receiver> {
 
 async function waitFor<T>(probe: () => T | undefined, what: string): Promise<T> {
   const deadline = Date.now() + 20_000;
+  for (;;) {
+    const hit = probe();
+    if (hit !== undefined) return hit;

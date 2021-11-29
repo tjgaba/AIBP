@@ -55,3 +55,5 @@ const CALLER_KEY_HASH = createHash("sha256")
 
 // A short fixed-content embedding response is fine — the test
 // doesn't validate numerical accuracy, just the shape that reaches
+// the SDK.
+const FLOAT_VECTOR = [0.1, -0.2, 0.3, 0.4, -0.5];

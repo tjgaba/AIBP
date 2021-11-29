@@ -1798,3 +1798,7 @@ async fn anthropic_passthrough_dispatch(
         // the real counts at end-of-stream).
         Ok(DispatchOutcome {
             response,
+            provider_label,
+            upstream_protocol: wire_protocol,
+            provider_key_id: pk_id.to_string(),
+            upstream_model: upstream_model.clone(),
