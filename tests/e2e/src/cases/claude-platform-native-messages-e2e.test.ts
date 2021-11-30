@@ -228,3 +228,5 @@ async function startUpstream(): Promise<Upstream> {
         };
         res.end(Buffer.concat(events.map(invokeChunk)));
         return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });

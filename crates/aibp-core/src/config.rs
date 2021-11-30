@@ -1387,3 +1387,6 @@ impl ObservabilityConfig {
     }
     fn default_log_level() -> String {
         "info".into()
+    }
+    const fn default_access_log() -> bool {
+        true
