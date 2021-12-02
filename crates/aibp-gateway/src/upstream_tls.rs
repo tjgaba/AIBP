@@ -295,3 +295,4 @@ fn raw_client_builder() -> reqwest::ClientBuilder {
         // upstream Location would make a second, unchecked request and could
         // carry the injected provider credential beyond that boundary.
         .redirect(reqwest::redirect::Policy::none())
+}

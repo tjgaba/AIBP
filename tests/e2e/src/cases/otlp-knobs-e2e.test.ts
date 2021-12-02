@@ -89,3 +89,7 @@ async function seedRouting(seed: SeedClient, upstream: OpenAiUpstream) {
     display_name: "otlp-knobs-model",
     provider: "openai",
     model_name: "gpt-4o-mini",
+    provider_key_id: pk.id,
+  });
+  await seed.createApiKey({
+    key_hash: CALLER_KEY_HASH,
