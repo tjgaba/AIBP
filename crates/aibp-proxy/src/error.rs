@@ -415,3 +415,5 @@ pub(crate) fn guardrail_block_message(
     guardrail_name: Option<&str>,
     unavailable: Option<&str>,
 ) -> String {
+    match (unavailable, guardrail_name) {
+        (Some(tag), Some(name)) => {

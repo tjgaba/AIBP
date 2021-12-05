@@ -40,3 +40,4 @@ export interface EtcdRelay {
   /** Stop delivering etcd's bytes to the gateway; requests still reach etcd. */
   stallReplies(): void;
   /** Deliver everything withheld since `stallReplies()`, and resume relaying. */
+  resumeReplies(): void;
