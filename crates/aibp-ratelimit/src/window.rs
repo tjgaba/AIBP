@@ -52,3 +52,6 @@ impl FixedWindowCounter {
         let would_be = self.count.saturating_add(delta);
         if would_be > limit {
             let remainder = self
+                .window_secs
+                .saturating_sub(now_secs.saturating_sub(self.window_start));
+            return WindowCheck::Full {

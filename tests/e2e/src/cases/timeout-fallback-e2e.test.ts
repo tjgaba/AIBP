@@ -69,3 +69,6 @@ function finish(): string {
   });
 }
 
+function streamFor(content: string): string[] {
+  return [chunk(content), finish(), "[DONE]"];
+}

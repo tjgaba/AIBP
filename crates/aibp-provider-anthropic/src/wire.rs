@@ -1468,3 +1468,7 @@ pub fn translate_openai_tools_to_anthropic(
                 return None;
             }
             let function = t.get("function")?.as_object()?;
+            let name = function.get("name")?.as_str()?;
+            let mut anthropic_tool = serde_json::Map::new();
+            anthropic_tool.insert("name".into(), name.into());
+            if let Some(desc) = function.get("description") {
