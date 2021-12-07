@@ -90,3 +90,7 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
       display_name: "completions-legacy-pk",
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "completions-legacy-model",
+      provider: "openai",
