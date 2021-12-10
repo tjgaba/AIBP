@@ -55,3 +55,7 @@ impl LiveJwtBindings {
         &self,
         table: &ResourceTable<ApiKey>,
         provider: &str,
+        subject: &str,
+    ) -> (Option<Entry>, bool) {
+        let index = self.for_table(table);
+        match index

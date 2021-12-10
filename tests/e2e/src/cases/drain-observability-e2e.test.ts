@@ -64,3 +64,7 @@ function chat(proxyUrl: string, headers: Record<string, string> = {}): Promise<R
     }),
   });
 }
+
+/** The access-log line for `requestId`, or undefined while it is absent. */
+function accessLogFor(output: string, requestId: string): string | undefined {
+  return output
