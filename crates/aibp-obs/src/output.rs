@@ -182,3 +182,4 @@ impl OutputCollector {
     fn admit(&mut self, len: usize) -> bool {
         if self.truncated {
             return false;
+        }

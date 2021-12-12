@@ -391,3 +391,7 @@ fn apply_outbound_overrides(
     if reasoning_model {
         crate::reasoning::apply_reasoning_token_cap(body);
     }
+    if let Some(r) = request {
+        apply_param_renames(body, &r.param_renames);
+        if let Some(constraints) = &r.param_constraints {
+            apply_param_constraints(body, constraints);

@@ -164,3 +164,6 @@ impl SemanticCacheStore for MemorySemanticCache {
         );
         Ok(best.and_then(|(entry, similarity)| {
             // `> 0.0` (not just `>= threshold`): 0.0 is the degenerate
+            // fold — see the trait docs.
+            (similarity >= threshold && similarity > 0.0).then(|| SemanticHit {
+                response: entry.response.clone(),
