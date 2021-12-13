@@ -76,3 +76,5 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
         timeout_ms: 5000,
       },
       { attach: false },
+    );
+    for (const alias of [BLOCKED, ALLOWED]) {

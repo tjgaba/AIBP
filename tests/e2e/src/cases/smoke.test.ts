@@ -30,3 +30,7 @@ function smokeResources(upstreamBase: string): string {
   return `
 _format_version: "1"
 provider_keys:
+  - display_name: smoke-openai
+    provider: openai
+    api_key: sk-mock
+    # The OpenAI bridge appends \`/chat/completions\`, so the api_base
