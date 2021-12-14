@@ -57,3 +57,6 @@ const CALLER_KEY_HASH = createHash("sha256")
 // doesn't validate numerical accuracy, just the shape that reaches
 // the SDK.
 const FLOAT_VECTOR = [0.1, -0.2, 0.3, 0.4, -0.5];
+
+// Base64 encoding of a small Float32Array — what OpenAI would
+// emit on a base64 request. Hand-pinned: a 5-float vector encoded

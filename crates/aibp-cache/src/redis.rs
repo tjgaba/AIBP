@@ -56,3 +56,6 @@ impl RedisCache {
     /// Only for a standalone exact cache. The gateway's cache subsystem
     /// also holds a vector-search connection to the same `cache.redis`,
     /// and the two must cool off together or one request pays the command
+    /// budget on each — use [`RedisCache::connect_with`] there.
+    pub async fn connect(cfg: &RedisConnConfig) -> Result<Self, CacheError> {
+        Self::connect_with(cfg, &aibp_redis::FailurePolicy::new(cfg)).await

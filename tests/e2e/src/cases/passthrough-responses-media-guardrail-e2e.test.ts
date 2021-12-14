@@ -52,3 +52,5 @@ async function startModerationSink(): Promise<ModerationSink> {
     });
   });
   const port = await pickFreePort();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);

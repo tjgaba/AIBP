@@ -17,3 +17,4 @@ pub async fn list_observability_exporters(
     let entries = state.store.list_observability_exporters().await?;
     Ok(Json(entries))
 }
+
