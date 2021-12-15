@@ -49,3 +49,7 @@ const ROW = "bypass-reason-open";
 /** `ScriptFailure::Threw`'s bounded tag — the operator's filter value. */
 const SCRIPT_TAG = "custom_script_error";
 /** The tag the proxy raises for a body it could not scan at all. */
+const UNSCANNABLE_TAG = "unscannable_body";
+
+/**
+ * Faults instead of deciding. Paired with `fail_open: true` this is the
