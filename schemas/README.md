@@ -44,3 +44,5 @@ SIGHUP. A payload that fails them — including unknown fields, where a
 resource closes them — is rejected on those paths. They are generated
 from the same producers the in-repo strict validators compile, so the
 published files and the gateway's own validators cannot drift.
+
+Four top-level resources intentionally **omit**

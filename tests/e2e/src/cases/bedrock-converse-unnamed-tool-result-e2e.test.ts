@@ -48,3 +48,7 @@ const MESSAGES = [
 ];
 const TOOLS = [
   {
+    type: "function",
+    function: { name: "get_weather", parameters: { type: "object", properties: {} } },
+  },
+];

@@ -74,3 +74,4 @@ async function startGuardMock(): Promise<GuardMock> {
         flagged = messages.some((m) => (m.content ?? "").includes(BLOCK_MARKER));
       } catch {
         // leave defaults
+      }

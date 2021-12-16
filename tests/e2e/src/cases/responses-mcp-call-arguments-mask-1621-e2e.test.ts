@@ -43,3 +43,7 @@ const STREAM_EVENTS = [
   JSON.stringify({
     type: "response.output_item.added",
     output_index: 0,
+    item: { ...MCP_ITEM, arguments: "", output: null },
+  }),
+  JSON.stringify({
+    type: "response.mcp_call_arguments.delta",
