@@ -67,3 +67,5 @@ const PROBES: Probe[] = [
   { model: GROUP_MODEL, stream: true, marker: "gbf-group-stream-9b13" },
 ];
 
+describe("guardrail_blocked e2e: a /v1/responses refusal reaches the Blocked view (#1428)", () => {
+  let upstream: OpenAiUpstream | undefined;
