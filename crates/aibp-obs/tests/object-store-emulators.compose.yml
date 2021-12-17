@@ -26,3 +26,7 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  minio-init:
+    image: minio/mc:RELEASE.2025-02-21T16-00-46Z
+    depends_on: [minio]
+    entrypoint:

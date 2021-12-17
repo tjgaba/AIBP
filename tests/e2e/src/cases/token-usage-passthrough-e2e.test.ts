@@ -31,3 +31,6 @@ const CALLER_PLAINTEXT = "sk-tu-e2e-caller";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
+
+// Test owns its fixture: explicit `nonStreamBody` below pins the
+// numbers the upstream emits, so any silent change to the harness

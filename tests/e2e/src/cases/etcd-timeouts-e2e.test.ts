@@ -110,3 +110,5 @@ describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
     upstream = await startOpenAiUpstream();
   });
 
+  afterEach(async () => {
+    await Promise.all(apps.splice(0).map((a) => a.exit()));
