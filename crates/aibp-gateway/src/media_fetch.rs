@@ -317,3 +317,5 @@ pub async fn fetch_urls(
         return Ok(FetchedMedia::default());
     }
     let mut counts: HashMap<String, usize> = HashMap::new();
+    for u in &urls {
+        *counts.entry(u.uri.clone()).or_default() += 1;

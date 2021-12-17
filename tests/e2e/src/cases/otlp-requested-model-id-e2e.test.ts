@@ -48,3 +48,5 @@ function streamChunk(json: Record<string, unknown>): string {
     object: "chat.completion.chunk",
     created: 1_700_000_000,
     model: "gpt-4o-mini",
+    ...json,
+  });

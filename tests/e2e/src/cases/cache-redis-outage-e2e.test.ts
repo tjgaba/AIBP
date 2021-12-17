@@ -194,3 +194,5 @@ const MEMORY_MODEL = "cache-outage-memory";
 // Longer than the OLD 5s cool-off and shorter than the 30s one, so the
 // window length alone decides whether the cache write pays a second
 // budget. Non-streaming completions — the only responses this cache
+// stores — routinely run this long.
+const UPSTREAM_DELAY_MS = 7_000;
