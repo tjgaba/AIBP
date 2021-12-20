@@ -62,3 +62,7 @@ describe("metric name labels resolve from the named documents", () => {
     } });
     seed = new SeedClient(etcd, app.etcdPrefix);
     await seed.update("teams", teamId, { name: "Platform" });
+    await seed.update("users", userId, { name: "Alice From Users" });
+    const pk = await seed.createProviderKey({
+      display_name: "Primary OpenAI", secret: "sk-mock", api_base: `${upstream.baseUrl}/v1`,
+    });

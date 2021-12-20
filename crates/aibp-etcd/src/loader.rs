@@ -382,3 +382,7 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                     parsed,
                     &value,
                     validate_observability_exporter_lenient,
+                    &mut stats,
+                ) {
+                    snapshot.observability_exporters.insert(entry);
+                }

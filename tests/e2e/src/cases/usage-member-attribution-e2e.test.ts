@@ -96,3 +96,7 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
         authorization: `Bearer ${credential}`,
         "content-type": "application/json",
       },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: marker }],
+      }),
