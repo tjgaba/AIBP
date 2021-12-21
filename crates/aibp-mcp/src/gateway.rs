@@ -313,3 +313,5 @@ impl ToolAcl {
     ///
     /// With no allow layer at all the ACL grants nothing: MCP access is
     /// granted explicitly, never by the absence of configuration.
+    pub fn resolve(snapshot: &AibpSnapshot, servers: &LiveMcpServerIndex, key: &ApiKey) -> Self {
+        // Grant side: pick the governing row per scope deterministically

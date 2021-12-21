@@ -30,3 +30,6 @@ const HEADER_TOKEN = "otlp-e2e-header-token";
 
 /** A port with nothing listening on it. */
 async function closedPort(): Promise<number> {
+  const srv = createNetServer();
+  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const port = (srv.address() as { port: number }).port;
