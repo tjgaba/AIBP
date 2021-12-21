@@ -159,3 +159,6 @@ pub(crate) fn caller_additional_fields(req: &ChatFormat, model_id: &str) -> Map<
 /// response that Converse returns as `additionalModelResponseFields`.
 fn additional_response_field_paths(req: &ChatFormat) -> Result<Option<Vec<String>>, BridgeError> {
     const WANT: &str = "must be an array of strings";
+    match req.extra.get("additionalModelResponseFieldPaths") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => items
