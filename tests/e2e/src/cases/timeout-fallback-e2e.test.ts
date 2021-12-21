@@ -72,3 +72,7 @@ function finish(): string {
 function streamFor(content: string): string[] {
   return [chunk(content), finish(), "[DONE]"];
 }
+
+describe("timeout fallback e2e (#554)", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;

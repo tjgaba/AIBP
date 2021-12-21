@@ -59,3 +59,7 @@ const STREAM = [
     object: "chat.completion.chunk",
     model: "gpt-4o-mini",
     choices: [],
+    usage: { prompt_tokens: 7, completion_tokens: 5, total_tokens: 12 },
+  }),
+  "[DONE]",
+];

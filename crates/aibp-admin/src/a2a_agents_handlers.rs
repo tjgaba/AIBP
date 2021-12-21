@@ -13,3 +13,6 @@ use crate::auth::AdminAuth;
 use crate::error::AdminError;
 use crate::state::AdminState;
 
+pub async fn list_a2a_agents(
+    _auth: AdminAuth,
+    State(state): State<AdminState>,
