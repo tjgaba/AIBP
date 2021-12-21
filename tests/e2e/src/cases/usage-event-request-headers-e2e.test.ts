@@ -83,3 +83,5 @@ describe("exporters record the request and upstream response headers they list",
               requestId: String(res.headers["x-aibp-request-id"] ?? ""),
             }),
           );
+        },
+      );
