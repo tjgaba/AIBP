@@ -21,3 +21,7 @@ describe("metric label cardinality for passthrough (#451)", () => {
   beforeAll(async () => {
     etcdReachable = await new EtcdClient().ping();
     if (!etcdReachable) return;
+    app = await spawnApp();
+  });
+
+  afterAll(async () => {

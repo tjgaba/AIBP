@@ -19,3 +19,6 @@ async function failingProcess(source: string) {
   await chmod(executable, 0o755);
   vi.stubEnv("AIBP_BIN", executable);
   vi.resetModules();
+  return (await import("./app.js")).spawnApp;
+}
+
