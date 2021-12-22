@@ -51,3 +51,7 @@ pub async fn playground_chat_completions(
 mod tests {
 
     use aibp_core::resource::ResourceEntry;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AdminConfig, AibpSnapshot, ApiKey, Model, ProxyConfig};
+    use aibp_gateway::Hub;
+    use aibp_provider_openai::OpenAiBridge;

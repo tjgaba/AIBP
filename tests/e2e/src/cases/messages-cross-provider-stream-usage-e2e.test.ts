@@ -51,3 +51,4 @@ function chunk(json: Record<string, unknown>): string {
 // (no usage) → usage-only frame with empty choices → [DONE].
 const STREAM_WITH_TRAILING_USAGE = [
   chunk({ choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] }),
+  chunk({ choices: [{ index: 0, delta: { content: "hello from mog-6" }, finish_reason: null }] }),

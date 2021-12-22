@@ -49,3 +49,6 @@ describe("unsupported capability e2e: an adapter that lacks the operation answer
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    // Never contacted — the refusal happens before any request is built.
