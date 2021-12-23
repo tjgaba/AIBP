@@ -26,3 +26,7 @@ pub trait Resource: Send + Sync + 'static {
     /// generic over it.
     fn id(&self) -> &str;
 
+    /// Human-readable unique name within the resource kind. Used for
+    /// `name → id` lookups and for duplicate-detection on create/update.
+    fn name(&self) -> &str;
+

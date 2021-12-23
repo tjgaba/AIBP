@@ -63,3 +63,4 @@ export interface OpenAiUpstreamOptions {
    * apart, so a spec can tell a relayed body from a buffered one: an
    * upstream that trickles its bytes is only visibly trickling
    * downstream if the gateway forwards them as they arrive. Takes
+   * precedence over `rawBody`; no Content-Length is sent.

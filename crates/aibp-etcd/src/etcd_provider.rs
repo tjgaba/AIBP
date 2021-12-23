@@ -258,3 +258,7 @@ fn provider_error(
 impl ConfigProvider for EtcdConfigProvider {
     async fn load_all(&self) -> Result<(Vec<RawEntry>, i64), ProviderError> {
         // Through `LazyEtcdClient::call`, so the read is bounded, and so
+        // a token etcd has forgotten — it restarted, or the token's TTL
+        // elapsed — is re-authenticated and retried here instead of
+        // failing every cycle until the gateway is restarted.
+        //
