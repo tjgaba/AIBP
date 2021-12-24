@@ -48,3 +48,4 @@ async function startConnectRecorder(): Promise<ConnectRecorder> {
     targets,
     close: () =>
       new Promise<void>((resolve) => {
+        server.closeAllConnections();
