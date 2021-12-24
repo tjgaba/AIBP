@@ -315,3 +315,6 @@ impl ToolAcl {
     /// granted explicitly, never by the absence of configuration.
     pub fn resolve(snapshot: &AibpSnapshot, servers: &LiveMcpServerIndex, key: &ApiKey) -> Self {
         // Grant side: pick the governing row per scope deterministically
+        // (lowest id wins) so a duplicated row — the writer enforces
+        // uniqueness — can only ever produce a stable outcome. Deny side:
+        // union across EVERY enabled row that applies to this key, so a
