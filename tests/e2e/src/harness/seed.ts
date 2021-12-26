@@ -33,3 +33,6 @@ export class SeedClient {
   }
 
   async createApiKey(
+    key: Record<string, unknown>,
+  ): Promise<{ id: string; value: Record<string, unknown> }> {
+    return this.put("api_keys", key);

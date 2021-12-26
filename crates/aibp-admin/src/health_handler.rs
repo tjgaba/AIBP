@@ -68,3 +68,5 @@ pub struct HealthResponse {
     /// Aggregate health summary — `"ok"`, `"degraded"`, or `"unhealthy"`,
     /// derived from per-model health (`models[].health`) and config
     /// freshness (`config`). See [`aggregate_status`]. `models[].health`
+    /// and `config` remain the per-dimension detail.
+    pub status: &'static str,

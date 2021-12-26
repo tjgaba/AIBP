@@ -33,3 +33,5 @@ fn allocations<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (result, count)
 }
 
+#[derive(Debug)]
+struct Item(String);
