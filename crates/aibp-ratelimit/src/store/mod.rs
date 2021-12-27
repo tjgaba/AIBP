@@ -52,3 +52,6 @@ pub(crate) const DIM_TPD: &str = "tpd";
 /// Only [`StreamLeaseRefresh::Missing`] is definitive: the member was no
 /// longer present in the shared semaphore. The passthrough SSE relay uses
 /// that signal to end an already-headed response rather than continue outside
+/// its configured concurrency limit. `Unavailable` includes backends that
+/// cannot report an outcome and Redis transport failures; those retain the
+/// rate limiter's established fail-open behavior.

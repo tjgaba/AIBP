@@ -312,3 +312,6 @@ impl UpstreamConnection {
     pub fn is_noop(&self) -> bool {
         self.resolve.is_empty() && self.tls.as_ref().is_none_or(ProviderKeyTls::is_noop)
     }
+}
+
+impl ProviderKey {
