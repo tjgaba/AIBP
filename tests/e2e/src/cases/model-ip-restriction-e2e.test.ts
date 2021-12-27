@@ -70,3 +70,5 @@ async function chat(
     }),
   });
 }
+
+describe("model IP restriction e2e (#557): allowed_cidrs gate before upstream", () => {

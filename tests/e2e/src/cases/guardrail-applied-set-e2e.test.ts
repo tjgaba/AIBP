@@ -126,3 +126,5 @@ describe("applied_guardrails on every guardrail-governed surface", () => {
     const openaiPk = await seed.createProviderKey({
       display_name: "gas-openai-pk",
       secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
