@@ -158,3 +158,4 @@ impl OpenaiModerationGuardrail {
             Ok(Ok(r)) => r,
         };
         clock.responded(resp.status());
+

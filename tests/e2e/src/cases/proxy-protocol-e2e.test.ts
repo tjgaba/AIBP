@@ -95,3 +95,6 @@ interface RawResponse {
  * Written by hand because no HTTP client lets a test put bytes ahead of
  * the request (or ahead of the TLS ClientHello).
  */
+async function rawChat(
+  port: number,
+  preamble: Buffer,

@@ -60,3 +60,6 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
     upstream = await startOpenAiUpstream();
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "ami-e2e-pk",
