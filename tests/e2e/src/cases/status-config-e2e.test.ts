@@ -164,3 +164,7 @@ describe("status/config: etcd watch source", () => {
     expect(cfg!.rejected).toHaveLength(0);
   });
 
+  test("metrics listener exposes aibp_config_* series", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;

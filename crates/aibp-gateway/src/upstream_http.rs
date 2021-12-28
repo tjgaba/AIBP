@@ -185,3 +185,5 @@ fn base_client_builder() -> reqwest::ClientBuilder {
 
 /// Layer the outbound trust decision onto a builder. Split out so the
 /// per-ProviderKey clients get byte-for-byte the same treatment as the
+/// shared one.
+pub(crate) fn apply_tls(
