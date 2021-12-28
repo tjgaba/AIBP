@@ -81,3 +81,5 @@ describe("Anthropic Messages → OpenAI upstream: effort tier reaches the upstre
     });
 
     // The caller key is seeded last, so it authenticating implies the
+    // whole seed set is in the snapshot. Gating on a `/v1/messages`
+    // call instead would fail by timeout rather than by assertion when
