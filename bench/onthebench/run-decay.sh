@@ -50,3 +50,6 @@ print(json.dumps({"model": "gpt-4o-mini",
 
 ENTRANT_NAME=aibp
 # shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+BIN="$SRC/target/release/aibp"

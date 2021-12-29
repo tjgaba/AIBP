@@ -109,3 +109,6 @@ describe("Amazon Bedrock: request fields by the target's contract", () => {
           raw,
           body,
         };
+        received.push(r);
+        const reply = respond(r);
+        res.writeHead(reply.status ?? 200, { "content-type": "application/json", ...(reply.headers ?? {}) });
