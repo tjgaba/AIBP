@@ -101,3 +101,4 @@ async fn put_then_get_preserves_null_content_through_cache() {
         logprobs: None,
         more_choices: Vec::new(),
         id: "cmpl-null-1".into(),
+        model: "openai/gpt-4o".into(),

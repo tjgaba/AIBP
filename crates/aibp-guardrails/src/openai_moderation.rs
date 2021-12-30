@@ -159,3 +159,6 @@ impl OpenaiModerationGuardrail {
         };
         clock.responded(resp.status());
 
+        let status = resp.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(clock.fail(ModerationFailure::Throttled));
