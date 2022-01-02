@@ -41,3 +41,4 @@ describe("tag/metadata conditional routing e2e", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

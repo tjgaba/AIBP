@@ -106,3 +106,7 @@ fn dump_locked(scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
         pprof_util::parse_jeheap(std::io::BufReader::new(file), mappings::MAPPINGS.as_deref())
             .map_err(|e| DumpError::Failed(e.to_string()))?;
     let pprof = profile.to_pprof(("inuse_space", "bytes"), ("space", "bytes"), None);
+    // Symbolizing parses the binary's symbol table and keeps it cached for
+    // the life of the process. A dump is rare and often taken near the
+    // memory limit, so give that memory back rather than hold it forever.
+    backtrace::clear_symbol_cache();

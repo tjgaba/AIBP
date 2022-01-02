@@ -585,3 +585,7 @@ impl Breaker {
         let mut st = self.lock();
         if st.prober != Some(claim) {
             return false;
+        }
+        st.open_until = Some(Instant::now() + for_);
+        true
+    }
