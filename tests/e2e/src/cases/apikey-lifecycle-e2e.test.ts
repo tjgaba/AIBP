@@ -96,3 +96,4 @@ describe("api key lifecycle e2e: expired/disabled keys fail closed, secret swap 
    * (`error.code`) rather than the unknown-token 401 (no code). */
   async function seedKey(
     plaintext: string,
+    extra: Record<string, unknown>,

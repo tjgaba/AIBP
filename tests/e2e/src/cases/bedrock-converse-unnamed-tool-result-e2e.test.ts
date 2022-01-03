@@ -52,3 +52,4 @@ const TOOLS = [
     function: { name: "get_weather", parameters: { type: "object", properties: {} } },
   },
 ];
+
