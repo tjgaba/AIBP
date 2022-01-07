@@ -102,3 +102,7 @@ pub fn strip_thought_signatures_in_body(body: &mut Value) {
         _ => {}
     }
 }
+
+/// How a request that used the deprecated function-calling fields is
+/// answered, returned by [`legacy_functions_as_tools`].
+#[derive(Debug, Clone, Copy, Default)]

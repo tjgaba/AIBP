@@ -101,3 +101,7 @@ fn erp_spec() -> Value {
                           "schema": { "type": "integer" } },
                         { "name": "verbose", "in": "query",
                           "schema": { "type": "boolean" } }
+                    ]
+                }
+            },
+            "/orders": {
