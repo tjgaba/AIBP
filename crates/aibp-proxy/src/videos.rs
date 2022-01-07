@@ -1305,3 +1305,4 @@ async fn poll_task(
     request_id: &str,
 ) -> Result<PollView, ProxyError> {
     crate::jobs::require_safe_upstream_id(task_id)?;
+    let url = target.provider.poll_url(&target.base_url, task_id);

@@ -72,3 +72,7 @@ interface SeededApp {
 async function seedApp(
   app: SpawnedApp,
   upstreamBase: string,
+  modelAlias: string,
+  canaryAlias: string,
+): Promise<SeededApp> {
+  const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
