@@ -143,3 +143,7 @@ impl SinkContent {
         } else if let Some(wire) = crate::genai::PromptWire::for_operation(&event.operation) {
             let structured = crate::genai::structured_content(
                 wire,
+                if prompt_whole { &self.prompt } else { "" },
+                if response_whole { &self.response } else { "" },
+                output,
+                &event.finish_reason,

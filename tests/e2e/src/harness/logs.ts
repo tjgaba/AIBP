@@ -26,3 +26,7 @@ export function completeLines(app: SpawnedApp): string[] {
  * drains from its own event loop. Both hops are asynchronous, and neither
  * is ordered against the HTTP response — a bare `app.output()` read after
  * an assertion-worthy request therefore passes only because the machine
+ * happened to be idle.
+ *
+ * Use this for every line the gateway writes as a consequence of
+ * something the spec just did. A line written before the gateway was

@@ -123,3 +123,4 @@ describe("Vertex Gemini: request fields by the target's contract", () => {
         received.push(r);
         const reply = respond(r);
         res.statusCode = 200;
+        if (r.path.endsWith(":streamGenerateContent")) {
