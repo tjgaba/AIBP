@@ -80,3 +80,5 @@ describe("images generations e2e: /v1/images/generations verbatim forward + mode
     });
   });
 
+  afterAll(async () => {
+    await app?.exit();

@@ -57,3 +57,4 @@ function startFrames(): string {
   ]
     .map((f) => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`)
     .join("");
+}

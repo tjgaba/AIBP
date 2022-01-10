@@ -74,3 +74,7 @@ const MESSAGES_EVENTS = [
   JSON.stringify({
     type: "message_start",
     message: {
+      id: "msg_side",
+      type: "message",
+      role: "assistant",
+      content: [],
