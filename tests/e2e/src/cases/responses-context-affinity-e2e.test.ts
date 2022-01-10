@@ -131,3 +131,6 @@ class AccountsUpstream {
         body: { error: { message: `Previous response with id '${body.previous_response_id}' not found.`, type: "invalid_request_error" } },
       };
     }
+    const n = ++this.seq;
+    const id = `resp_${account}_${n}`;
+    this.stored.set(id, account);

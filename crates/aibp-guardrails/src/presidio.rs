@@ -246,3 +246,4 @@ impl PresidioGuardrail {
             }
             return Err(clock.fail(PresidioFailure::ServerError));
         }
+        if !status.is_success() {

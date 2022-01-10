@@ -55,3 +55,5 @@ describe("cache policy e2e: identical request hits cache", () => {
     });
     await seed.createModel({
       display_name: "cache-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
