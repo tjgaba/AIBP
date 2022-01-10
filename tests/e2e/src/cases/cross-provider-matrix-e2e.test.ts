@@ -63,3 +63,7 @@ const CASES: ReadonlyArray<MatrixCase> = [
     displayPrefix: "matrix-deepseek",
     expectedContent: "Hello from DeepSeek!",
   },
+];
+
+describe("cross-provider matrix: OpenAI-compat upstreams", () => {
+  let app: SpawnedApp | undefined;

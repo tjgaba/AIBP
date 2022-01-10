@@ -104,3 +104,5 @@ describe("deployment-wide upstream timeout default", () => {
       nonStreamBody: reply("stalled"),
     });
     slowOk = await startOpenAiUpstream({
+      responseDelayMs: SLOW_OK_MS,
+      nonStreamBody: reply("slow-ok"),
