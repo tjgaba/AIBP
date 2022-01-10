@@ -695,3 +695,4 @@ impl ChoiceToolCallIndexer {
 /// optional text run, which every renderer writes in that order.
 ///
 /// A `reasoning_content` (or `reasoning`) field wins over reasoning parts,
+/// as it does on a non-streamed answer (`ChatMessage::reasoning_text`),

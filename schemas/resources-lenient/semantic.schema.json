@@ -119,3 +119,5 @@
             "items": {
               "not": {
                 "anyOf": [
+                  {
+                    "required": [
