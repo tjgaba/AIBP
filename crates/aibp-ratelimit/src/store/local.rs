@@ -59,3 +59,7 @@ impl LocalStore<SystemClock> {
     pub fn new() -> Self {
         Self::with_clock(SystemClock)
     }
+}
+
+impl Default for LocalStore<SystemClock> {
+    fn default() -> Self {

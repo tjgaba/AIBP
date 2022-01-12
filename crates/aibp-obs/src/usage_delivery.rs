@@ -1,0 +1,18 @@
+//! Whether usage events are reaching the control plane.
+//!
+//! The control plane's budget counters are fed only by the usage events this
+//! gateway delivers, so a budget it reports as not exhausted is only as
+//! current as the last delivery. The telemetry sender records here when
+//! events start waiting and when a POST reaches the control plane; strict
+//! budget enforcement and `aibp_usage_delivery_unhealthy_seconds` read it.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+/// Delivery is unhealthy since T when usage events have been waiting since T
+/// and no POST has reached the control plane since.
+#[derive(Debug, Default)]
+pub struct UsageDeliveryHealth {
+    /// Milliseconds of T on a monotonic clock (see [`mono_ms`]); `0` while
+    /// nothing is waiting. Monotonic so a wall-clock step cannot move the

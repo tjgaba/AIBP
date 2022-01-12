@@ -259,3 +259,6 @@ pub fn data_ranges(frame: &[u8]) -> Vec<Range<usize>> {
                 let from = l.end - value.len();
                 from..l.end
             })
+        })
+        .collect()
+}
