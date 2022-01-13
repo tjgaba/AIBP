@@ -98,3 +98,4 @@ describe("budgets pushed as documents decide requests locally", () => {
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     const pk = (name: string, up: OpenAiUpstream) =>
+      seed!.createProviderKey({ display_name: name, secret: "sk-mock", api_base: `${up.baseUrl}/v1` });
