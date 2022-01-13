@@ -45,3 +45,7 @@ const BACKOFF_LINE = "etcd watch failed; backing off";
 // is provably parked.
 const FILLER_VALUE_BYTES = 16 * 1024;
 const MAX_FILLER_PUTS = 4096;
+// etcd's per-stream response buffer, plus the one response its send loop
+// is blocked on.
+const WATCH_STREAM_BUFFERED = 128 + 1;
+

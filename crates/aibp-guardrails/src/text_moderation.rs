@@ -213,3 +213,7 @@ impl TextModerationGuardrail {
                 .copied()
                 .unwrap_or(self.severity_threshold);
             if cat.severity >= threshold {
+                return Some(format!(
+                    "azure content safety: {} severity {} >= threshold {} (row: {})",
+                    cat.category, cat.severity, threshold, self.row_name
+                ));

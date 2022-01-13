@@ -12,3 +12,5 @@ description = "aibp: Admin API + Playground + OpenAPI"
 aibp-core = { path = "../aibp-core" }
 aibp-etcd = { path = "../aibp-etcd" }
 aibp-proxy = { path = "../aibp-proxy" }
+tokio.workspace = true
+axum.workspace = true
