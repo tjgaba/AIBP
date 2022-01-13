@@ -47,3 +47,5 @@ pub(crate) fn with_read_timeout(
         loop {
             match tokio::time::timeout(d, upstream.next()).await {
                 Ok(Some(item)) => yield item,
+                Ok(None) => break,
+                Err(_) => {

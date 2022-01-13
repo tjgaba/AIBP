@@ -120,3 +120,6 @@ async function startUpstream(): Promise<{ server: Server; baseUrl: string }> {
     // Anthropic.
     if (path.startsWith("/ant/")) {
       if (path.endsWith("/count_tokens")) {
+        res.writeHead(200, { "content-type": "application/json", "request-id": "req_ant_count" });
+        res.end(JSON.stringify({ input_tokens: 13 }));
+        return;
