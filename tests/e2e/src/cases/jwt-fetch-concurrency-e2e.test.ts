@@ -26,3 +26,7 @@ async function fixture(ctx: { onTestFinished: (fn: () => Promise<void>) => void 
   let heldPath = "";
   let hold = Promise.resolve();
   let status = 200;
+  const counts = new Map<string, number>();
+  const server = createServer(async (req, res) => {
+    const path = (req.url ?? "").split("?")[0];
+    counts.set(path, (counts.get(path) ?? 0) + 1);

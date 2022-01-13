@@ -18,3 +18,5 @@ export {
 } from "./upstream-mcp.js";
 export {
   startA2aUpstream,
+  type A2aUpstream,
+  type A2aCardMount,
