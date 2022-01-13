@@ -52,3 +52,4 @@ describe("/v1/chat/completions anthropic streaming input tokens (#450)", () => {
   let upstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {

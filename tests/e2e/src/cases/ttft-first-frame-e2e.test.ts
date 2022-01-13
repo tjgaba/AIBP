@@ -176,3 +176,6 @@ function responsesSilentThinkingStream(): string[] {
   return [
     JSON.stringify({ type: "response.created", response: { id: "resp_ttft" } }),
     JSON.stringify({
+      type: "response.output_item.added",
+      output_index: 0,
+      item: { type: "reasoning", id: "rs_ttft", summary: [] },
