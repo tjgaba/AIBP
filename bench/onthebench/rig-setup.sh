@@ -43,3 +43,6 @@ command -v ss >/dev/null || { echo "FATAL: iproute2 (ss) missing"; exit 1; }
 command -v ps >/dev/null || { echo "FATAL: procps (ps) missing"; exit 1; }
 
 echo "== rust toolchain =="
+# Pinned, checksum-verified rustup-init instead of the curl|sh installer: the
+# same rule as the bench instruments — every executed third-party artifact is
+# a fixed byte sequence or the setup fails loudly.

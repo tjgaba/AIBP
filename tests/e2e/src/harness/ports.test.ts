@@ -26,3 +26,6 @@ describe("harness port allocator", () => {
       expect(p).toBeLessThan(32200);
       const srv = await listen(p); // must not be handed out already bound
       await close(srv);
+    }
+  });
+
