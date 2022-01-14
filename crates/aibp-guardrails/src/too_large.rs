@@ -27,3 +27,7 @@
 //!   <https://github.com/microsoft/presidio/discussions/916>
 //! - **Lakera** publishes nothing: neither a size limit nor an error
 //!   response other than `200`.
+//!   <https://docs.lakera.ai/api-reference/lakera-api/guard/screen-content>
+//!
+//! So detection is reactive by necessity, and the evidence for it is
+//! uneven. HTTP 413 is the standard answer and costs nothing to honour

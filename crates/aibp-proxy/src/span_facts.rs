@@ -56,3 +56,4 @@ pub(crate) fn upstream_facts(
             .map(|p| p.provider.as_str())
             .filter(|v| !v.is_empty())
             .or(model.provider.as_deref())
+            .unwrap_or_default();
