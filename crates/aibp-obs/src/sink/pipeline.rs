@@ -243,3 +243,4 @@ pub struct SinkPipeline {
     stats: Arc<SinkStats>,
     metrics: Option<Metrics>,
     redactor: ErrorRedactor,
+}
