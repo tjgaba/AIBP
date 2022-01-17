@@ -106,3 +106,5 @@ const CASES: Case[] = [
     prefix: "/ds-vision-embed",
     upstream: () =>
       startOpenAiUpstream({
+        nonStreamBody: {
+          output: { embeddings: [{ index: 0, embedding: [0.3], type: "image" }] },

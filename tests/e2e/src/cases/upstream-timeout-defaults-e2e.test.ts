@@ -106,3 +106,6 @@ describe("deployment-wide upstream timeout default", () => {
     slowOk = await startOpenAiUpstream({
       responseDelayMs: SLOW_OK_MS,
       nonStreamBody: reply("slow-ok"),
+    });
+    streamStall = await startOpenAiUpstream({
+      // First chunk immediately, then a stall far past the default.

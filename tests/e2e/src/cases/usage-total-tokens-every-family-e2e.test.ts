@@ -157,3 +157,5 @@ async function startBatchUpstream() {
         return json({
           id: "batch_tt",
           object: "batch",
+          status: "completed",
+          endpoint: "/v1/chat/completions",
