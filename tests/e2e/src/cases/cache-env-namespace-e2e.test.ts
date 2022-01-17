@@ -60,3 +60,4 @@ async function redisPing(url: string): Promise<boolean> {
     sock.once("data", (buf: Buffer) => done(buf.toString().startsWith("+PONG")));
     sock.once("error", () => done(false));
     sock.setTimeout(1000, () => done(false));
+  });
