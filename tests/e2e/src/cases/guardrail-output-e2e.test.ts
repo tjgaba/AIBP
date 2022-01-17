@@ -121,3 +121,7 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
       api_base: `${streamUpstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "gr-out-stream-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: streamPk.id,

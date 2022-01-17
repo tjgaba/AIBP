@@ -318,3 +318,5 @@ impl ToolAcl {
         // (lowest id wins) so a duplicated row — the writer enforces
         // uniqueness — can only ever produce a stable outcome. Deny side:
         // union across EVERY enabled row that applies to this key, so a
+        // deny pattern can never disappear by losing a duplicate-row
+        // tie-break.

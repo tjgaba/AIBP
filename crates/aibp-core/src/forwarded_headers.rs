@@ -125,3 +125,7 @@ pub const NEVER_FORWARD_FROM_CLIENT_PREFIXES: &[&str] = &["x-stainless-"];
 /// — and the one set a forwarded value may DISPLACE a gateway-injected
 /// header in. Everything else the gateway put on the request it put there
 /// to make the exchange work, so a forward leaves it alone.
+///
+/// The `x-amz-*` trio is SigV4 material rather than a bearer token on its
+/// own: `x-amz-security-token` IS a credential, and the other two are the
+/// timestamp and body hash the signature is computed over, which is why
