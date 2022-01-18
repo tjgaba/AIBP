@@ -70,3 +70,6 @@ function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = 
 }
 
 /** `aibp_guardrail_latency_seconds_count` summed over series matching every label. */
+function latencyCount(scrape: string, labels: Record<string, string>): number {
+  let sum = 0;
+  for (const line of scrape.split("\n")) {

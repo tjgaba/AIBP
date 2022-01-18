@@ -46,3 +46,7 @@ from the same producers the in-repo strict validators compile, so the
 published files and the gateway's own validators cannot drift.
 
 Four top-level resources intentionally **omit**
+`additionalProperties: false` even on the write contract (the list is
+`closes_on_write` in `crates/aibp-core/src/models/schema.rs`):
+
+- `guardrail.schema.json` — the discriminated-union `kind` field uses
