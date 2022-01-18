@@ -32,3 +32,7 @@ async function waitForHttpsReady(url: string, timeoutMs: number): Promise<void> 
       const res = await request(url, { dispatcher: insecureAgent });
       res.body.dump();
       if (res.statusCode === 200) return;
+    } catch (err) {
+      lastErr = err;
+    }
+    await new Promise((r) => setTimeout(r, 100));

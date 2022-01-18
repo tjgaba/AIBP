@@ -124,3 +124,6 @@ async function startAliyunMock(): Promise<AliyunMock> {
               ? [
                   {
                     Label: "inappropriate_oral",
+                    Confidence: 100.0,
+                    RiskWords: RISK_WORDS,
+                    RiskPositions: [

@@ -81,3 +81,6 @@ describe("videos e2e: unified submit/poll/content surface", () => {
   // (the poll route parses the same envelope, mapping to "queued").
   let rlUpstream: OpenAiUpstream | undefined;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
