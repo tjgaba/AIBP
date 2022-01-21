@@ -80,3 +80,4 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
     // entry, which is what the scope follows.
     await seed.createModel({
       display_name: GROUP_MODEL,
+      routing: {

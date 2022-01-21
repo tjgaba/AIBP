@@ -72,3 +72,4 @@ pub async fn provision(cfg: &ManagedConfig) -> anyhow::Result<Provisioned> {
         "cert",
         cfg.cp_cert_pem.as_deref(),
         cfg.cp_cert_file.as_deref(),
+    )

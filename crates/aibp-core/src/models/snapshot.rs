@@ -71,3 +71,7 @@ pub struct AibpSnapshot {
     /// order and the first match selects the key the request runs as.
     pub claim_mappings: ResourceTable<ClaimMapping>,
     /// Explicit passthrough bindings: `/aibp/<env>/passthrough_routes/<uuid>`.
+    /// Each row maps a gateway entry (path prefix and/or inbound `Host`) to
+    /// one upstream target with its own auth and credential handling; the
+    /// proxy matches them after the typed routes (path) or before them
+    /// (foreign `Host`).
