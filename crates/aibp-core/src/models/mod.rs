@@ -38,3 +38,7 @@ pub mod provider_key;
 pub mod rate_limit;
 pub mod rate_limit_policy;
 pub mod routing;
+pub mod schema;
+pub mod semantic;
+pub mod snapshot;
+pub mod tags;

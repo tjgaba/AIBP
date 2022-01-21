@@ -126,3 +126,4 @@ pub struct PassthroughRoute {
 
     /// Inbound client headers forwarded to the upstream even when this
     /// route would otherwise strip them, as single-`*` glob patterns
+    /// matched case-insensitively against the header name
