@@ -75,3 +75,7 @@ async function startGuardMock(): Promise<GuardMock> {
       } catch {
         // leave defaults
       }
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          flagged,
