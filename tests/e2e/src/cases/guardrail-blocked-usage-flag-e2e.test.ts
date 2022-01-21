@@ -69,3 +69,5 @@ const PROBES: Probe[] = [
 
 describe("guardrail_blocked e2e: a /v1/responses refusal reaches the Blocked view (#1428)", () => {
   let upstream: OpenAiUpstream | undefined;
+  let sls: MockSls | undefined;
+  let app: SpawnedApp | undefined;

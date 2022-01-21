@@ -49,3 +49,5 @@ pub(crate) struct EosOutputScan {
 
 impl EosOutputScan {
     pub(crate) fn new(
+        chain: Arc<aibp_guardrails::GuardrailChain>,
+        upstream_model: String,
