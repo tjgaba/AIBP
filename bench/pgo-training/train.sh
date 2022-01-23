@@ -57,3 +57,4 @@ mapfile -t SHAPES < <("$TRAINER" --list-shapes)
 [ "${#SHAPES[@]}" -ge 12 ] || { echo "FATAL: trainer lists ${#SHAPES[@]} shapes, expected >= 12" >&2; exit 1; }
 
 # ---- gateway training config -------------------------------------------------
+# Modeled on the committed bench topology (bench/onthebench/run-baseline.sh):

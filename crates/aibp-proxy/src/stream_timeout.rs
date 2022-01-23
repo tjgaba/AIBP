@@ -49,3 +49,4 @@ pub(crate) fn with_read_timeout(
                 Ok(Some(item)) => yield item,
                 Ok(None) => break,
                 Err(_) => {
+                    yield Err(BridgeError::Timeout {

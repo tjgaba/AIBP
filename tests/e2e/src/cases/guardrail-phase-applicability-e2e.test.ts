@@ -73,3 +73,5 @@ function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = 
 function latencyCount(scrape: string, labels: Record<string, string>): number {
   let sum = 0;
   for (const line of scrape.split("\n")) {
+    if (!line.startsWith("aibp_guardrail_latency_seconds_count{")) continue;
+    if (!Object.entries(labels).every(([k, v]) => line.includes(`${k}="${v}"`))) continue;
