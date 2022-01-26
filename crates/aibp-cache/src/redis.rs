@@ -59,3 +59,5 @@ impl RedisCache {
     /// budget on each — use [`RedisCache::connect_with`] there.
     pub async fn connect(cfg: &RedisConnConfig) -> Result<Self, CacheError> {
         Self::connect_with(cfg, &aibp_redis::FailurePolicy::new(cfg)).await
+    }
+
