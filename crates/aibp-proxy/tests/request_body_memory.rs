@@ -170,3 +170,4 @@ const SSE_CHAT_RESPONSE: &str = concat!(
     "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}\n\n",
     "data: [DONE]\n\n",
 );
+

@@ -408,3 +408,6 @@ pub fn build_object_store(
 /// Application Default Credentials (GKE Workload Identity / GCE metadata) by
 /// constructing the builder with no service-account key; a custom `endpoint`
 /// is rejected for GCS too, as the control plane does. **Azure** is not
+/// supported here — its managed identity still needs a non-secret account name
+/// the keyless config does not carry; cp-api rejects that combination at create
+/// time, and this arm returns a clear permanent error as a backstop.
