@@ -66,3 +66,6 @@
           "description": "What a rejected request is told."
         }
       },
+      "required": [
+        "reason"
+      ],
