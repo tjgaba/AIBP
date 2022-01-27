@@ -387,3 +387,7 @@ impl AliyunAiGuardrail {
             };
         }
         // Multi-segment: chunks of the joined text straddle segment
+        // boundaries, so re-scan each segment on its own for replacements
+        // that line up with `texts[i]`. Each segment is itself chunked —
+        // a segment over the cap must not lose its tail either.
+        let mut masked: Vec<String> = Vec::with_capacity(texts.len());

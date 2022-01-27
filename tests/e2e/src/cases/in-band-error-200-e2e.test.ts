@@ -112,3 +112,7 @@ const MODELS: Record<string, Seeded> = {
       nonStreamBody: {
         id: "resp_failed",
         object: "response",
+        status: "failed",
+        model: "gpt-4o",
+        output: [],
+        error: { code: "server_error", message: PROVIDER_MESSAGE },

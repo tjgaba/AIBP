@@ -114,3 +114,7 @@ fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
         Some(obj @ Value::Object(_)) => (
             obj.get("url").and_then(Value::as_str),
             explicit_mime_type(obj),
+        ),
+        _ => (None, None),
+    };
+    let url = url

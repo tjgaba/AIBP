@@ -147,3 +147,6 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
             McpError::Connect(format!("upstream OAuth token request failed: {e}"))
         })?;
 
+    let status = response.status();
+    if !status.is_success() {
+        return Err(McpError::Connect(format!(
