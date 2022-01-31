@@ -244,3 +244,5 @@ pub struct SinkPipeline {
     metrics: Option<Metrics>,
     redactor: ErrorRedactor,
 }
+
+impl SinkPipeline {

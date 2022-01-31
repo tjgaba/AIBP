@@ -45,3 +45,7 @@ const apiBase = (form: BaseForm, base: string) =>
   form === "bare host" ? base : form === "compatibility base" ? `${base}/compatibility/v1` : `${base}/v2`;
 
 const routes = [
+  {
+    route: "chat",
+    path: "/v1/chat/completions",
+    upstreamPath: "/compatibility/v1/chat/completions",

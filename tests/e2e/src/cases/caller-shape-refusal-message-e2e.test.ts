@@ -75,3 +75,6 @@ describe("a refused request shape is described as a request error", () => {
     const addr = upstream.address();
     if (addr === null || typeof addr === "string") throw new Error("no port");
     const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    // The access log is an INFO line.
+    app = await spawnApp({ logLevel: "info" });

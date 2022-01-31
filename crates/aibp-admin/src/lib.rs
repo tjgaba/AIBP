@@ -489,3 +489,6 @@ fn normalized_prometheus_path(path: &str) -> String {
 /// Takes no [`AdminState`], for the same reason the proxy listener's
 /// does not: see [`aibp_proxy::health::livez_response`].
 async fn livez(
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    aibp_proxy::health::livez_response(params.contains_key("verbose"))
