@@ -135,3 +135,7 @@ fn model_list(state: &ProxyState, auth: &AuthenticatedKey) -> Json<ModelList> {
 #[cfg(test)]
 mod tests {
 
+    use aibp_core::resource::ResourceEntry;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AibpSnapshot, ApiKey, Model, ProxyConfig};
+    use aibp_gateway::Hub;
