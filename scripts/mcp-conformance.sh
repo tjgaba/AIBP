@@ -24,3 +24,7 @@ ADDR="${1:-127.0.0.1:3111}"
 BIN="${CONFORMANCE_TARGET:-$REPO_ROOT/target/debug/examples/conformance_server}"
 
 SCENARIOS=(
+  server-initialize
+  ping
+  completion-complete
+  tools-list

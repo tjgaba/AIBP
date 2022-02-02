@@ -20,3 +20,6 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_POST(self):
         n = int(self.headers.get("Content-Length", 0))
+        req = json.loads(self.rfile.read(n) or b"{}")
+        rid, method = req.get("id"), req.get("method", "")
+        if method == "initialize":
