@@ -48,3 +48,7 @@ describe("weighted round-robin distribution e2e: 70/30 split is exact over one W
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstreamA = await startOpenAiUpstream({

@@ -47,3 +47,6 @@ architecture):
 
 ```bash
 docker run --rm --entrypoint cat ghcr.io/api7/aibp:X.Y.Z \
+  /usr/local/share/aibp/pgo-verified.json
+```
+
