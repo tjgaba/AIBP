@@ -417,3 +417,4 @@ pub(crate) fn guardrail_block_message(
 ) -> String {
     match (unavailable, guardrail_name) {
         (Some(tag), Some(name)) => {
+            format!("{side} rejected: guardrail '{name}' could not evaluate it ({tag})")

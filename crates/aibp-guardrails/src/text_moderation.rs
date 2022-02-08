@@ -217,3 +217,6 @@ impl TextModerationGuardrail {
                     "azure content safety: {} severity {} >= threshold {} (row: {})",
                     cat.category, cat.severity, threshold, self.row_name
                 ));
+            }
+        }
+        if let Some(first) = resp.blocklists_match.first() {
