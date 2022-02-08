@@ -107,3 +107,7 @@ enum WatchAnswer {
 }
 
 /// An etcd over real HTTP/2 whose Range answers revision 1 with no
+/// keys and whose Watch answers per `answer`, holding every watch
+/// stream open afterwards. Returns the endpoint and the counts of
+/// Range and Watch calls.
+async fn spawn_cancelling_etcd(
