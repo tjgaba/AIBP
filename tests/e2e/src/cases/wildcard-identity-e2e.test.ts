@@ -43,3 +43,6 @@ function chatBody(content: string) {
 }
 
 describe("wildcard alias identity e2e", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;

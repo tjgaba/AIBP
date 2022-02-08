@@ -43,3 +43,5 @@ async function startUpstream(): Promise<CloseUpstream> {
       // a code that may not be sent, or a control frame over 125 bytes.
       if (ev.type === "test.close-raw") {
         const payload = Buffer.concat([
+          Buffer.from([ev.code! >> 8, ev.code! & 0xff]),
+          Buffer.from(ev.reason ?? ""),
