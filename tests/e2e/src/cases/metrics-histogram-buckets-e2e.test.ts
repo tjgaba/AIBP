@@ -61,3 +61,4 @@ async function streamOnce(app: SpawnedApp): Promise<void> {
     method: "POST",
     headers: {
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
