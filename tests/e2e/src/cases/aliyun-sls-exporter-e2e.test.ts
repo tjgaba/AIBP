@@ -63,3 +63,6 @@ async function startMockSls(): Promise<MockSls> {
     let bodyLen = 0;
     req.on("data", (c: Buffer) => {
       bodyLen += c.length;
+    });
+    req.on("end", () => {
+      requests.push({

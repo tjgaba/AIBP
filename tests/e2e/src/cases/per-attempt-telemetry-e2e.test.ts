@@ -157,3 +157,4 @@ async function waitForAttemptSpans(
 
 describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt", () => {
   let etcdReachable = false;
+  let app: SpawnedApp | undefined;
