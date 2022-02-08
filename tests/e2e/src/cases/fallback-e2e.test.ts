@@ -85,3 +85,7 @@ describe("fallback e2e: virtual routing fails over from 5xx to next target", () 
       // the subsequent test request would then skip fb-bad — defeating
       // the very contract the test is pinning. Disable cooldown here
       // so the test exercises only its target behavior.
+      cooldown: { enabled: false },
+    });
+    await seed.createModel({
+      display_name: "fb-good",

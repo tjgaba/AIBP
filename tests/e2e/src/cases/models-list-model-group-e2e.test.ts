@@ -50,3 +50,5 @@ function idsOf(body: unknown): string[] {
   const data = (body as ModelListBody | null)?.data ?? [];
   return data.map((m) => String(m.id));
 }
+
+describe("models listing e2e: a Model Group is a discoverable entry point", () => {
