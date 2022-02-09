@@ -41,3 +41,7 @@ const BATCH_RESPONSE = {
     { object: "embedding", index: 1, embedding: [0.33, -0.44] },
   ],
 };
+
+describe("Gemini OpenAI-compatible /v1/embeddings", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

@@ -113,3 +113,7 @@ const CHAT_TOOL_CALL_STREAM_EVENTS = [
     model: "relay-mini",
     choices: [
       {
+        index: 0,
+        delta: {
+          tool_calls: [
+            {

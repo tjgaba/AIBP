@@ -20,3 +20,6 @@ export {
   startA2aUpstream,
   type A2aUpstream,
   type A2aCardMount,
+  type A2aReceivedRequest,
+} from "./upstream-a2a.js";
+export { startRestUpstream, type RestUpstream } from "./upstream-rest.js";

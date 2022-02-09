@@ -81,3 +81,4 @@ pub(crate) const CANCELLED_BEFORE_BODY: &str =
 /// Which side of the response the caller left on. Chosen by the guard from
 /// how far the request had got (`crate::GuardPhase`), and the only thing
 /// that differs between the two records it can write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
