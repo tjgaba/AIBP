@@ -16,3 +16,5 @@ use std::time::{Duration, Instant};
 pub struct UsageDeliveryHealth {
     /// Milliseconds of T on a monotonic clock (see [`mono_ms`]); `0` while
     /// nothing is waiting. Monotonic so a wall-clock step cannot move the
+    /// strict-mode decision.
+    waiting_since_ms: AtomicU64,
