@@ -72,3 +72,6 @@ describe("upstream responses without `model` (#533)", () => {
     if (!etcdReachable) return;
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
