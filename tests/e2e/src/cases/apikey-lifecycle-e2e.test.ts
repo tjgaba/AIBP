@@ -97,3 +97,7 @@ describe("api key lifecycle e2e: expired/disabled keys fail closed, secret swap 
   async function seedKey(
     plaintext: string,
     extra: Record<string, unknown>,
+    propagated: (res: Response) => Promise<boolean>,
+  ): Promise<{ id: string }> {
+    const created = await seed!.createApiKey({
+      key_hash: sha256(plaintext),
