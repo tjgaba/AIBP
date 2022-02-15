@@ -31,3 +31,6 @@ export interface MockControlPlane {
   managed: Record<string, unknown>;
   /** Status every `/dp/telemetry` POST is answered with; `200` to start. */
   telemetryStatus: number;
+  /** Telemetry POSTs received, by the status they were answered with. */
+  telemetryAnswers: number[];
+  /** Every request path seen on the REST surface, in arrival order. */

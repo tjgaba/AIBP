@@ -58,3 +58,5 @@ async function startJsonUpstream(
       res.statusCode = 200;
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify(reply(path, body)));
+    });
+  });
