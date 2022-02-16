@@ -66,3 +66,7 @@ async function startModerationMock(): Promise<ModerationMock> {
       const mild = input.includes(MILD_MARKER);
       res.statusCode = 200;
       res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          id: "modr-mock",
+          model: "omni-moderation-latest",
