@@ -111,3 +111,7 @@ async fn require_exact_header(
     axum::extract::State(required): axum::extract::State<RequiredHeader>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let presented = request
+        .headers()

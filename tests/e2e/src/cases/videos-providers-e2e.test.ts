@@ -136,3 +136,5 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
             status: "running",
             created_at: 1770000000,
             updated_at: 1770000010,
+          },
+        },

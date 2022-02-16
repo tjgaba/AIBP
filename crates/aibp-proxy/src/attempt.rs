@@ -204,3 +204,7 @@ impl RoutingTelemetry {
         // dispatch boundary (AIBP-Cloud#1279).
         if let Some(trace) = &self.trace {
             trace.start_attempt(index);
+        }
+        crate::attribution::note_attempt_started(crate::attribution::InFlightAttempt {
+            index,
+            kind,
