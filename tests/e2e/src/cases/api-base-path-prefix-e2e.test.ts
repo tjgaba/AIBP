@@ -88,3 +88,7 @@ models:
 api_keys:
   - display_name: apibase-caller
     key_env: ${CALLER_KEY_ENV}
+    allowed_models:
+      [
+        "m-v2-root",
+        "m-bare-host",

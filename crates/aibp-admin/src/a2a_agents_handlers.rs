@@ -16,3 +16,5 @@ use crate::state::AdminState;
 pub async fn list_a2a_agents(
     _auth: AdminAuth,
     State(state): State<AdminState>,
+) -> Result<Json<Vec<ResourceEntry<A2aAgent>>>, AdminError> {
+    let entries = state.store.list_a2a_agents().await?;
