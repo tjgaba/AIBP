@@ -61,3 +61,5 @@ const CALLER_C_KEY_HASH = createHash("sha256")
 
 describe("concurrency e2e: rate-limit isolation across callers", () => {
   let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;

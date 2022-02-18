@@ -410,3 +410,6 @@ struct EmbedDispatchSuccess {
     redactions: crate::redact::RedactionCounts,
     /// Monitor-mode guardrail observations (AIBP-Cloud#562).
     monitor_hits: Vec<aibp_core::GuardrailMonitorHit>,
+    /// Captured request/response content for content-capturing exporters
+    /// (#700, LiteLLM parity: the full response JSON — vectors included —
+    /// truncated at the capture cap). `Some` only when an exporter opted

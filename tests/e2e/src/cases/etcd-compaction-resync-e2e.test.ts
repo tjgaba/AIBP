@@ -49,3 +49,6 @@ const MAX_FILLER_PUTS = 4096;
 // is blocked on.
 const WATCH_STREAM_BUFFERED = 128 + 1;
 
+describe("etcd compaction behind a lagging watch", () => {
+  let etcd: EtcdClient | undefined;
+  let etcdReachable = false;

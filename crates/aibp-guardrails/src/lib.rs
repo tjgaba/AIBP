@@ -313,3 +313,7 @@ pub enum EmbedFailure {
     Timeout,
     /// The embedding call reached the provider and failed there, or
     /// answered with an unusable vector.
+    Upstream,
+}
+
+/// A failed guardrail embedding call: the bounded [`EmbedFailure`] plus,
