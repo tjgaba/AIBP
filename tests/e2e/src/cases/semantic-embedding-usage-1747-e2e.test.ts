@@ -271,3 +271,6 @@ function expectSucceededCall(
   // estimate: the mock returns 10 tokens per input and total = prompt + 1.
   expect(call.prompt_tokens).toBe(promptTokens);
   expect(call.total_tokens).toBe(promptTokens + 1);
+  expect(call.usage_source).toBe("reported");
+  // The endpoint delays every response, making this assert a real duration
+  // rather than merely a field's existence.

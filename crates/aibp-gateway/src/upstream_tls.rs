@@ -296,3 +296,7 @@ fn raw_client_builder() -> reqwest::ClientBuilder {
         // carry the injected provider credential beyond that boundary.
         .redirect(reqwest::redirect::Policy::none())
 }
+
+fn raw_client() -> &'static reqwest::Client {
+    static RAW_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    // The same builder's TLS material is validated at boot. Do not fall back
