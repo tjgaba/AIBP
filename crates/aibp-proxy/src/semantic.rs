@@ -310,3 +310,5 @@ pub(crate) async fn resolve(
     let (attempt, route_name): (AttemptModel, Option<String>) = match pick.winner {
         Some(i) => {
             let (attempt, fell_back) = select_eligible(
+                state,
+                snapshot,

@@ -411,3 +411,5 @@ pub fn build_object_store(
 /// supported here — its managed identity still needs a non-secret account name
 /// the keyless config does not carry; cp-api rejects that combination at create
 /// time, and this arm returns a clear permanent error as a backstop.
+pub fn build_object_store_ambient(
+    provider: ObjectStoreProvider,
