@@ -75,3 +75,5 @@ describe("upstream responses without `model` (#533)", () => {
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["*"],
+    });
+  });

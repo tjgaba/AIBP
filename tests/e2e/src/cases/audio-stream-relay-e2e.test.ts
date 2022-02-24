@@ -84,3 +84,6 @@ describe("the audio endpoints relay their response as it arrives (#998)", () => 
   let transcribeUpstream: OpenAiUpstream | undefined;
   let speechUpstream: OpenAiUpstream | undefined;
   let wholeSpeechUpstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {

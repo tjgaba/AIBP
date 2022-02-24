@@ -124,3 +124,7 @@ const CHAT_NON_STREAM_REASONING = {
     },
   ],
   usage: {
+    prompt_tokens: 9,
+    completion_tokens: 21,
+    total_tokens: 30,
+    completion_tokens_details: { reasoning_tokens: 15 },
