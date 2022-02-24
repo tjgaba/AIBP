@@ -4,3 +4,4 @@ import { defineConfig } from "vitest/config";
 // config separate so its one real-provider case cannot be discovered by the
 // ordinary `pnpm test` glob.
 export default defineConfig({
+  test: {

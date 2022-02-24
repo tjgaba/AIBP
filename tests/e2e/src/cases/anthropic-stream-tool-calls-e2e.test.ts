@@ -118,3 +118,4 @@ const TOOLS = [
 
 interface AssembledCall {
   id?: string;
+  type?: string;
