@@ -59,3 +59,7 @@ const STREAM_EVENTS = [
       content: [],
       model: "claude-3-5-haiku-20241022",
       stop_reason: null,
+      usage: { input_tokens: INPUT_TOKENS, output_tokens: 1 },
+    },
+  }),
+  JSON.stringify({

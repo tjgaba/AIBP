@@ -88,3 +88,6 @@ function guardrailCount(scrape: string, labels: Record<string, string>): number 
 describe("custom guardrail e2e: a broken script is distinguishable from an enforcing policy", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let etcd: EtcdClient | undefined;
+  let etcdReachable = false;
+

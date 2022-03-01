@@ -9,3 +9,5 @@
 /// Error surfaced by an [`crate::A2aBridge`].
 #[derive(Debug, thiserror::Error)]
 pub enum A2aError {
+    /// The upstream agent could not be reached — DNS/TCP/TLS failure, timeout,
+    /// or a non-success HTTP status when fetching the agent card. Non-retryable

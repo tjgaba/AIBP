@@ -75,3 +75,5 @@ interface Env {
   key: string;
 }
 
+const startEnv = async (
+  etcd: EtcdClient,
