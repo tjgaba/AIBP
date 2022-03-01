@@ -154,3 +154,5 @@ impl SnapshotCache {
     /// Anything else is logged and treated as cache-miss so a corrupt
     /// file can never wedge the DP.
     pub fn load(&self) -> Option<CachedSnapshot> {
+        let path = self.inner.path.as_ref()?;
+        let bytes = match std::fs::read(path) {

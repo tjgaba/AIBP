@@ -80,3 +80,5 @@ const responsesText = [
   JSON.stringify({ type: "response.created", response: { id: "resp_late" } }),
   ...pieces.map((delta) => JSON.stringify({ type: "response.output_text.delta", delta })),
   JSON.stringify({
+    type: "response.completed",
+    response: { id: "resp_late", status: "completed", usage: { input_tokens: 5, output_tokens: 12 } },
