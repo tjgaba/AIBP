@@ -230,3 +230,7 @@ async fn spawn_path_hosted_agent() -> SocketAddr {
         }))
     }
 
+    async fn rpc(Json(body): Json<Value>) -> Json<Value> {
+        Json(json!({
+            "jsonrpc": "2.0",
+            "id": body["id"].clone(),

@@ -39,3 +39,6 @@ describe("least-busy (least_busy) routing e2e", () => {
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
