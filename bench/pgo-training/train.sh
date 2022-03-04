@@ -58,3 +58,7 @@ mapfile -t SHAPES < <("$TRAINER" --list-shapes)
 
 # ---- gateway training config -------------------------------------------------
 # Modeled on the committed bench topology (bench/onthebench/run-baseline.sh):
+# standalone resources_file mode, no etcd, one mock upstream, one api key from
+# env. Default observability posture stays ON (the metrics recording path must
+# train hot); only the prometheus listener address moves off :9090 so a
+# training run can never collide with a gateway already running on the host.

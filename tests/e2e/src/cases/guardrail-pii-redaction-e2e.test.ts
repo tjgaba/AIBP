@@ -90,3 +90,5 @@ describe("pii guardrail e2e: mask + block on request and response", () => {
       display_name: "pii-e2e-pk",
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({

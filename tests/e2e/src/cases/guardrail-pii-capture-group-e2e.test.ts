@@ -43,3 +43,6 @@ const PROMPT_MASKED = `EDA version: *** ${NEGATIVES} 工具版本：*** 结束`;
 
 // The model reply embeds the JSON key-value form.
 const REPLY_JSON = `{"tool":"vcs","version": "12.1","cells":42}`;
+const REPLY = `config ${REPLY_JSON} ok ${NEGATIVES}`;
+
+describe("pii capture-group + replacement e2e", () => {
