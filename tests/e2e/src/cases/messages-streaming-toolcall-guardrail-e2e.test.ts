@@ -38,3 +38,5 @@ describe("streaming /v1/messages tool_use output guardrail (#448)", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

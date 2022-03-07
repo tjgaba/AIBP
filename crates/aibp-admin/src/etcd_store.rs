@@ -94,3 +94,5 @@ impl EtcdConfigStore {
 
     /// Trailing-slash form used on prefix scans.
     pub(crate) fn range_prefix(&self, kind: &str) -> String {
+        format!("{}/{}/", self.prefix, kind)
+    }

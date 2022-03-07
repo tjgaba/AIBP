@@ -502,3 +502,7 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
 /// not gated on a guardrail chain being configured — so a request's
 /// validity does not flip when a guardrail is attached later, matching
 /// the boundary-validation posture content-inspection systems use
+/// (validate encoding first, match second).
+///
+/// Called by every multipart surface that scans `prompt` (audio
+/// transcriptions/translations, image edits) after model resolution —
