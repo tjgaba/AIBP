@@ -80,3 +80,4 @@ describe("input guardrails read replayed reasoning content parts", () => {
     await seed.createModel({
       display_name: MODEL,
       provider: "openai",
+      model_name: "gpt-4o-mini",

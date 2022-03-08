@@ -268,3 +268,6 @@ impl DatadogSink {
                     &enc.structured.system_instructions,
                 ),
                 ("gen_ai.tool.definitions", &enc.structured.tool_definitions),
+                ("gen_ai.output.messages", &enc.structured.output_messages),
+            ] {
+                if let Some(parsed) = value.as_deref().and_then(|v| serde_json::from_str(v).ok()) {
