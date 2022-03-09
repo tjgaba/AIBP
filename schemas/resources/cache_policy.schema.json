@@ -64,3 +64,7 @@
         },
         "embedding_model_id": {
           "description": "Resource id of the `embedding` model used to embed requests. Present, it is authoritative and `embedding_model` is ignored: the id is resolved against the models in the current configuration, so renaming that model keeps this policy pointing at it with no edit to this document. An id resolving to no model leaves similarity matching off for the policy, exactly as an `embedding_model` naming no model does.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"

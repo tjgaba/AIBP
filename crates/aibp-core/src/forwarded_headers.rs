@@ -129,3 +129,6 @@ pub const NEVER_FORWARD_FROM_CLIENT_PREFIXES: &[&str] = &["x-stainless-"];
 /// The `x-amz-*` trio is SigV4 material rather than a bearer token on its
 /// own: `x-amz-security-token` IS a credential, and the other two are the
 /// timestamp and body hash the signature is computed over, which is why
+/// they belong to the same request's identity and are listed together.
+/// A Bedrock upstream never sees a forwarded copy — its signer owns all
+/// three and drops any supplied value — so what this entry governs is

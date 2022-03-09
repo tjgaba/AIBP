@@ -66,3 +66,6 @@ async function startMockSls(): Promise<MockSls> {
     });
     req.on("end", () => {
       requests.push({
+        method: req.method ?? "",
+        path: (req.url ?? "").split("?")[0],
+        headers: req.headers,
