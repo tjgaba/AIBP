@@ -43,3 +43,5 @@
             "null"
           ]
         },
+        "synthesis_prompt": {
+          "description": "Override for the built-in synthesis prompt template.",

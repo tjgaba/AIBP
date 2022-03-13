@@ -182,3 +182,6 @@ impl ObservabilitySink for AliyunSlsSink {
             // Display hides the cause in `source()` — chain it.
             Err(e) => {
                 return Err(SinkError::Transient(format!(
+                    "sls: POST {}: {}",
+                    self.endpoint_url,
+                    super::error_chain(&e)
