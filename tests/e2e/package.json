@@ -11,3 +11,4 @@
   },
   "devDependencies": {
     "@types/node": "20.11.30",
+    "@types/ws": "8.5.12",

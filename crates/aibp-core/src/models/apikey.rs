@@ -168,3 +168,6 @@ pub struct ApiKey {
     pub allowed_agents: Option<Vec<String>>,
 
     /// Passthrough routes this key may use, named by their registered names.
+    /// Entries are matched as single-`*` globs, mirroring `allowed_models`:
+    /// `"*"` grants every route and an entry without a `*` matches one route
+    /// exactly. When omitted, set to `null`, or set to an empty list, the key

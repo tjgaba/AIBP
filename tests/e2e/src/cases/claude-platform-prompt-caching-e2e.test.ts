@@ -162,3 +162,7 @@ async function startUpstream(): Promise<RecordingUpstream> {
       const reply = path.endsWith("/converse")
         ? CONVERSE_REPLY
         : path.endsWith("/chat/completions")
+          ? OPENAI_REPLY
+          : ANTHROPIC_REPLY;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(reply));
