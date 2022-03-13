@@ -80,3 +80,5 @@ impl CallClock {
             started,
             deadline: started + timeout,
             http_status: None,
+        }
+    }
