@@ -26,3 +26,5 @@ pub struct AdminState {
     /// Shared in-process health tracker from the proxy. Used by the
     /// `/admin/v1/health` endpoint to report per-model health status.
     pub health_tracker: Option<Arc<HealthTracker>>,
+    /// Shared in-process runtime status tracker from the proxy. Used by
+    /// `/admin/v1/models/status` to report direct-model runtime state.

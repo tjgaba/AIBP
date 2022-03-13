@@ -334,3 +334,6 @@ describe("client-facing model echo e2e: the response names what the caller asked
     // because this describe seeds no guardrail and `seedAlias` creates only a
     // provider key, a model and a caller key, so `runs_on_output` is false.
     // Adding a guardrail to this describe would silently move the coverage.
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: response.created\ndata: {"type":"response.created","response":{"id":"resp_eof","object":"response","status":"in_progress","model":"${UPSTREAM_REPORTED_MODEL}"}}\n\n`,
