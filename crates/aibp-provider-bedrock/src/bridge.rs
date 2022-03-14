@@ -1759,3 +1759,6 @@ impl BedrockBridge {
         // Only the native structured-output shape reaches this path —
         // `chat_stream` diverts the tool route before it gets here,
         // because a tool call cannot be streamed before it is complete.
+        let tool_config = build_tool_config(&req, None, publisher, upstream_id)?;
+        let parts = ConverseParts::build(
+            &req,

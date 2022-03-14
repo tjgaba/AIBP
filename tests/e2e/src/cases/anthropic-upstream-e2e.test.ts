@@ -199,3 +199,7 @@ describe("anthropic upstream e2e: OpenAI in, Anthropic out, OpenAI back to calle
     // production but pass against the permissive mock here without
     // these explicit header assertions.
     expect(messagesReq!.headers["x-api-key"]).toBe("sk-ant-mock");
+    expect(messagesReq!.headers["anthropic-version"]).toBeDefined();
+  });
+});
+
