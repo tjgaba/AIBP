@@ -57,3 +57,5 @@ describe("cache policy e2e: identical request hits cache", () => {
       display_name: "cache-e2e",
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });

@@ -354,3 +354,7 @@ struct HeartbeatBody<'a> {
     /// ignores this until AIBP-Cloud#1227 surfaces it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     partially_compatible_resources: Vec<PartialCompatWire>,
+}
+
+/// Cap on the `last_error` excerpt forwarded per exporter. The pipeline
+/// already trims sink errors to 200 chars; this is the wire-side

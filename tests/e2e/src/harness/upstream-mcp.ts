@@ -67,3 +67,4 @@ export interface McpUpstreamOptions {
  * interop partner of the gateway's per-operation ephemeral MCP client.
  *
  * Every upstream exposes the same two tools, labelled so tests can both
+ * observe routing and grant one tool while denying the other on one server:
