@@ -24,3 +24,7 @@ const routes = [
     provider: "openai",
     path: "/v1/messages",
     body: { max_tokens: 16, messages: [{ role: "user", content: "hi" }] },
+  },
+  {
+    provider: "openai",
+    path: "/v1/responses",
