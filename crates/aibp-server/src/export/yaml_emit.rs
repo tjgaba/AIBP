@@ -55,3 +55,5 @@ fn json_to_yaml(value: &Value) -> Yaml {
             } else {
                 Yaml::Real(n.to_string())
             }
+        }
+        Value::String(s) => Yaml::String(s.clone()),
