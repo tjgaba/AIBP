@@ -39,3 +39,5 @@ const OK_BODY = {
   role: "assistant",
   type: "message",
   stop_reason: "end_turn",
+  output: [
+    {

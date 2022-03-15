@@ -89,3 +89,4 @@ describe("fallback e2e: virtual routing fails over from 5xx to next target", () 
     });
     await seed.createModel({
       display_name: "fb-good",
+      provider: "openai",
