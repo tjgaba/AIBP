@@ -62,3 +62,7 @@ async function streamOnce(app: SpawnedApp): Promise<void> {
     headers: {
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
       "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "buckets-model",
+      messages: [{ role: "user", content: "hello" }],

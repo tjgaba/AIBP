@@ -33,3 +33,6 @@
 ///
 /// Linux applies `setpriority(PRIO_PROCESS, tid, ..)` per thread, not per
 /// process — a thread id is what the kernel calls a process here. That is
+/// the whole reason this is per-thread at all, and it is why the value is
+/// never restored: raising a priority back DOES need `CAP_SYS_NICE` or
+/// `RLIMIT_NICE` headroom, which a container image does not have. Every

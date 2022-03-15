@@ -82,3 +82,7 @@ pub(crate) const CANCELLED_BEFORE_BODY: &str =
 /// how far the request had got (`crate::GuardPhase`), and the only thing
 /// that differs between the two records it can write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// No response head was ever produced.
+    BeforeHead,
+    /// The head was produced; the body was never read.
