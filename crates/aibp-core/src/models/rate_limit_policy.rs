@@ -204,3 +204,7 @@ impl PolicySchedule {
             self.selects_day(today) && minute >= start && minute < end
         } else if start > end {
             // Cross-midnight window owned by the start day:
+            // [start, 24:00) on a selected day D, plus [00:00, end) on D+1.
+            (self.selects_day(today) && minute >= start)
+                || (today
+                    .pred_opt()
