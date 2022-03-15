@@ -42,3 +42,4 @@ fn host_port(url: &str) -> String {
         .trim_end_matches('/')
         .to_string()
 }
+

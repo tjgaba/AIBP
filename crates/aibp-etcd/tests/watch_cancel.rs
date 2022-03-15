@@ -111,3 +111,7 @@ enum WatchAnswer {
 /// stream open afterwards. Returns the endpoint and the counts of
 /// Range and Watch calls.
 async fn spawn_cancelling_etcd(
+    answer: WatchAnswer,
+) -> (
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
