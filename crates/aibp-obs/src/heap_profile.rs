@@ -110,3 +110,4 @@ fn dump_locked(scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
     // the life of the process. A dump is rare and often taken near the
     // memory limit, so give that memory back rather than hold it forever.
     backtrace::clear_symbol_cache();
+    Ok(pprof)

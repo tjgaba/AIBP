@@ -39,3 +39,4 @@ import {
 // The real remaining facet is #220: asserting the rotated secret
 // actually reaches upstream (old rejected / new accepted). The mock
 // ignores the credential, so that needs a credential-sensitive mock —
+// tracked separately, not closed by this test.
