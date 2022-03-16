@@ -61,3 +61,4 @@ const FLOAT_VECTOR = [0.1, -0.2, 0.3, 0.4, -0.5];
 // Base64 encoding of a small Float32Array — what OpenAI would
 // emit on a base64 request. Hand-pinned: a 5-float vector encoded
 // as little-endian Float32 occupies 20 bytes; base64 of 20 bytes
+// is 28 chars (incl. padding). We don't need a "correct" base64

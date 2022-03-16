@@ -50,3 +50,5 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    sls = await startMockSls();
+    upstream = await startOpenAiUpstream({
