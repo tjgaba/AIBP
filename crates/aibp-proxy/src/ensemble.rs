@@ -254,3 +254,5 @@ impl ModelCaller for ProxyModelCaller<'_> {
             };
             bridge.chat_cow(std::borrow::Cow::Owned(upstream_req), &ctx)
         })
+        .await?;
+        let effective = crate::chat::effective_subcall_usage(

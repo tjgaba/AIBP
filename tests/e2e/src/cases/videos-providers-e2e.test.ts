@@ -138,3 +138,6 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
             updated_at: 1770000010,
           },
         },
+        {
+          nonStreamBody: {
+            id: "cgt-e2e-0001",
