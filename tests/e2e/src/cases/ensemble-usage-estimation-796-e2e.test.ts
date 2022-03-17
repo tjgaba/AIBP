@@ -79,3 +79,4 @@ describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    sls = await startMockSls();

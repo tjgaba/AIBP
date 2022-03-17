@@ -149,3 +149,6 @@ describe("guardrail input_messages: latest_turn (AIBP-Cloud#1558)", () => {
       enabled: true,
       hook_point: "input",
       fail_open: false,
+      kind: "custom",
+      script: BLOCK_SCRIPT,
+      timeout_ms: 5000,

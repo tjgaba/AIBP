@@ -46,3 +46,6 @@ echo "== rust toolchain =="
 # Pinned, checksum-verified rustup-init instead of the curl|sh installer: the
 # same rule as the bench instruments — every executed third-party artifact is
 # a fixed byte sequence or the setup fails loudly.
+RUSTUP_VERSION="1.28.2"
+RUSTUP_SHA256="e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c"
+if ! command -v "$HOME/.cargo/bin/cargo" >/dev/null 2>&1; then
