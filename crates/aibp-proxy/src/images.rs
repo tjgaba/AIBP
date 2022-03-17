@@ -375,3 +375,5 @@ async fn dispatch(
         let chat = images_input_to_chat(model_name, &body);
         let (verdict, hits) =
             aibp_guardrails::Guardrail::check_input_observed(&resolved_chain, &chat).await;
+        monitor_hits.extend(hits);
+        if let aibp_guardrails::GuardrailVerdict::Block {

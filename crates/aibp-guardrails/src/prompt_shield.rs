@@ -203,3 +203,5 @@ impl PromptShieldGuardrail {
     }
 
     fn handle_failure(
+        &self,
+        failure: CallFailure<AcsFailure>,
