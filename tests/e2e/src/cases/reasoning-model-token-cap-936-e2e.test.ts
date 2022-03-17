@@ -47,3 +47,6 @@ type Key =
   | "openai-stream"
   | "openai-bridged-responses"
   | "openai-operator-rename"
+  | "openai-default-cap"
+  | "azure"
+  | "azure-default-cap"
