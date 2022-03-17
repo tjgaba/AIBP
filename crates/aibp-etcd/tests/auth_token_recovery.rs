@@ -97,3 +97,7 @@ impl AuthEtcd {
 
     /// A client of this cluster that is not the one under test — used to
     /// seed the configuration the gateway then reads.
+    async fn writer(&self) -> etcd_client::Client {
+        etcd_client::Client::connect([self.url.clone()], Some(self.credentials()))
+            .await
+            .expect("seed client")
