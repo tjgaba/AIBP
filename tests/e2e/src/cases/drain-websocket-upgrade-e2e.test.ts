@@ -40,3 +40,6 @@ provider_keys:
 models:
   - display_name: ${MODEL}
     provider: openai
+    model_name: gpt-realtime-mock
+    provider_key: drain-ws-upgrade-pk
+api_keys:
