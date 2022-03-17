@@ -124,3 +124,6 @@ describe("Vertex Gemini: request fields by the target's contract", () => {
         const reply = respond(r);
         res.statusCode = 200;
         if (r.path.endsWith(":streamGenerateContent")) {
+          res.setHeader("content-type", "text/event-stream");
+          res.end((reply.sse ?? []).map((f) => `data: ${JSON.stringify(f)}\r\n\r\n`).join(""));
+          return;

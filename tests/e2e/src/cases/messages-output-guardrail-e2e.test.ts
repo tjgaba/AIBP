@@ -19,3 +19,7 @@ import {
 
 const CALLER = "sk-msgout-gr-caller";
 const HASH = createHash("sha256").update(CALLER).digest("hex");
+
+describe("/v1/messages output guardrail (#448)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
