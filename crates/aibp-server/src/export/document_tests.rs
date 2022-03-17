@@ -312,3 +312,7 @@ fn default_export_emits_no_live_provider_secret() {
     let snap = AibpSnapshot::new();
     snap.provider_keys.insert(ResourceEntry::new(
         "pk-1",
+        provider_key("openai-prod", "sk-super-secret-do-not-leak"),
+        1,
+    ));
+    let doc = build_export_document(&snap, false);

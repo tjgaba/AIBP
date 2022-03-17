@@ -31,3 +31,6 @@ describe("mcp cleartext credential warning e2e", () => {
       headers: {
         authorization: `Bearer ${KEY}`,
         "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
