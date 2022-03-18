@@ -65,3 +65,6 @@ const openssl = (args: string[]) =>
 
 function makeCa(name: string): Ca {
   const keyPath = join(dir, `${name}.key`);
+  const certPath = join(dir, `${name}.crt`);
+  openssl(["genrsa", "-out", keyPath, "2048"]);
+  openssl([

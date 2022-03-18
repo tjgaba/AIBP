@@ -37,3 +37,7 @@ describe("data plane stamps x-aibp-request-id on every response", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);

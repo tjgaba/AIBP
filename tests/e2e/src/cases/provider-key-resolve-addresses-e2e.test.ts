@@ -86,3 +86,4 @@ function makeCaAndLeaf(): { caPem: string; key: string; cert: string } {
     "req", "-x509", "-new", "-key", caKey, "-out", caCert,
     "-days", "1", "-sha256", "-subj", "/CN=aibp-e2e-resolve-ca",
   ]);
+
