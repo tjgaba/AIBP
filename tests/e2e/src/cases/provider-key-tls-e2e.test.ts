@@ -68,3 +68,6 @@ function makeCa(name: string): Ca {
   const certPath = join(dir, `${name}.crt`);
   openssl(["genrsa", "-out", keyPath, "2048"]);
   openssl([
+    "req", "-x509", "-new", "-key", keyPath, "-out", certPath,
+    "-days", "1", "-sha256", "-subj", `/CN=aibp-e2e-${name}`,
+  ]);

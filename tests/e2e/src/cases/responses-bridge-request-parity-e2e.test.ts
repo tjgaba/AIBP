@@ -101,3 +101,7 @@ const CHAT_STREAM_NO_USAGE = [
   JSON.stringify({
     id: "chatcmpl-msg-stream-nousage",
     object: "chat.completion.chunk",
+    model: "relay-mini",
+    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+  }),
+  "[DONE]",
