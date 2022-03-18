@@ -88,3 +88,5 @@ interface RealtimeUpstream {
 async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
   const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   wss.on("connection", (socket: WsSocket) => {
+    socket.on("message", () => {
+      socket.send(

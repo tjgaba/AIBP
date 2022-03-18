@@ -85,3 +85,7 @@ async function startScreeningMock(): Promise<ScreeningMock> {
   const address = server.address();
   if (address === null || typeof address === "string") {
     throw new Error("screening mock did not bind a port");
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    requests,
