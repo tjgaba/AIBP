@@ -60,3 +60,4 @@
           "type": "string"
         },
         "limit_usd": {
+          "description": "The budget's limit.",
