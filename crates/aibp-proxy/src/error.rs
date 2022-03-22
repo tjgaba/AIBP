@@ -418,3 +418,6 @@ pub(crate) fn guardrail_block_message(
     match (unavailable, guardrail_name) {
         (Some(tag), Some(name)) => {
             format!("{side} rejected: guardrail '{name}' could not evaluate it ({tag})")
+        }
+        (Some(tag), None) => format!("{side} rejected: a guardrail could not evaluate it ({tag})"),
+        (None, Some(name)) => format!("{side} blocked by content policy (guardrail '{name}')"),

@@ -122,3 +122,7 @@ pub struct SemanticMatch {
     pub aggregation: Aggregation,
     /// Default similarity threshold for routes that do not set their own
     /// `threshold`. Higher is stricter.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    pub threshold: f32,
+}
+
