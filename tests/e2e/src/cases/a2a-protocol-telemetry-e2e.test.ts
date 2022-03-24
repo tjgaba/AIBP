@@ -100,3 +100,7 @@ describe("a2a protocol telemetry e2e (AIBP-Cloud#1215)", () => {
       endpoint: otlp.url,
     });
     // A second exporter that opts into content. Both receive every event, so
+    // the pair is what proves capture is opt-in rather than merely present:
+    // the words must reach this one and no other.
+    await seed.createObservabilityExporter({
+      name: "a2a-telemetry-otlp-full",

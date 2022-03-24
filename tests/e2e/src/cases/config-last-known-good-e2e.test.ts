@@ -82,3 +82,4 @@ describe("config last-known-good: rejected updates keep serving across resync an
     app = await spawnApp({
       etcdPrefix,
       snapshotCachePath: join(cacheDir, "config_cache.json"),
+    });
