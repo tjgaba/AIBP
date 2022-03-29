@@ -317,3 +317,7 @@ pub enum EmbedFailure {
 }
 
 /// A failed guardrail embedding call: the bounded [`EmbedFailure`] plus,
+/// when the dispatch produced one, the underlying error for the operator
+/// log. `error` goes to the log line only — never to a verdict, a tag or a
+/// metric label.
+#[derive(Debug, Clone, PartialEq, Eq)]

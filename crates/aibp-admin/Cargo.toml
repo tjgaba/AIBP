@@ -14,3 +14,4 @@ aibp-etcd = { path = "../aibp-etcd" }
 aibp-proxy = { path = "../aibp-proxy" }
 tokio.workspace = true
 axum.workspace = true
+bytes.workspace = true

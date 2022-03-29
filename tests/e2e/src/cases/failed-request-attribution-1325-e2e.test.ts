@@ -118,3 +118,6 @@ describe("failed-request upstream attribution #1325 e2e", () => {
     });
     await seed.createModel({
       display_name: CT_MODEL,
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku",
+      provider_key_id: ctPk.id,
