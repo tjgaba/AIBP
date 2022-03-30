@@ -69,3 +69,7 @@ async function startMockSls(): Promise<MockSls> {
         method: req.method ?? "",
         path: (req.url ?? "").split("?")[0],
         headers: req.headers,
+        bodyLen,
+      });
+      // SLS PutLogs returns 200 with an empty body on success.
+      res.statusCode = 200;

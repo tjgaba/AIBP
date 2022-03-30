@@ -93,3 +93,4 @@ fn measure(v: &Value, max_str: &mut usize, max_arr: &mut usize) {
         }
         Value::Object(map) => {
             for val in map.values() {
+                measure(val, max_str, max_arr);
