@@ -35,3 +35,6 @@ pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool
             let o_series =
                 chars.next() == Some('o') && chars.next().is_some_and(|c| c.is_ascii_digit());
             o_series || (gpt_reasoning && !name.starts_with("gpt-5-chat"))
+        }
+        ReasoningFamily::AzureOpenai => {
+            name.contains("o1") || name.contains("o3") || name.contains("o4") || gpt_reasoning

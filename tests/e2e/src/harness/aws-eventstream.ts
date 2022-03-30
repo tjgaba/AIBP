@@ -31,3 +31,5 @@ function stringHeader(name: string, value: string): Buffer {
   n.copy(out, 1);
   out.writeUInt8(7, 1 + n.length);
   out.writeUInt16BE(v.length, 2 + n.length);
+  v.copy(out, 4 + n.length);
+  return out;

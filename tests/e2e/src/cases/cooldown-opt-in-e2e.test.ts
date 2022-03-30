@@ -117,3 +117,6 @@ describe("cooldown is opt-in — an unconfigured model stays in rotation", () =>
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["optin-router"],
     });
+  });
+
+  afterAll(async () => {

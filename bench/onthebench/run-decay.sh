@@ -53,3 +53,6 @@ ENTRANT_NAME=aibp
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 BIN="$SRC/target/release/aibp"
+
+# ---- sanity -----------------------------------------------------------------
+
