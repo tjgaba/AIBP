@@ -118,3 +118,4 @@ const SHAPES: &[Shape] = &[
         body: Some(r#"{"model":"gpt-4o-mini","input":"hello","stream":true}"#),
         anthropic_headers: false,
     },
+    Shape {
