@@ -167,3 +167,4 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// attached to the future rather than entered with a guard: a guard held
 /// across an await would leak the span onto whatever else the executor
 /// runs on this thread.
+///

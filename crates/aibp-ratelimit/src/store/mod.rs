@@ -55,3 +55,4 @@ pub(crate) const DIM_TPD: &str = "tpd";
 /// its configured concurrency limit. `Unavailable` includes backends that
 /// cannot report an outcome and Redis transport failures; those retain the
 /// rate limiter's established fail-open behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]

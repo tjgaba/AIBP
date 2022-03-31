@@ -79,3 +79,4 @@ describe("mcp anonymous access e2e", () => {
     const res = await fetch(`${app!.proxyUrl}${path}`, {
       method: "POST",
       headers,
+      body: JSON.stringify(body),

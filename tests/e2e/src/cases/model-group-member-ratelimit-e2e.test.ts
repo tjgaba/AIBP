@@ -110,3 +110,7 @@ describe("model group member rate limit e2e (AIBP-Cloud#1087)", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
   let proxy: ProxyClient | undefined;
+  let etcdReachable = false;
+  const upstreams: OpenAiUpstream[] = [];
+
+  beforeAll(async () => {
