@@ -59,3 +59,5 @@ describe("openai SDK compat: drive gateway through real client", () => {
 
     // Two ProviderKeys → two Models — keeps `receivedRequests` on each
     // mock unambiguous so the assertion below proves the SDK hit the
+    // expected upstream rather than leaking across.
+    const pkSync = await seed.createProviderKey({
