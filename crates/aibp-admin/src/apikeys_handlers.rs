@@ -29,3 +29,5 @@ pub struct PublicApiKey {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rate_limit: Option<aibp_core::models::RateLimit>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_access: Option<aibp_core::models::McpAccess>,
+    #[serde(skip_serializing_if = "Option::is_none")]

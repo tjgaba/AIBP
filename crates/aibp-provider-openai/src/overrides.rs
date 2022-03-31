@@ -175,3 +175,5 @@ pub fn apply_content_list_to_string(body: &mut Value) {
     };
     for message in messages {
         let Some(message_obj) = message.as_object_mut() else {
+            continue;
+        };

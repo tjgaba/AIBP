@@ -55,3 +55,5 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
       const r: Recorded = {
+        method: req.method ?? "",
+        path: decodeURIComponent((req.url ?? "").split("?")[0]),
