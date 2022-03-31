@@ -57,3 +57,5 @@ fn json_to_yaml(value: &Value) -> Yaml {
             }
         }
         Value::String(s) => Yaml::String(s.clone()),
+        Value::Array(items) => Yaml::Array(items.iter().map(json_to_yaml).collect()),
+        Value::Object(map) => {
