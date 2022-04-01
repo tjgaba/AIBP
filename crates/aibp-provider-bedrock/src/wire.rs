@@ -27,3 +27,5 @@ pub(crate) fn reserved_sigv4_headers() -> &'static [&'static str] {
         "x-amz-security-token",
         "x-amz-target",
         // Bedrock-specific: the response-stream content-type is a
+        // wire-shape gate (binary event-stream vs JSON). An override
+        // injecting the wrong value would break stream parsing.

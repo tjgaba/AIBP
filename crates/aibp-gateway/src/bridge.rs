@@ -353,3 +353,5 @@ pub enum BridgeError {
     UpstreamStatus {
         status: u16,
         message: String,
+        /// Boxed to keep [`BridgeError`] small enough that
+        /// `Result<_, ProxyError>` doesn't trip `clippy::result_large_err`

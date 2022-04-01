@@ -81,3 +81,5 @@ function chatStream(tier: string): string[] {
       ...json,
     });
   return [
+    chunk({ choices: [{ index: 0, delta: { role: "assistant", content: "hi" }, finish_reason: null }] }),
+    chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),

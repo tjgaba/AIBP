@@ -71,3 +71,7 @@ describe("guardrail_blocked e2e: a /v1/responses refusal reaches the Blocked vie
   let upstream: OpenAiUpstream | undefined;
   let sls: MockSls | undefined;
   let app: SpawnedApp | undefined;
+  let etcdReachable = false;
+
+  async function responses(
+    model: string,
