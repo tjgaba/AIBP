@@ -262,3 +262,4 @@ impl ConfigProvider for EtcdConfigProvider {
         // elapsed — is re-authenticated and retried here instead of
         // failing every cycle until the gateway is restarted.
         //
+        // The dial it may have to make first is bounded like the call it

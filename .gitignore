@@ -13,3 +13,4 @@ Cargo.lock.bak
 
 # Node (tests/e2e harness)
 node_modules
+dist

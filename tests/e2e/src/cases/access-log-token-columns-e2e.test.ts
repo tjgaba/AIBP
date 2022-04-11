@@ -65,3 +65,7 @@ const SINGLE_SHOT_BODY = {
     prompt_tokens: 3,
     completion_tokens: 2,
     total_tokens: 5,
+    input_tokens: 3,
+    output_tokens: 2,
+  },
+};
