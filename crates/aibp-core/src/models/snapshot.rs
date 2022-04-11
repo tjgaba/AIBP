@@ -75,3 +75,7 @@ pub struct AibpSnapshot {
     /// one upstream target with its own auth and credential handling; the
     /// proxy matches them after the typed routes (path) or before them
     /// (foreign `Host`).
+    pub passthrough_routes: ResourceTable<PassthroughRoute>,
+    /// The environment's inbound MCP OAuth discovery identity:
+    /// `/aibp/<env>/mcp_auth_settings/<env-uuid>` — a singleton row
+    /// (cp-api keys it by the environment id). Together with at least

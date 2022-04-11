@@ -27,3 +27,7 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
     if (!etcdReachable) return;
 
     app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createApiKey({
+      key_hash: sha256(KEY),
+      allowed_models: ["*"],
