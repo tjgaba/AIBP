@@ -42,3 +42,7 @@ const MESSAGE_ITEM = {
   content: [{ type: "output_text", text: ANSWER, annotations: [] }],
 };
 
+// Event sequence as a gpt-oss Responses stream emits it.
+const STREAM_EVENTS = [
+  { type: "response.created", response: { id: "resp_rp", object: "response", status: "in_progress", model: "gpt-oss-120b", output: [] } },
+  { type: "response.output_item.added", output_index: 0, item: { ...REASONING_ITEM, content: [] } },

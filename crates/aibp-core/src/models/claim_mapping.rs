@@ -78,3 +78,6 @@ pub struct ClaimMapping {
     /// provider, so two providers cannot select each other's keys.
     #[schemars(length(min = 1))]
     pub jwt_provider: String,
+
+    /// Evaluation order among the provider's mappings: lower values are
+    /// evaluated first, ties are broken by `name`. Defaults to 0.

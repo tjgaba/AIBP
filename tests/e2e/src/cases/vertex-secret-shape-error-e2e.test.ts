@@ -22,3 +22,4 @@ describe("vertex provider key with a mistyped secret field", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
