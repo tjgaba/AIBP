@@ -102,3 +102,4 @@ impl ServiceAccountKey {
     }
 
     /// Token-cache key. Every field of the credential feeds the
+    /// fingerprint — add new fields here when the struct grows, or a

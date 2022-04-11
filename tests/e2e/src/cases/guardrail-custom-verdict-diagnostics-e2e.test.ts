@@ -91,3 +91,7 @@ describe("custom guardrail e2e: a broken script is distinguishable from an enfor
   let etcd: EtcdClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
