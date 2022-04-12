@@ -63,3 +63,5 @@ const STREAM_EVENTS = [
     },
   }),
   JSON.stringify({
+    type: "content_block_start",
+    index: 0,

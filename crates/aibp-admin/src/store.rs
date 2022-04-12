@@ -81,3 +81,4 @@ pub struct InMemoryStore {
     apikeys: DashMap<String, ResourceEntry<ApiKey>>,
     provider_keys: DashMap<String, ResourceEntry<ProviderKey>>,
     guardrails: DashMap<String, ResourceEntry<Guardrail>>,
+    cache_policies: DashMap<String, ResourceEntry<CachePolicy>>,
