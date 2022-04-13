@@ -467,3 +467,4 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
 /// The `(model, upstream_model)` label pair for the emit chokepoint —
 /// COLLAPSE-ONLY: a name only a wildcard row serves folds to the row's
 /// `(display_name, model_name template)` (both halves of a wildcard hit
+/// are caller-derived); every other value passes through verbatim.
