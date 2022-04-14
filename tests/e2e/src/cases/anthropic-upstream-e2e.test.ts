@@ -203,3 +203,6 @@ describe("anthropic upstream e2e: OpenAI in, Anthropic out, OpenAI back to calle
   });
 });
 
+// E2E (#395): an Anthropic upstream that returns ONLY a `tool_use` block
+// (no text block) must surface `choices[0].message.content === null` on
+// the OpenAI shape — not `""`. The text-block join produced `""` before

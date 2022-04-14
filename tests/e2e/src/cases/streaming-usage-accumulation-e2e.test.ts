@@ -72,3 +72,7 @@ const STREAM_EVENTS = [
   // This is the OpenAI shape when stream_options.include_usage=true.
   `{"id":"chatcmpl-stream-1","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[],"usage":{"prompt_tokens":${PROMPT_TOKENS},"completion_tokens":${COMPLETION_TOKENS},"total_tokens":${TOTAL_TOKENS}}}`,
   "[DONE]",
+];
+
+describe("streaming usage accumulation e2e: stream final usage == non-stream usage", () => {
+  let app: SpawnedApp | undefined;

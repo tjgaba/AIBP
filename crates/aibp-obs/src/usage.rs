@@ -575,3 +575,5 @@ pub struct UsageEvent {
     /// Empty (no redaction) is omitted from the wire; cp-api's `/dp/telemetry`
     /// binds JSON leniently, so older CP images ignore the unknown field.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub redacted_entity_counts: std::collections::BTreeMap<String, u32>,
+
