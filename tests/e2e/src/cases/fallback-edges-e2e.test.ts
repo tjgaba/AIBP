@@ -78,3 +78,4 @@ describe("fallback edge cases e2e", () => {
     // a 200 there would tell the caller "you know what, try again, it
     // worked the second time" — which is misleading.
     const badRequestUpstream = await startOpenAiUpstream({
+      status: 400,

@@ -96,3 +96,5 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
       maxRetries: 0,
     });
   }
+
+  /** Upstream-neutral readiness: `/v1/models` lists the named rows. */

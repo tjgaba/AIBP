@@ -169,3 +169,6 @@ describe("file resource source: smoke + read-only admin surface", () => {
       }),
     });
     expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      choices: Array<{ message: { role: string } }>;
+    };
