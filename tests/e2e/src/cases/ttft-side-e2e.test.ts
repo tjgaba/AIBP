@@ -78,3 +78,6 @@ const MESSAGES_EVENTS = [
       type: "message",
       role: "assistant",
       content: [],
+      model: "claude-3-5-haiku-20241022",
+      stop_reason: null,
+      usage: { input_tokens: 3, output_tokens: 1 },

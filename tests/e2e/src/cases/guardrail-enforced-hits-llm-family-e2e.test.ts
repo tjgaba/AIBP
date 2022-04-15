@@ -205,3 +205,5 @@ describe("guardrail enforced hits on the LLM handler family", () => {
     a2aUpstream = await startA2aUpstream({ wireShape: "0.3" });
 
     sls = await startMockSls();
+    app = await spawnApp({
+      extraEnv: {

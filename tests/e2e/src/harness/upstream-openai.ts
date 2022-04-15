@@ -65,3 +65,4 @@ export interface OpenAiUpstreamOptions {
    * downstream if the gateway forwards them as they arrive. Takes
    * precedence over `rawBody`; no Content-Length is sent.
    */
+  rawBodyChunks?: Array<string | Buffer>;

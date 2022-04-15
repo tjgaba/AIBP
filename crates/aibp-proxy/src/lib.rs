@@ -3627,3 +3627,4 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn provider_without_registered_bridge_returns_503() {
