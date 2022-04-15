@@ -68,3 +68,6 @@ export interface McpUpstreamOptions {
  *
  * Every upstream exposes the same two tools, labelled so tests can both
  * observe routing and grant one tool while denying the other on one server:
+ *   - `echo`    → returns `<label>:<text>`
+ *   - `reverse` → returns <text> reversed
+ *

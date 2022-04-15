@@ -72,3 +72,7 @@ fn read_vint(data: &[u8], pos: usize, keep_marker: bool) -> Option<VInt> {
         value = (value << 8) | u64::from(*byte);
     }
     Some(VInt { value, width })
+}
+
+/// True when a size vint carries the all-ones "unknown size" pattern —
+/// live-muxed WebM leaves `Segment` open this way, which is exactly what
