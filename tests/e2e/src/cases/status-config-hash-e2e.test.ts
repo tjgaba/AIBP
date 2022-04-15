@@ -45,3 +45,5 @@ test("configuration digests match the written rows through updates, rejection, d
   const upstream = await startOpenAiUpstream();
   let app: SpawnedApp | undefined;
   try {
+    app = await spawnApp();
+    const prefix = app.etcdPrefix;

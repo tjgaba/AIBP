@@ -33,3 +33,5 @@ export async function scrapeMetrics(
       labels[pair.slice(0, eq)] = pair.slice(eq + 2, -1);
     }
     out.push({ name: m[1], labels, value: Number(m[4]) });
+  }
+  return out;
