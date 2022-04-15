@@ -174,3 +174,7 @@ async function startSts() {
   return { ...mock, calls };
 }
 
+/** Answers every Bedrock operation the provider bridge calls. */
+function bedrockReply(r: Received): { status?: number; headers?: Record<string, string>; body: unknown } {
+  if (r.path.endsWith("/openai/v1/chat/completions")) {
+    return {

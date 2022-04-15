@@ -84,3 +84,7 @@ describe("usage cache-counter passthrough on /v1/chat/completions (#542)", () =>
         usage: {
           prompt_tokens: 1000,
           completion_tokens: 50,
+          total_tokens: 1050,
+          prompt_tokens_details: { cached_tokens: 800 },
+        },
+      },
