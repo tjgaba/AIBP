@@ -56,3 +56,7 @@ pub fn best_similarity<'a>(
 /// The item whose vector has the highest cosine similarity to `probe`.
 ///
 /// This is the keyed form of [`best_similarity`]: callers that need the
+/// winning prototype's identity (rather than only its score) carry any key
+/// alongside each vector. The key can be an index, a cache-entry reference,
+/// or another cheap handle; no temporary vector is required.
+pub fn best_similarity_by<'a, K>(
