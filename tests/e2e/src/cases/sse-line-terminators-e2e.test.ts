@@ -60,3 +60,7 @@ describe("sse line terminators e2e: a CR-framed upstream is read like any other"
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
       provider,
+      adapter: provider,
+    });
+    await seed!.createModel({
+      display_name: alias,
