@@ -134,3 +134,5 @@ class AccountsUpstream {
     const n = ++this.seq;
     const id = `resp_${account}_${n}`;
     this.stored.set(id, account);
+    const reasoning = {
+      type: "reasoning",
