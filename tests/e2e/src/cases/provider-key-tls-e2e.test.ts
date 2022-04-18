@@ -71,3 +71,4 @@ function makeCa(name: string): Ca {
     "req", "-x509", "-new", "-key", keyPath, "-out", certPath,
     "-days", "1", "-sha256", "-subj", `/CN=aibp-e2e-${name}`,
   ]);
+  return { certPem: readFileSync(certPath, "utf8"), keyPath, certPath };

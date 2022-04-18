@@ -26,3 +26,7 @@ aibp-mcp = { path = "../aibp-mcp" }
 # override pipeline silently no-ops on the Anthropic path (#335 /
 # #337). These two crates, plus the Azure one below (used for its
 # credential only), are the only provider crates the proxy depends on
+# directly — others stay behind the Bridge trait.
+aibp-provider-anthropic = { path = "../aibp-provider-anthropic" }
+aibp-provider-openai = { path = "../aibp-provider-openai" }
+# `/v1/systemone` and `/v1/decisions` call Microsoft Foundry directly and

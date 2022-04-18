@@ -354,3 +354,5 @@ impl SemanticGuardrail {
         judged
     }
 
+    /// `started` is when the failed embedding call was made.
+    fn on_failure(
