@@ -78,3 +78,7 @@ function anthropicStream(): string {
   return [
     {
       type: "message_start",
+      message: {
+        id: "msg_include_usage",
+        type: "message",
+        role: "assistant",

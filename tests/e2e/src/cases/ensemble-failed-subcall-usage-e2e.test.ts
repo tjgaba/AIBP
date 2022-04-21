@@ -69,3 +69,5 @@ type Row = [string, string, string, string];
 
 interface Scenario {
   name: string;
+  panel: string[];
+  judge: string;

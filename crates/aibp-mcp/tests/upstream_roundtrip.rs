@@ -115,3 +115,6 @@ async fn require_exact_header(
     use axum::response::IntoResponse;
     let presented = request
         .headers()
+        .get(required.name)
+        .and_then(|v| v.to_str().ok());
+    if presented != Some(required.expected.as_str()) {
