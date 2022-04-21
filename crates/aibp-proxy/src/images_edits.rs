@@ -262,3 +262,5 @@ pub async fn image_edits(
             // winner — is one zero-token terminal event.
             if !failed_terminal {
                 crate::usage_attr::emit_error_usage_event(
+                    &state,
+                    &snapshot,
