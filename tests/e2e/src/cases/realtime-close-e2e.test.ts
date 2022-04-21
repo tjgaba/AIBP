@@ -45,3 +45,6 @@ async function startUpstream(): Promise<CloseUpstream> {
         const payload = Buffer.concat([
           Buffer.from([ev.code! >> 8, ev.code! & 0xff]),
           Buffer.from(ev.reason ?? ""),
+        ]);
+        const header =
+          payload.length < 126

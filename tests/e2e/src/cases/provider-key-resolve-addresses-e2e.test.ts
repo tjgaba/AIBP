@@ -87,3 +87,7 @@ function makeCaAndLeaf(): { caPem: string; key: string; cert: string } {
     "-days", "1", "-sha256", "-subj", "/CN=aibp-e2e-resolve-ca",
   ]);
 
+  const leafKey = join(dir, "leaf.key");
+  const leafCsr = join(dir, "leaf.csr");
+  const leafCert = join(dir, "leaf.crt");
+  const leafExt = join(dir, "leaf.ext");
