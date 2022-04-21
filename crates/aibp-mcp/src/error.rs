@@ -20,3 +20,5 @@ pub enum McpError {
     #[error("upstream MCP request failed: {0}")]
     Request(String),
 
+    /// An `oauth2_token_exchange` server could not obtain an upstream token
+    /// for the caller.

@@ -55,3 +55,5 @@ describe("aibp export: etcd → export → file round-trip", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
