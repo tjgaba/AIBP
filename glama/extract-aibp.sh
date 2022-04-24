@@ -20,3 +20,7 @@ esac
 MANIFEST=$(manifest "${VERSION}")
 SUB=$(printf '%s' "$MANIFEST" | ARCH="$ARCH" python -c 'import os,sys,json
 m = json.load(sys.stdin)
+if "manifests" not in m:
+    sys.exit(0)  # already a single-platform manifest
+want = os.environ["ARCH"]
+hit = [e["digest"] for e in m["manifests"]

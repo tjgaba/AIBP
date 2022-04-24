@@ -14,3 +14,5 @@
 use aibp_etcd::loader::{build_snapshot, PartialCompatEntry};
 use aibp_etcd::provider::RawEntry;
 use aibp_guardrails::{build_chain_from_snapshot, Guardrail, GuardrailEmbedderSlot};
+
+/// A `kind: "pii"` guardrail whose custom pattern carries one field this
