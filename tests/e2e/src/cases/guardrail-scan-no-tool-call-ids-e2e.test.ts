@@ -68,3 +68,6 @@ function chatReply(stream: boolean): string {
         },
       ],
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+  }
+  const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({

@@ -123,3 +123,6 @@ pub(crate) fn for_each_runtime(mut visit: impl FnMut(&str, &tokio::runtime::Hand
         visit(name, handle);
     }
 }
+
+/// The allocator's own byte counts, after advancing its statistics epoch
+/// so they are current. `None` where jemalloc is not the allocator.
