@@ -79,3 +79,4 @@ pub struct AibpSnapshot {
     /// The environment's inbound MCP OAuth discovery identity:
     /// `/aibp/<env>/mcp_auth_settings/<env-uuid>` — a singleton row
     /// (cp-api keys it by the environment id). Together with at least
+    /// one enabled `oidc_providers` row it activates the `/mcp`

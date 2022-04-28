@@ -312,3 +312,6 @@ pub(crate) async fn resolve(
             let (attempt, fell_back) = select_eligible(
                 state,
                 snapshot,
+                router,
+                source_ip,
+                &semantic.routes[i].target_ref(snapshot),

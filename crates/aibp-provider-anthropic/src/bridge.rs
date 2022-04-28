@@ -287,3 +287,4 @@ where
 
 /// Build this bridge's outbound `HeaderMap`.
 ///
+/// Bridge-owned headers go in FIRST, then the ProviderKey's
