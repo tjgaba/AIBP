@@ -44,3 +44,6 @@ const FRAME_END = "\r\n\r\n";
 const TRANSCRIPT_SSE = [
   `data: ${JSON.stringify({ type: "transcript.text.delta", delta: "hello" })}`,
   `data: ${JSON.stringify({ type: "transcript.text.delta", delta: " world" })}`,
+  `data: ${JSON.stringify({
+    type: "transcript.text.done",
+    text: "hello world",
