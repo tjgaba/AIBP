@@ -115,3 +115,6 @@ impl CacheBackends {
             semantic_resolve_warned: Arc::new(DashSet::new()),
             exact_degraded: Arc::new(AtomicBool::new(false)),
             semantic_degraded: Arc::new(AtomicBool::new(false)),
+        }
+    }
+

@@ -24,3 +24,6 @@ use sha2::{Digest, Sha256};
 /// slot.
 pub fn credential_fingerprint(fields: &[&str]) -> String {
     let mut hasher = Sha256::new();
+    // Length-prefix each field: without it ("ab", "c") and ("a", "bc")
+    // hash alike, so one credential could adopt another's token slot.
+    for field in fields {
