@@ -621,3 +621,7 @@ pub struct UsageStats {
     pub cache_read_tokens: u32,
     /// DeepSeek-native `prompt_cache_hit_tokens`, preserved verbatim
     /// for client passthrough (#542). The canonical `cached_prompt_tokens`
+    /// above carries the *normalized* (OpenAI-shape) cache-hit count for
+    /// all providers; this Option carries the raw provider-native field
+    /// so a DeepSeek-aware client reading the native name still works.
+    /// `None` for providers that don't emit it — distinct from a real

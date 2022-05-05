@@ -92,3 +92,7 @@ describe("byo + anthropic adapter e2e: the Anthropic-native routes key on the ad
     });
     await seed.createModel({
       display_name: FIRST_PARTY_ALIAS,
+      provider: "anthropic",
+      model_name: UPSTREAM_MODEL_ID,
+      provider_key_id: firstPartyPk.id,
+    });
