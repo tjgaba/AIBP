@@ -31,3 +31,6 @@ jobs:
       - name: Check out the release-notes header template
         uses: actions/checkout@v6
 
+      - name: Create draft release with header + generated notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

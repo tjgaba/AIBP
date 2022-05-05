@@ -15,3 +15,5 @@ use std::time::Duration;
 pub enum CacheError {
     #[error("cache backend error: {0}")]
     Backend(String),
+}
+

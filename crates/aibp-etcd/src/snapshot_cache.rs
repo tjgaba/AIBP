@@ -156,3 +156,4 @@ impl SnapshotCache {
     pub fn load(&self) -> Option<CachedSnapshot> {
         let path = self.inner.path.as_ref()?;
         let bytes = match std::fs::read(path) {
+            Ok(b) => b,

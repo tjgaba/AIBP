@@ -347,3 +347,5 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
             Kind::Predicate { criteria }
         }
         Some("choice") => match q.get("criteria") {
+            Some(Json::Object(options)) if !options.is_empty() => Kind::Choice(
+                options
