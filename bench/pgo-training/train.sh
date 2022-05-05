@@ -62,3 +62,5 @@ mapfile -t SHAPES < <("$TRAINER" --list-shapes)
 # env. Default observability posture stays ON (the metrics recording path must
 # train hot); only the prometheus listener address moves off :9090 so a
 # training run can never collide with a gateway already running on the host.
+cat > "$PGO_DIR/config.yaml" <<EOF
+resources_file: "$PGO_DIR/resources.yaml"

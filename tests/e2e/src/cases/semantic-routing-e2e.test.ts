@@ -86,3 +86,7 @@ async function startEmbeddingMock(opts: { fail?: boolean } = {}): Promise<Embedd
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ error: { message: "invalid JSON payload" } }));
         return;
+      }
+      const inputs = Array.isArray(body.input)
+        ? body.input
+        : [body.input ?? ""];
