@@ -205,3 +205,5 @@ impl PromptShieldGuardrail {
     fn handle_failure(
         &self,
         failure: CallFailure<AcsFailure>,
+        fail_open: bool,
+    ) -> GuardrailVerdict {

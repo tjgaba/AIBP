@@ -136,3 +136,6 @@ class AccountsUpstream {
     this.stored.set(id, account);
     const reasoning = {
       type: "reasoning",
+      id: `rs_${account}_${n}`,
+      summary: [{ type: "summary_text", text: `thought ${n}` }],
+      encrypted_content: `enc:${account}:${n}`,

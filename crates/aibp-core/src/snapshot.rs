@@ -104,3 +104,5 @@ impl<T: Resource> ResourceTable<T> {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Invalidation key for anything DERIVED from this table's rows.

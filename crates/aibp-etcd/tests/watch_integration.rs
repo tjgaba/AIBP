@@ -69,3 +69,6 @@ async fn watch_stream_delivers_events_after_put() {
     writer
         .put(test_key.as_bytes(), test_value.as_ref(), None)
         .await
+        .expect("put");
+
+    // The stream must deliver the event within a reasonable window.
