@@ -55,3 +55,5 @@ describe("request latency labels survive buffering and configuration reloads", (
     await waitConfigPropagation(async () => (await client.listModels()).status === 200);
     return { client, apiKey };
   }
+
+  function request(app: SpawnedApp, endpoint: string, model: string) {
