@@ -149,3 +149,5 @@ fn strict_rejects_dead_knobs_per_kind_but_lenient_loads_them() {
     // member → group → deployment default wherever a group slot exists;
     // model-specific knobs are direct-only. A knob the shape never
     // resolves is REJECTED at write time — accepted-but-unread config is
+    // the #962 class — while the lenient read path keeps loading stored
+    // rows (the loader strips the field and reports partial compat).

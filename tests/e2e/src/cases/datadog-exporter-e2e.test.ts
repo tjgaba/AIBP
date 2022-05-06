@@ -82,3 +82,6 @@ interface MockDatadog {
 async function startMockDatadog(): Promise<MockDatadog> {
   const requests: CapturedLog[] = [];
   const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
