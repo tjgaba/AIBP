@@ -106,3 +106,6 @@ impl WatchedPrefix {
     pub fn global(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
+            scope: PrefixScope::Global,
+        }
+    }
