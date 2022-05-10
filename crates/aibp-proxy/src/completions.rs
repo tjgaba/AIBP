@@ -536,3 +536,6 @@ async fn dispatch(
                     ctx = ctx.with_deadline(d);
                 }
                 // #701: mark each failed attempt on the runtime status, so the
+                // cooldown / circuit-breaker sees flapping upstreams even when
+                // a later retry recovers the request. `note_failure` is a
+                // no-op for non-triggering categories.

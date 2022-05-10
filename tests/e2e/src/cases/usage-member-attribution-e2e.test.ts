@@ -100,3 +100,6 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
         model,
         messages: [{ role: "user", content: marker }],
       }),
+    });
+    await res.text();
+    return res;

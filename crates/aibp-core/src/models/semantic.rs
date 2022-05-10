@@ -126,3 +126,7 @@ pub struct SemanticMatch {
     pub threshold: f32,
 }
 
+/// Mode for an enum-only failure policy: route to the router's `default`,
+/// or fail the request with `503`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, schemars::JsonSchema,

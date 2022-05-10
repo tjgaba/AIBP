@@ -116,3 +116,7 @@ const MODELS: Record<string, Seeded> = {
         model: "gpt-4o",
         output: [],
         error: { code: "server_error", message: PROVIDER_MESSAGE },
+        usage: { input_tokens: 7, output_tokens: 2, total_tokens: 9 },
+      },
+    },
+    kind: "responses-native",
