@@ -67,3 +67,7 @@ const CASES: ReadonlyArray<MatrixCase> = [
 
 describe("cross-provider matrix: OpenAI-compat upstreams", () => {
   let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  // Each test creates its own upstream mock (per provider × streaming
+  // variant). Track them so `afterAll` can close every one.
