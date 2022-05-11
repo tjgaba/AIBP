@@ -19,3 +19,4 @@ use crate::resource::Resource;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Team {
     /// Display name of the team. An empty name is reported as `unknown`.
+    pub name: String,

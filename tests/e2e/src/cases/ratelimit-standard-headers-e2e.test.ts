@@ -80,3 +80,7 @@ async function rawChat(
   }
   return { status: res.statusCode, headers };
 }
+
+/**
+ * Assert the four contracted headers plus the scope extension, and
+ * return the parsed reset so a caller can bound it against the window
