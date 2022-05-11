@@ -118,3 +118,5 @@ fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
         _ => (None, None),
     };
     let url = url
+        .filter(|u| !u.is_empty())
+        .ok_or("an image_url part must carry image_url.url")?;
