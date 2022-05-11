@@ -184,3 +184,7 @@ pub(crate) fn anonymous_entry(
             }
             None => anon.aggregate_entry,
         };
+    if !entry_allowed {
+        return None;
+    }
+    // Source gate. With no credential to check this is the only thing in

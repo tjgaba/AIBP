@@ -149,3 +149,4 @@ pub struct McpAnonymousAccess {
     /// this release knows, and no `servers` value can carry it back.
     ///
     /// It cannot express "every server": each entry names one server
+    /// exactly and an id is never a glob, so an enumeration of the
