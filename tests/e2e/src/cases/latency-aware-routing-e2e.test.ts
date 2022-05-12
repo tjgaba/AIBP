@@ -43,3 +43,5 @@ describe("latency-aware (least_latency) routing e2e", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    app = await spawnApp();

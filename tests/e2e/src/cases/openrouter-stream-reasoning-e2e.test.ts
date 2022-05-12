@@ -37,3 +37,6 @@ const FINAL_ANSWER = "The answer is 42.";
 function chunk(delta: Record<string, unknown>, finish: string | null = null) {
   return JSON.stringify({
     id: "cmpl-or-stream",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "openrouter/some-reasoner",
