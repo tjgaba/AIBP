@@ -76,3 +76,6 @@ async function seedApp(
   canaryAlias: string,
 ): Promise<SeededApp> {
   const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+  const pk = await seed.createProviderKey({
+    display_name: `${modelAlias}-pk`,
+    secret: "sk-mock",
