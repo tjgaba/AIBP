@@ -13,3 +13,5 @@
 //! the dispatch kind (the model stays `Direct`).
 
 use serde::{Deserialize, Serialize};
+
+fn default_normalize() -> bool {

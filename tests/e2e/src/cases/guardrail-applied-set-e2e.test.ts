@@ -128,3 +128,5 @@ describe("applied_guardrails on every guardrail-governed surface", () => {
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    const anthropicPk = await seed.createProviderKey({
+      display_name: "gas-anthropic-pk",

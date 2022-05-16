@@ -150,3 +150,4 @@ describe("body edges e2e: multi-turn, oversize body, empty messages", () => {
     });
 
     // Caller-side: 200 success with assistant role.
+    expect(completion.choices[0]?.message.role).toBe("assistant");
