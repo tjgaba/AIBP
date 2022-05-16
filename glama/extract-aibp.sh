@@ -24,3 +24,4 @@ if "manifests" not in m:
     sys.exit(0)  # already a single-platform manifest
 want = os.environ["ARCH"]
 hit = [e["digest"] for e in m["manifests"]
+       if e.get("platform", {}).get("os") == "linux"
