@@ -275,3 +275,7 @@ fn china_id_checksum(s: &str) -> bool {
     let expected = CHECK[(sum % 11) as usize];
     bytes[17].to_ascii_uppercase() == expected
 }
+
+/// Luhn check for payment-card numbers.
+fn luhn_checksum(s: &str) -> bool {
+    let mut sum = 0u32;

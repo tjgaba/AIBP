@@ -33,3 +33,6 @@ impl VertexBridge {
     ) -> Result<aibp_gateway::url_cache::EndpointUrl, BridgeError> {
         validate_url_token("project", &creds.project)?;
         validate_url_token("region", &creds.region)?;
+        validate_url_token("upstream_id", model)?;
+        aibp_gateway::url_cache::cached_model_endpoint_url(
+            self.url_cache_key(ctx),

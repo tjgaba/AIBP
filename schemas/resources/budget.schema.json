@@ -69,3 +69,5 @@
       "required": [
         "reason"
       ],
+      "type": "object"
+    },
