@@ -60,3 +60,5 @@ function chatStreamEvents(marker: string): string[] {
       object: "chat.completion.chunk",
       model: "mock-model",
       choices: [
+        { index: 0, delta: { content: `${EMAIL.slice(split)} thanks` }, finish_reason: "stop" },
+      ],

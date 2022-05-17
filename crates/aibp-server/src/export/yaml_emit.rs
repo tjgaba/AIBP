@@ -59,3 +59,6 @@ fn json_to_yaml(value: &Value) -> Yaml {
         Value::String(s) => Yaml::String(s.clone()),
         Value::Array(items) => Yaml::Array(items.iter().map(json_to_yaml).collect()),
         Value::Object(map) => {
+            let mut hash = Hash::new();
+            for (key, child) in map {
+                hash.insert(Yaml::String(key.clone()), json_to_yaml(child));

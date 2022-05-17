@@ -88,3 +88,5 @@ function selfSigned(): KeyPair | undefined {
   }
   const dir = mkdtempSync(join(tmpdir(), "aibp-rt-proxy-tls-"));
   execFileSync(
+    "openssl",
+    [
