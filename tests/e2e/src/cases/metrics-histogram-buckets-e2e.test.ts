@@ -66,3 +66,6 @@ async function streamOnce(app: SpawnedApp): Promise<void> {
     body: JSON.stringify({
       model: "buckets-model",
       messages: [{ role: "user", content: "hello" }],
+      stream: true,
+    }),
+  });

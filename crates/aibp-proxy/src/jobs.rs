@@ -834,3 +834,7 @@ fn finish(
                 resp.headers_mut().insert("x-aibp-request-id", hv);
             }
             resp
+        }
+        Err(err) => {
+            let status = err.status().as_u16();
+            emit_access_log(
