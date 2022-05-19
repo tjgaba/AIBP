@@ -320,3 +320,7 @@ pub async fn fetch_urls(
     for u in &urls {
         *counts.entry(u.uri.clone()).or_default() += 1;
     }
+    let urls: Vec<MediaUrl> = urls
+        .into_iter()
+        .filter(|u| Url::parse(&u.uri).is_ok_and(|p| matches!(p.scheme(), "http" | "https")))
+        .collect();

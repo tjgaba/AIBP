@@ -26,3 +26,5 @@ test("policy candidates follow creation, identity edits, fallback conditions and
     const policy = `${prefix}/rate_limit_policies/${randomUUID()}`;
     const callers = [randomUUID(), randomUUID()];
     const secrets = callers.map((id) => `sk-${id}`);
+    const key = (secret: string, member: string) => JSON.stringify({
+      key_hash: createHash("sha256").update(secret).digest("hex"),
