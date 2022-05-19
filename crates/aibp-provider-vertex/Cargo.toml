@@ -14,3 +14,4 @@ aibp-gateway = { path = "../aibp-gateway" }
 # Claude on Vertex reuses the Anthropic Messages request serializer +
 # response decoder (same crate the Bedrock /invoke path reuses) — the
 # Vertex `:rawPredict` body is Anthropic Messages JSON with a
+# Vertex-specific `anthropic_version`.
