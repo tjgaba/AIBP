@@ -47,3 +47,4 @@ describe("wildcard alias identity e2e", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
+

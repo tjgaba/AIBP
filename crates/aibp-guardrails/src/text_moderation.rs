@@ -220,3 +220,7 @@ impl TextModerationGuardrail {
             }
         }
         if let Some(first) = resp.blocklists_match.first() {
+            return Some(format!(
+                "azure content safety: blocklist {:?} matched (row: {})",
+                first.blocklist_name, self.row_name
+            ));
