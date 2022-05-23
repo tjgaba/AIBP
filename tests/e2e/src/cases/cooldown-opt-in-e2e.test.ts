@@ -120,3 +120,7 @@ describe("cooldown is opt-in — an unconfigured model stays in rotation", () =>
   });
 
   afterAll(async () => {
+    await app?.exit();
+    await failing?.close();
+    await stable?.close();
+  });

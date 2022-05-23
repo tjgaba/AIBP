@@ -81,3 +81,5 @@ provider_keys:
 
 models:
   - display_name: my-model
+    provider: openai
+    model_name: gpt-4o-mini
