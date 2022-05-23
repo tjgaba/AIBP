@@ -23,3 +23,6 @@ class H(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(n) or b"{}")
         rid, method = req.get("id"), req.get("method", "")
         if method == "initialize":
+            self._json(200, {"jsonrpc": "2.0", "id": rid, "result": {
+                "protocolVersion": req.get("params", {}).get("protocolVersion", "2025-06-18"),
+                "capabilities": {"tools": {}},

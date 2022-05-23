@@ -140,3 +140,5 @@ const RESPONSES_PARTIAL_IMAGES = [
       item_id: "ig_raw",
       output_index: 0,
       partial_image_index: i,
+      partial_image_b64: B64,
+    }),
