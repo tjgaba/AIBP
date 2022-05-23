@@ -370,3 +370,6 @@
       "type": "object"
     },
     "OnEmbeddingFailure": {
+      "anyOf": [
+        {
+          "allOf": [

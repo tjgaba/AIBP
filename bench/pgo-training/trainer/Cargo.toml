@@ -6,3 +6,4 @@ rust-version = "1.93"
 publish = false
 description = "Mock upstream + deterministic load driver for the PGO release build (#967). Std-only on purpose: no network fetch, no workspace lockfile impact."
 
+# Standalone workspace root: stops cargo's upward workspace discovery at this

@@ -71,3 +71,6 @@ interface Scenario {
   name: string;
   panel: string[];
   judge: string;
+  status: number;
+  rows: Row[];
+}
