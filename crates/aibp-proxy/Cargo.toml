@@ -30,3 +30,4 @@ aibp-mcp = { path = "../aibp-mcp" }
 aibp-provider-anthropic = { path = "../aibp-provider-anthropic" }
 aibp-provider-openai = { path = "../aibp-provider-openai" }
 # `/v1/systemone` and `/v1/decisions` call Microsoft Foundry directly and
+# authenticate with an Azure key exactly as the Azure bridge does

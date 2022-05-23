@@ -26,3 +26,4 @@ describe("/v1/messages input guardrail (#448)", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
