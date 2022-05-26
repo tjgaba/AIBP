@@ -384,3 +384,7 @@ impl CustomGuardrail {
         let runtime = rquickjs::AsyncRuntime::new().map_err(|e| {
             tracing::error!(guardrail_name = %self.row_name, error = %e, "custom guardrail engine start failed");
             ScriptFailure::Engine
+        })?;
+        runtime.set_memory_limit(self.max_memory_bytes).await;
+        runtime.set_max_stack_size(MAX_STACK_BYTES).await;
+
