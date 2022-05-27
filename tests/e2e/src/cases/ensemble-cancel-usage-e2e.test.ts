@@ -53,3 +53,4 @@ describe("an ensemble abandoned after its panel answered", () => {
   let app: SpawnedApp | undefined;
 
   beforeAll(async () => {
+    etcdReachable = await new EtcdClient().ping();

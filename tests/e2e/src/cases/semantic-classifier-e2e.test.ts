@@ -211,3 +211,5 @@ describe("semantic classifier e2e", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+  let decisions: DecisionMock | undefined;
+  const closers: Array<() => Promise<void>> = [];
