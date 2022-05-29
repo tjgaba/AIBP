@@ -49,3 +49,6 @@ const STREAM_EVENTS = [
     type: "response.mcp_call_arguments.delta",
     item_id: MCP_ITEM.id,
     output_index: 0,
+    delta: ARGS.slice(0, SPLIT),
+  }),
+  JSON.stringify({

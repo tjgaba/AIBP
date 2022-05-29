@@ -79,3 +79,4 @@ async function startGuardMock(): Promise<GuardMock> {
       res.end(
         JSON.stringify({
           flagged,
+          payload: [],

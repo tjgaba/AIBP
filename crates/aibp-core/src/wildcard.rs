@@ -52,3 +52,4 @@ pub fn wildcard_matches(pattern: &str, candidate: &str) -> bool {
         && candidate.ends_with(suffix)
 }
 
+#[cfg(test)]
