@@ -32,3 +32,4 @@ describe("awaitWindowHeadroom", () => {
   });
 
   test("waits past the boundary when the window is nearly over", async () => {
+    vi.useFakeTimers();

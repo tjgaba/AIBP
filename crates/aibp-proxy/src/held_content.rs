@@ -314,3 +314,7 @@ impl ResponsesHeldContent {
                 "mcp_call",
                 "arguments",
                 event.get("delta").and_then(Value::as_str),
+                ResponsesCarrierMode::Delta,
+            ),
+            Some("response.custom_tool_call_input.delta") => self.observe_event_tool(
+                event,

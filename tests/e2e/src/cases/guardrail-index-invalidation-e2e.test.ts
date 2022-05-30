@@ -80,3 +80,4 @@ async function startGuardMock(): Promise<GuardMock> {
         JSON.stringify({
           flagged,
           payload: [],
+          breakdown: flagged
