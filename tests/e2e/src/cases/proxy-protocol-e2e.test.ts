@@ -98,3 +98,4 @@ interface RawResponse {
 async function rawChat(
   port: number,
   preamble: Buffer,
+  opts: { model: string; marker: string; tls?: boolean; headers?: Record<string, string> },
