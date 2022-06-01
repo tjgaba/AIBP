@@ -24,3 +24,6 @@ pub fn is_cohere(provider: &str) -> bool {
 /// `/compatibility/v1`, `/v1` or `/v2` suffix removed.
 pub fn api_root(base: &str) -> &str {
     let trimmed = base.trim().trim_end_matches('/');
+    [COMPATIBILITY_PATH, "/v1", "/v2"]
+        .iter()
+        .find_map(|suffix| trimmed.strip_suffix(suffix))
