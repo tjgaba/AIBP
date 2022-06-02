@@ -22,3 +22,5 @@ async function failingProcess(source: string) {
   return (await import("./app.js")).spawnApp;
 }
 
+test("startup assertions retain an error between long logs and a backtrace", async () => {
+  const spawnApp = await failingProcess(`

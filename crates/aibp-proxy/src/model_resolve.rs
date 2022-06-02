@@ -98,3 +98,6 @@ fn best_wildcard_row(
         // Specificity = literal (non-`*`) length; longest wins, first on a tie.
         let specificity = model.display_name.len() - 1;
         if best.as_ref().is_none_or(|(s, _, _)| specificity > *s) {
+            let upstream = resolve_upstream_model_name(model, &capture);
+            best = Some((specificity, entry.clone(), upstream));
+        }
