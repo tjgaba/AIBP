@@ -36,3 +36,7 @@ function chunk(delta: Record<string, unknown>, finishReason?: string): string {
         index: 0,
         ...(finishReason ? { finish_reason: finishReason } : {}),
       },
+    ],
+    created: 1791799167,
+    id: "fq_MarinFa2u_PUPtb3C4A0",
+    model: "gemini-3.6-flash",
