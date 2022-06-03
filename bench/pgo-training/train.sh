@@ -64,3 +64,4 @@ mapfile -t SHAPES < <("$TRAINER" --list-shapes)
 # training run can never collide with a gateway already running on the host.
 cat > "$PGO_DIR/config.yaml" <<EOF
 resources_file: "$PGO_DIR/resources.yaml"
+proxy:

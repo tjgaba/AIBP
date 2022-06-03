@@ -483,3 +483,7 @@ fn provider_key_corpus() {
 
 #[test]
 fn observability_exporter_corpus() {
+    check(
+        "observability_exporter",
+        validate_observability_exporter,
+        &[
