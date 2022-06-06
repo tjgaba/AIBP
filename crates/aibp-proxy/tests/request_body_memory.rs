@@ -171,3 +171,6 @@ const SSE_CHAT_RESPONSE: &str = concat!(
     "data: [DONE]\n\n",
 );
 
+fn upstream_response(path: &str) -> serde_json::Value {
+    if path.ends_with("/messages") {
+        serde_json::json!({

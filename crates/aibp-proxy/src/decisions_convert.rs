@@ -349,3 +349,5 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
         Some("choice") => match q.get("criteria") {
             Some(Json::Object(options)) if !options.is_empty() => Kind::Choice(
                 options
+                    .iter()
+                    .map(|(value, description)| ChoiceOption {
