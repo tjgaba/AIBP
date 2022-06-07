@@ -174,3 +174,5 @@ describe("ensemble Prometheus token and TTFT coverage", () => {
         provider_key_id: pk.id,
         ...extra,
       });
+    };
+    await seedDirect("prom-ensemble-panel-a", panelA);

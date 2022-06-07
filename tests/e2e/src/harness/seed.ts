@@ -38,3 +38,4 @@ export class SeedClient {
     return this.put("api_keys", key);
   }
 
+  async createProviderKey(
