@@ -48,3 +48,6 @@ pub(crate) fn exception_name(raw: &str) -> &str {
 /// An upstream HTTP error, classified by its AWS exception name.
 /// `code` is a code the upstream named itself (the Chat Completions
 /// endpoint's OpenAI-shaped `error.code`); a context-window overflow the
+/// message describes is classified here when it named none.
+pub(crate) fn upstream_error(
+    status: u16,

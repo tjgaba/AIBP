@@ -109,3 +109,5 @@ impl WatchedPrefix {
             scope: PrefixScope::Global,
         }
     }
+}
+
