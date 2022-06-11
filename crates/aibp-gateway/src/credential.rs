@@ -27,3 +27,4 @@ pub fn credential_fingerprint(fields: &[&str]) -> String {
     // Length-prefix each field: without it ("ab", "c") and ("a", "bc")
     // hash alike, so one credential could adopt another's token slot.
     for field in fields {
+        hasher.update((field.len() as u64).to_le_bytes());

@@ -33,3 +33,7 @@ describe("etcdEndpoint", () => {
   it("is the only place the etcd endpoint is resolved", () => {
     const offenders = sourceFiles(srcDir).filter((file) => {
       // Exactly two files may resolve an endpoint from the
+      // environment: forks.ts parses the list (everyone else asks it),
+      // and etcd.ts owns the single-endpoint fallback and the
+      // fork-to-cluster mapping. Anything else is the bug this catches.
+      if (

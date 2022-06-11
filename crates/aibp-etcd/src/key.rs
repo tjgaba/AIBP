@@ -111,3 +111,6 @@ impl WatchedPrefix {
     }
 }
 
+/// The prefixes one supervisor resolves keys against.
+///
+/// Ordered longest-first, so a key is attributed to the most specific
