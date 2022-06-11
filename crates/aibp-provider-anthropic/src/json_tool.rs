@@ -86,3 +86,6 @@ pub fn unwrap(message: &mut Value) {
     let is_json_tool = |b: &Value| {
         b.get("type").and_then(Value::as_str) == Some("tool_use")
             && b.get("name").and_then(Value::as_str) == Some(JSON_TOOL_NAME)
+    };
+    if !content.iter().any(is_json_tool) {
+        return;

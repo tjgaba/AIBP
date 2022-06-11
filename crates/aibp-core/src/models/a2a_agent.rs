@@ -105,3 +105,4 @@ pub struct A2aAgent {
     /// the agent the caller's own credential in place of the gateway's, never
     /// both. That is what lets an internal agent that already authorizes on
     /// the end user's `Authorization` keep doing so unchanged. An agent that
+    /// validates the `aud` claim will reject a token minted for the gateway.
