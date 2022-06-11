@@ -91,3 +91,6 @@ function metricValue(
     .filter(
       (line) =>
         line.startsWith(`${series}{`) &&
+        Object.entries(labels).every(([key, value]) =>
+          line.includes(`${key}="${value}"`),
+        ),

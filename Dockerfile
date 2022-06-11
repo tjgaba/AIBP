@@ -25,3 +25,7 @@
 #     -e AIBP_MANAGED__CP_CA_PEM \
 #     -v aibp-mtls:/var/lib/aibp \
 #     aibp:local-<sha7>
+# The volume preserves the materialized mTLS bundle and gateway identity across
+# container restarts.
+
+# The binary links the build host's glibc, so this base must carry the same
