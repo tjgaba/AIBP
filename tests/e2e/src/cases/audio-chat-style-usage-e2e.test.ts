@@ -39,3 +39,6 @@ const SSE_BODY = [
 ]
   .join(FRAME_END)
   .concat(FRAME_END);
+
+interface OtlpReceiver {
+  url: string;
