@@ -234,3 +234,6 @@ impl Chunks<'_> {
             emit,
             wanted: true,
         }
+    }
+
+    /// Hand over what has accumulated if it has reached a full piece.
