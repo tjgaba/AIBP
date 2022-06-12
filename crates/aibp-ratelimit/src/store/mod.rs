@@ -56,3 +56,6 @@ pub(crate) const DIM_TPD: &str = "tpd";
 /// cannot report an outcome and Redis transport failures; those retain the
 /// rate limiter's established fail-open behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamLeaseRefresh {
+    Renewed,
+    Missing,

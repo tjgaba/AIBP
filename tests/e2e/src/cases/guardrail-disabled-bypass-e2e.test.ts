@@ -49,3 +49,5 @@ describe("guardrail disabled-bypass e2e: enabled:false → no block", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
