@@ -5,3 +5,4 @@ import { defineConfig } from "vitest/config";
 // ordinary `pnpm test` glob.
 export default defineConfig({
   test: {
+    globalSetup: "./src/harness/global-setup.ts",

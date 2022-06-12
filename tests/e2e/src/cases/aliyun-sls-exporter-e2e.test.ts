@@ -73,3 +73,6 @@ async function startMockSls(): Promise<MockSls> {
       });
       // SLS PutLogs returns 200 with an empty body on success.
       res.statusCode = 200;
+      res.end();
+    });
+  });

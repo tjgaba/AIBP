@@ -66,3 +66,4 @@ describe("metric name labels resolve from the named documents", () => {
     const pk = await seed.createProviderKey({
       display_name: "Primary OpenAI", secret: "sk-mock", api_base: `${upstream.baseUrl}/v1`,
     });
+    pkId = pk.id;
