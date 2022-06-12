@@ -37,3 +37,6 @@
     "enabled": {
       "default": true,
       "description": "Whether the provider participates in JWT authentication. A disabled provider is kept but ignored. Treated as `true` when omitted.",
+      "type": "boolean"
+    },
+    "hmac_secret": {

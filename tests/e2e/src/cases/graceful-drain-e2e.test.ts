@@ -60,3 +60,7 @@ async function readyzStatus(proxyUrl: string): Promise<number | "refused"> {
   } catch {
     return "refused";
   }
+}
+
+/** Poll until `check` holds, or fail with `what`. */
+async function waitUntil(
