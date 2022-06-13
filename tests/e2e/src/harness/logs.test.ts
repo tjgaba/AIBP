@@ -38,3 +38,7 @@ test("a line that has not been written yet is waited for, not missed", async () 
 
 test("a line already in the output is returned on the first read", async () => {
   const app = fakeApp(() => "proxy request completed status=200\n");
+  await waitForLogLine(app, (l) => l.includes("status=200"), "the completion line");
+  expect(app.reads).toBe(1);
+});
+
