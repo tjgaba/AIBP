@@ -50,3 +50,6 @@ const STREAM_EVENTS = [
     delta: { type: "text_delta", text: "hello there" },
   }),
   JSON.stringify({ type: "content_block_stop", index: 0 }),
+  JSON.stringify({
+    type: "message_delta",
+    delta: { stop_reason: "end_turn" },

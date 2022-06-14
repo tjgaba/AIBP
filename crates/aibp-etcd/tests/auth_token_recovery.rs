@@ -101,3 +101,4 @@ impl AuthEtcd {
         etcd_client::Client::connect([self.url.clone()], Some(self.credentials()))
             .await
             .expect("seed client")
+    }

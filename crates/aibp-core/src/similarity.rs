@@ -60,3 +60,7 @@ pub fn best_similarity<'a>(
 /// alongside each vector. The key can be an index, a cache-entry reference,
 /// or another cheap handle; no temporary vector is required.
 pub fn best_similarity_by<'a, K>(
+    probe: &[f32],
+    prototypes: impl IntoIterator<Item = (K, &'a [f32])>,
+) -> Option<(K, f32)> {
+    let mut best: Option<(K, f32)> = None;
