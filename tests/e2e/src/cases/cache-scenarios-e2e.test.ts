@@ -27,3 +27,6 @@ import {
 // (https://platform.openai.com/docs/api-reference/chat/create) for
 // the request/response shape; the gateway's `x-aibp-cache:
 // hit|miss|disabled` response header is its own published contract
+// (depended on by cp-api / dashboard `/logs`).
+
+const CALLER_PLAINTEXT = "sk-cache-scen-caller";

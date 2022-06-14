@@ -23,3 +23,6 @@ use crate::store::{ConfigStore, StoreError};
 /// Read-only [`ConfigStore`] over the file-loaded snapshot.
 pub struct FileManagedStore {
     snapshot: SnapshotHandle<AibpSnapshot>,
+}
+
+impl FileManagedStore {
