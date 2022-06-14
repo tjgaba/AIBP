@@ -57,3 +57,5 @@ describe("aibp export: etcd → export → file round-trip", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) {
+      // Follow the harness convention: defer to each test's ctx.skip()

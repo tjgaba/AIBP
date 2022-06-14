@@ -72,3 +72,5 @@ describe("dispatched provenance e2e: a pre-dispatch failure is not upstream heal
     // embedded newline, which cannot be an Authorization header value.
     // The openai bridge's api_key() guard rejects it before dispatch.
     // (An empty secret is the same error class but never gets this far:
+    // the admin schema's min-length check rejects it at admission.)
+    const badCredPk = await seed.createProviderKey({
