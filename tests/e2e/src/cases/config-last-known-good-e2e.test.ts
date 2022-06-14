@@ -83,3 +83,6 @@ describe("config last-known-good: rejected updates keep serving across resync an
       etcdPrefix,
       snapshotCachePath: join(cacheDir, "config_cache.json"),
     });
+
+    const seed = new SeedClient(etcd, etcdPrefix);
+    const pk = await seed.createProviderKey({

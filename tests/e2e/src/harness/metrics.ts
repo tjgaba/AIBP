@@ -35,3 +35,5 @@ export async function scrapeMetrics(
     out.push({ name: m[1], labels, value: Number(m[4]) });
   }
   return out;
+}
+
