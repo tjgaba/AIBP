@@ -68,3 +68,6 @@ interface ProviderCase {
   // A distinctive substring of the upstream's error message that
   // should reach the caller (the gateway can rewrap the envelope
   // shape, but the underlying reason must be preserved so the
+  // caller knows what actually went wrong).
+  readonly upstreamMessageSubstr: string;
+  // Anthropic's documented endpoint is

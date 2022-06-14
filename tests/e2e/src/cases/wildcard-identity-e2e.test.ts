@@ -48,3 +48,7 @@ describe("wildcard alias identity e2e", () => {
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
 
+  async function chat(model: string): Promise<{ status: number; type?: string }> {
+    if (!app) throw new Error("app not ready");
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",

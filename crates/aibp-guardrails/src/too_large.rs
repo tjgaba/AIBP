@@ -31,3 +31,6 @@
 //!
 //! So detection is reactive by necessity, and the evidence for it is
 //! uneven. HTTP 413 is the standard answer and costs nothing to honour
+//! anywhere. Beyond that only Bedrock and Presidio have a documented
+//! message shape to match; for Lakera and OpenAI we match nothing
+//! extra rather than invent vendor strings we have never seen.

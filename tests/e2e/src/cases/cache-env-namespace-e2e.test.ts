@@ -61,3 +61,7 @@ async function redisPing(url: string): Promise<boolean> {
     sock.once("error", () => done(false));
     sock.setTimeout(1000, () => done(false));
   });
+}
+
+/** A shared etcd base prefix, but each app carries its own `env_id`, so
+ *  `effective_prefix` (`<prefix>/<env_id>/`) keeps their config namespaces
