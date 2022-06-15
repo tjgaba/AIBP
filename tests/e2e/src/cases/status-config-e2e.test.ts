@@ -168,3 +168,5 @@ describe("status/config: etcd watch source", () => {
     if (!etcdReachable || !app) {
       ctx.skip();
       return;
+    }
+    await waitConfigPropagation(async () => (await getStatusConfig(app!)).state === "synced");

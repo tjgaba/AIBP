@@ -49,3 +49,6 @@ const STREAM_EVENTS = [
 ];
 
 interface Sent {
+  buffered: string;
+  streamed: string;
+  refused: string;

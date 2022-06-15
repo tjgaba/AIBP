@@ -75,3 +75,4 @@ function resources(port: number): string {
   return `
 _format_version: "1"
 provider_keys:
+  - display_name: tpc-shared-pool-pk
