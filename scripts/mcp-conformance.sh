@@ -28,3 +28,6 @@ SCENARIOS=(
   ping
   completion-complete
   tools-list
+  tools-call-simple-text
+  tools-call-image
+  tools-call-audio

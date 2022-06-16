@@ -71,3 +71,7 @@ export interface McpUpstreamOptions {
  *   - `echo`    → returns `<label>:<text>`
  *   - `reverse` → returns <text> reversed
  *
+ * A fresh SDK `Server` + transport is built per request (the SDK's stateless
+ * pattern); the gateway reconnects per operation, so nothing is shared.
+ */
+export async function startMcpUpstream(

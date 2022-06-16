@@ -9,3 +9,4 @@ authors.workspace = true
 description = "aibp: response cache (in-memory / Redis / semantic)"
 
 [dependencies]
+aibp-gateway = { path = "../aibp-gateway" }

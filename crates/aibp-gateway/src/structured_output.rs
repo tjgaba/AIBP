@@ -330,3 +330,6 @@ fn narrow_schema_node(schema: &mut serde_json::Value, limits: &SchemaLimits) {
         obj.insert("description".to_string(), merged.into());
     }
 
+    for key in limits.dropped_keywords {
+        obj.remove(*key);
+    }
