@@ -85,3 +85,4 @@ export class EtcdClient {
    * quietly dropping a file. Locally the single probe keeps the skip
    * fast — retrying 226 files' worth of beforeAll hooks would not be.
    *
+   * The SLEEP between attempts is the part that does the work. A
