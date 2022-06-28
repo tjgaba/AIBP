@@ -64,3 +64,6 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
         created: 1_700_000_000,
         data: [{ b64_json: "aGVsbG8=" }],
         usage: { input_tokens: 50, output_tokens: 1056, total_tokens: 1106 },
+      },
+    });
+    app = await spawnApp();

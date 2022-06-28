@@ -315,3 +315,4 @@ impl UpstreamConnection {
 }
 
 impl ProviderKey {
+    /// The overrides this key's upstream connections are made with, or
