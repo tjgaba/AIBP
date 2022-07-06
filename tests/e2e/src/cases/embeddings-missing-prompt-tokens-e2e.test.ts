@@ -37,3 +37,7 @@ const JINA_SHAPE_RESPONSE = {
   data: [{ index: 0, object: "embedding", embedding: FLOAT_VECTOR }],
   usage: { total_tokens: 6 },
 };
+
+describe("OpenAI /v1/embeddings tolerates missing usage.prompt_tokens (#474)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
