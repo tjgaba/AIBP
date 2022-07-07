@@ -171,3 +171,5 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
     // any normalisation here would silently change relevance
     // scores and break RAG ranking.
     expect(body.id).toBe("rerank-resp-01");
+    expect(body.results).toHaveLength(3);
+    expect(body.results?.[0]?.index).toBe(2);

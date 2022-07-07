@@ -247,3 +247,4 @@ impl PresidioGuardrail {
             return Err(clock.fail(PresidioFailure::ServerError));
         }
         if !status.is_success() {
+            // 4xx other than 429 — almost always a misconfiguration

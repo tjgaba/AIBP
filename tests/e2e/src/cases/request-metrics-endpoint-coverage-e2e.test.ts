@@ -56,3 +56,7 @@ describe("request metrics endpoint coverage e2e", () => {
       provider: "openai",
       model_name: "gpt-4o-mini",
       provider_key_id: pk.id,
+    });
+    await seed.createPassthroughRoute({
+      name: PT_ROUTE,
+      path_prefix: PT_PREFIX,
