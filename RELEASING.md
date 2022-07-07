@@ -50,3 +50,7 @@ docker run --rm --entrypoint cat ghcr.io/api7/aibp:X.Y.Z \
   /usr/local/share/aibp/pgo-verified.json
 ```
 
+**`-rc.N` and `:dev` images are NOT PGO'd** — PGO cost ~20 min on every
+one of the ~40 main pushes per cycle and none of those images are what a
+customer runs. `-rc.N` builds the same `release` profile (fat LTO) as the
+stable tag; `:dev` builds the `release-thin` profile (thin LTO). Two things
