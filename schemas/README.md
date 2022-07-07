@@ -50,3 +50,4 @@ Four top-level resources intentionally **omit**
 `closes_on_write` in `crates/aibp-core/src/models/schema.rs`):
 
 - `guardrail.schema.json` — the discriminated-union `kind` field uses
+  serde's `flatten + tag` pattern, which is incompatible with a strict

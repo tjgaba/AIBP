@@ -233,3 +233,7 @@ impl serde::Serialize for Canonical<'_> {
     }
 }
 
+/// Return a clone of `value` with every nested object's keys reordered
+/// alphabetically. `serde_json::Map` preserves insertion order on
+/// serialise, so reordering here is what makes the eventual string form
+/// deterministic.
