@@ -45,3 +45,5 @@ async function startMock(): Promise<Mock> {
     received.set(marker, (received.get(marker) ?? 0) + 1);
     res.setHeader("content-type", "application/json");
     res.end(
+      JSON.stringify({
+        id: `cmpl-${marker}`,

@@ -65,3 +65,7 @@
   ],
   "definitions": {
     "A2aAuthType": {
+      "description": "How the gateway authenticates to an upstream A2A agent.",
+      "oneOf": [
+        {
+          "description": "No authentication; the agent is reached as-is.",

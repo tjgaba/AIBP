@@ -1802,3 +1802,7 @@ async fn anthropic_passthrough_dispatch(
             upstream_protocol: wire_protocol,
             provider_key_id: pk_id.to_string(),
             upstream_model: upstream_model.clone(),
+            metrics: AnthropicUsageMetrics::default(),
+            usage_handled_by_stream: true,
+            routing: RoutingTelemetry::default(),
+            // Streaming content capture lands in C3b.
