@@ -96,3 +96,6 @@ etcd:
   # plane that accepts the connection and then answers nothing would
   # otherwise hold the proxy and metrics ports closed indefinitely, with
   # the snapshot cache unread behind it. Set `0` for the old unbounded
+  # behaviour.
+  # `request_timeout_ms` is unset by default, and unset means unbounded.
+  # It bounds a single request/response call (the configuration range
