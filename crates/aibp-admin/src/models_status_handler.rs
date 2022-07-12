@@ -22,3 +22,5 @@ pub enum ModelKind {
     Routing,
     Ensemble,
     Semantic,
+}
+
