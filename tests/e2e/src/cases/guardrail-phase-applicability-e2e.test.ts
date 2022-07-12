@@ -75,3 +75,5 @@ function latencyCount(scrape: string, labels: Record<string, string>): number {
   for (const line of scrape.split("\n")) {
     if (!line.startsWith("aibp_guardrail_latency_seconds_count{")) continue;
     if (!Object.entries(labels).every(([k, v]) => line.includes(`${k}="${v}"`))) continue;
+    const v = Number(line.split("}").at(-1)?.trim());
+    if (!Number.isNaN(v)) sum += v;

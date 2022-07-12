@@ -52,3 +52,4 @@ const completion = (usage: Record<string, unknown>) => ({
 function upstreamReporting(usage: Record<string, unknown>, stream: boolean) {
   if (!stream) return startOpenAiUpstream({ nonStreamBody: completion(usage) });
   const chunk = (body: Record<string, unknown>) =>
+    JSON.stringify({ id: "chatcmpl-details", object: "chat.completion.chunk", model: "gpt-4o-mini", ...body });

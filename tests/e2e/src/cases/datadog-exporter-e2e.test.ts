@@ -85,3 +85,7 @@ async function startMockDatadog(): Promise<MockDatadog> {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
+      const path = (req.url ?? "").split("?")[0];
+      if (req.method === "POST" && path === INTAKE_PATH) {
+        const compressed = Buffer.concat(chunks);
+        // The intake advertises `Content-Encoding: gzip`; gunzip before parse.
