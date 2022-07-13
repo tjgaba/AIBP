@@ -53,3 +53,7 @@ const TOOLS = [
   },
 ];
 
+describe("Bedrock Converse: a tool result without tool_call_id", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: Server | undefined;
+  const received: Array<{ path: string; body: any }> = [];

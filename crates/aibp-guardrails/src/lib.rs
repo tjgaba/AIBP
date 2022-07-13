@@ -321,3 +321,5 @@ pub enum EmbedFailure {
 /// log. `error` goes to the log line only — never to a verdict, a tag or a
 /// metric label.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbedError {
+    pub failure: EmbedFailure,
