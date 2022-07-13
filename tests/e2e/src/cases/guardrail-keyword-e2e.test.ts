@@ -56,3 +56,5 @@ describe("guardrail e2e: keyword block returns 422 and skips upstream", () => {
       provider_key_id: pk.id,
     });
     await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["gr-e2e"],

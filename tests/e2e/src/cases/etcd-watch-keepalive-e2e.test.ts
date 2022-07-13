@@ -25,3 +25,4 @@ const hash = (plaintext: string) => createHash("sha256").update(plaintext).diges
 describe("etcd watch over a silently dead connection", () => {
   let app: SpawnedApp | undefined;
   let relay: EtcdRelay | undefined;
+  let seed: SeedClient | undefined;

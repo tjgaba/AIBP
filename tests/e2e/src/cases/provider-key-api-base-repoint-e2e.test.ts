@@ -51,3 +51,5 @@ describe("provider_key api_base re-point reaches the new host", () => {
   let hostA: OpenAiUpstream | undefined;
   let hostB: OpenAiUpstream | undefined;
   let etcd: EtcdClient | undefined;
+  let seed: SeedClient | undefined;
+  let pkId = "";
