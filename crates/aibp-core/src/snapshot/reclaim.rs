@@ -31,3 +31,7 @@ static PENDING: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn pending() -> usize {
     PENDING.load(Ordering::Relaxed)
+}
+
+fn run(receiver: mpsc::Receiver<Snapshot>) {
+    // Freeing a retired snapshot walks every table in it, and the 10 ms
