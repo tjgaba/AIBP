@@ -132,3 +132,5 @@ pub const NEVER_FORWARD_FROM_CLIENT_PREFIXES: &[&str] = &["x-stainless-"];
 /// they belong to the same request's identity and are listed together.
 /// A Bedrock upstream never sees a forwarded copy — its signer owns all
 /// three and drops any supplied value — so what this entry governs is
+/// every OTHER upstream, where relaying the caller's AWS session token
+/// under a `"x-*"` glob would hand a third party a live AWS credential.
