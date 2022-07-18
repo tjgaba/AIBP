@@ -264,3 +264,7 @@ pub async fn image_edits(
                 crate::usage_attr::emit_error_usage_event(
                     &state,
                     &snapshot,
+                    crate::operation::IMAGE_EDIT,
+                    "openai",
+                    &request_id,
+                    &attributed.requested_model,

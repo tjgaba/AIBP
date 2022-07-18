@@ -158,3 +158,6 @@ const ANTHROPIC_STREAM = [
     type: "message_delta",
     delta: { stop_reason: "end_turn" },
     usage: { output_tokens: 30 },
+  }),
+  JSON.stringify({ type: "message_stop" }),
+];

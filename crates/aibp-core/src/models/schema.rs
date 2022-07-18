@@ -1558,3 +1558,6 @@ pub fn a2a_agent_root_schema() -> Value {
         );
     }
     schema
+}
+
+fn title_single_value_enum_variants(
