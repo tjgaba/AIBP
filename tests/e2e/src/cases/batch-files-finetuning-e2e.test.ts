@@ -126,3 +126,6 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
       if (req.method === "GET" && path === "/v1/batches/batch_e2e_1") {
         return json(200, {
           id: "batch_e2e_1",
+          object: "batch",
+          status: "completed",
+          endpoint: "/v1/chat/completions",

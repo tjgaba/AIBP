@@ -13,3 +13,4 @@ pub(crate) fn outbound_json(
         crate::error::ProxyError::Bridge(aibp_gateway::BridgeError::Config(format!(
             "serialize request body: {e}"
         )))
+    })
