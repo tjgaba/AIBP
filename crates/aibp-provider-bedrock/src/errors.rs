@@ -51,3 +51,7 @@ pub(crate) fn exception_name(raw: &str) -> &str {
 /// message describes is classified here when it named none.
 pub(crate) fn upstream_error(
     status: u16,
+    kind: Option<String>,
+    code: Option<String>,
+    message: String,
+    retry_after: Option<Duration>,

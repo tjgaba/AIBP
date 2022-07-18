@@ -46,3 +46,4 @@ const MESSAGE_ITEM = {
 const STREAM_EVENTS = [
   { type: "response.created", response: { id: "resp_rp", object: "response", status: "in_progress", model: "gpt-oss-120b", output: [] } },
   { type: "response.output_item.added", output_index: 0, item: { ...REASONING_ITEM, content: [] } },
+  { type: "response.content_part.added", item_id: "rs_1", output_index: 0, content_index: 0, part: { type: "reasoning_text", text: "" } },

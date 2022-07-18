@@ -123,3 +123,5 @@ fn host_of(url: &Url) -> Option<(String, Option<IpAddr>)> {
         url::Host::Ipv6(a) => (a.to_string(), Some(IpAddr::V6(a))),
     })
 }
+
+/// The client a permitted request goes out on.
