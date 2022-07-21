@@ -77,3 +77,6 @@ describe("sls content capture e2e (#700): embeddings / rerank / images / audio",
     rerankUpstream = await startOpenAiUpstream({
       nonStreamBody: {
         results: [{ index: 0, relevance_score: RERANK_RESPONSE_MARK }],
+        usage: { total_tokens: 6 },
+      },
+    });

@@ -355,3 +355,4 @@ pub enum BridgeError {
         message: String,
         /// Boxed to keep [`BridgeError`] small enough that
         /// `Result<_, ProxyError>` doesn't trip `clippy::result_large_err`
+        /// once the four optional envelope fields are added.
