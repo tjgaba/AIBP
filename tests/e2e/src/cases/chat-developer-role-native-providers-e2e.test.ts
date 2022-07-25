@@ -67,3 +67,6 @@ describe("chat developer role → native provider instruction slots", () => {
   let anthropic: RecordingUpstream | undefined;
   let gemini: RecordingUpstream | undefined;
   let bedrock: RecordingUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {

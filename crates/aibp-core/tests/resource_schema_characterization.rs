@@ -490,3 +490,4 @@ fn observability_exporter_corpus() {
             // otlp_http
             (
                 "otlp minimal",
+                true,

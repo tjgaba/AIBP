@@ -98,3 +98,7 @@ describe("mcp mask write-back e2e: /mcp", () => {
     const text = await res.text();
     let json: RpcReply["json"];
     try {
+      json = text ? (JSON.parse(text) as RpcReply["json"]) : undefined;
+    } catch {
+      json = undefined;
+    }
