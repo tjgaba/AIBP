@@ -82,3 +82,6 @@ pub fn sanitize(label: &str) -> String {
         .map(|c| {
             if c.is_ascii_alphanumeric() {
                 c.to_ascii_uppercase()
+            } else {
+                '_'
+            }

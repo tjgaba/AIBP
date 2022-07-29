@@ -57,3 +57,4 @@ describe("request latency labels survive buffering and configuration reloads", (
   }
 
   function request(app: SpawnedApp, endpoint: string, model: string) {
+    return fetch(`${app.proxyUrl}/v1/${endpoint}`, {
