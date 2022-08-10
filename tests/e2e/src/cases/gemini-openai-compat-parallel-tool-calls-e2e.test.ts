@@ -40,3 +40,5 @@ function chunk(delta: Record<string, unknown>, finishReason?: string): string {
     created: 1791799167,
     id: "fq_MarinFa2u_PUPtb3C4A0",
     model: "gemini-3.6-flash",
+    object: "chat.completion.chunk",
+  });
