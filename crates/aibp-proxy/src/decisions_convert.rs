@@ -351,3 +351,6 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
                 options
                     .iter()
                     .map(|(value, description)| ChoiceOption {
+                        value: ChoiceValue::Text(value.clone()),
+                        description: (!matches!(description, Json::Null))
+                            .then(|| description.clone()),

@@ -151,3 +151,7 @@ describe("body edges e2e: multi-turn, oversize body, empty messages", () => {
 
     // Caller-side: 200 success with assistant role.
     expect(completion.choices[0]?.message.role).toBe("assistant");
+
+    // Upstream-side: every message reached the upstream with role
+    // and content intact. A regression that truncated to the last
+    // message (or dropped the system primer) would fail here.
