@@ -79,3 +79,6 @@ describe("fallback edge cases e2e", () => {
     // worked the second time" — which is misleading.
     const badRequestUpstream = await startOpenAiUpstream({
       status: 400,
+      errorBody: {
+        error: {
+          message: "Invalid 'model' parameter",

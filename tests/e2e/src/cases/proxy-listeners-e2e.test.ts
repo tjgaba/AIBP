@@ -42,3 +42,5 @@ describe("proxy.listeners e2e: HTTPS and plaintext HTTP side by side", () => {
   let upstream: OpenAiUpstream | undefined;
   let dir: string | undefined;
   let etcdReachable = false;
+
+  const chat = async (baseUrl: string, marker: string) => {
