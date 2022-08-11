@@ -168,3 +168,5 @@ pub struct RoutingTarget {
     /// as one half of a "`model` or `model_id`" alternative, so a target
     /// naming its model by id alone validates while one naming it neither
     /// way is still rejected.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(length(min = 1))]

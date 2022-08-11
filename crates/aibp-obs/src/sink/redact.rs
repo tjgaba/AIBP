@@ -22,3 +22,7 @@ pub struct ErrorRedactor {
     /// contains another is replaced whole.
     rules: Vec<(String, &'static str)>,
 }
+
+impl ErrorRedactor {
+    /// Redact a configured secret value (a key, a token, a header value)
+    /// wherever it appears.
