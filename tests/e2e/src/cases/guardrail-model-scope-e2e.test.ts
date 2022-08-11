@@ -81,3 +81,6 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
     await seed.createModel({
       display_name: GROUP_MODEL,
       routing: {
+        strategy: "failover",
+        targets: [{ model: SCOPED_MODEL }],
+        max_fallbacks: 0,
