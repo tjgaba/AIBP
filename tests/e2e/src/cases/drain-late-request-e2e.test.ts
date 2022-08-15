@@ -47,3 +47,7 @@ async function startMock(): Promise<Mock> {
     res.end(
       JSON.stringify({
         id: `cmpl-${marker}`,
+        object: "chat.completion",
+        created: 1,
+        model: "gpt-4o-mini",
+        choices: [
