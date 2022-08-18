@@ -224,3 +224,6 @@ pub(crate) fn classify(err: &EtcdError) -> ConnectError {
         EtcdError::TransportError(_) | EtcdError::IoError(_) => ConnectError::Unreachable(detail),
         EtcdError::GRpcStatus(status) => match status.code() as i32 {
             // `Unavailable` is both what tonic synthesises for every
+            // failure to reach a server and what etcd itself answers
+            // while it has no leader or is stopping. `DeadlineExceeded`
+            // is a call that ran out of time. `Unknown` and `Internal`
