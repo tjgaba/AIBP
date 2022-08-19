@@ -41,3 +41,6 @@ import {
 // References:
 // - RFC 9110 §10.2.4 (Server header, `product/version` format):
 //   <https://www.rfc-editor.org/rfc/rfc9110#section-10.2.4>
+// - APISIX `Server` convention (`APISIX/<version>`):
+//   <https://apisix.apache.org/docs/apisix/admin-api/>
+

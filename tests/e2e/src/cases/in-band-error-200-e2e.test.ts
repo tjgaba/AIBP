@@ -124,3 +124,5 @@ const MODELS: Record<string, Seeded> = {
   "ib-responses-native-bare-ns": {
     upstream: { nonStreamBody: { error: PROVIDER_ERROR } },
     kind: "responses-native",
+  },
+  "ib-responses-native-ok-ns": {

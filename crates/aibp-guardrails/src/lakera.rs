@@ -222,3 +222,6 @@ impl LakeraGuardrail {
                     "lakera guard detected PII ({}) (row: {})",
                     detectors.join(", "),
                     self.row_name
+                )),
+            },
+            Err(failure) => self.handle_failure(failure, fail_open),
