@@ -172,3 +172,4 @@ impl RedisSemanticCache {
         self
     }
 
+    /// One-shot capability probe: succeeds iff the server speaks the

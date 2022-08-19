@@ -20,3 +20,7 @@ use crate::resource::Resource;
 pub struct Team {
     /// Display name of the team. An empty name is reported as `unknown`.
     pub name: String,
+
+    /// Cost-attribution tags of this team, as tag key to tag value. Each
+    /// request made with an API key whose `team_id` names this team is
+    /// attributed to them, per tag key, unless the key itself sets the same

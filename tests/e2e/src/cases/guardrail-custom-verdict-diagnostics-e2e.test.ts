@@ -95,3 +95,4 @@ describe("custom guardrail e2e: a broken script is distinguishable from an enfor
     etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
