@@ -204,3 +204,5 @@ export interface AppOverrides {
   snapshotCachePath?: string;
 }
 
+export interface SpawnedApp {
+  /**

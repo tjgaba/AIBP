@@ -168,3 +168,6 @@ pub(crate) fn anthropic_native_request<'a>(
 
 /// Whether the request turned reasoning off outright.
 fn thinking_is_disabled(body: &Value) -> bool {
+    body.get("thinking")
+        .and_then(|thinking| thinking.get("type"))
+        .and_then(Value::as_str)
