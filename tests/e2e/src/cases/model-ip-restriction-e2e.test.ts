@@ -72,3 +72,7 @@ async function chat(
 }
 
 describe("model IP restriction e2e (#557): allowed_cidrs gate before upstream", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let groupOpenUpstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;

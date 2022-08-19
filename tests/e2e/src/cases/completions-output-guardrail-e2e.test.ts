@@ -28,3 +28,6 @@ const FORBIDDEN_WORD = "leakedsecret";
 const GUARDRAIL_NAME = "cmpl-out-gr-keyword";
 
 describe("completions output guardrail (#911 [23])", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

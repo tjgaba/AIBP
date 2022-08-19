@@ -138,3 +138,4 @@ describe("Anthropic Messages client → OpenAI upstream: tools translation (#236
         "x-api-key": CALLER_PLAINTEXT,
       },
       body: JSON.stringify({
+        model: "anth-tools-xprov",
