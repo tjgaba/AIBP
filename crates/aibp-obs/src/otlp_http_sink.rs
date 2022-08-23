@@ -1055,3 +1055,6 @@ const MAX_SPAN_NAME_TARGET: usize = 64;
 /// MCP's own `{mcp.method.name} {gen_ai.tool.name}`. A target that is absent
 /// or outside [`MAX_SPAN_NAME_TARGET`] leaves the bare operation, which the
 /// conventions name as the fallback.
+fn operation_span_name(record: &SinkRecord) -> String {
+    let event = &record.usage;
+    let (operation, target) = if is_mcp(event) {

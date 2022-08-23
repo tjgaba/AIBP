@@ -13,3 +13,4 @@
 set -euo pipefail
 
 RIG="${1:-${BENCH_RIG:-}}"
+[ -n "$RIG" ] || { echo "usage: bench.sh <user@rig-host> [results-dir] (or export BENCH_RIG)"; exit 2; }
