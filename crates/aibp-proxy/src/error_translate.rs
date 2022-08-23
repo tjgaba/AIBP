@@ -92,3 +92,7 @@ pub(crate) fn render_openai_envelope(
             _ => derived_code,
         },
         budget: None,
+        policy: None,
+    }
+}
+

@@ -377,3 +377,6 @@ async fn dispatch(
             aibp_guardrails::Guardrail::check_input_observed(&resolved_chain, &chat).await;
         monitor_hits.extend(hits);
         if let aibp_guardrails::GuardrailVerdict::Block {
+            reason,
+            guardrail_name,
+            unavailable,
