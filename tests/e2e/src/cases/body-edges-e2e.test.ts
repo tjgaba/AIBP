@@ -155,3 +155,4 @@ describe("body edges e2e: multi-turn, oversize body, empty messages", () => {
     // Upstream-side: every message reached the upstream with role
     // and content intact. A regression that truncated to the last
     // message (or dropped the system primer) would fail here.
+    const testCalls = upstream.receivedRequests

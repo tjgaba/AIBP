@@ -152,3 +152,7 @@ function counterValue(
   }
   return sum;
 }
+
+describe("guardrail latency metrics e2e: per-execution histogram", () => {
+  let app: SpawnedApp | undefined;
+  let cleanUpstream: OpenAiUpstream | undefined;
