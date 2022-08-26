@@ -17,3 +17,6 @@
       "minimum": 1.0,
       "type": "integer"
     },
+    "fail_mode": {
+      "allOf": [
+        {
