@@ -139,3 +139,6 @@ describe("Anthropic Messages client → OpenAI upstream: tools translation (#236
       },
       body: JSON.stringify({
         model: "anth-tools-xprov",
+        max_tokens: 200,
+        tools: [
+          {
