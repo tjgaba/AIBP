@@ -275,3 +275,6 @@ function expectSucceededCall(
   // The endpoint delays every response, making this assert a real duration
   // rather than merely a field's existence.
   expect(call.latency_ms).toBeGreaterThan(0);
+  expect(call.outcome).toBe("succeeded");
+}
+

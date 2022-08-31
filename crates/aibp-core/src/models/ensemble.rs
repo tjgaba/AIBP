@@ -55,3 +55,6 @@ impl PanelMember {
 
     pub fn new(model: impl Into<String>) -> Self {
         Self {
+            model: model.into(),
+            model_id: None,
+            temperature: None,

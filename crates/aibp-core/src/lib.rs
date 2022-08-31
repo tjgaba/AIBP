@@ -32,3 +32,7 @@ pub mod snapshot;
 pub mod version;
 pub mod wildcard;
 
+pub use config::{
+    AdminConfig, AutoDumpConfig, CacheBackend, CacheConfig, ClientTypeRule, Config,
+    DebugListenerConfig, EtcdConfig, EtcdTlsConfig, HeapProfilingConfig, HistogramBucketsConfig,
+    ManagedConfig, ObservabilityConfig, ProxyConfig, ProxyListener, RateLimitBackend,
