@@ -83,3 +83,7 @@ const NON_STREAM_BODY = {
       message: {
         role: "assistant",
         content: "vision edges ok",
+      },
+      finish_reason: "stop",
+    },
+  ],

@@ -545,3 +545,4 @@ impl UpstreamClock {
             + self.open.map_or(Duration::ZERO, |started| {
                 now.saturating_duration_since(started)
             })
+    }

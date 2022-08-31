@@ -106,3 +106,5 @@ impl<T: Resource> ResourceTable<T> {
     }
 
     /// Invalidation key for anything DERIVED from this table's rows.
+    ///
+    /// Monotonic and unique process-wide: it changes whenever this table
