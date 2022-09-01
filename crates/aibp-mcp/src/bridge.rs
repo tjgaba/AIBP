@@ -344,3 +344,6 @@ impl McpUpstream {
     }
 
     /// Deliver the client headers this server forwards, as already
+    /// resolved against the inbound request.
+    pub fn with_forwarded_client_headers(
+        mut self,

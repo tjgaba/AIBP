@@ -81,3 +81,5 @@ describe("cache streaming bypass e2e: streaming responses are never cached", () 
     // Stash the second mock so afterAll closes it.
     (upstream as unknown as { _second?: OpenAiUpstream })._second =
       nonStreamMock;
+
+    app = await spawnApp({ exposeDebugHeaders: true });
