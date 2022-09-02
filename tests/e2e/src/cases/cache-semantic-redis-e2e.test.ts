@@ -87,3 +87,6 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
       const inputs = Array.isArray(body.input)
         ? body.input
         : [body.input ?? ""];
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(
