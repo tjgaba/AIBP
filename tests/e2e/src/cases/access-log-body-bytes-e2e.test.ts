@@ -100,3 +100,4 @@ describe("the access log reports request and response body sizes", () => {
   const up = async (opts: Parameters<typeof startOpenAiUpstream>[0]) => {
     const u = await startOpenAiUpstream(opts);
     upstreams.push(u);
+    return u;

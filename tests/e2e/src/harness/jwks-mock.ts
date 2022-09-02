@@ -43,3 +43,6 @@ export interface SignOpts {
   /** Sign with a specific retired key instead of the current one. */
   signWithKid?: string;
   /** Omit the `kid` header entirely. */
+  omitKid?: boolean;
+  /** Extra JOSE header fields (e.g. a different `alg` label). */
+  header?: Record<string, unknown>;
