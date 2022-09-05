@@ -34,3 +34,5 @@ describe("mcp cleartext credential warning e2e", () => {
         accept: "application/json, text/event-stream",
       },
       body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,

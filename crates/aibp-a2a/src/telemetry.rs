@@ -276,3 +276,7 @@ impl A2aCallFacts {
         if let Some(value) = value {
             self.task_id = value.to_string();
         }
+    }
+
+    fn set_context_id(&mut self, value: Option<&str>) {
+        if let Some(value) = value {
