@@ -44,3 +44,7 @@ describe("guardrail block log lines name the guardrail", () => {
             finish_reason: "stop",
           },
         ],
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+      },
+    });
+    app = await spawnApp();

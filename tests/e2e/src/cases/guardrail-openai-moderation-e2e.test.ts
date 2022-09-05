@@ -70,3 +70,7 @@ async function startModerationMock(): Promise<ModerationMock> {
         JSON.stringify({
           id: "modr-mock",
           model: "omni-moderation-latest",
+          results: [
+            {
+              flagged: risky,
+              categories: { violence: risky, harassment: false },
