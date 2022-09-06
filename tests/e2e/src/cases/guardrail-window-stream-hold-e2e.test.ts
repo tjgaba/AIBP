@@ -189,3 +189,6 @@ const piecesFor = (v: Variant) =>
 
 interface EnforcedHit {
   guardrail_name: string;
+  hook: string;
+  action: string;
+}

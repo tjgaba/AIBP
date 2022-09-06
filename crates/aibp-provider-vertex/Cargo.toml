@@ -15,3 +15,5 @@ aibp-gateway = { path = "../aibp-gateway" }
 # response decoder (same crate the Bedrock /invoke path reuses) — the
 # Vertex `:rawPredict` body is Anthropic Messages JSON with a
 # Vertex-specific `anthropic_version`.
+aibp-provider-anthropic = { path = "../aibp-provider-anthropic" }
+# Llama + the OpenAI-compatible MaaS family (DeepSeek / Qwen / gpt-oss /
