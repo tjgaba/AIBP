@@ -111,3 +111,7 @@ fn dump_locked(scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
     // memory limit, so give that memory back rather than hold it forever.
     backtrace::clear_symbol_cache();
     Ok(pprof)
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn dump_locked(_scratch_dir: &Path) -> Result<Vec<u8>, DumpError> {
