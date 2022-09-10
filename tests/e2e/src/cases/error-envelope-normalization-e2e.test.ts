@@ -71,3 +71,4 @@ interface ProviderCase {
   // caller knows what actually went wrong).
   readonly upstreamMessageSubstr: string;
   // Anthropic's documented endpoint is
+  // `https://api.anthropic.com/v1/messages` so api_base is the bare

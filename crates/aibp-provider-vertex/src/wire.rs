@@ -18,3 +18,6 @@ pub(crate) fn reserved_query_params() -> &'static [&'static str] {
     &["alt", "key", "access_token"]
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;

@@ -64,3 +64,4 @@ describe("request id e2e: gateway-generated request IDs are UUIDs", () => {
     await seed.createModel({
       display_name: "request-id-chat",
       provider: "openai",
+      model_name: "gpt-4o-mini",

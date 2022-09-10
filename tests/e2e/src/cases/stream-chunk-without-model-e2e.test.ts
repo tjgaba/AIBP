@@ -77,3 +77,4 @@ describe("upstream responses without `model` (#533)", () => {
       allowed_models: ["*"],
     });
   });
+
