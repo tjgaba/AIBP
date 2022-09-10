@@ -67,3 +67,7 @@ describe("metric name labels resolve from the named documents", () => {
       display_name: "Primary OpenAI", secret: "sk-mock", api_base: `${upstream.baseUrl}/v1`,
     });
     pkId = pk.id;
+    await seed.createModel({
+      display_name: MODEL, provider: "openai", model_name: "gpt-4o-mini", provider_key_id: pk.id,
+    });
+    // Its `user_name` is deliberately not the users document's name: the

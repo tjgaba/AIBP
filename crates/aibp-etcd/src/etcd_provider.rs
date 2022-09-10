@@ -263,3 +263,5 @@ impl ConfigProvider for EtcdConfigProvider {
         // failing every cycle until the gateway is restarted.
         //
         // The dial it may have to make first is bounded like the call it
+        // is part of. Without credentials there is nothing to dial here —
+        // the channel connects inside the `get`, under the same bound —
