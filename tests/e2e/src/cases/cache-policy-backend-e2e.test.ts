@@ -83,3 +83,6 @@ async function seedApp(
   });
   for (const alias of [modelAlias, canaryAlias]) {
     await seed.createModel({
+      display_name: alias,
+      provider: "openai",
+      model_name: "gpt-4o-mini",

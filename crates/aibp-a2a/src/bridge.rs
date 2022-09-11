@@ -220,3 +220,5 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
 /// let the caller override that pin — the agent would answer in a format the
 /// operator did not configure, or refuse the call outright — so it is refused
 /// however broad the pattern is.
+pub const A2A_PROTOCOL_HEADERS: &[&str] = &["a2a-version"];
+
