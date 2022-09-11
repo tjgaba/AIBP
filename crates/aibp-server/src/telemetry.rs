@@ -735,3 +735,4 @@ async fn send(
             .map_or(0, |answer| answer.rejected);
         return Attempt::Delivered { dedup, rejected };
     }
+    let body = resp.text().await.unwrap_or_default();
