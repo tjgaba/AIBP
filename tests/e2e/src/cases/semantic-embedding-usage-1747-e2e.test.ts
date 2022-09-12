@@ -278,3 +278,5 @@ function expectSucceededCall(
   expect(call.outcome).toBe("succeeded");
 }
 
+function expectUnchangedParentUsage(row: Map<string, string>): void {
+  // The chat upstream's own usage remains the parent usage. The embedding

@@ -102,3 +102,5 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
     await app?.exit();
     await upstream?.close();
   });
+
+  test("an api_key document with an unknown field authenticates and is reported partially compatible", async (ctx) => {
