@@ -59,3 +59,5 @@ async fn serve(bind: IpAddr, respond: Responder) -> (SocketAddr, Arc<AtomicUsize
     });
     (addr, hits)
 }
+
+const CREDS: &str = r#"{"Code":"Success","AccessKeyId":"AKIDDIRECTCREDS00001","SecretAccessKey":"secret","Token":"token","Expiration":"2099-01-01T00:00:00Z"}"#;

@@ -213,3 +213,7 @@ describe("semantic classifier e2e", () => {
   let etcdReachable = false;
   let decisions: DecisionMock | undefined;
   const closers: Array<() => Promise<void>> = [];
+  const rejectedIds: Record<string, string> = {};
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

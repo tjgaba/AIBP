@@ -176,3 +176,4 @@ describe("ensemble Prometheus token and TTFT coverage", () => {
       });
     };
     await seedDirect("prom-ensemble-panel-a", panelA);
+    await seedDirect("prom-ensemble-panel-b", panelB);
