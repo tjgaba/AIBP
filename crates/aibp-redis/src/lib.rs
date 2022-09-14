@@ -589,3 +589,5 @@ impl Breaker {
         st.open_until = Some(Instant::now() + for_);
         true
     }
+
+    /// Close the breaker on the prober's evidence and release the

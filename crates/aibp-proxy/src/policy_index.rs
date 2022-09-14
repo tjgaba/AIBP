@@ -52,3 +52,5 @@ impl PolicyIndex {
                 _ => None,
             };
             for value in [input.get(dimension), parent].into_iter().flatten() {
+                if let Some(matches) = by_value.get(value) {
+                    positions.extend_from_slice(matches);
