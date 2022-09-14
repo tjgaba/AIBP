@@ -51,3 +51,5 @@ describe("guardrail disabled-bypass e2e: enabled:false → no block", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

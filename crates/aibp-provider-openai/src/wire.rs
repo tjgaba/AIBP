@@ -696,3 +696,6 @@ impl ChoiceToolCallIndexer {
 ///
 /// A `reasoning_content` (or `reasoning`) field wins over reasoning parts,
 /// as it does on a non-streamed answer (`ChatMessage::reasoning_text`),
+/// and leads the text. Reasoning parts are read through
+/// [`aibp_gateway::chat::reasoning_part_text`]; a part-array delta with
+/// neither text nor reasoning keeps relaying an empty `content`.

@@ -50,3 +50,6 @@ describe("background health e2e", () => {
         model: "gpt-4o-mini",
         choices: [
           {
+            index: 0,
+            message: { role: "assistant", content: "healthy target" },
+            finish_reason: "stop",

@@ -89,3 +89,7 @@ impl Hub {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Register the family-tier (wire-shape default) bridge for an
+    /// [`Adapter`]. Overwrites any previous entry for the same adapter,
+    /// matching live-reconfigure semantics.
