@@ -85,3 +85,7 @@ describe("exporters record the request and upstream response headers they list",
           );
         },
       );
+      req.on("error", reject);
+      req.end(payload);
+    });
+  }

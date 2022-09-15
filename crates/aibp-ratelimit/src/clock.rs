@@ -30,3 +30,4 @@ impl Clock for SystemClock {
 #[derive(Debug, Clone, Default)]
 pub struct TestClock {
     now: Arc<AtomicU64>,
+}
