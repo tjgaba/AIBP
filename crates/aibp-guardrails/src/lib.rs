@@ -323,3 +323,7 @@ pub enum EmbedFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmbedError {
     pub failure: EmbedFailure,
+    /// What went wrong, for the log line. It must never carry text derived
+    /// from an upstream response, which can quote the screened input: an
+    /// embedder keeps only a status or a decode position for those, and
+    /// the [`error_chain`] for everything else. `None`

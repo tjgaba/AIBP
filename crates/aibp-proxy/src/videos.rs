@@ -1309,3 +1309,6 @@ async fn poll_task(
     let v = provider_call(state, target, reqwest::Method::GET, &url, None, request_id).await?;
     target.provider.parse_poll(&v)
 }
+
+/// Stream a Proxy-delivery provider's authenticated content endpoint back to
+/// the caller with **constant memory**.

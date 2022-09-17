@@ -71,3 +71,5 @@ describe("cross-provider matrix: OpenAI-compat upstreams", () => {
   let etcdReachable = false;
   // Each test creates its own upstream mock (per provider × streaming
   // variant). Track them so `afterAll` can close every one.
+  const upstreams: OpenAiUpstream[] = [];
+

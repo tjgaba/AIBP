@@ -31,3 +31,6 @@ pub fn is_valid_tag_key(key: &str) -> bool {
 /// `team_id` names, else the value of the member its `user_id` names. One
 /// value per key — never a union.
 pub fn effective_tags<'a>(key: &'a Tags, team: Option<&'a Tags>, user: Option<&'a Tags>) -> Tags {
+    let mut out = Tags::new();
+    for layer in [user, team, Some(key)].into_iter().flatten() {
+        for (k, v) in layer {
