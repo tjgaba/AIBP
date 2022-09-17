@@ -316,3 +316,6 @@ impl UpstreamConnection {
 
 impl ProviderKey {
     /// The overrides this key's upstream connections are made with, or
+    /// `None` when it configures none — the overwhelmingly common case,
+    /// and the one that must keep sharing the gateway's connection pool.
+    pub fn upstream_connection(&self) -> Option<UpstreamConnection> {

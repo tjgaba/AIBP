@@ -221,3 +221,7 @@ pub struct AccessLog<'a> {
 /// exit reports one: a streamed response is never cached, and a line
 /// written before the handler produced a response — an error, a `499` —
 /// had no cache decision to report at all.
+///
+/// Without it the line has NO marker for a cache hit, so a request served
+/// entirely out of Redis is indistinguishable from one that went to the
+/// provider except by the absence of fields that are also absent for other
