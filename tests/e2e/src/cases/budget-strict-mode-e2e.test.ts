@@ -39,3 +39,4 @@ describe("strict budget mode follows usage delivery", () => {
 
   const chat = (key: string, model: string) =>
     new ProxyClient(app!.proxyUrl, key).chat({ model, messages: [{ role: "user", content: "hi" }] });
+  const unhealthySeconds = async () =>

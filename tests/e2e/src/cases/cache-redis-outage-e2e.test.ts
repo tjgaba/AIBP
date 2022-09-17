@@ -196,3 +196,7 @@ const MEMORY_MODEL = "cache-outage-memory";
 // budget. Non-streaming completions — the only responses this cache
 // stores — routinely run this long.
 const UPSTREAM_DELAY_MS = 7_000;
+
+/** Two chat models, each with its own redis cache policy — one carrying a
+ *  `semantic` block, one exact-only — plus the embedding model the
+ *  semantic layer needs. The caller key is seeded LAST, per

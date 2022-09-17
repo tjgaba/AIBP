@@ -260,3 +260,5 @@ impl Reservation {
         self.stop_refresh();
         self.store.commit(&self.key, tokens, &self.member).await;
         self.committed = true;
+    }
+}
