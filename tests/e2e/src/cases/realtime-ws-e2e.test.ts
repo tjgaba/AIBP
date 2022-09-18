@@ -129,3 +129,5 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
 async function startDroppingUpstream(): Promise<{
   port: number;
   /** Client events the upstream received before dropping the session. */
+  received: string[];
+  close(): Promise<void>;

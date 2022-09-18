@@ -56,3 +56,6 @@ async function startModerationMock(
   const server: Server = createServer((req, res) => {
     req.on("data", () => {});
     req.on("end", () => {
+      mock.requests += 1;
+      if (mode === "http500") {
+        res.statusCode = 500;
