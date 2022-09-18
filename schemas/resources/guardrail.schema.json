@@ -515,3 +515,7 @@
             }
           ],
           "description": "Bedrock guardrail latency policy. Timed mode caps wait time with `timeout_ms`."
+        },
+        "name": {
+          "description": "Operator-facing name that surfaces in metric labels and error reasons.",
+          "minLength": 1,
