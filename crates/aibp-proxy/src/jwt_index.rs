@@ -59,3 +59,7 @@ impl LiveJwtBindings {
     ) -> (Option<Entry>, bool) {
         let index = self.for_table(table);
         match index
+            .by_provider
+            .get(provider)
+            .and_then(|subjects| subjects.get(subject))
+        {
