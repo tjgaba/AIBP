@@ -44,3 +44,5 @@ import {
 // - APISIX `Server` convention (`APISIX/<version>`):
 //   <https://apisix.apache.org/docs/apisix/admin-api/>
 
+const VALID_PLAINTEXT = "sk-server-header-e2e-valid";
+const VALID_KEY_HASH = createHash("sha256")
