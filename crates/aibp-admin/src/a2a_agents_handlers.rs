@@ -18,3 +18,5 @@ pub async fn list_a2a_agents(
     State(state): State<AdminState>,
 ) -> Result<Json<Vec<ResourceEntry<A2aAgent>>>, AdminError> {
     let entries = state.store.list_a2a_agents().await?;
+    Ok(Json(entries))
+}

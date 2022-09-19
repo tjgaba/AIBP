@@ -89,3 +89,6 @@ async function startMockDatadog(): Promise<MockDatadog> {
       if (req.method === "POST" && path === INTAKE_PATH) {
         const compressed = Buffer.concat(chunks);
         // The intake advertises `Content-Encoding: gzip`; gunzip before parse.
+        // If the body isn't valid gzip JSON the capture stays empty and the
+        // poll below times out — a loud failure, never a false green.
+        let logs: unknown[] = [];

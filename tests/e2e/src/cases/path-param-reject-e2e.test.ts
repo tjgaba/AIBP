@@ -31,3 +31,4 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
     await seed.createApiKey({
       key_hash: sha256(KEY),
       allowed_models: ["*"],
+    });

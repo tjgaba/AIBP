@@ -192,3 +192,4 @@ impl CooldownConfig {
 
 /// Cache lifetime for gateway-injected prompt-cache breakpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub enum CacheTtl {
