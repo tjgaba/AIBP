@@ -193,3 +193,4 @@ function restSpec(): Record<string, unknown> {
   };
 }
 
+describe("oauth2_token_exchange (entra_obo) e2e", () => {

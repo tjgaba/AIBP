@@ -90,3 +90,5 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
   wss.on("connection", (socket: WsSocket) => {
     socket.on("message", () => {
       socket.send(
+        JSON.stringify({
+          type: "response.done",
