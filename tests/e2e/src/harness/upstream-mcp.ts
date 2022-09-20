@@ -75,3 +75,6 @@ export interface McpUpstreamOptions {
  * pattern); the gateway reconnects per operation, so nothing is shared.
  */
 export async function startMcpUpstream(
+  label: string,
+  options: McpUpstreamOptions = {},
+): Promise<McpUpstream> {
