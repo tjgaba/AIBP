@@ -31,3 +31,7 @@ pub fn client() -> &'static Client {
 /// The raw tunnel uses [`raw_relay_client_for`], which applies the same
 /// per-key connection rules while preserving encoded response bytes. A key
 /// configured with a private CA, or with an upstream reachable only at a
+/// fixed address, must reach every endpoint rather than only the surfaces
+/// that run through a provider bridge.
+pub fn client_for(conn: Option<&UpstreamConnection>) -> Client {
+    aibp_gateway::upstream_tls::client_for_provider_key(client(), conn)
