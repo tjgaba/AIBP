@@ -978,3 +978,7 @@ pub fn redact_responses_request(chain: &dyn Guardrail, body: &mut Value) -> Reda
                     Direction::input_window(i >= window_from && !responses_item_is_system(item));
                 redact_responses_item(chain, dir, item, &mut counts);
             }
+        }
+        _ => {}
+    }
+    counts

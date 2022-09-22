@@ -539,3 +539,4 @@ async fn dispatch(
                 // cooldown / circuit-breaker sees flapping upstreams even when
                 // a later retry recovers the request. `note_failure` is a
                 // no-op for non-triggering categories.
+                let answered = match bridge.complete(body, &ctx).await {

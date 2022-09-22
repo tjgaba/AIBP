@@ -356,3 +356,6 @@ pub enum BridgeError {
         /// Boxed to keep [`BridgeError`] small enough that
         /// `Result<_, ProxyError>` doesn't trip `clippy::result_large_err`
         /// once the four optional envelope fields are added.
+        parsed: Option<Box<UpstreamErrorView>>,
+        wire: UpstreamWire,
+        retry_after: Option<Duration>,
