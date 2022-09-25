@@ -133,3 +133,7 @@ describe("forward_client_headers e2e: one capability across every proxy face", (
       headers: {
         authorization: `Bearer ${CALLER_KEY}`,
         "content-type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify({
+        model,

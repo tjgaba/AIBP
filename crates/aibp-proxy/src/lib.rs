@@ -3628,3 +3628,4 @@ mod tests {
 
     #[tokio::test]
     async fn provider_without_registered_bridge_returns_503() {
+        // Snapshot has a Model targeting openai, but the Hub is empty.

@@ -222,3 +222,6 @@ fn warn_cleartext_credential(agent: &A2aAgent) {
 /// however broad the pattern is.
 pub const A2A_PROTOCOL_HEADERS: &[&str] = &["a2a-version"];
 
+/// The inbound client headers `agent` forwards out of `client_headers`.
+///
+/// `None` — a gateway operation with no calling request behind it — forwards

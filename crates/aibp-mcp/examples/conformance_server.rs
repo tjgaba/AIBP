@@ -72,3 +72,5 @@ fn conformance_result(name: &str) -> Option<(serde_json::Value, bool)> {
             ]),
             false,
         )),
+        "test_audio_content" => Some((
+            serde_json::json!([
