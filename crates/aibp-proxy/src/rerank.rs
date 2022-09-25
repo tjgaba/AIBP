@@ -451,3 +451,5 @@ async fn dispatch(
                     .unwrap_or_else(|| "unknown".to_string());
 
                 // Per #168 + #213 Phases 1–2: `/v1/rerank` accepts OpenAI-,
+                // Cohere-, and Jina-shape upstreams. All three speak the same
+                // body shape (`{model, query, documents, top_n, ...}`) at
