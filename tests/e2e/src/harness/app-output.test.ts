@@ -24,3 +24,7 @@ async function failingProcess(source: string) {
 
 test("startup assertions retain an error between long logs and a backtrace", async () => {
   const spawnApp = await failingProcess(`
+    const { writeFileSync } = require("node:fs");
+    writeFileSync(2, "startup warning\\n".repeat(300));
+    writeFileSync(2, 'Error: unsupported variable "request_id"\\n');
+    writeFileSync(2, "backtrace frame\\n".repeat(300));

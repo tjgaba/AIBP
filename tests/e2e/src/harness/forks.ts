@@ -20,3 +20,4 @@ export function configuredEtcdEndpoints(): string[] {
  *   - floor 2, the value the suite ran at before the split, and what a
  *     developer with a single local etcd gets;
  *   - RANGE_SLOTS, because ports.ts hands fork `poolId % RANGE_SLOTS`
+ *     its own port range and beyond that two forks share one;
