@@ -43,3 +43,7 @@ fn host_port(url: &str) -> String {
         .to_string()
 }
 
+/// Accept on `listen` and pipe both directions to `target`, from the
+/// moment this is called — so a test can leave the endpoint dead first
+/// and bring it up afterwards.
+async fn start_forwarder(listen: std::net::SocketAddr, target: String) {
