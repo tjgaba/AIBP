@@ -144,3 +144,7 @@ interface CountingUpstream {
   baseUrl: string;
   callCount(): number;
   close(): Promise<void>;
+}
+
+/**
+ * A chat upstream whose reply body CHANGES on every call

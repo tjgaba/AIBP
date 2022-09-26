@@ -159,3 +159,6 @@ async function startBatchUpstream() {
           object: "batch",
           status: "completed",
           endpoint: "/v1/chat/completions",
+          input_file_id: "file-tt-in",
+          output_file_id: "file-tt-out",
+        });
