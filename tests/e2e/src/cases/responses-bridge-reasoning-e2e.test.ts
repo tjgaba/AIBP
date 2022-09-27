@@ -128,3 +128,4 @@ const CHAT_NON_STREAM_REASONING = {
     completion_tokens: 21,
     total_tokens: 30,
     completion_tokens_details: { reasoning_tokens: 15 },
+  },

@@ -16,3 +16,4 @@
 //! in-memory provider and avoid a container dependency for unit testing.
 //!
 //! Spec references: §2 (config system), §3 (data models).
+
