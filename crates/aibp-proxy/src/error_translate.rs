@@ -96,3 +96,7 @@ pub(crate) fn render_openai_envelope(
     }
 }
 
+/// DP-stable `error.type` token surfaced for any upstream-originated
+/// error. See module docstring + issue #327.
+const UPSTREAM_ERROR_TYPE: &str = "upstream_error";
+
