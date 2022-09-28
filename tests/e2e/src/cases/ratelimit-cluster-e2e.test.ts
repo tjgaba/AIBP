@@ -249,3 +249,6 @@ describe("rate limit is shared across replicas with backend=redis (#798)", () =>
     }
 
     // The limiter buckets on fixed wall-clock minutes, so a burst that
+    // straddles a boundary gets a fresh allowance and the 429 assertion
+    // below flaps. Keep the whole burst inside one window.
+    await awaitWindowHeadroom();

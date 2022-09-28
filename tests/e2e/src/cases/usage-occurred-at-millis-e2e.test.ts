@@ -36,3 +36,7 @@ describe("usage occurred_at has millisecond precision (AIBP-Cloud#1368)", () => 
   let app: SpawnedApp | undefined;
   let etcdReachable = false;
   const auth = { authorization: `Bearer ${CALLER_PLAINTEXT}`, "content-type": "application/json" };
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
