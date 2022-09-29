@@ -92,3 +92,6 @@ async function startMockDatadog(): Promise<MockDatadog> {
         // If the body isn't valid gzip JSON the capture stays empty and the
         // poll below times out — a loud failure, never a false green.
         let logs: unknown[] = [];
+        let bodyText = "";
+        try {
+          bodyText = gunzipSync(compressed).toString("utf8");
