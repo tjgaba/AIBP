@@ -18,3 +18,6 @@ import {
 const CALLER = "sk-upstream-url-userinfo";
 const CALLER_HASH = createHash("sha256").update(CALLER).digest("hex");
 const MODEL = "azure-userinfo";
+
+describe("configured upstream URL with userinfo is used as configured", () => {
+  let app: SpawnedApp | undefined;
