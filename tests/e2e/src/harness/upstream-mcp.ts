@@ -78,3 +78,4 @@ export async function startMcpUpstream(
   label: string,
   options: McpUpstreamOptions = {},
 ): Promise<McpUpstream> {
+  const received: string[] = [];

@@ -76,3 +76,7 @@ pub(crate) fn flac_duration_seconds(audio: &[u8]) -> Option<f64> {
             (usize::from(info[7]) << 16) | (usize::from(info[8]) << 8) | usize::from(info[9]);
         let max_frame = if declared_max == 0 {
             bound
+        } else {
+            declared_max.min(bound)
+        };
+        // A fixed-blocksize stream numbers frames, not samples, so its
