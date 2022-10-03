@@ -70,3 +70,4 @@ describe("chat developer role → native provider instruction slots", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();

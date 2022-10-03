@@ -24,3 +24,4 @@ describe("managed.cp_base_url scheme handling", () => {
   // managed mode (no cert bundle, so `managed.enabled` stays false and
   // nothing reads the value) — the reject spec below is the one that
   // goes red without the fix.
+  test("a scheme-less control-plane URL is accepted and the gateway boots", async () => {
