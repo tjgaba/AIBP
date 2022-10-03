@@ -54,3 +54,5 @@ describe("an ensemble abandoned after its panel answered", () => {
 
   beforeAll(async () => {
     etcdReachable = await new EtcdClient().ping();
+    if (!etcdReachable) return;
+    panelA = await startOpenAiUpstream({ nonStreamBody: panelBody("chatcmpl-ec-a") });

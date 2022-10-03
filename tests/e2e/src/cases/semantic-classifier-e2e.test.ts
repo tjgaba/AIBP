@@ -217,3 +217,4 @@ describe("semantic classifier e2e", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
