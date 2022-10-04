@@ -103,3 +103,7 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
     });
     await res.text();
     return res;
+  }
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

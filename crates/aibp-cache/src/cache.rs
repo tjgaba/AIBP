@@ -17,3 +17,4 @@ pub enum CacheError {
     Backend(String),
 }
 
+/// Outcome of a cache lookup. Public so the proxy can attach the

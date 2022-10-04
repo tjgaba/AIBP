@@ -101,3 +101,4 @@ describe("the access log reports request and response body sizes", () => {
     const u = await startOpenAiUpstream(opts);
     upstreams.push(u);
     return u;
+  };
