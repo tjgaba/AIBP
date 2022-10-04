@@ -91,3 +91,4 @@ describe("mcp access policy e2e: env, team and key layers intersect", () => {
     const init = await post(token, {
       jsonrpc: "2.0",
       id: 1,
+      method: "initialize",

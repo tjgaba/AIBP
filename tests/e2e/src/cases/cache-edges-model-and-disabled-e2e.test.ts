@@ -65,3 +65,4 @@ describe("cache edges: model in fingerprint + enabled:false bypass", () => {
     // the gateway-side `display_name` differs (and the upstream
     // `model_name` value the proxy rewrites to). If the cache
     // fingerprint correctly includes the model identifier, requests
+    // against the two Models must be cached independently.

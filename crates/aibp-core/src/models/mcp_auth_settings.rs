@@ -150,3 +150,7 @@ pub struct McpAnonymousAccess {
     ///
     /// It cannot express "every server": each entry names one server
     /// exactly and an id is never a glob, so an enumeration of the
+    /// servers registered today silently fails to cover one registered
+    /// tomorrow. To admit every server, present and future, leave this
+    /// absent and use the name form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
