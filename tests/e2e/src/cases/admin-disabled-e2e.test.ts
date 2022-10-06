@@ -82,3 +82,5 @@ describe("admin disabled, etcd source: gateway serves seeded-via-etcd config wit
       key_hash: ETCD_CALLER_KEY_HASH,
       allowed_models: ["admin-off-model"],
     });
+  });
+
