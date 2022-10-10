@@ -492,3 +492,7 @@ async fn livez(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     aibp_proxy::health::livez_response(params.contains_key("verbose"))
+}
+
+async fn readyz(
+    axum::extract::State(state): axum::extract::State<AdminState>,

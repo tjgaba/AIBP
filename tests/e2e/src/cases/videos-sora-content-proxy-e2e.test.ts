@@ -59,3 +59,4 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
   const submit = async (model: string, extra: Record<string, unknown> = {}) =>
     fetch(`${app!.proxyUrl}/v1/videos`, {
       method: "POST",
+      headers,
