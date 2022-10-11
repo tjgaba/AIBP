@@ -161,3 +161,5 @@ describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt"
   let seed: SeedClient | undefined;
   let otlp: OtlpReceiver | undefined;
   const upstreams: OpenAiUpstream[] = [];
+
+  beforeAll(async () => {

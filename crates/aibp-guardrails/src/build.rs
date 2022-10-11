@@ -735,3 +735,7 @@ const ACTION_WOULD_MASK_UNSUPPORTED: &str = "would_mask_unsupported";
 struct MonitorGuardrail {
     row_name: String,
     /// Code-owned discriminator used to replace the inner Block reason in
+    /// usage telemetry. Inner reasons can contain operator patterns, remote
+    /// category names, or custom-script data and remain in ops logs only.
+    kind: &'static str,
+    inner: Arc<dyn Guardrail>,

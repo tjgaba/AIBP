@@ -99,3 +99,7 @@ function openAiBody(): unknown {
 
 function anthropicBody(): unknown {
   return {
+    id: "msg_proto_1",
+    type: "message",
+    role: "assistant",
+    content: [{ type: "text", text: "cached hello" }],
