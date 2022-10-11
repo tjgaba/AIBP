@@ -93,3 +93,7 @@ impl Hub {
     /// Register the family-tier (wire-shape default) bridge for an
     /// [`Adapter`]. Overwrites any previous entry for the same adapter,
     /// matching live-reconfigure semantics.
+    pub fn register_family(&self, adapter: Adapter, bridge: Arc<dyn Bridge>) {
+        self.family_bridges.insert(adapter, bridge);
+    }
+

@@ -171,3 +171,6 @@ fn thinking_is_disabled(body: &Value) -> bool {
     body.get("thinking")
         .and_then(|thinking| thinking.get("type"))
         .and_then(Value::as_str)
+        == Some("disabled")
+}
+

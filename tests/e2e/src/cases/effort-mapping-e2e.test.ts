@@ -435,3 +435,7 @@ describe("direct-model effort mapping", () => {
   afterAll(async () => {
     await app?.exit();
     await openai?.close();
+    await anthropic?.close();
+    await openaiStream?.close();
+    await anthropicStream?.close();
+    await ensembleStream?.close();
