@@ -56,3 +56,7 @@ describe("an ensemble abandoned after its panel answered", () => {
     etcdReachable = await new EtcdClient().ping();
     if (!etcdReachable) return;
     panelA = await startOpenAiUpstream({ nonStreamBody: panelBody("chatcmpl-ec-a") });
+    panelB = await startOpenAiUpstream({ nonStreamBody: panelBody("chatcmpl-ec-b") });
+    // Never answers within the test: the caller is gone long before.
+    judge = await startOpenAiUpstream({ responseDelayMs: 30_000, streamEvents: ["[DONE]"] });
+    sls = await startMockSls();

@@ -535,3 +535,4 @@ const LATENCY_EWMA_ALPHA: f64 = 0.3;
 /// Minimum gap between two `routing candidate excluded` lines for the same
 /// (target, reason). The exclusion happens on the per-request routing path,
 /// so an unthrottled line would be one log per request for as long as a
+/// target stays out of rotation — on a busy gateway that is a flood, and a

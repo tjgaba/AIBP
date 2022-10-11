@@ -35,3 +35,4 @@ pub(crate) fn pending() -> usize {
 
 fn run(receiver: mpsc::Receiver<Snapshot>) {
     // Freeing a retired snapshot walks every table in it, and the 10 ms
+    // poll below runs for as long as any reader still holds one — both

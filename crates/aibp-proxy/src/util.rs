@@ -14,3 +14,4 @@ pub(crate) fn outbound_json(
             "serialize request body: {e}"
         )))
     })
+}
