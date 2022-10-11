@@ -3629,3 +3629,5 @@ mod tests {
     #[tokio::test]
     async fn provider_without_registered_bridge_returns_503() {
         // Snapshot has a Model targeting openai, but the Hub is empty.
+        let hub = Arc::new(Hub::new());
+        let snap = seed_snapshot("my-gpt4", &["my-gpt4"], "http://unused");

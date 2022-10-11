@@ -32,3 +32,5 @@ function guardrailBody(enforcementMode: "block" | "monitor") {
     name: "gr-monitor-e2e",
     enabled: true,
     hook_point: "input",
+    enforcement_mode: enforcementMode,
+    kind: "keyword",
