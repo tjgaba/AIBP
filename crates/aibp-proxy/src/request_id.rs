@@ -168,3 +168,6 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// across an await would leak the span onto whatever else the executor
 /// runs on this thread.
 ///
+/// Two connection-level identities ride the same span, for the same
+/// reason and with the same reach — the access log, the per-attempt
+/// `provider call completed` line, and every diagnostic in between:

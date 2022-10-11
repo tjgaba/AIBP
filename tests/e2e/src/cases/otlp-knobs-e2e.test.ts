@@ -93,3 +93,7 @@ async function seedRouting(seed: SeedClient, upstream: OpenAiUpstream) {
   });
   await seed.createApiKey({
     key_hash: CALLER_KEY_HASH,
+    allowed_models: ["otlp-knobs-model"],
+  });
+}
+

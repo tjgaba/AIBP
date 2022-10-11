@@ -25,3 +25,7 @@ concurrency:
 
 jobs:
   smoke:
+    name: real OpenAI semantic-embedding child audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: real-provider-e2e
