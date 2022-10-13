@@ -145,3 +145,6 @@ describe("sls e2e: failed requests record the request body (#1013)", () => {
       model_name: "gpt-4o-mini",
       provider_key_id: okPk.id,
     });
+    const failPk = await seed.createProviderKey({
+      display_name: "failure-content-fail-pk",
+      secret: "sk-mock",

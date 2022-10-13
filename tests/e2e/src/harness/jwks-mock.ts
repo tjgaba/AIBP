@@ -46,3 +46,7 @@ export interface SignOpts {
   omitKid?: boolean;
   /** Extra JOSE header fields (e.g. a different `alg` label). */
   header?: Record<string, unknown>;
+}
+
+interface KeyEntry {
+  kid: string;

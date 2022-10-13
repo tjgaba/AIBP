@@ -16,3 +16,6 @@ use aibp_etcd::provider::RawEntry;
 use aibp_guardrails::{build_chain_from_snapshot, Guardrail, GuardrailEmbedderSlot};
 
 /// A `kind: "pii"` guardrail whose custom pattern carries one field this
+/// build does not know — the shape `custom_patterns[].replacement` had
+/// against a 0.10.0 data plane.
+const GUARDRAIL_FROM_A_NEWER_CP: &[u8] = br#"{
