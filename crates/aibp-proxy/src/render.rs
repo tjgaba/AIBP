@@ -128,3 +128,7 @@ pub struct Usage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt_cache_hit_tokens: Option<u32>,
     /// DeepSeek-native cache-miss counter, passed through verbatim
+    /// (#542/#465).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_miss_tokens: Option<u32>,
+}

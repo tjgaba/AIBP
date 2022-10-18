@@ -96,3 +96,6 @@ fn measure(v: &Value, max_str: &mut usize, max_arr: &mut usize) {
                 measure(val, max_str, max_arr);
             }
         }
+        _ => {}
+    }
+}
