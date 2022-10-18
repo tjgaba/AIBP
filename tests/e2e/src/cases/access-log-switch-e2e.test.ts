@@ -52,3 +52,6 @@ interface Sent {
   buffered: string;
   streamed: string;
   refused: string;
+}
+
+async function chat(app: SpawnedApp, body: string): Promise<{ status: number; requestId: string }> {

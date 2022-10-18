@@ -74,3 +74,5 @@ function parseNamedSse(raw: string): SseEvent[] {
   }
   return events;
 }
+
+function parseChatSse(raw: string): Array<Record<string, any>> {
