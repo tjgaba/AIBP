@@ -127,3 +127,6 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
 
       await waitForGuardrailActive(client, "user");
 
+      const upstreamHitsBefore = upstream.receivedRequests.length;
+
+      // Forbidden literal lives in a system-role policy/instruction

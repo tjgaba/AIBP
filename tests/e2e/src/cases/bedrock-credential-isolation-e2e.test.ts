@@ -64,3 +64,7 @@ async function startMockBedrock(): Promise<MockBedrock> {
     /^AWS4-HMAC-SHA256 Credential=([^/]+)\/\d{8}\/([^/]+)\/([^/]+)\/aws4_request/;
   const pathRe = /^\/guardrail\/([^/]+)\/version\/[^/]+\/apply$/;
   const server: Server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
+    req.on("end", () => {
+      const pm = pathRe.exec(req.url ?? "");

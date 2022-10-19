@@ -86,3 +86,7 @@ pub(crate) enum Phase {
     /// No response head was ever produced.
     BeforeHead,
     /// The head was produced; the body was never read.
+    BeforeBody,
+}
+
+impl Phase {

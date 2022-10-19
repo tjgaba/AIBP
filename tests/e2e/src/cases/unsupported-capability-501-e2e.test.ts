@@ -52,3 +52,7 @@ describe("unsupported capability e2e: an adapter that lacks the operation answer
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
     // Never contacted — the refusal happens before any request is built.
+    // Seeded anyway so the configuration is an ordinary one and the 501
+    // cannot be an artefact of an unreachable upstream.
+    upstream = await startOpenAiUpstream({ nonStreamBody: { ok: true } });
+
