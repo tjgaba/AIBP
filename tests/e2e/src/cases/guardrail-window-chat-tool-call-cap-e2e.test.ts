@@ -55,3 +55,7 @@ const toolCallEvents = [
   ...ARGS.map((a) => chatChunk({ tool_calls: [{ index: 0, function: { arguments: a } }] })),
   chatChunk({}, "tool_calls"),
   "[DONE]",
+];
+
+// Azure Content Safety `text:analyze` that finds nothing.
+async function startMockAzure(): Promise<{ url: string; close: () => Promise<void> }> {

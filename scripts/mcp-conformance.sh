@@ -31,3 +31,5 @@ SCENARIOS=(
   tools-call-simple-text
   tools-call-image
   tools-call-audio
+  tools-call-embedded-resource
+  tools-call-mixed-content
