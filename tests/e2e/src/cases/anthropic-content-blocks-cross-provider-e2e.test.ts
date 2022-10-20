@@ -93,3 +93,7 @@ describe("anthropic content blocks → OpenAI upstream (#722)", () => {
       });
       if (res.status !== 200) return false;
       const body = (await res.json()) as { data?: Array<{ id?: string }> };
+      return (body.data ?? []).some((m) => m.id === name);
+    });
+    return upstream;
+  }

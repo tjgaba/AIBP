@@ -174,3 +174,7 @@ const SSE_CHAT_RESPONSE: &str = concat!(
 fn upstream_response(path: &str) -> serde_json::Value {
     if path.ends_with("/messages") {
         serde_json::json!({
+            "id": "msg_upstream",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-5",
