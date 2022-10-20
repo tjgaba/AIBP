@@ -53,3 +53,5 @@ function idsOf(body: unknown): string[] {
 
 describe("models listing e2e: a Model Group is a discoverable entry point", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

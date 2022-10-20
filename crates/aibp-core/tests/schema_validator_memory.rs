@@ -33,3 +33,5 @@ unsafe impl GlobalAlloc for CountingAllocator {
         LIVE.fetch_add(
             new_size as isize - layout.size() as isize,
             Ordering::Relaxed,
+        );
+        unsafe { System.realloc(ptr, layout, new_size) }

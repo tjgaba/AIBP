@@ -207,3 +207,4 @@ impl PromptShieldGuardrail {
         failure: CallFailure<AcsFailure>,
         fail_open: bool,
     ) -> GuardrailVerdict {
+        let tag = failure.failure.bypass_tag();
