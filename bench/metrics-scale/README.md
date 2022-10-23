@@ -8,3 +8,5 @@ not measure HTTP, the label-selection adapter, CP synchronization or proxy traff
 ```sh
 cargo build --release --locked --manifest-path bench/metrics-scale/Cargo.toml
 # Pick a CPU with no competing benchmark and use the same CPU for both runs.
+taskset -c 2 bench/metrics-scale/target/release/metrics-scale-bench 53260 full
+cargo build --release --locked --manifest-path bench/metrics-scale/Cargo.toml --features optimized

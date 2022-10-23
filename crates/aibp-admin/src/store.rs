@@ -83,3 +83,6 @@ pub struct InMemoryStore {
     guardrails: DashMap<String, ResourceEntry<Guardrail>>,
     cache_policies: DashMap<String, ResourceEntry<CachePolicy>>,
     observability_exporters: DashMap<String, ResourceEntry<ObservabilityExporter>>,
+    mcp_servers: DashMap<String, ResourceEntry<McpServer>>,
+    a2a_agents: DashMap<String, ResourceEntry<A2aAgent>>,
+    passthrough_routes: DashMap<String, ResourceEntry<PassthroughRoute>>,
