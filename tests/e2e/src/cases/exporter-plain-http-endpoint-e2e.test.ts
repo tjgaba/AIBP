@@ -72,3 +72,5 @@ async function waitFor<T>(probe: () => T | undefined, what: string): Promise<T> 
     const hit = probe();
     if (hit !== undefined) return hit;
     if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }

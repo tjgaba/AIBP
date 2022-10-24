@@ -51,3 +51,6 @@ Four top-level resources intentionally **omit**
 
 - `guardrail.schema.json` — the discriminated-union `kind` field uses
   serde's `flatten + tag` pattern, which is incompatible with a strict
+  outer deny; strict typo-rejection happens earlier via
+  `aibp-core::models::schema::validate_guardrail`.
+- `cache_policy.schema.json` — historically open on write as well.

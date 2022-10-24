@@ -50,3 +50,4 @@ function streamChunk(json: Record<string, unknown>): string {
     model: "gpt-4o-mini",
     ...json,
   });
+}
