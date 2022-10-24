@@ -68,3 +68,7 @@ const STREAM_EVENTS = [
       model: "claude-3-5-haiku-20241022",
       usage: {
         input_tokens: 0,
+        output_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 16,
+      },

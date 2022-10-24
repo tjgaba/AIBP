@@ -600,3 +600,7 @@ pub struct PiiConfig {
     pub max_buffer_bytes: u64,
     /// Buffer-overflow policy for streamed output when the buffer cap is hit.
     #[serde(default = "default_acs_on_buffer_exceeded")]
+    pub on_buffer_exceeded: String,
+}
+
+fn default_pii_action() -> String {
