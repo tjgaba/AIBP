@@ -129,3 +129,6 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
           object: "batch",
           status: "completed",
           endpoint: "/v1/chat/completions",
+          input_file_id: "file-e2e-in",
+          output_file_id: "file-e2e-out",
+        });

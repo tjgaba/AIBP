@@ -76,3 +76,7 @@ function streamFor(content: string): string[] {
 describe("timeout fallback e2e (#554)", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  // Non-streaming upstreams.
+  let nsSlow: OpenAiUpstream | undefined;
