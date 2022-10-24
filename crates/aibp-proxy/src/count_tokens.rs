@@ -391,3 +391,4 @@ async fn screen_input(
         |g| crate::redact::redact_anthropic_request(g, body),
     )
     .await;
+    if let aibp_guardrails::GuardrailVerdict::Block {
