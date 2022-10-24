@@ -18,3 +18,5 @@ pub async fn list_observability_exporters(
     Ok(Json(entries))
 }
 
+pub async fn get_observability_exporter(
+    _auth: AdminAuth,

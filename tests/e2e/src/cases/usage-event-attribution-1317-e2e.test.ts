@@ -125,3 +125,5 @@ describe("usage-event and cancel attribution #1317 e2e", () => {
     });
     await seed.createModel({
       display_name: SLOW_MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",

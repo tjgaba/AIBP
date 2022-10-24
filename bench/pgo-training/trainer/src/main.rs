@@ -119,3 +119,5 @@ const SHAPES: &[Shape] = &[
         anthropic_headers: false,
     },
     Shape {
+        name: "chat-ratelimit",
+        path: "/v1/chat/completions",
