@@ -30,3 +30,6 @@ pub enum WatchEvent {
         key: String,
         revision: i64,
     },
+    /// Full reload: supervisor has reloaded all entries under the prefix
+    /// and is handing the whole set to the consumer in one atomic batch.
+    Resync {

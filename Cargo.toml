@@ -54,3 +54,7 @@ h2 = "0.4.19"
 tokio-rustls = "0.26"
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "cors", "limit", "compression-gzip", "set-header"] }
+http = "1.2"
+# Direct because the proxy implements `Body` itself: the response body
+# carries the request's telemetry guards, and only a real implementation
+# can observe the first poll (AIBP-Cloud#1571). Already in the tree via
