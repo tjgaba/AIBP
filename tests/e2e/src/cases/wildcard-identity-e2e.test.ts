@@ -52,3 +52,6 @@ describe("wildcard alias identity e2e", () => {
     if (!app) throw new Error("app not ready");
     const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
       method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",

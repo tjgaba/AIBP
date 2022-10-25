@@ -253,3 +253,5 @@ pub fn claude_name(upstream_id: &str) -> &str {
 pub fn shape_request(
     body: &mut Value,
     platform: Platform,
+    upstream_id: &str,
+    betas: Vec<String>,

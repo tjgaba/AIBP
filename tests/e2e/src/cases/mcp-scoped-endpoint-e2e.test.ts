@@ -57,3 +57,4 @@ describe("mcp scoped endpoint e2e: /mcp/{server}", () => {
   ): Promise<RpcReply> => {
     const res = await fetch(`${app!.proxyUrl}${path}`, {
       method: "POST",
+      headers: {
