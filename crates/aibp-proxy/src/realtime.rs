@@ -775,3 +775,5 @@ async fn run_session(
         reservation,
         requested_model,
         upstream_model,
+        provider_label,
+    } = prep;

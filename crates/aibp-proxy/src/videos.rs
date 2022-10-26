@@ -1312,3 +1312,4 @@ async fn poll_task(
 
 /// Stream a Proxy-delivery provider's authenticated content endpoint back to
 /// the caller with **constant memory**.
+///
