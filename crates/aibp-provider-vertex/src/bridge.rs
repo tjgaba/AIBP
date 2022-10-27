@@ -2096,3 +2096,4 @@ fn gemini_chunk_into_chat_chunks(
             })
             .collect();
         if emit_role {
+            chunks.push(chunk(index, role(), state));

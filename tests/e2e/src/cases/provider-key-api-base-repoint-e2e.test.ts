@@ -53,3 +53,6 @@ describe("provider_key api_base re-point reaches the new host", () => {
   let etcd: EtcdClient | undefined;
   let seed: SeedClient | undefined;
   let pkId = "";
+  let etcdReachable = false;
+
+  beforeAll(async () => {

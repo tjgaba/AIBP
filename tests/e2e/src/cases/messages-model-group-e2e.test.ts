@@ -120,3 +120,7 @@ describe("model group via passthrough endpoints e2e (#471)", () => {
     displayName: string,
     upstream: OpenAiUpstream,
   ): Promise<void> {
+    if (!seed) throw new Error("seed client not initialized");
+    const pk = await seed.createProviderKey({
+      display_name: `${displayName}-pk`,
+      provider: "anthropic",
