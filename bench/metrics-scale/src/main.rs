@@ -45,3 +45,6 @@ fn run() {
         Ok(n) if n > 0 => n,
         _ => {
             eprintln!("identity count must be a positive integer");
+            std::process::exit(2);
+        }
+    };

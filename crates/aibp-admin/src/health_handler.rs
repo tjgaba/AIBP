@@ -70,3 +70,5 @@ pub struct HealthResponse {
     /// freshness (`config`). See [`aggregate_status`]. `models[].health`
     /// and `config` remain the per-dimension detail.
     pub status: &'static str,
+    pub models: Vec<ModelHealth>,
+    /// Etcd watch supervisor freshness. Omitted when the supervisor
