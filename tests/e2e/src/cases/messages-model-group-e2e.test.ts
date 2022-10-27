@@ -124,3 +124,6 @@ describe("model group via passthrough endpoints e2e (#471)", () => {
     const pk = await seed.createProviderKey({
       display_name: `${displayName}-pk`,
       provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      // Anthropic bridge appends /v1/messages, so point at the bare host.

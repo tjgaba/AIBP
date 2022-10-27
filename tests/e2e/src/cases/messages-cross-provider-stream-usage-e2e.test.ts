@@ -61,3 +61,7 @@ const STREAM_WITH_TRAILING_USAGE = [
       total_tokens: PROMPT_TOKENS + COMPLETION_TOKENS,
     },
   }),
+  "[DONE]",
+];
+
+// An upstream that ignores stream_options: stop chunk, no usage, ever.

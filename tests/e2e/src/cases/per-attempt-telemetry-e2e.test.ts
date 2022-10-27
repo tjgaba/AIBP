@@ -163,3 +163,5 @@ describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt"
   const upstreams: OpenAiUpstream[] = [];
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

@@ -47,3 +47,5 @@ describe("fallback_on_statuses e2e: opt-in 4xx failover (#1012)", () => {
     });
     // Provider that rejects with a plain 400 (a genuine caller error).
     badRequest = await startOpenAiUpstream({
+      status: 400,
+      errorBody: { error: { message: "bad request", type: "invalid_request_error" } },
