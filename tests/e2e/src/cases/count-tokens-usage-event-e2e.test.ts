@@ -66,3 +66,4 @@ describe("count_tokens usage e2e: served and refused requests both leave a row (
   let etcdReachable = false;
 
   async function countTokens(
+    text: string,

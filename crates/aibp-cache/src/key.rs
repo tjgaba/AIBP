@@ -237,3 +237,4 @@ impl serde::Serialize for Canonical<'_> {
 /// alphabetically. `serde_json::Map` preserves insertion order on
 /// serialise, so reordering here is what makes the eventual string form
 /// deterministic.
+fn canonicalise(value: &serde_json::Value) -> serde_json::Value {

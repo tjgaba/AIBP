@@ -67,3 +67,4 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
       },
     });
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);

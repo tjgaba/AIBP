@@ -60,3 +60,5 @@ pub async fn run_background_model_check_once(
         if !cfg.enabled {
             continue;
         }
+        let id = entry.id.clone();
+        let model = model.clone();
