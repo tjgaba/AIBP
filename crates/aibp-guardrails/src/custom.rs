@@ -388,3 +388,7 @@ impl CustomGuardrail {
         runtime.set_memory_limit(self.max_memory_bytes).await;
         runtime.set_max_stack_size(MAX_STACK_BYTES).await;
 
+        // Stops a tight loop that never yields; the outer timeout cannot,
+        // because such a script never returns control to the executor.
+        let deadline = Instant::now() + self.budget;
+        runtime
