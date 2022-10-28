@@ -66,3 +66,4 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
     audio: {
       input: { transcription: { model: CLIENT_TRANSCRIPTION_MODEL } },
     },
+  };
