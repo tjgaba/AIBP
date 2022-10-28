@@ -90,3 +90,4 @@ pub(crate) enum Phase {
 }
 
 impl Phase {
+    /// The `error_message` the terminal event carries, and the line's too —

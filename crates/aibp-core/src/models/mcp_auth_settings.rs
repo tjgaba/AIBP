@@ -154,3 +154,7 @@ pub struct McpAnonymousAccess {
     /// tomorrow. To admit every server, present and future, leave this
     /// absent and use the name form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_ids: Option<Vec<String>>,
+
+    /// Whether the aggregated `/mcp` endpoint ALSO serves anonymous
+    /// callers. It exposes the same allowlisted servers, under their

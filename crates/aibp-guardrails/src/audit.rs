@@ -132,3 +132,4 @@ impl GuardrailAuditLog {
             ))
             .or_insert_with(|| GuardrailEnforcedHit {
                 guardrail_name: guardrail_name.to_owned(),
+                hook: hook.to_owned(),
