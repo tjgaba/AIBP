@@ -18,3 +18,4 @@
         "enabled": {
           "default": true,
           "description": "Whether anonymous access is served. `false` keeps the configuration but closes the door, so an operator can suspend it without losing the principal and allowlists.",
+          "type": "boolean"

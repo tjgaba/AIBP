@@ -59,3 +59,4 @@ describe("URL rewrite precedes every route and respects host scope", () => {
     const seed = new SeedClient(etcd, app.etcdPrefix);
     const pk = await seed.createProviderKey({
       display_name: "rewrite-provider", api_key: "upstream-secret", api_base: `${llm.baseUrl}/v1`,
+    });
