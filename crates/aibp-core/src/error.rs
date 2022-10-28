@@ -91,3 +91,7 @@ impl ProxyError {
     pub const fn error_type(&self) -> &'static str {
         match self {
             Self::Unauthorized => "invalid_request_error",
+            Self::ModelNotFound(_) => "invalid_request_error",
+            Self::ModelAccessForbidden(_) => "permission_error",
+            Self::PayloadTooLarge => "invalid_request_error",
+            Self::InvalidRequest(_) => "invalid_request_error",

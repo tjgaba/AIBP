@@ -33,3 +33,4 @@ pub enum WatchEvent {
     /// Full reload: supervisor has reloaded all entries under the prefix
     /// and is handing the whole set to the consumer in one atomic batch.
     Resync {
+        entries: Arc<Vec<RawEntry>>,
