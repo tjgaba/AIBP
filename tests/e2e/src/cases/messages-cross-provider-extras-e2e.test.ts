@@ -93,3 +93,4 @@ describe("Anthropic Messages → OpenAI upstream: Anthropic-only extras are not 
       provider_key_id: pk.id,
     });
     await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,

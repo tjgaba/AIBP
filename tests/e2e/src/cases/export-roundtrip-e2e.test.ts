@@ -59,3 +59,4 @@ describe("aibp export: etcd → export → file round-trip", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) {
       // Follow the harness convention: defer to each test's ctx.skip()
+      // rather than throwing when etcd is unavailable.
