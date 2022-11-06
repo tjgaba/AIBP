@@ -62,3 +62,7 @@ pub async fn run_background_model_check_once(
         }
         let id = entry.id.clone();
         let model = model.clone();
+        let cfg = cfg.clone();
+        let snapshot = Arc::clone(&snapshot);
+        let hub = Arc::clone(&hub);
+        let tracker = Arc::clone(&tracker);

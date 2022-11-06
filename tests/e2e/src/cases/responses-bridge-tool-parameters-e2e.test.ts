@@ -50,3 +50,6 @@ const HEADERS = {
 const CHAT_REPLY = {
   id: "chatcmpl-tool-parameters",
   object: "chat.completion",
+  created: 1_700_000_000,
+  model: "relay-mini",
+  choices: [

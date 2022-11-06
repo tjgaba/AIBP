@@ -264,3 +264,4 @@ describe("cooldown contract (M1) — 429 cools down even when retry_on_429=false
       model_name: "gpt-4o-mini",
       provider_key_id: stablePk.id,
     });
+    // Note: retry_on_429 defaults to false here. The pre-#268-fix
