@@ -28,3 +28,7 @@ test("policy candidates follow creation, identity edits, fallback conditions and
     const secrets = callers.map((id) => `sk-${id}`);
     const key = (secret: string, member: string) => JSON.stringify({
       key_hash: createHash("sha256").update(secret).digest("hex"),
+      allowed_models: ["*"], user_id: member,
+    });
+    await etcd.put(`${prefix}/provider_keys/${provider}`, JSON.stringify({
+      provider: "openai", adapter: "openai", display_name: "candidate-provider",

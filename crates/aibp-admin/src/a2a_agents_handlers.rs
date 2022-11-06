@@ -20,3 +20,5 @@ pub async fn list_a2a_agents(
     let entries = state.store.list_a2a_agents().await?;
     Ok(Json(entries))
 }
+
+pub async fn get_a2a_agent(
