@@ -58,3 +58,6 @@ async fn sentinel_query<T: redis::FromRedisValue>(
     cmd.query_async(&mut conn).await
 }
 
+/// Whether the sentinel is in TILT mode. A sentinel that finds its own
+/// timer ran more than two seconds late — a runner that descheduled it
+/// under load — stops acting for thirty seconds, failovers included, so

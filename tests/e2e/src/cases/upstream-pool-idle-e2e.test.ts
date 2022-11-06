@@ -56,3 +56,6 @@ async function startCountingUpstream(): Promise<CountingUpstream> {
         choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
         usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
       }),
+    );
+  });
+  // Well above the idle gap: whichever side closes, it is not this one.

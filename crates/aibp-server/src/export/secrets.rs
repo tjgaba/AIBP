@@ -85,3 +85,5 @@ pub fn sanitize(label: &str) -> String {
             } else {
                 '_'
             }
+        })
+        .collect()
