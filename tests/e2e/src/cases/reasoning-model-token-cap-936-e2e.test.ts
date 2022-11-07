@@ -50,3 +50,6 @@ type Key =
   | "openai-default-cap"
   | "azure"
   | "azure-default-cap"
+  | "openrouter";
+type Inbound = "chat" | "chat-stream" | "messages" | "responses";
+

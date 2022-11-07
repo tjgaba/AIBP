@@ -156,3 +156,7 @@ function counterValue(
 describe("guardrail latency metrics e2e: per-execution histogram", () => {
   let app: SpawnedApp | undefined;
   let cleanUpstream: OpenAiUpstream | undefined;
+  let leakyUpstream: OpenAiUpstream | undefined;
+  let moderation: ModerationMock | undefined;
+  let etcdReachable = false;
+

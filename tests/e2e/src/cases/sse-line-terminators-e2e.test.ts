@@ -64,3 +64,7 @@ describe("sse line terminators e2e: a CR-framed upstream is read like any other"
     });
     await seed!.createModel({
       display_name: alias,
+      provider,
+      model_name: "provider-model-v1",
+      provider_key_id: pk.id,
+    });

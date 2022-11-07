@@ -173,3 +173,4 @@ impl RedisSemanticCache {
     }
 
     /// One-shot capability probe: succeeds iff the server speaks the
+    /// vector-search command family AND the connection talks RESP2.
