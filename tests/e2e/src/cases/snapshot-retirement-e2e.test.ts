@@ -31,3 +31,6 @@ test("configuration replacement preserves held requests and accepts cancellation
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     }));
   };
+  try {
+    app = await spawnApp();
+    const prefix = app.etcdPrefix;

@@ -15,3 +15,5 @@ aibp-proxy = { path = "../aibp-proxy" }
 tokio.workspace = true
 axum.workspace = true
 bytes.workspace = true
+futures.workspace = true
+tower.workspace = true

@@ -453,3 +453,7 @@ async fn dispatch(
                 // Per #168 + #213 Phases 1–2: `/v1/rerank` accepts OpenAI-,
                 // Cohere-, and Jina-shape upstreams. All three speak the same
                 // body shape (`{model, query, documents, top_n, ...}`) at
+                // `…/v1/rerank` with `Authorization: Bearer …` auth, so the
+                // gateway forwards verbatim with only the `model` field
+                // rewritten. Anthropic, Gemini, and DeepSeek do not expose
+                // this surface — routing a Model with one of those providers
