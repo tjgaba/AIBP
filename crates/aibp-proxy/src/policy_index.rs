@@ -54,3 +54,7 @@ impl PolicyIndex {
             for value in [input.get(dimension), parent].into_iter().flatten() {
                 if let Some(matches) = by_value.get(value) {
                     positions.extend_from_slice(matches);
+                }
+            }
+        }
+        // Preserve the snapshot's policy order and reserve a row only once

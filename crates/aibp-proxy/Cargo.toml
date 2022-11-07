@@ -34,3 +34,4 @@ aibp-provider-openai = { path = "../aibp-provider-openai" }
 # (`resolve_credential`), including the Entra ID client-credentials shape.
 aibp-provider-azure-openai = { path = "../aibp-provider-azure-openai" }
 aibp-obs = { path = "../aibp-obs" }
+aibp-ratelimit = { path = "../aibp-ratelimit" }
