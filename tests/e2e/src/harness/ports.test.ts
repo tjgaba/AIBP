@@ -29,3 +29,7 @@ describe("harness port allocator", () => {
     }
   });
 
+  test("skips a port that is currently bound", async () => {
+    // The cursor is monotonic, so the next pick is deterministic within
+    // this process: occupy it and assert the allocator steps over it.
+    const probe = await pickFreePort();

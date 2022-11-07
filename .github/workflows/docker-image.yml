@@ -1,0 +1,127 @@
+name: docker-image
+
+# Build and publish the aibp container image to GHCR.
+#
+# Tag strategy. Every push always carries a :sha-<shortsha> tag for
+# traceability; the other tags layer on top based on the trigger:
+#   - push to main              → :dev + :sha-<shortsha>
+#   - push tag vX.Y.Z           → :X.Y.Z + :latest + :sha-<shortsha>
+#   - push tag vX.Y.Z-rc.N      → :X.Y.Z-rc.N + :sha-<shortsha>  (NO :latest)
+#   - workflow_dispatch         → on main or a tag ref: :sha-<shortsha> +
+#                                 optional tag input; on any other ref ONLY
+#                                 :ci-test-<shortsha> (a scratch build of a
+#                                 branch — the resident environments' image
+#                                 updaters track :sha-*, so a branch build must
+#                                 never land there)
+#
+# A version tag is published in full only — there is no :X.Y or :X
+# abbreviation. An abbreviation freezes the moment the next release ships:
+# whoever pinned it keeps the old image while the tag reads like the line.
+# :latest and :dev are the only moving pointers.
+#
+# Pre-release tags exist so a release candidate can be QA'd on the artifacts
+# customers receive before anything points at it — bar the PGO difference
+# noted at "Decide build mode" below. They must move no rolling
+# pointer: the guards below keep :latest and the published
+# `openapi-latest.json` on the last stable release.
+#
+# Architectures. Every tag above is a manifest list covering linux/amd64 and
+# linux/arm64 (AIBP-Cloud#903). Both legs build NATIVELY — amd64 on
+# ubuntu-24.04, arm64 on the GitHub-hosted ubuntu-24.04-arm runner — because
+# PGO's training phase runs the instrumented binary, which cannot self-train
+# under emulation. Each leg compiles `aibp` on the runner itself
+# (scripts/build-image-binary.sh, with a persistent cargo cache) and the
+# Dockerfile only packages that binary. Each leg pushes an untagged,
+# arch-specific image addressed by digest; the `merge` job assembles the tag
+# set from those digests, one manifest list per registry, and is also where
+# signing and the OpenAPI publishing happen. Nothing is tagged until both legs succeed.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional extra tag to publish (e.g. aibp-e2e)"
+        required: false
+      pgo:
+        description: "Run the full PGO build (pre-flight the release build path)"
+        type: boolean
+        default: false
+      profile:
+        description: "Build profile when pgo is off: auto follows the ref (thin on branches, release on tags)"
+        type: choice
+        options: [auto, thin, release]
+        default: auto
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: api7/aibp
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write # keyless cosign signing via GitHub OIDC
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      # Both architectures are reported independently: an arm64-only failure
+      # must not hide whether amd64 still builds.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            # Pinned rather than ubuntu-latest: the binary links the runner's
+            # glibc (2.39), which must not be newer than the runtime image's.
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: arm64
+            # GitHub-hosted arm64, free for this public repository. Native,
+            # not QEMU — see the architecture note at the top.
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    # A PGO build (#967) compiles the workspace twice (instrumented +
+    # optimized) with a training run in between, from a cold cache: only
+    # stable release tags take that path (see "Decide build mode"), but the
+    # timeout has to cover them.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+
+      # Build mode. PGO (#967) is reserved for the artifact customers actually
+      # run: a STABLE release tag (vX.Y.Z). `-rc.N` candidates build the same
+      # `release` profile (fat LTO) in one compile; main/:dev builds the
+      # `release-thin` profile (thin LTO), because none of those images is
+      # what a customer runs and the fat-LTO link alone costs ~5 min per arch.
+      #
+      # Two consequences are load-bearing and documented in RELEASING.md:
+      #   - the QA'd `-rc.N` image is NOT PGO'd while the released image is.
+      #     PGO changes code layout, never semantics (the workspace has no
+      #     `unsafe`), so the QA result still describes the shipped build —
+      #     but the two binaries are not bit-identical.
+      #   - the release tag is therefore the FIRST build to exercise the
+      #     three-phase pipeline on that commit. A training-shape regression
+      #     surfaces there, after QA. Pre-flight it on the release commit
+      #     with `workflow_dispatch` + pgo=true before tagging.
+      - name: Decide build mode
+        id: pgomode
+        env:
+          PGO_INPUT: ${{ github.event.inputs.pgo }}
+          PROFILE_INPUT: ${{ github.event.inputs.profile }}
+        run: |
+          set -eu
+          mode=off
+          profile=thin
+          case "$GITHUB_REF" in
+            # Stable release tag only: `-rc.N` (and any other pre-release
+            # suffix) keeps the single-compile path. Same predicate the
+            # :latest tag guard uses, so the PGO'd image and :latest never
+            # disagree.

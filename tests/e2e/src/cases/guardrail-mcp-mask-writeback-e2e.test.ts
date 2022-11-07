@@ -102,3 +102,5 @@ describe("mcp mask write-back e2e: /mcp", () => {
     } catch {
       json = undefined;
     }
+    return { status: res.status, body: text, json };
+  };
