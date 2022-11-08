@@ -89,3 +89,7 @@ describe("exporters record the request and upstream response headers they list",
       req.end(payload);
     });
   }
+
+  async function rowFor(
+    store: string,
+    requestId: string,

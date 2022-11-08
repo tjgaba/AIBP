@@ -105,3 +105,4 @@ describe("a usage event for every request", () => {
     });
 
     const coherePk = await seed.createProviderKey({
+      display_name: "every-request-cohere",

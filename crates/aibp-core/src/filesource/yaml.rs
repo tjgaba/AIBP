@@ -66,3 +66,6 @@ pub(crate) fn interpolate_str(input: &str, env: EnvLookup<'_>) -> Result<String,
             // Bare `$VAR` (or trailing `$`) — not an interpolation form.
             _ => out.push('$'),
         }
+    }
+    Ok(out)
+}
