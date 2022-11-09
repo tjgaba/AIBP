@@ -98,3 +98,5 @@ describe("cost-attribution tags e2e", () => {
   let otlp: MockOtlp | undefined;
   let sls: MockSls | undefined;
   const upstreams: OpenAiUpstream[] = [];
+
+  async function chat(

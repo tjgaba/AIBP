@@ -17,3 +17,5 @@
 //!
 //! Spec references: §2 (config system), §3 (data models).
 
+#![forbid(unsafe_code)]
+#![deny(rust_2018_idioms)]
