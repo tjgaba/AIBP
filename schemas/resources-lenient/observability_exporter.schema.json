@@ -104,3 +104,5 @@
           "additionalProperties": {
             "type": "string"
           },
+          "description": "Static headers attached to every export request, such as authorization or vendor-specific API-key headers.",
+          "type": "object"
