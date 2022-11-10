@@ -1553,3 +1553,7 @@ async fn responses_to_target(
                     }
                     break;
                 };
+                saw_chunk = true;
+                let chunk = chunk
+                    .map_err(|e| {
+                        crate::cooldown::note_failure(

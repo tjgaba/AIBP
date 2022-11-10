@@ -55,3 +55,7 @@ pub(crate) fn upstream_error(
     code: Option<String>,
     message: String,
     retry_after: Option<Duration>,
+    started: Instant,
+) -> BridgeError {
+    let message = truncate_lossy(&message, MAX_UPSTREAM_ERROR_MESSAGE_BYTES);
+    let kind = kind.map(|k| exception_name(&k).to_string());
