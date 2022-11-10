@@ -513,3 +513,6 @@ struct ConfigStatusInner {
     rejected_counts: BTreeMap<String, usize>,
 
     // Rows whose `kind` segment this build does not know, kept apart from
+    // the rejections above on both budget and classification
+    // (UNKNOWN_KIND_ERROR_KIND). Same identity keying, same replace-wholesale
+    // lifecycle as `rejected`.

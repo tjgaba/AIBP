@@ -102,3 +102,4 @@ impl AuthEtcd {
             .await
             .expect("seed client")
     }
+
