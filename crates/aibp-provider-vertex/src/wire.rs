@@ -21,3 +21,5 @@ pub(crate) fn reserved_query_params() -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
