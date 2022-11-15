@@ -93,3 +93,7 @@ describe("mcp access policy e2e: env, team and key layers intersect", () => {
       id: 1,
       method: "initialize",
       params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "mcp-acl-e2e", version: "0.1" },
+      },

@@ -81,3 +81,4 @@ pub struct ClaimMapping {
 
     /// Evaluation order among the provider's mappings: lower values are
     /// evaluated first, ties are broken by `name`. Defaults to 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
