@@ -20,3 +20,5 @@ pub async fn list_observability_exporters(
 
 pub async fn get_observability_exporter(
     _auth: AdminAuth,
+    Path(id): Path<String>,
+    State(state): State<AdminState>,

@@ -248,3 +248,6 @@ impl PresidioGuardrail {
         }
         if !status.is_success() {
             // 4xx other than 429 — almost always a misconfiguration
+            // (bad URL path, unsupported language, malformed entity list).
+            let Ok(response_body) = clock
+                .within(crate::read_error_body_capped(resp, &self.row_name))
