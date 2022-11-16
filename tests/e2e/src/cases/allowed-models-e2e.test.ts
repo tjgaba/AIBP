@@ -46,3 +46,4 @@ describe("allowed_models e2e: 403 on disallowed model, upstream untouched", () =
     // upstream.receivedRequests is a single source of truth — if the
     // forbidden call leaks through, it will register here.
     const pk = await seed.createProviderKey({
+      display_name: "am-e2e-pk",

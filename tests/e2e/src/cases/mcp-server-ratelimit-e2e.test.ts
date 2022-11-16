@@ -51,3 +51,6 @@ interface RpcReply {
 describe("mcp server rate limit e2e: per api key × mcp server", () => {
   let app: SpawnedApp | undefined;
   let alpha: McpUpstream | undefined;
+  let beta: McpUpstream | undefined;
+  let etcdReachable = false;
+  let seed: SeedClient;

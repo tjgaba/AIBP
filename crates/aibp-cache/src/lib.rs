@@ -16,3 +16,5 @@
 //!   config carries `cache.redis`.
 //!
 //! The proxy picks the backend per request from the matched
+//! `CachePolicy.backend` (see `aibp-proxy::state::CacheBackends`);
+//! the boot config only determines which instances exist.

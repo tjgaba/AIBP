@@ -73,3 +73,5 @@ describe("cross-provider matrix: OpenAI-compat upstreams", () => {
   // variant). Track them so `afterAll` can close every one.
   const upstreams: OpenAiUpstream[] = [];
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
