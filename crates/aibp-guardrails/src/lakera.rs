@@ -225,3 +225,7 @@ impl LakeraGuardrail {
                 )),
             },
             Err(failure) => self.handle_failure(failure, fail_open),
+        }
+    }
+
+    /// Segment-mode guard: one message per non-empty text slot, verdict +

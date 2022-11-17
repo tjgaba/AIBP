@@ -142,3 +142,6 @@ const RESPONSES_PARTIAL_IMAGES = [
       partial_image_index: i,
       partial_image_b64: B64,
     }),
+  ),
+  JSON.stringify({
+    type: "response.output_text.delta",

@@ -95,3 +95,6 @@ async function startMockDatadog(): Promise<MockDatadog> {
         let bodyText = "";
         try {
           bodyText = gunzipSync(compressed).toString("utf8");
+          const parsed: unknown = JSON.parse(bodyText);
+          if (Array.isArray(parsed)) logs = parsed;
+        } catch {
