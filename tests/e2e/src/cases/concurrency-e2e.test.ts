@@ -63,3 +63,5 @@ describe("concurrency e2e: rate-limit isolation across callers", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+  const upstreams: OpenAiUpstream[] = [];
+
