@@ -395,3 +395,7 @@ fn apply_outbound_overrides(
         apply_param_renames(body, &r.param_renames);
         if let Some(constraints) = &r.param_constraints {
             apply_param_constraints(body, constraints);
+        }
+        // A default `max_tokens` fills a cap the caller did not send, so a
+        // reasoning model needs it converted as well; a `max_tokens` already
+        // present here was put back by the operator's own rename and stays.

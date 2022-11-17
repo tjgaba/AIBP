@@ -31,3 +31,7 @@ async function fixture(ctx: { onTestFinished: (fn: () => Promise<void>) => void 
     const path = (req.url ?? "").split("?")[0];
     counts.set(path, (counts.get(path) ?? 0) + 1);
     if (path === heldPath) {
+      arrived();
+      await hold;
+    }
+    res.setHeader("content-type", "application/json");

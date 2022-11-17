@@ -392,3 +392,7 @@ async fn screen_input(
     )
     .await;
     if let aibp_guardrails::GuardrailVerdict::Block {
+        reason,
+        guardrail_name,
+        unavailable,
+    } = verdict

@@ -359,3 +359,6 @@ pub enum BridgeError {
         parsed: Option<Box<UpstreamErrorView>>,
         wire: UpstreamWire,
         retry_after: Option<Duration>,
+    },
+    /// A 2xx model answer the gateway could not read. Never retried,
+    /// failed over or counted toward cooldown: the upstream already served
