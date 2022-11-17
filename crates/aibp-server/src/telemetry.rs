@@ -736,3 +736,7 @@ async fn send(
         return Attempt::Delivered { dedup, rejected };
     }
     let body = resp.text().await.unwrap_or_default();
+    Attempt::Failed(SendFailure::Response {
+        status,
+        dedup,
+        retryable: is_retryable(status),

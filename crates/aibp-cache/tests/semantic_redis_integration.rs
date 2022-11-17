@@ -127,3 +127,4 @@ async fn nearest_above_threshold_round_trips() {
         0.9,
         "identical vector must hit",
     )
+    .await;

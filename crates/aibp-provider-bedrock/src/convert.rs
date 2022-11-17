@@ -36,3 +36,4 @@ pub(crate) fn json_to_document(value: &Value) -> Document {
             }
         }
         Value::Array(items) => Document::Array(items.iter().map(json_to_document).collect()),
+        Value::Object(map) => Document::Object(

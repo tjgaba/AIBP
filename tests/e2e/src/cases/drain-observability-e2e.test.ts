@@ -69,3 +69,5 @@ function chat(proxyUrl: string, headers: Record<string, string> = {}): Promise<R
 function accessLogFor(output: string, requestId: string): string | undefined {
   return output
     .split("\n")
+    .find(
+      (line) =>
