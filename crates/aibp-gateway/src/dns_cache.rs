@@ -98,3 +98,6 @@ impl DnsCache {
                 // receiver nothing will ever send to.
                 self.names.lock().expect("dns cache").remove(host);
                 return Err(format!("resolving {host} did not finish"));
+            }
+        }
+    }

@@ -94,3 +94,5 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
     await seed.createModel({
       display_name: "completions-legacy-model",
       provider: "openai",
+      model_name: "gpt-3.5-turbo-instruct",
+      provider_key_id: pk.id,

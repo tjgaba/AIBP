@@ -88,3 +88,7 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
     cache: string | null;
     cacheLayer: string | null;
   }> {
+    const response = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
