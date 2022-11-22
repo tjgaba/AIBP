@@ -81,3 +81,7 @@ describe("input guardrails read replayed reasoning content parts", () => {
       display_name: MODEL,
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createPassthroughRoute({
+      name: "reasoning-parts-tunnel",

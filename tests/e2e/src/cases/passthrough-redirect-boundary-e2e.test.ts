@@ -40,3 +40,7 @@ describe("passthrough redirect boundary e2e", () => {
         authorization: `Bearer ${CALLER_PLAINTEXT}`,
         "content-type": "text/plain",
       },
+      body: "redirect boundary probe",
+    });
+
+  beforeAll(async () => {
