@@ -141,3 +141,4 @@ impl<'a> UpstreamHeaderContext<'a> {
     }
 
     pub fn with_client_headers(mut self, headers: &'a HeaderMap) -> Self {
+        self.client_headers = Some(headers);

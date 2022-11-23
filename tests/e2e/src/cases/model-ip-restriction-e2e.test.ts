@@ -76,3 +76,7 @@ describe("model IP restriction e2e (#557): allowed_cidrs gate before upstream", 
   let upstream: OpenAiUpstream | undefined;
   let groupOpenUpstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
