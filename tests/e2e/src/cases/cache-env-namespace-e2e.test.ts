@@ -65,3 +65,5 @@ async function redisPing(url: string): Promise<boolean> {
 
 /** A shared etcd base prefix, but each app carries its own `env_id`, so
  *  `effective_prefix` (`<prefix>/<env_id>/`) keeps their config namespaces
+ *  apart while both still point at ONE Redis. */
+function envEtcd(prefix: string, envId: string) {

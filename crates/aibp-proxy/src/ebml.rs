@@ -76,3 +76,7 @@ fn read_vint(data: &[u8], pos: usize, keep_marker: bool) -> Option<VInt> {
 
 /// True when a size vint carries the all-ones "unknown size" pattern —
 /// live-muxed WebM leaves `Segment` open this way, which is exactly what
+/// a browser upload looks like.
+fn is_unknown_size(size: &VInt) -> bool {
+    let bits = 7 * size.width as u32;
+    size.value == (1u64 << bits) - 1
