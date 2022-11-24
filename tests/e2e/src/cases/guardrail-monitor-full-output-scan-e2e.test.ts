@@ -82,3 +82,7 @@ const responsesText = [
   JSON.stringify({
     type: "response.completed",
     response: { id: "resp_late", status: "completed", usage: { input_tokens: 5, output_tokens: 12 } },
+  }),
+  "[DONE]",
+];
+

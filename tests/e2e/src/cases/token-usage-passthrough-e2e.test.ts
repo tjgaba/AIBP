@@ -34,3 +34,5 @@ const CALLER_KEY_HASH = createHash("sha256")
 
 // Test owns its fixture: explicit `nonStreamBody` below pins the
 // numbers the upstream emits, so any silent change to the harness
+// default cannot make this test pass on a regressed gateway.
+const EXPECTED_PROMPT_TOKENS = 5;

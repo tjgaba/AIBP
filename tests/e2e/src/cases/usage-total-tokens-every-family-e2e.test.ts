@@ -162,3 +162,6 @@ async function startBatchUpstream() {
           input_file_id: "file-tt-in",
           output_file_id: "file-tt-out",
         });
+      }
+      res.statusCode = 404;
+      res.end("{}");
