@@ -54,3 +54,5 @@
           "enabled": true,
           "keep": 5,
           "thresholds": [
+            0.8,
+            0.9

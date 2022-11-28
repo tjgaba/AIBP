@@ -42,3 +42,7 @@ describe("audio + images UsageEvent emission (#406/#407)", () => {
   });
 
   test("image generation emits a usage event (handler=images, #407)", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }

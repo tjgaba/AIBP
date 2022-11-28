@@ -117,3 +117,5 @@ async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<R
   return fetch(`${app.proxyUrl}${path}`, {
     method: "POST",
     headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
