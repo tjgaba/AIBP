@@ -88,3 +88,6 @@ describe("usage cache-counter passthrough on /v1/chat/completions (#542)", () =>
           prompt_tokens_details: { cached_tokens: 800 },
         },
       },
+    });
+
+    // DeepSeek-shape upstream: cache counters at the top level of usage.
