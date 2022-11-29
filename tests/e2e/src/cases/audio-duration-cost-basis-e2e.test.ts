@@ -48,3 +48,7 @@ function wavBytes(seconds: number): Uint8Array {
   buf.writeUInt32LE(sampleRate, 24);
   buf.writeUInt32LE(sampleRate * 2, 28);
   buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36, "ascii");
+  buf.writeUInt32LE(dataLen, 40);
+  return new Uint8Array(buf);

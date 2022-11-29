@@ -3346,3 +3346,7 @@ fn responses_direct_stream_event(kind: &str) -> Option<ResponsesDirectStreamEven
 fn responses_stream_event_is_visible(kind: &str) -> bool {
     responses_direct_stream_event(kind).is_some()
         || matches!(
+            kind,
+            "response.content_part.added"
+                | "response.content_part.done"
+                | "response.output_item.added"

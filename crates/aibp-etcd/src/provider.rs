@@ -34,3 +34,7 @@ pub enum WatchEvent {
     /// and is handing the whole set to the consumer in one atomic batch.
     Resync {
         entries: Arc<Vec<RawEntry>>,
+        revision: i64,
+    },
+}
+

@@ -42,3 +42,5 @@ fn validate(body: &str) -> (bool, String, String) {
 const BROKEN_SCRIPT: &str = r#"
 _format_version: "1"
 
+guardrails:
+  - name: screen-with-my-service
