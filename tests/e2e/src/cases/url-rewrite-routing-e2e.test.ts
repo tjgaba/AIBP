@@ -60,3 +60,7 @@ describe("URL rewrite precedes every route and respects host scope", () => {
     const pk = await seed.createProviderKey({
       display_name: "rewrite-provider", api_key: "upstream-secret", api_base: `${llm.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: "chat-alias", provider: "openai", model_name: "upstream-model",
+      provider_key_id: pk.id,
+    });

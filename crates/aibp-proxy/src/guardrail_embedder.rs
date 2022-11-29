@@ -64,3 +64,7 @@ impl GuardrailEmbedder for ProxyGuardrailEmbedder {
     async fn embed(
         &self,
         model_alias: &str,
+        model_id: Option<&str>,
+        texts: &[String],
+        cacheable: bool,
+        timeout: Duration,
