@@ -506,3 +506,6 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
 ///
 /// Called by every multipart surface that scans `prompt` (audio
 /// transcriptions/translations, image edits) after model resolution —
+/// unknown models keep answering 404 — and before the guardrail pass.
+pub(crate) fn require_utf8_prompt_fields(
+    fields: &[(String, Option<String>, Option<String>, bytes::Bytes)],

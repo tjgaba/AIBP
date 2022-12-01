@@ -227,3 +227,5 @@ pub(crate) fn classify(err: &EtcdError) -> ConnectError {
             // failure to reach a server and what etcd itself answers
             // while it has no leader or is stopping. `DeadlineExceeded`
             // is a call that ran out of time. `Unknown` and `Internal`
+            // are what a connection broken mid-call surfaces as.
+            // `Cancelled` and `Aborted` are what a peer or an
