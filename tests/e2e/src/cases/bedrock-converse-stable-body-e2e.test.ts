@@ -56,3 +56,7 @@ const PARAMETERS = {
   type: "object",
   properties: {
     pattern: { type: "string" },
+    path: { type: "string" },
+    include: { type: "string" },
+    context: { type: "integer" },
+    ignore_case: { type: "boolean" },
