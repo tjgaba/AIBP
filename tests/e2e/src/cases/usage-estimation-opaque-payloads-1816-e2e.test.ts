@@ -71,3 +71,6 @@ describe("usage estimation (AIBP-Cloud#1816): images and opaque payloads are not
   let app: SpawnedApp | undefined;
   let sls: MockSls | undefined;
   let responsesUpstream: OpenAiUpstream | undefined;
+  let messagesUpstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+
