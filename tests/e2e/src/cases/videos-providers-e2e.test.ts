@@ -141,3 +141,5 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
         {
           nonStreamBody: {
             id: "cgt-e2e-0001",
+            model: "seedance-mock",
+            status: "succeeded",

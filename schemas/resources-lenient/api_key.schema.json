@@ -118,3 +118,6 @@
           "type": [
             "integer",
             "null"
+          ]
+        },
+        "rpd": {

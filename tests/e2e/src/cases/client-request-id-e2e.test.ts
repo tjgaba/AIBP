@@ -128,3 +128,4 @@ const OK_BODY = {
       message: { role: "assistant", content: "ok" },
       finish_reason: "stop",
     },
+  ],
