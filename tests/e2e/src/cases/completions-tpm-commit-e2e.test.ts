@@ -55,3 +55,5 @@ const EXACT_BODY = {
 describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+  const caller = "sk-tpm-exact-caller";
