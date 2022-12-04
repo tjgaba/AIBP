@@ -170,3 +170,4 @@ describe("status/config: etcd watch source", () => {
       return;
     }
     await waitConfigPropagation(async () => (await getStatusConfig(app!)).state === "synced");
+
