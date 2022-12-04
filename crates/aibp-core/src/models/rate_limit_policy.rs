@@ -210,3 +210,4 @@ impl PolicySchedule {
                     .pred_opt()
                     .is_some_and(|yesterday| self.selects_day(yesterday))
                     && minute < end)
+        } else {
