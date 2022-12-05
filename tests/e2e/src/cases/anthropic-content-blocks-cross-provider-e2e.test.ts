@@ -97,3 +97,5 @@ describe("anthropic content blocks → OpenAI upstream (#722)", () => {
     });
     return upstream;
   }
+
+  test("multi-turn tool loop history reaches the OpenAI upstream intact", async (ctx) => {

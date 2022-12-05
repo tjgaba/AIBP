@@ -171,3 +171,5 @@ pub struct ApiKey {
     /// Entries are matched as single-`*` globs, mirroring `allowed_models`:
     /// `"*"` grants every route and an entry without a `*` matches one route
     /// exactly. When omitted, set to `null`, or set to an empty list, the key
+    /// may use no passthrough route — access is granted explicitly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
