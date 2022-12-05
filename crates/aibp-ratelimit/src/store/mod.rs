@@ -59,3 +59,5 @@ pub(crate) const DIM_TPD: &str = "tpd";
 pub enum StreamLeaseRefresh {
     Renewed,
     Missing,
+    Unavailable,
+}
