@@ -1557,3 +1557,4 @@ async fn responses_to_target(
                 let chunk = chunk
                     .map_err(|e| {
                         crate::cooldown::note_failure(
+                            &state.runtime_status,

@@ -300,3 +300,5 @@ fn raw_client_builder() -> reqwest::ClientBuilder {
 fn raw_client() -> &'static reqwest::Client {
     static RAW_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     // The same builder's TLS material is validated at boot. Do not fall back
+    // to a bare client here: that could make a raw relay silently trust less
+    // than the deployment configured.
