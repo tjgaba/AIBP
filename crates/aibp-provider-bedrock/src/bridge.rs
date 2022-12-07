@@ -1762,3 +1762,7 @@ impl BedrockBridge {
         let tool_config = build_tool_config(&req, None, publisher, upstream_id)?;
         let parts = ConverseParts::build(
             &req,
+            upstream_id,
+            &fetched,
+            tool_config.as_ref(),
+            native.guardrail.is_some(),

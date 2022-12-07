@@ -8,3 +8,5 @@
 //!
 //! The official `rmcp` SDK does the JSON-RPC + Streamable HTTP plumbing; this
 //! crate keeps every rmcp type behind [`McpBridge`] so the SDK's still-moving
+//! API stays contained here.
+
