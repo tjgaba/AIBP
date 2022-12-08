@@ -48,3 +48,4 @@ describe("guardrail block log lines name the guardrail", () => {
       },
     });
     app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
