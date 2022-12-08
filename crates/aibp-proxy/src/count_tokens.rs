@@ -396,3 +396,7 @@ async fn screen_input(
         guardrail_name,
         unavailable,
     } = verdict
+    {
+        tracing::warn!(
+            guardrail_name = crate::guardrail_stream::guardrail_name_field(guardrail_name.as_deref()),
+            guardrail_hook = "input",

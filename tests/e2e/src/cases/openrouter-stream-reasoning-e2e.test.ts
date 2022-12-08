@@ -40,3 +40,5 @@ function chunk(delta: Record<string, unknown>, finish: string | null = null) {
     object: "chat.completion.chunk",
     created: 1,
     model: "openrouter/some-reasoner",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  });
