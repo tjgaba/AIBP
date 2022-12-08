@@ -60,3 +60,5 @@ interface Sent {
 }
 
 async function send(
+  app: SpawnedApp,
+  method: string,

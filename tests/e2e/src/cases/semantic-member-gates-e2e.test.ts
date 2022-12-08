@@ -140,3 +140,6 @@ describe("semantic router member gates e2e", () => {
     if (!seed) throw new Error("seed not ready");
     const pk = await seed.createProviderKey({
       display_name: `${displayName}-pk`,
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });

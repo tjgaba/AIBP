@@ -79,3 +79,7 @@ export async function startMcpUpstream(
   options: McpUpstreamOptions = {},
 ): Promise<McpUpstream> {
   const received: string[] = [];
+  const receivedHeaders: Record<string, string>[] = [];
+  const httpServer: HttpServer = createServer((req, res) => {
+    void handle(label, req, res, options, received, receivedHeaders);
+  });
