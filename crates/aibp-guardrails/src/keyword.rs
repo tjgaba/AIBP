@@ -99,3 +99,5 @@ impl KeywordBlocklist {
             rules,
             check_input_enabled: false,
             check_output_enabled: true,
+            fail_open: false,
+        }
