@@ -823,3 +823,7 @@ impl Guardrail for GuardrailChain {
                 any = true;
             }
         }
+        any.then(|| Arc::new(bound) as Arc<dyn Guardrail>)
+    }
+
+    async fn check_input(&self, req: &ChatFormat) -> GuardrailVerdict {
