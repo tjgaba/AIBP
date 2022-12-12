@@ -105,3 +105,4 @@ fn erp_spec() -> Value {
                 }
             },
             "/orders": {
+                "post": {

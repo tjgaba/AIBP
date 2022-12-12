@@ -491,3 +491,7 @@ fn observability_exporter_corpus() {
             (
                 "otlp minimal",
                 true,
+                json!({"name": "hc", "kind": "otlp_http", "endpoint": "https://api.honeycomb.io/v1/traces"}),
+            ),
+            (
+                "otlp plain http any host",

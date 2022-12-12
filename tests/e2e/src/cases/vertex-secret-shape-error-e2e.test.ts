@@ -27,3 +27,4 @@ describe("vertex provider key with a mistyped secret field", () => {
     if (!etcdReachable) return;
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
