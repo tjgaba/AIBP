@@ -41,3 +41,5 @@ const OPENAI_401_BODY = {
     message:
       "Incorrect API key provided: sk-inval***c66a. You can find your API key at https://platform.openai.com/account/api-keys.",
     type: "invalid_request_error",
+    code: "invalid_api_key",
+    param: null,

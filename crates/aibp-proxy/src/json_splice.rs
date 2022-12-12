@@ -199,3 +199,7 @@ pub fn rewrite_string_values(
                         }
                         i += 6;
                     }
+                    _ => return Err(err(i)),
+                },
+                b'"' => return Ok(i + 1),
+                0..=0x1f => return Err(err(i)),
