@@ -65,3 +65,4 @@ describe("concurrency e2e: rate-limit isolation across callers", () => {
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
 
+  beforeAll(async () => {

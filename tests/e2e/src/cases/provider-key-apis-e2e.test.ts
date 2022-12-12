@@ -137,3 +137,7 @@ function callGateway(
   body: unknown,
 ): Promise<Response> {
   return fetch(`${app.proxyUrl}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",

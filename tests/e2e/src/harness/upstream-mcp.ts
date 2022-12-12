@@ -83,3 +83,6 @@ export async function startMcpUpstream(
   const httpServer: HttpServer = createServer((req, res) => {
     void handle(label, req, res, options, received, receivedHeaders);
   });
+  await new Promise<void>((resolve) =>
+    httpServer.listen(0, "127.0.0.1", resolve),
+  );
