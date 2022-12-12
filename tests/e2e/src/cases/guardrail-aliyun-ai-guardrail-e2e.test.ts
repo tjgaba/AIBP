@@ -154,3 +154,5 @@ describe("aliyun AI guardrail e2e: MultiModalGuard suggestion drives the verdict
   let maskOutputUpstream: OpenAiUpstream | undefined;
   let streamUpstream: OpenAiUpstream | undefined;
   let aig: AigMock | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;

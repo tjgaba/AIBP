@@ -96,3 +96,4 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
       id: 1,
       method: "initialize",
       params: {
+        protocolVersion: "2025-11-25",

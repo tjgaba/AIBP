@@ -380,3 +380,4 @@ async fn dispatch(
             reason,
             guardrail_name,
             unavailable,
+        } = verdict
