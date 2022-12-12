@@ -78,3 +78,5 @@ describe("a refused request shape is described as a request error", () => {
 
     // The access log is an INFO line.
     app = await spawnApp({ logLevel: "info" });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    const vertexPk = await seed.createProviderKey({

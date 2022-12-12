@@ -53,3 +53,6 @@ describe("token metrics endpoint coverage e2e", () => {
         secret: "sk-mock",
         api_base: `${up.baseUrl}/v1`,
       });
+      await seed.createModel({
+        display_name: name,
+        provider: "openai",
