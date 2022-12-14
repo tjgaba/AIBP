@@ -29,3 +29,5 @@ pub(crate) fn reserved_sigv4_headers() -> &'static [&'static str] {
         // Bedrock-specific: the response-stream content-type is a
         // wire-shape gate (binary event-stream vs JSON). An override
         // injecting the wrong value would break stream parsing.
+        "x-amzn-bedrock-accept",
+    ]
