@@ -80,3 +80,4 @@ fn read_vint(data: &[u8], pos: usize, keep_marker: bool) -> Option<VInt> {
 fn is_unknown_size(size: &VInt) -> bool {
     let bits = 7 * size.width as u32;
     size.value == (1u64 << bits) - 1
+}
