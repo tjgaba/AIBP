@@ -161,3 +161,4 @@ impl BudgetIndex {
             .chain(by(&self.team, key.team_id.as_deref()))
             .chain(by(&self.team_member, team_member))
             .chain(tags)
+    }
