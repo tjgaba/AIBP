@@ -398,3 +398,7 @@ provider_keys:
 }
 
 #[test]
+fn duplicate_identity_within_a_kind_is_a_load_error() {
+    let contents = r#"
+_format_version: "1"
+provider_keys:

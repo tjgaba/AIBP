@@ -48,3 +48,6 @@ const CUSTOM_RULES = [
   { pattern: "^internal-agent/", client: "internal-agent" },
   // Deliberately overlaps the built-in `axios` → "node" bucket to pin
   // custom-before-builtin precedence.
+  { pattern: "billing-batcher", client: "billing-batcher" },
+];
+
