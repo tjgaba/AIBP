@@ -58,3 +58,6 @@ describe("request latency labels survive buffering and configuration reloads", (
 
   function request(app: SpawnedApp, endpoint: string, model: string) {
     return fetch(`${app.proxyUrl}/v1/${endpoint}`, {
+      method: "POST", headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ model, stream: true, max_tokens: 100,
+        ...(endpoint === "responses" ? { input: "hello" } : { messages: [{ role: "user", content: "hello" }] }),

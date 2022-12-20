@@ -24,3 +24,7 @@ pub enum ModelKind {
     Semantic,
 }
 
+#[derive(Debug, Serialize)]
+pub struct ModelStatusView {
+    pub id: String,
+    pub display_name: String,
