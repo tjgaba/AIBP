@@ -94,3 +94,7 @@ function metricValue(
         Object.entries(labels).every(([key, value]) =>
           line.includes(`${key}="${value}"`),
         ),
+    )
+    .map((line) => Number(line.trim().split(/\s+/).at(-1)))
+    .filter((value) => !Number.isNaN(value))
+    .reduce((sum, value) => sum + value, 0);

@@ -131,3 +131,6 @@ async function startDroppingUpstream(): Promise<{
   /** Client events the upstream received before dropping the session. */
   received: string[];
   close(): Promise<void>;
+}> {
+  const received: string[] = [];
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
