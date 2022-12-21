@@ -142,3 +142,6 @@ pub(crate) fn http_status_error(
         },
         None => SinkError::Transient(detail),
     }
+}
+
+/// The `Retry-After` on a throttled or overloaded response, as the HTTP

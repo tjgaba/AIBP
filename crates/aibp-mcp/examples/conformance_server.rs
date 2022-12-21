@@ -74,3 +74,7 @@ fn conformance_result(name: &str) -> Option<(serde_json::Value, bool)> {
         )),
         "test_audio_content" => Some((
             serde_json::json!([
+                { "type": "audio", "data": TEST_WAV_BASE64, "mimeType": "audio/wav" }
+            ]),
+            false,
+        )),
