@@ -57,3 +57,5 @@ async function startModerationSink(): Promise<ModerationSink> {
     server.listen(port, "127.0.0.1", resolve);
   });
   return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    inputs,
