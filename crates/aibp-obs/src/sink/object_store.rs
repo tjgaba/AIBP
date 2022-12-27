@@ -414,3 +414,4 @@ pub fn build_object_store(
 pub fn build_object_store_ambient(
     provider: ObjectStoreProvider,
     bucket: &str,
+    region: Option<&str>,
