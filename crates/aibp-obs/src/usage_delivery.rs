@@ -18,3 +18,7 @@ pub struct UsageDeliveryHealth {
     /// nothing is waiting. Monotonic so a wall-clock step cannot move the
     /// strict-mode decision.
     waiting_since_ms: AtomicU64,
+}
+
+/// Milliseconds since a process-wide origin placed a day in the past, so an
+/// explicit T up to a day back still has a positive reading.

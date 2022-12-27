@@ -562,3 +562,7 @@ fn parse_azure_error_code(body: &[u8]) -> Option<String> {
     }
     #[derive(serde::Deserialize)]
     struct InnerInner {
+        code: Option<String>,
+    }
+    let outer: Outer = serde_json::from_slice(body).ok()?;
+    let inner_code = outer
