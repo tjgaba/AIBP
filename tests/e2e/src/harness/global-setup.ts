@@ -24,3 +24,5 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
 /**
  * Fail the run when a configured etcd cluster is not answering.
  *
+ * Nearly every case file opens with `if (!(await etcd.ping())) return;`
+ * or `ctx.skip()`, which is right for a developer without etcd running

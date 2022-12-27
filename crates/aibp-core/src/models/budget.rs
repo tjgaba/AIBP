@@ -92,3 +92,6 @@ impl BudgetScope {
             Self::Tag => "tag",
             Self::ProviderKey => "provider_key",
         }
+    }
+}
+
