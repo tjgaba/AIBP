@@ -17,3 +17,6 @@ export async function startMockDatadog(): Promise<MockDatadog> {
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      if (req.method === "POST" && (req.url ?? "").split("?")[0] === INTAKE_PATH) {
+        try {

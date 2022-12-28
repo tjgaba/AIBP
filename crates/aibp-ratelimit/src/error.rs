@@ -25,3 +25,5 @@ pub const CONCURRENCY_DIMENSION: &str = "concurrency";
 /// moment. Carries what the caller-facing `x-ratelimit-*` headers on a
 /// 429 report, so the response layer never has to re-derive which of a
 /// key's limits actually fired.
+///
+/// `dimension` is finer-grained than [`RateLimitScope`]: the scope only
