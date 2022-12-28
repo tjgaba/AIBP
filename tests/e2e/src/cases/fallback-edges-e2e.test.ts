@@ -83,3 +83,4 @@ describe("fallback edge cases e2e", () => {
         error: {
           message: "Invalid 'model' parameter",
           type: "invalid_request_error",
+          code: "invalid_model",

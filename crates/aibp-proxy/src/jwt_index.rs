@@ -63,3 +63,5 @@ impl LiveJwtBindings {
             .get(provider)
             .and_then(|subjects| subjects.get(subject))
         {
+            None => (None, false),
+            Some(None) => (None, true),

@@ -56,3 +56,6 @@ describe("provider_key api_base re-point reaches the new host", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
