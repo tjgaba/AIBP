@@ -324,3 +324,4 @@ pub async fn fetch_urls(
         .into_iter()
         .filter(|u| Url::parse(&u.uri).is_ok_and(|p| matches!(p.scheme(), "http" | "https")))
         .collect();
+    let uses = |uri: &str| counts.get(uri).copied().unwrap_or(1);
