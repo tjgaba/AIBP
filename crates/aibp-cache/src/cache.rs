@@ -18,3 +18,6 @@ pub enum CacheError {
 }
 
 /// Outcome of a cache lookup. Public so the proxy can attach the
+/// `x-aibp-cache: hit|miss` header without owning string literals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheOutcome {

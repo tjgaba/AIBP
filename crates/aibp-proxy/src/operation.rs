@@ -143,3 +143,7 @@ pub(crate) fn surface_for_endpoint(endpoint: &str) -> Option<Surface> {
         "/v1/audio/speech" => SPEECH,
         "/v1/videos" => VIDEO_GENERATION,
         "/v1/realtime" => REALTIME,
+        "/v1/files" | "/v1/files/:id" => FILES,
+        "/v1/batches" | "/v1/batches/:id" => BATCHES,
+        "/v1/fine_tuning/jobs" | "/v1/fine_tuning/jobs/:id" => FINE_TUNING,
+        "/mcp" | "/mcp/{server}" => MCP,

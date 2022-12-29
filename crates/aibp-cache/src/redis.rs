@@ -61,3 +61,6 @@ impl RedisCache {
         Self::connect_with(cfg, &aibp_redis::FailurePolicy::new(cfg)).await
     }
 
+    /// Connect sharing `policy` with the rest of the cache subsystem. The
+    /// topology (`single` / `cluster` / `sentinel`) is selected by `mode`;
+    /// see [`aibp_redis::connect_with`].

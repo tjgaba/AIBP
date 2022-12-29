@@ -69,3 +69,7 @@ async function streamOnce(app: SpawnedApp): Promise<void> {
       stream: true,
     }),
   });
+  await res.text();
+  expect(res.status).toBe(200);
+}
+
