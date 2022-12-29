@@ -192,3 +192,5 @@ interface EnforcedHit {
   hook: string;
   action: string;
 }
+
+describe("a window-mode output guardrail holds a streamed response it cannot release by window", () => {

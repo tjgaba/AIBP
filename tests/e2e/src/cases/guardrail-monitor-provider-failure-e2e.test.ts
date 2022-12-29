@@ -59,3 +59,6 @@ async function startModerationMock(
       mock.requests += 1;
       if (mode === "http500") {
         res.statusCode = 500;
+        res.end("mock moderation outage");
+        return;
+      }

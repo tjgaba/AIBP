@@ -113,3 +113,7 @@ describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
   afterEach(async () => {
     await Promise.all(apps.splice(0).map((a) => a.exit()));
     await Promise.all(relays.splice(0).map((r) => r.stop()));
+  });
+
+  afterAll(async () => {
+    await upstream?.close();
