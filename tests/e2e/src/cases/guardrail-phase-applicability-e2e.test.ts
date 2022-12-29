@@ -77,3 +77,7 @@ function latencyCount(scrape: string, labels: Record<string, string>): number {
     if (!Object.entries(labels).every(([k, v]) => line.includes(`${k}="${v}"`))) continue;
     const v = Number(line.split("}").at(-1)?.trim());
     if (!Number.isNaN(v)) sum += v;
+  }
+  return sum;
+}
+

@@ -237,3 +237,5 @@ impl Chunks<'_> {
     }
 
     /// Hand over what has accumulated if it has reached a full piece.
+    /// Called between series, never inside one.
+    fn hand_over_if_full(&mut self) {

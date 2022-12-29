@@ -60,3 +60,7 @@ describe("an ensemble abandoned after its panel answered", () => {
     // Never answers within the test: the caller is gone long before.
     judge = await startOpenAiUpstream({ responseDelayMs: 30_000, streamEvents: ["[DONE]"] });
     sls = await startMockSls();
+
+    app = await spawnApp({
+      extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: "mock-akid",
