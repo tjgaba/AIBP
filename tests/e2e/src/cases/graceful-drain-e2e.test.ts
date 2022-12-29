@@ -64,3 +64,7 @@ async function readyzStatus(proxyUrl: string): Promise<number | "refused"> {
 
 /** Poll until `check` holds, or fail with `what`. */
 async function waitUntil(
+  check: () => boolean,
+  what: string,
+  timeoutMs = 10_000,
+): Promise<void> {

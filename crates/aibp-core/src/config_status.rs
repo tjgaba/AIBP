@@ -516,3 +516,6 @@ struct ConfigStatusInner {
     // the rejections above on both budget and classification
     // (UNKNOWN_KIND_ERROR_KIND). Same identity keying, same replace-wholesale
     // lifecycle as `rejected`.
+    unknown_kind: BTreeMap<String, RetainedRejection>,
+    unknown_kind_counts: BTreeMap<String, usize>,
+
