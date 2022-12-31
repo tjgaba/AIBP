@@ -101,3 +101,6 @@ fn best_wildcard_row(
             let upstream = resolve_upstream_model_name(model, &capture);
             best = Some((specificity, entry.clone(), upstream));
         }
+    }
+    best.map(|(_, entry, upstream)| (entry, upstream))
+}

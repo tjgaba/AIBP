@@ -27,3 +27,6 @@ describe("etcd watch over a silently dead connection", () => {
   let relay: EtcdRelay | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
