@@ -149,3 +149,7 @@ async function startUpstream() {
   if (addr === null || typeof addr === "string") throw new Error("no port");
   return {
     baseUrl: `http://127.0.0.1:${addr.port}`,
+    received,
+    close: () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  };
+}

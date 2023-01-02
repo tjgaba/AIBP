@@ -94,3 +94,6 @@ describe("Anthropic Messages → OpenAI upstream: Anthropic-only extras are not 
     });
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
+      allowed_models: ["anth-extras-xprov"],
+    });
+  });
