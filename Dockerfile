@@ -29,3 +29,5 @@
 # container restarts.
 
 # The binary links the build host's glibc, so this base must carry the same
+# or a newer one: trixie (2.41) against the Ubuntu 24.04 runners (2.39). The
+# install step below executes the binary, so a host whose glibc is newer than

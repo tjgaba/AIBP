@@ -24,3 +24,4 @@ export {
 } from "./upstream-a2a.js";
 export { startRestUpstream, type RestUpstream } from "./upstream-rest.js";
 export { pickFreePort, pickFreePorts } from "./ports.js";
+export {
