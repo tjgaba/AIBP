@@ -34,3 +34,6 @@
 //! anywhere. Beyond that only Bedrock and Presidio have a documented
 //! message shape to match; for Lakera and OpenAI we match nothing
 //! extra rather than invent vendor strings we have never seen.
+
+/// Wording a provider uses when it refuses a payload for its size.
+///

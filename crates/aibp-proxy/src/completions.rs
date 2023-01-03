@@ -540,3 +540,6 @@ async fn dispatch(
                 // a later retry recovers the request. `note_failure` is a
                 // no-op for non-triggering categories.
                 let answered = match bridge.complete(body, &ctx).await {
+                    Ok(v) => Ok(v),
+                    Err(
+                        e @ BridgeError::UnsupportedCapability(BridgeCapability::TextCompletions),
