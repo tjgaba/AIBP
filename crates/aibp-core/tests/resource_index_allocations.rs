@@ -35,3 +35,7 @@ fn allocations<T>(f: impl FnOnce() -> T) -> (T, usize) {
 
 #[derive(Debug)]
 struct Item(String);
+impl Resource for Item {
+    fn id(&self) -> &str {
+        ""
+    }

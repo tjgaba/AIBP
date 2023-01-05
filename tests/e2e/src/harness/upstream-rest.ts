@@ -39,3 +39,5 @@ export async function startRestUpstream(): Promise<RestUpstream> {
   }
   return {
     baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    token,
+    close: () => new Promise((resolve) => httpServer.close(() => resolve())),
