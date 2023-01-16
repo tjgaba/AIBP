@@ -59,3 +59,7 @@ async function startCountingUpstream(): Promise<CountingUpstream> {
     );
   });
   // Well above the idle gap: whichever side closes, it is not this one.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
+  server.on("connection", () => {
+    connections += 1;

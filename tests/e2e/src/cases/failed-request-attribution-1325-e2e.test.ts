@@ -121,3 +121,7 @@ describe("failed-request upstream attribution #1325 e2e", () => {
       provider: "anthropic",
       model_name: "claude-3-5-haiku",
       provider_key_id: ctPk.id,
+    });
+
+    // Failover group whose targets both fail: the terminal metric must name
+    // the LAST attempt, the one whose error the caller was served.

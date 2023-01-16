@@ -125,3 +125,5 @@ jobs:
             # suffix) keeps the single-compile path. Same predicate the
             # :latest tag guard uses, so the PGO'd image and :latest never
             # disagree.
+            refs/tags/v*)
+              profile=release
