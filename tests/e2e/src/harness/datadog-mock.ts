@@ -20,3 +20,4 @@ export async function startMockDatadog(): Promise<MockDatadog> {
     req.on("end", () => {
       if (req.method === "POST" && (req.url ?? "").split("?")[0] === INTAKE_PATH) {
         try {
+          const parsed: unknown = JSON.parse(gunzipSync(Buffer.concat(chunks)).toString("utf8"));
