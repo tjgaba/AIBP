@@ -73,3 +73,5 @@ describe("gauge retirement e2e: a deleted key stops reporting", () => {
 
     upstream = await startOpenAiUpstream();
     app = await spawnApp({});
+    seed = new SeedClient(etcd, app.etcdPrefix);
+

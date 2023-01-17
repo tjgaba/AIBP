@@ -52,3 +52,7 @@ interface MockBedrock {
 async function startMockBedrock(): Promise<MockBedrock> {
   const received: Received[] = [];
   const server: Server = createServer((req, res) => {
+    res.on("error", () => {});
+    req.on("data", () => {});
+    req.on("end", () => {
+      received.push({

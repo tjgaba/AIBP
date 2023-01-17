@@ -81,3 +81,7 @@ fn is_unknown_size(size: &VInt) -> bool {
     let bits = 7 * size.width as u32;
     size.value == (1u64 << bits) - 1
 }
+
+/// Audio length in seconds, or `None` if this is not a readable
+/// Matroska/WebM header.
+pub(crate) fn duration_seconds(data: &[u8]) -> Option<f64> {

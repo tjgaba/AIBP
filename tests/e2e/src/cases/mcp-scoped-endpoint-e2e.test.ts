@@ -58,3 +58,5 @@ describe("mcp scoped endpoint e2e: /mcp/{server}", () => {
     const res = await fetch(`${app!.proxyUrl}${path}`, {
       method: "POST",
       headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
