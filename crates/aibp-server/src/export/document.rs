@@ -332,3 +332,6 @@ pub fn build_export_document(snapshot: &AibpSnapshot, reveal_secrets: bool) -> E
         &mut collections,
         "oidc_providers",
         emit_entries(
+            &snapshot.oidc_providers,
+            |p| p.name.clone(),
+            "oidc_providers",

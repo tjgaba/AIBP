@@ -13,3 +13,4 @@ For what the gateway does today — including [semantic routing](https://docs.ap
 The **Products** column identifies the products expected to expose the capability. A shared gateway or control-plane implementation does not imply availability in every product.
 
 ## Now
+
