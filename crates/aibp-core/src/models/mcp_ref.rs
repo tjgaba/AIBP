@@ -51,3 +51,4 @@ pub struct McpToolRef {
     pub server_id: String,
 
     /// Tool on that server, matched as a single-`*` glob against the bare
+    /// tool name — the part after the `<server>__` namespace prefix. `"*"`

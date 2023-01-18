@@ -35,3 +35,5 @@ pub fn client() -> &'static Client {
 /// that run through a provider bridge.
 pub fn client_for(conn: Option<&UpstreamConnection>) -> Client {
     aibp_gateway::upstream_tls::client_for_provider_key(client(), conn)
+}
+
