@@ -130,3 +130,6 @@
     },
     {
       "if": {
+        "required": [
+          "target_url"
+        ]

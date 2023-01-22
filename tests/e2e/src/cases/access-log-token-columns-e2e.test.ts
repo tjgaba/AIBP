@@ -69,3 +69,7 @@ const SINGLE_SHOT_BODY = {
     output_tokens: 2,
   },
 };
+
+/** One `key=value` field of an access-log line. */
+function field(line: string, name: string): string | undefined {
+  const m = line.match(new RegExp(`\\b${name}=(?:"([^"]*)"|([^\\s]+))`));

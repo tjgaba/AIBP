@@ -165,3 +165,6 @@ describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt"
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    app = await spawnApp({ exposeDebugHeaders: true });
+    seed = new SeedClient(etcd, app.etcdPrefix);
