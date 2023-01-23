@@ -30,3 +30,5 @@ describe("etcd watch over a silently dead connection", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

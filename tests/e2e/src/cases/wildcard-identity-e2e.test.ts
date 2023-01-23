@@ -55,3 +55,7 @@ describe("wildcard alias identity e2e", () => {
       headers: {
         authorization: `Bearer ${CALLER_PLAINTEXT}`,
         "content-type": "application/json",
+      },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }),
+    });
+    const body = (await res.json()) as { error?: { type?: string } };

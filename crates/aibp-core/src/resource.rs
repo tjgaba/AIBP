@@ -30,3 +30,6 @@ pub trait Resource: Send + Sync + 'static {
     /// `name → id` lookups and for duplicate-detection on create/update.
     fn name(&self) -> &str;
 
+    /// Prefix segment used for the etcd key (e.g. `"models"`, `"apikeys"`).
+    /// Constant per type.
+    fn kind() -> &'static str

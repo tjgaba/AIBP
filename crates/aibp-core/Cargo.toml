@@ -19,3 +19,6 @@ config.workspace = true
 serde_ignored.workspace = true
 serde_path_to_error.workspace = true
 jsonschema.workspace = true
+regex.workspace = true
+schemars = { workspace = true, features = ["chrono"] }
+# ApiKey::expires_at parses RFC 3339 timestamps for key-expiry
