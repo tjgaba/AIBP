@@ -66,3 +66,4 @@ const RESPONSE = {
   object: "response",
   status: "completed",
   model: "gpt-4o-mini",
+  output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "hi" }] }],
