@@ -23,3 +23,6 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reserved_query_params_covers_vertex_auth_keys() {
+        // Vertex accepts `?key=<api-key>` (legacy / Gemini-API path)
+        // and `?access_token=<bearer>` (OAuth path) on top of the

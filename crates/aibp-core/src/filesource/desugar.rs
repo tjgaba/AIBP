@@ -185,3 +185,4 @@ fn desugar_provider_key_ref(
     obj.insert("provider_key_id".into(), Value::String(resolved));
     Ok(())
 }
+
