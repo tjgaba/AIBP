@@ -139,3 +139,5 @@ mod tests {
     use aibp_core::snapshot::SnapshotHandle;
     use aibp_core::{AibpSnapshot, ApiKey, Model, ProxyConfig};
     use aibp_gateway::Hub;
+    use aibp_provider_openai::OpenAiBridge;
+    use axum::body::to_bytes;

@@ -51,3 +51,7 @@ pub enum OrderingScope {
 
 /// What unit the pipeline uses to bound a batch handed to this sink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BatchUnit {
+    /// Bound by record count.
+    Records,
+    /// Bound by encoded byte size.
