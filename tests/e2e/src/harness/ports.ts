@@ -16,3 +16,6 @@ import { createServer } from "node:net";
 // (`VITEST_POOL_ID`; pid fallback outside vitest) and hand out ports
 // from a monotonic cursor within that range, verifying each is
 // actually bindable. No two in-run processes can be issued the same
+// port, and within a process a port is never re-issued while a
+// previous owner may still be starting up. The only remaining
+// collision source is an unrelated external process, which the
