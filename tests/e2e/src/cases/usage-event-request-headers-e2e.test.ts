@@ -93,3 +93,7 @@ describe("exporters record the request and upstream response headers they list",
   async function rowFor(
     store: string,
     requestId: string,
+    what: string,
+    pred: (l: Map<string, string>) => boolean = () => true,
+  ): Promise<Map<string, string>> {
+    expect(requestId, `${what}: response carries x-aibp-request-id`).toBeTruthy();

@@ -104,3 +104,4 @@ fn inflight() -> &'static Mutex<HashMap<String, Flight>> {
 
 /// SHA-256 over every input that shapes the exchanged token, each
 /// length-prefixed so no field value can shift a boundary. Nothing secret
+/// is held in the key itself.
