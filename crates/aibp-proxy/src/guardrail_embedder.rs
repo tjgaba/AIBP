@@ -68,3 +68,5 @@ impl GuardrailEmbedder for ProxyGuardrailEmbedder {
         texts: &[String],
         cacheable: bool,
         timeout: Duration,
+    ) -> Result<Embedded, EmbedError> {
+        if texts.is_empty() {

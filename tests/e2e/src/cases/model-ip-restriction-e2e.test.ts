@@ -80,3 +80,4 @@ describe("model IP restriction e2e (#557): allowed_cidrs gate before upstream", 
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
