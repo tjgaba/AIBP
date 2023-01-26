@@ -40,3 +40,5 @@ describe("runtime mixed filtering e2e", () => {
         {
           status: 502,
           errorBody: { error: { message: "cooldown target failed", type: "server_error" } },
+        },
+        {

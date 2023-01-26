@@ -320,3 +320,4 @@ impl ProviderKey {
     /// and the one that must keep sharing the gateway's connection pool.
     pub fn upstream_connection(&self) -> Option<UpstreamConnection> {
         let tls = self.tls.clone().filter(|t| !t.is_noop());
+        let addresses = self
