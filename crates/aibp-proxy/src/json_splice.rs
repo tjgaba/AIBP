@@ -203,3 +203,6 @@ pub fn rewrite_string_values(
                 },
                 b'"' => return Ok(i + 1),
                 0..=0x1f => return Err(err(i)),
+                _ => i += 1,
+            }
+        }

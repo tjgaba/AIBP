@@ -108,3 +108,6 @@ async function waitForSpan(
     // the trace's structural SERVER / logical spans, which share
     // `aibp.request_id` but carry no per-attempt usage attributes.
     const hit = recv.spans.find(
+      (a) =>
+        a["aibp.request_id"] === requestId &&
+        a["aibp.attempt_index"] !== undefined,

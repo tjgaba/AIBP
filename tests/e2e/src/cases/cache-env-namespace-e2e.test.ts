@@ -67,3 +67,4 @@ async function redisPing(url: string): Promise<boolean> {
  *  `effective_prefix` (`<prefix>/<env_id>/`) keeps their config namespaces
  *  apart while both still point at ONE Redis. */
 function envEtcd(prefix: string, envId: string) {
+  return {
