@@ -74,3 +74,6 @@ interface Scenario {
   status: number;
   rows: Row[];
 }
+
+const SCENARIOS: Scenario[] = [
+  {

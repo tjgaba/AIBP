@@ -49,3 +49,4 @@ describe("fallback_on_statuses e2e: opt-in 4xx failover (#1012)", () => {
     badRequest = await startOpenAiUpstream({
       status: 400,
       errorBody: { error: { message: "bad request", type: "invalid_request_error" } },
+    });
