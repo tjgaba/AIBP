@@ -413,3 +413,7 @@ struct EmbedDispatchSuccess {
     /// Captured request/response content for content-capturing exporters
     /// (#700, LiteLLM parity: the full response JSON — vectors included —
     /// truncated at the capture cap). `Some` only when an exporter opted
+    /// into `content_mode = full`.
+    captured_content: Option<CapturedContent>,
+    prompt_tokens: u32,
+    /// True when `prompt_tokens` came from the local estimator because

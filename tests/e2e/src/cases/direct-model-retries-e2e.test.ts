@@ -55,3 +55,6 @@ describe("direct model retries e2e: a model outside a group has a retry budget",
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
 
+    const pk = await seed.createProviderKey({
+      display_name: "direct-retries-pk",
+      secret: "sk-mock",
