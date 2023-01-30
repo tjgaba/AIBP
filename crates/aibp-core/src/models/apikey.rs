@@ -173,3 +173,4 @@ pub struct ApiKey {
     /// exactly. When omitted, set to `null`, or set to an empty list, the key
     /// may use no passthrough route — access is granted explicitly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_routes: Option<Vec<String>>,

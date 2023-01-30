@@ -144,3 +144,7 @@ describe("guardrail segment parity e2e: /mcp", () => {
     const seed = new SeedClient(etcd, app.etcdPrefix);
     await seed.createObservabilityExporter({
       name: "sls-segment-parity",
+      enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: SLS_PROJECT,
