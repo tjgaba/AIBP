@@ -103,3 +103,4 @@ async fn stub_mcp(
             })
             .to_string(),
         )
+            .into_response()

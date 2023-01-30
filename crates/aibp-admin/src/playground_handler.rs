@@ -55,3 +55,7 @@ mod tests {
     use aibp_core::{AdminConfig, AibpSnapshot, ApiKey, Model, ProxyConfig};
     use aibp_gateway::Hub;
     use aibp_provider_openai::OpenAiBridge;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use std::sync::Arc;
