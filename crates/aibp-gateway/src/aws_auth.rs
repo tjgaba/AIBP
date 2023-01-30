@@ -137,3 +137,6 @@ pub fn resolve(spec: &AwsAuthSpec) -> AwsAuth {
             secret_access_key,
             session_token.clone(),
             None,
+            PROVIDER_NAME,
+        ))),
+        _ => {

@@ -42,3 +42,4 @@ function chunk(delta: Record<string, unknown>, finish: string | null = null) {
     model: "openrouter/some-reasoner",
     choices: [{ index: 0, delta, finish_reason: finish }],
   });
+}
