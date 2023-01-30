@@ -71,3 +71,6 @@ pub struct McpPolicy {
     /// Present — including as an empty array — it is authoritative and
     /// `allow` is ignored; an empty array therefore allows nothing. Set to
     /// `null` it means the same as omitted: the layer falls back to `allow`.
+    ///
+    /// It cannot express "every server": each entry names one server
+    /// exactly and `server_id` is never a glob, so an enumeration of the

@@ -39,3 +39,4 @@ impl Resource for Item {
     fn id(&self) -> &str {
         ""
     }
+    fn name(&self) -> &str {

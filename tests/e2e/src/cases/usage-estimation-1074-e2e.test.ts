@@ -131,3 +131,6 @@ describe("usage estimation e2e (AIBP-Cloud#1074): missing upstream usage is loca
     });
     chatNonStreamUpstream = await startOpenAiUpstream({
       nonStreamBody: CHAT_NON_STREAM_NO_USAGE,
+    });
+    // Slow event pacing so the client can abort mid-stream with
+    // chunks still pending upstream-side.
