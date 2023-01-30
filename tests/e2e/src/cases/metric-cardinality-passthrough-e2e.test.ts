@@ -25,3 +25,7 @@ describe("metric label cardinality for passthrough (#451)", () => {
   });
 
   afterAll(async () => {
+    await app?.exit();
+  });
+
+  test("unique unauthenticated passthrough paths collapse to one label", async (ctx) => {

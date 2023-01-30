@@ -92,3 +92,7 @@ fn parse_forwarded(headers: &axum::http::HeaderMap, header: &str) -> Vec<IpAddr>
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|raw| raw.split(','))
+        .filter_map(|tok| parse_forwarded_token(tok.trim()))
+        .collect()
+}
+

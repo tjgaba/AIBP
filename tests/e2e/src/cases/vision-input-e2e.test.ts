@@ -72,3 +72,5 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
         id: "cmpl-vision",
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
