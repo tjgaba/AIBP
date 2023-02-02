@@ -33,3 +33,7 @@ describe("harness port allocator", () => {
     // The cursor is monotonic, so the next pick is deterministic within
     // this process: occupy it and assert the allocator steps over it.
     const probe = await pickFreePort();
+    const next = probe + 1;
+    const squatter = await listen(next);
+    try {
+      const picked = await pickFreePort();

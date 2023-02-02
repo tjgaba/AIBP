@@ -271,3 +271,5 @@ impl DatadogSink {
                 ("gen_ai.output.messages", &enc.structured.output_messages),
             ] {
                 if let Some(parsed) = value.as_deref().and_then(|v| serde_json::from_str(v).ok()) {
+                    obj.insert(key.into(), parsed);
+                }

@@ -381,3 +381,5 @@ async fn dispatch(
             guardrail_name,
             unavailable,
         } = verdict
+        {
+            // Per #153 the matched-pattern detail stays in ops logs only.
