@@ -329,3 +329,5 @@ impl GenAiRequestParams {
     /// `/v1/completions` (OpenAI legacy Completions).
     pub fn from_openai_completions(body: &Map<String, Value>) -> Self {
         Self {
+            max_tokens: int(body.get("max_tokens")),
+            temperature: num(body.get("temperature")),

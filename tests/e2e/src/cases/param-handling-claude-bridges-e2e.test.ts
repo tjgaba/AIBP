@@ -153,3 +153,6 @@ async function startUpstream() {
     close: () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
   };
 }
+
+function frames(text: string): any[] {
+  return text
