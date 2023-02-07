@@ -95,3 +95,4 @@ impl ProxyError {
             Self::ModelAccessForbidden(_) => "permission_error",
             Self::PayloadTooLarge => "invalid_request_error",
             Self::InvalidRequest(_) => "invalid_request_error",
+            Self::RateLimitExceeded { .. } => "rate_limit_error",
