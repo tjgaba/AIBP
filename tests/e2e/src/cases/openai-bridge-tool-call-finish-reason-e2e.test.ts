@@ -87,3 +87,5 @@ const WEATHER_PARAMS = {
   properties: { location: { type: "string" } },
   required: ["location"],
 };
+const CHAT_TOOLS = [{ type: "function", function: { name: "get_weather", parameters: WEATHER_PARAMS } }];
+const MESSAGES_TOOLS = [{ name: "get_weather", input_schema: WEATHER_PARAMS }];

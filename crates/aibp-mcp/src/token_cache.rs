@@ -31,3 +31,6 @@ pub(crate) fn token_lifetime(expires_in: Option<u64>) -> Duration {
         .map(Duration::from_secs)
         .unwrap_or(DEFAULT_TOKEN_LIFETIME)
         .min(MAX_TOKEN_LIFETIME)
+}
+
+/// One cached upstream access token. Never printed: the struct deliberately
