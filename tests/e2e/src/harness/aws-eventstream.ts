@@ -34,3 +34,6 @@ function stringHeader(name: string, value: string): Buffer {
   v.copy(out, 4 + n.length);
   return out;
 }
+
+/** One `:message-type: event` frame carrying a JSON payload. */
+export function eventStreamFrame(eventType: string, payload: unknown): Buffer {

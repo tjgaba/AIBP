@@ -36,3 +36,6 @@ pub use config::{
     AdminConfig, AutoDumpConfig, CacheBackend, CacheConfig, ClientTypeRule, Config,
     DebugListenerConfig, EtcdConfig, EtcdTlsConfig, HeapProfilingConfig, HistogramBucketsConfig,
     ManagedConfig, ObservabilityConfig, ProxyConfig, ProxyListener, RateLimitBackend,
+    RateLimitConfig, RealIpConfig, RedisConnConfig, RedisMode, RequestIdConfig, TlsConfig,
+    UrlRewriteRule, CREDENTIAL_HEADERS,
+};

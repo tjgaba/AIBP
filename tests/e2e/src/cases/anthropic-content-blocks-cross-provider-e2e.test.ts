@@ -101,3 +101,6 @@ describe("anthropic content blocks → OpenAI upstream (#722)", () => {
   test("multi-turn tool loop history reaches the OpenAI upstream intact", async (ctx) => {
     if (!etcdReachable || !app || !seed) {
       ctx.skip();
+      return;
+    }
+    const upstream = await modelBackedBy("blocks-tools-model");
