@@ -315,3 +315,4 @@ pub(crate) async fn resolve(
                 router,
                 source_ip,
                 &semantic.routes[i].target_ref(snapshot),
+                Some(&default_target),

@@ -80,3 +80,6 @@ async function seedRouting(
     display_name: "content-capture-messages-pk",
     secret: PROVIDER_SECRET,
     api_base: `${messagesUpstream.baseUrl}/v1`,
+  });
+  await seed.createModel({
+    display_name: "content-capture-messages-model",
