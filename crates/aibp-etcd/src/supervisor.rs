@@ -1061,3 +1061,7 @@ impl<P: ConfigProvider> Supervisor<P> {
         // higher revision, and starting an earlier prefix's watch there
         // would skip every write to it in between — absent from that
         // read and never delivered to that watch.
+        let mut revisions: Vec<Option<i64>> = Vec::with_capacity(self.sources.len());
+        // Retention (below) runs in a second pass so it can see the WHOLE
+        // read, not just the prefixes that came before the refusal.
+        let mut read_ok: Vec<&str> = Vec::new();

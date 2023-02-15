@@ -12,3 +12,5 @@ use crate::resource::Resource;
 /// The display name and cost-attribution tags of an organization member
 /// who owns API keys.
 ///
+/// The document's id is the value API keys carry in `user_id`. The gateway
+/// reads the name only to label telemetry, as the `user_name` metric label,
