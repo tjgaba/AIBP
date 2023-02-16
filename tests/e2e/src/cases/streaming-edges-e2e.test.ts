@@ -59,3 +59,6 @@ describe("streaming edges e2e: client abort mid-stream", () => {
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
     await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });

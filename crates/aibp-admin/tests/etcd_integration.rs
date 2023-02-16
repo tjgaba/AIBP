@@ -171,3 +171,7 @@ async fn direct_write_read_round_trip(
     // Direct delete → the read surface empties.
     client
         .delete(format!("{prefix}/{kind}/{id}"), None)
+        .await
+        .expect("direct etcd delete");
+    let app = build_router(state.clone());
+    let resp = app.oneshot(auth_get(list_uri)).await.unwrap();

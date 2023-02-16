@@ -217,3 +217,7 @@ where
 fn record_denial_metrics(
     state: &ProxyState,
     parts: &Parts,
+    started: std::time::Instant,
+    err: &ProxyError,
+) {
+    crate::request_metrics::record_undispatched(
