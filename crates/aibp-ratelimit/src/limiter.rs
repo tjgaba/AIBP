@@ -262,3 +262,6 @@ impl Reservation {
         self.committed = true;
     }
 }
+
+impl Drop for Reservation {
+    fn drop(&mut self) {

@@ -239,3 +239,4 @@ impl OpenApiBridge {
                 request.bearer_auth(self.token_exchange().token(deadline).await?)
             }
         };
+        Ok(forwarded.iter().fold(request, |req, (name, value)| {

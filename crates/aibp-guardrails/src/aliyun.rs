@@ -331,3 +331,6 @@ impl AliyunTextModerationGuardrail {
         if !status.is_success() {
             // Report the provider's error CODE (e.g. `InvalidAccessKeyId.NotFound`)
             // — a bare status can't tell a wrong access key from a wrong
+            // region/endpoint (#773). Only the code: an RPC-layer error body is
+            // untrusted free text that can quote the request back at us. A wrong
+            // access-key SECRET answers `SignatureDoesNotMatch` with the whole
