@@ -206,3 +206,6 @@ export interface AppOverrides {
 
 export interface SpawnedApp {
   /**
+   * The proxy base URL to drive. With `proxyListeners`, the first
+   * plaintext listener of the set; otherwise the single `proxy.addr`
+   * listener.

@@ -139,3 +139,4 @@ describe("client cancel before the response head (AIBP-Cloud#1571)", () => {
       api_base: `${slow.baseUrl}/v1`,
     });
     providerKeyId = pk.id;
+    await seed.createModel({
