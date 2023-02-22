@@ -37,3 +37,7 @@ export async function scrapeMetrics(
   return out;
 }
 
+/**
+ * Total of every sample of `name` whose labels include `want`, or that
+ * satisfies `want` when it is a predicate.
+ *

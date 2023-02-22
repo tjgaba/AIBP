@@ -62,3 +62,4 @@ function anthropicMessageBody(usage: Record<string, number>) {
 /** Value of the by-client series for a given token_type, or undefined. */
 function seriesValue(text: string, tokenType: string): number | undefined {
   for (const line of text.split("\n")) {
+    if (
