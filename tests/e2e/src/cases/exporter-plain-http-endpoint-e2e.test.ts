@@ -75,3 +75,7 @@ async function waitFor<T>(probe: () => T | undefined, what: string): Promise<T> 
     await new Promise((r) => setTimeout(r, 100));
   }
 }
+
+async function chat(app: SpawnedApp): Promise<string> {
+  const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+    method: "POST",

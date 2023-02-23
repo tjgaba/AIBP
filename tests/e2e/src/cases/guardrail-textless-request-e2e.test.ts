@@ -77,3 +77,6 @@ interface Env {
 
 const startEnv = async (
   etcd: EtcdClient,
+  key: string,
+  guardrail: Record<string, unknown>,
+): Promise<Env> => {

@@ -125,3 +125,7 @@ describe("failed-request upstream attribution #1325 e2e", () => {
 
     // Failover group whose targets both fail: the terminal metric must name
     // the LAST attempt, the one whose error the caller was served.
+    await seed.createModel({
+      display_name: GROUP_MODEL,
+      routing: {
+        strategy: "failover",
