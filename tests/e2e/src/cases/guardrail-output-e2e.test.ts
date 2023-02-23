@@ -125,3 +125,7 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
       provider: "openai",
       model_name: "gpt-4o-mini",
       provider_key_id: streamPk.id,
+    });
+    // Add the streaming Model alias to the existing caller's allow-list.
+    await seed.createApiKey({
+      key_hash: createHash("sha256")

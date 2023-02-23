@@ -129,3 +129,5 @@ const OK_BODY = {
       finish_reason: "stop",
     },
   ],
+  usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+};
