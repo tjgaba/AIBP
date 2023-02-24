@@ -53,3 +53,7 @@ describe("guardrail disabled-bypass e2e: enabled:false → no block", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
