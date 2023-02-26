@@ -72,3 +72,6 @@ function startUpstream(): Server {
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       const path = req.url ?? "";
+      const body = JSON.parse(raw || "{}") as Record<string, unknown>;
+      const target = path.includes(":stream") ? path : String(body.model ?? "");
+      res.writeHead(200, { "content-type": "text/event-stream" });

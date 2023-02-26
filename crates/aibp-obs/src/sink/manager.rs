@@ -62,3 +62,7 @@ impl ExporterPipelines {
         self
     }
 
+    /// Number of running pipelines.
+    pub fn len(&self) -> usize {
+        self.running.lock().len()
+    }

@@ -143,3 +143,6 @@ describe("semantic router member gates e2e", () => {
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: displayName,
+      provider: "openai",
