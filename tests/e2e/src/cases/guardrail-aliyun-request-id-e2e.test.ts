@@ -127,3 +127,5 @@ async function startAliyunMock(): Promise<AliyunMock> {
                     Confidence: 100.0,
                     RiskWords: RISK_WORDS,
                     RiskPositions: [
+                      { StartPos: 0, EndPos: 3, RiskWord: RISK_WORDS },
+                    ],

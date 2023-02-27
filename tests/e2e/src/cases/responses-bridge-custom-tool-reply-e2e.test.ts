@@ -117,3 +117,7 @@ const CHAT_TOOL_CALL_STREAM_EVENTS = [
         delta: {
           tool_calls: [
             {
+              index: 0,
+              function: {
+                arguments: JSON.stringify({ content: PATCH_INPUT }).slice(0, 20),
+              },

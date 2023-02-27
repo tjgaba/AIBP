@@ -83,3 +83,7 @@ async function seedRouting(
   });
   await seed.createModel({
     display_name: "content-capture-messages-model",
+    provider: "openai",
+    model_name: "gpt-4o-mini",
+    provider_key_id: msgPk.id,
+  });
