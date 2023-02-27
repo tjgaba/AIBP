@@ -415,3 +415,5 @@ pub fn build_object_store_ambient(
     provider: ObjectStoreProvider,
     bucket: &str,
     region: Option<&str>,
+    endpoint: Option<&str>,
+) -> Result<Arc<dyn ObjectStore>, SinkError> {
