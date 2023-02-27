@@ -101,3 +101,4 @@ impl KeywordBlocklist {
             check_output_enabled: true,
             fail_open: false,
         }
+    }

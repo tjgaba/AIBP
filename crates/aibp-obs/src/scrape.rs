@@ -123,3 +123,7 @@ impl Scrape {
 /// it immediately, and at this exposition's size that is thousands of
 /// intervals — measured at 13.6x the time per byte against a reader
 /// that was never actually behind.
+fn hand_over(
+    runtime: &tokio::runtime::Handle,
+    sender: &mpsc::Sender<Result<Bytes, std::io::Error>>,
+    piece: Bytes,

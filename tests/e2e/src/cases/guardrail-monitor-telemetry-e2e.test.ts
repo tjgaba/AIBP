@@ -52,3 +52,6 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
 
     sls = await startMockSls();
     upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-monitor",
+        object: "chat.completion",
