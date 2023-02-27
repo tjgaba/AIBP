@@ -92,3 +92,4 @@ api_keys:
       [
         "m-v2-root",
         "m-bare-host",
+        "m-anthropic-mounted",

@@ -311,3 +311,4 @@ describe("passthrough-route e2e: explicit routes, BYO credentials, unclaimed pat
       authorization: "Basic dXNlcjpwdw==",
     });
     expect(migrated.status).toBe(200);
+    await migrated.text();
