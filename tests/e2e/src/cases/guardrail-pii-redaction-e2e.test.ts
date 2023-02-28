@@ -92,3 +92,6 @@ describe("pii guardrail e2e: mask + block on request and response", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "pii-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
