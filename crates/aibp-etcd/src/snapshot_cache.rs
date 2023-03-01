@@ -157,3 +157,7 @@ impl SnapshotCache {
         let path = self.inner.path.as_ref()?;
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                tracing::warn!(error = %e, path = %path.display(), "snapshot cache read failed");
+                return None;

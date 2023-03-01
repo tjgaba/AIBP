@@ -35,3 +35,7 @@ impl ExpBackoff {
     /// `max_ms` so long-running reconnect loops don't balloon past 60s.
     pub fn next_delay(&mut self) -> Duration {
         let d = Duration::from_millis(self.current_ms);
+        self.current_ms = (self.current_ms.saturating_mul(2)).min(self.max_ms);
+        d
+    }
+

@@ -129,3 +129,4 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
     // Add the streaming Model alias to the existing caller's allow-list.
     await seed.createApiKey({
       key_hash: createHash("sha256")
+        .update(`${CALLER_PLAINTEXT}-stream`)

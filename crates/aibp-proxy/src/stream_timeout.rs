@@ -50,3 +50,6 @@ pub(crate) fn with_read_timeout(
                 Ok(None) => break,
                 Err(_) => {
                     yield Err(BridgeError::Timeout {
+                        elapsed_ms: d.as_millis() as u64,
+                        cause: String::new(),
+                    });
