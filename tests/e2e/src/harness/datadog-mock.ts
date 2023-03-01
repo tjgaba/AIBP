@@ -21,3 +21,7 @@ export async function startMockDatadog(): Promise<MockDatadog> {
       if (req.method === "POST" && (req.url ?? "").split("?")[0] === INTAKE_PATH) {
         try {
           const parsed: unknown = JSON.parse(gunzipSync(Buffer.concat(chunks)).toString("utf8"));
+          if (Array.isArray(parsed)) logs.push(...(parsed as Record<string, unknown>[]));
+        } catch {
+          // An undecodable body leaves nothing captured; the caller's wait fails.
+        }

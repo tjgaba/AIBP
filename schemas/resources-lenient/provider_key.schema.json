@@ -83,3 +83,6 @@
             {
               "type": "null"
             }
+          ],
+          "description": "OpenAI-wire `/v1/responses`."
+        }
