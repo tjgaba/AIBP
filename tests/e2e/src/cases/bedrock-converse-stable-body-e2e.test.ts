@@ -60,3 +60,4 @@ const PARAMETERS = {
     include: { type: "string" },
     context: { type: "integer" },
     ignore_case: { type: "boolean" },
+    max_results: { type: "integer" },

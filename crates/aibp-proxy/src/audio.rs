@@ -784,3 +784,5 @@ pub async fn speech(
                 elapsed,
             );
             // Per #655 parity: surface the failed request in Logs with a
+            // zero-token event (status + error class).
+            // Per #655: one zero-token event per failed upstream attempt,
