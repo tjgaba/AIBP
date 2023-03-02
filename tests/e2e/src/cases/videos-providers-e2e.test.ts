@@ -144,3 +144,6 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
             model: "seedance-mock",
             status: "succeeded",
             content: {
+              video_url: "https://cdn.example.com/videos/seedance-e2e.mp4",
+            },
+            usage: { completion_tokens: 108900 },
