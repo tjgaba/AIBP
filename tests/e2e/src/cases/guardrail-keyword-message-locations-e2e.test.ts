@@ -130,3 +130,5 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
       const upstreamHitsBefore = upstream.receivedRequests.length;
 
       // Forbidden literal lives in a system-role policy/instruction
+      // string — a place callers typically use for jailbreak
+      // protection. The guardrail must check it; a regression that

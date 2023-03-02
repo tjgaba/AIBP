@@ -73,3 +73,7 @@ async function streamOnce(app: SpawnedApp): Promise<void> {
   expect(res.status).toBe(200);
 }
 
+/**
+ * Scrape until both histograms have appeared. A streaming request records
+ * its TTFT at stream completion, so the first scrape after the response
+ * body is drained can still race ahead of the observation.

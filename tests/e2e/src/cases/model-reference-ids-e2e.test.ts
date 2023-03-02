@@ -177,3 +177,4 @@ describe("model references by resource id", () => {
     // Each direct model asks its upstream for a DIFFERENT model name, so
     // the recorded request bodies say which target actually served —
     // the ensemble sub-calls carry no response header to read.
+    const direct = async (name: string) => {
