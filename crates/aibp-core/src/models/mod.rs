@@ -42,3 +42,6 @@ pub mod schema;
 pub mod semantic;
 pub mod snapshot;
 pub mod tags;
+pub mod team;
+pub mod user;
+

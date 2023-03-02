@@ -101,3 +101,5 @@ async function chat(app: SpawnedApp, content: string) {
   return fetch(`${app.proxyUrl}/v1/chat/completions`, {
     method: "POST",
     headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",

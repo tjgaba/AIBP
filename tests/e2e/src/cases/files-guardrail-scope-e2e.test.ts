@@ -90,3 +90,5 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
             object: "file",
             purpose: "batch",
             filename: echoed,
+          }),
+        );
