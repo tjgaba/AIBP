@@ -121,3 +121,5 @@ interface AssembledCall {
   type?: string;
   name?: string;
   arguments: string;
+  firstFragment: Record<string, any>;
+}

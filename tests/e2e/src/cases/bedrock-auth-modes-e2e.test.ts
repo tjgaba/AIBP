@@ -178,3 +178,4 @@ async function startSts() {
 function bedrockReply(r: Received): { status?: number; headers?: Record<string, string>; body: unknown } {
   if (r.path.endsWith("/openai/v1/chat/completions")) {
     return {
+      body: {

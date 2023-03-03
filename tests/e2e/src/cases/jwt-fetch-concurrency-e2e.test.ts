@@ -35,3 +35,7 @@ async function fixture(ctx: { onTestFinished: (fn: () => Promise<void>) => void 
       await hold;
     }
     res.setHeader("content-type", "application/json");
+    res.statusCode = status;
+    res.end(JSON.stringify(path === "/.well-known/openid-configuration"
+      ? { issuer, jwks_uri: `${issuer}/jwks` } : keys));
+  });
