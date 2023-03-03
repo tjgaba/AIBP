@@ -117,3 +117,7 @@ const bufferedResponse = {
         ],
       },
       finish_reason: "tool_calls",
+    },
+  ],
+};
+
