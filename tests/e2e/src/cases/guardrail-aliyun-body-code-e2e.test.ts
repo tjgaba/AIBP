@@ -56,3 +56,5 @@ async function startAliyunMock(): Promise<{ baseUrl: string; close(): Promise<vo
       const code = content.includes(QUOTA_MARKER)
         ? 588
         : content.includes(TIMEOUT_MARKER)
+          ? 581
+          : 200;

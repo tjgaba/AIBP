@@ -26,3 +26,7 @@ export class ProxyClient {
 
   async listModels(): Promise<ProxyResponse> {
     return this.json("GET", "/v1/models");
+  }
+
+  async chat(body: unknown): Promise<ProxyResponse> {
+    return this.json("POST", "/v1/chat/completions", body);
