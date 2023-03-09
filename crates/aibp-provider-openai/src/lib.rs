@@ -5,3 +5,5 @@
 //! Those provider crates can wrap [`OpenAiBridge`] with their own
 //! `api_base` and metrics label rather than duplicating the transport.
 //!
+//! See the `Bridge` trait in `aibp-gateway` for the contract this crate
+//! implements against.

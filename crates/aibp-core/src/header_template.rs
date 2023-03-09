@@ -63,3 +63,4 @@ pub struct HeaderVars<'a> {
     pub model_name: Option<&'a str>,
     pub provider_key_id: Option<&'a str>,
     pub provider_key_name: Option<&'a str>,
+}

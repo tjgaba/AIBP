@@ -77,3 +77,6 @@ async function streamOnce(app: SpawnedApp): Promise<void> {
  * Scrape until both histograms have appeared. A streaming request records
  * its TTFT at stream completion, so the first scrape after the response
  * body is drained can still race ahead of the observation.
+ */
+async function scrapeBothSeries(app: SpawnedApp): Promise<string> {
+  const deadline = Date.now() + 10_000;

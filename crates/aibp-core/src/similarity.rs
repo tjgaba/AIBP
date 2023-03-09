@@ -64,3 +64,4 @@ pub fn best_similarity_by<'a, K>(
     prototypes: impl IntoIterator<Item = (K, &'a [f32])>,
 ) -> Option<(K, f32)> {
     let mut best: Option<(K, f32)> = None;
+    for (key, p) in prototypes {
