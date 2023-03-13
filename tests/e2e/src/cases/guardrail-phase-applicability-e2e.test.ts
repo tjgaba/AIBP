@@ -81,3 +81,7 @@ function latencyCount(scrape: string, labels: Record<string, string>): number {
   return sum;
 }
 
+describe("guardrail phase applicability e2e: samples only on attached hooks", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let streamUpstream: OpenAiUpstream | undefined;
