@@ -55,3 +55,7 @@ interface Sent {
 }
 
 async function chat(app: SpawnedApp, body: string): Promise<{ status: number; requestId: string }> {
+  const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${CALLER_PLAINTEXT}`, "content-type": "application/json" },
+    body,

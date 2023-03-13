@@ -57,3 +57,4 @@ pub(crate) fn upstream_facts(
             .filter(|v| !v.is_empty())
             .or(model.provider.as_deref())
             .unwrap_or_default();
+        let facts = UpstreamFacts {
