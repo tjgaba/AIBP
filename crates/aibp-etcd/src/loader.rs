@@ -386,3 +386,7 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                 ) {
                     snapshot.observability_exporters.insert(entry);
                 }
+            }
+            "rate_limit_policies" => {
+                // The condition-tree caps, operator×dimension matrix and
+                // regex compilability are beyond the JSON Schema — the

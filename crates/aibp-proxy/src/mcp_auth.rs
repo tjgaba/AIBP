@@ -188,3 +188,5 @@ pub(crate) fn anonymous_entry(
         return None;
     }
     // Source gate. With no credential to check this is the only thing in
+    // front of the principal, which is why the schema forces a non-empty
+    // list. The address comes from the proxy's real-ip chain, never from

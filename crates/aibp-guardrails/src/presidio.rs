@@ -251,3 +251,4 @@ impl PresidioGuardrail {
             // (bad URL path, unsupported language, malformed entity list).
             let Ok(response_body) = clock
                 .within(crate::read_error_body_capped(resp, &self.row_name))
+                .await
