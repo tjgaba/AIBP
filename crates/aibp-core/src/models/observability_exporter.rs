@@ -178,3 +178,7 @@ const fn default_dd_content_max_bytes() -> u32 {
 }
 
 /// Object-storage exporter configuration for S3, GCS, Azure Blob, and compatible S3 backends.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+pub struct ObjectStoreConfig {
+    /// Which object-storage backend the bucket lives in.
+    pub provider: ObjectStoreProvider,

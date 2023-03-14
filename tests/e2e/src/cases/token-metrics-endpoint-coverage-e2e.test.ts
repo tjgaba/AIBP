@@ -56,3 +56,7 @@ describe("token metrics endpoint coverage e2e", () => {
       await seed.createModel({
         display_name: name,
         provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: pk.id,
+      });
+    }
