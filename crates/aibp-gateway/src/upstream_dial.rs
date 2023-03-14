@@ -31,3 +31,7 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
 pub type UpstreamStream = Box<dyn Io>;
 
 fn proxies() -> &'static Matcher {
+    static PROXIES: OnceLock<Matcher> = OnceLock::new();
+    PROXIES.get_or_init(Matcher::from_system)
+}
+

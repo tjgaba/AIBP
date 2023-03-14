@@ -84,3 +84,5 @@ gh_read() {
   done
   cat "$work/gh.err" >&2
   cat "$work/gh.out"
+}
+

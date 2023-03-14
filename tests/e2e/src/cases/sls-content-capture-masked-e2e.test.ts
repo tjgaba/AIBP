@@ -62,3 +62,6 @@ function chatStreamEvents(marker: string): string[] {
       choices: [
         { index: 0, delta: { content: `${EMAIL.slice(split)} thanks` }, finish_reason: "stop" },
       ],
+      usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+    }),
+    "[DONE]",
