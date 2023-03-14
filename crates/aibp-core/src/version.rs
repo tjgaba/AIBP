@@ -20,3 +20,7 @@ const BUILD_VERSION_STAMP: Option<&str> = option_env!("AIBP_BUILD_VERSION");
 const BUILD_SHA_STAMP: Option<&str> = option_env!("AIBP_BUILD_SHA");
 
 /// Version the binary reports about itself.
+pub static BUILD_VERSION: LazyLock<String> =
+    LazyLock::new(|| resolve_version(BUILD_VERSION_STAMP, BUILD_SHA_STAMP));
+
+/// Version reported in the heartbeat. Release builds append the image sha
