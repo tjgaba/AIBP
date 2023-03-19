@@ -128,3 +128,6 @@ const RESPONSES_FAILED_FRAMES = [
       error: { code: "server_error", message: "The model failed partway through the response." },
       usage: null,
     },
+  }),
+];
+

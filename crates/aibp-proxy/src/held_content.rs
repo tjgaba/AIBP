@@ -318,3 +318,6 @@ impl ResponsesHeldContent {
             ),
             Some("response.custom_tool_call_input.delta") => self.observe_event_tool(
                 event,
+                "custom_tool_call",
+                "input",
+                event.get("delta").and_then(Value::as_str),
