@@ -27,3 +27,7 @@ describe("/v1/messages input guardrail (#448)", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    upstream = await startOpenAiUpstream();

@@ -166,3 +166,7 @@ async function startUpstream(): Promise<RecordingUpstream> {
           : ANTHROPIC_REPLY;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(reply));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();

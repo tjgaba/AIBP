@@ -200,3 +200,7 @@ const UPSTREAM_DELAY_MS = 7_000;
 /** Two chat models, each with its own redis cache policy — one carrying a
  *  `semantic` block, one exact-only — plus the embedding model the
  *  semantic layer needs. The caller key is seeded LAST, per
+ *  tests/e2e/AGENTS.md, so gating on it implies the whole set. */
+async function seed(etcdRoot: string, embedBase: string, upstreamBase: string) {
+  const seed = new SeedClient(new EtcdClient(), etcdRoot);
+  const embedPk = await seed.createProviderKey({
