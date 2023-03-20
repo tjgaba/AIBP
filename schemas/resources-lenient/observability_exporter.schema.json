@@ -110,3 +110,7 @@
         "kind": {
           "enum": [
             "otlp_http"
+          ],
+          "type": "string"
+        },
+        "name": {

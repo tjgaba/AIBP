@@ -127,3 +127,6 @@ describe("model group via passthrough endpoints e2e (#471)", () => {
       adapter: "anthropic",
       secret: "sk-ant-mock",
       // Anthropic bridge appends /v1/messages, so point at the bare host.
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({

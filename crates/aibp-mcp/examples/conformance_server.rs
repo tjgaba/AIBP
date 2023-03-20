@@ -78,3 +78,4 @@ fn conformance_result(name: &str) -> Option<(serde_json::Value, bool)> {
             ]),
             false,
         )),
+        "test_embedded_resource" => Some((

@@ -96,3 +96,6 @@ impl ProxyError {
             Self::PayloadTooLarge => "invalid_request_error",
             Self::InvalidRequest(_) => "invalid_request_error",
             Self::RateLimitExceeded { .. } => "rate_limit_error",
+            Self::BudgetExceeded => "billing_error",
+            Self::RequestTimeout(_) => "api_error",
+            Self::ProviderError(_) => "api_error",
