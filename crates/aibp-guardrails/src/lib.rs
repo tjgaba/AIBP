@@ -327,3 +327,6 @@ pub struct EmbedError {
     /// from an upstream response, which can quote the screened input: an
     /// embedder keeps only a status or a decode position for those, and
     /// the [`error_chain`] for everything else. `None`
+    /// when the failure is ours, not the provider's (an unresolved alias,
+    /// a vector count that does not match).
+    pub error: Option<String>,

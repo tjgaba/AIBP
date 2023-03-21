@@ -134,3 +134,6 @@ const CHAT_BODY = {
 };
 
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+/** An Anthropic stream: thinking (signed), a redacted block, text, tool_use. */
+const ANTHROPIC_STREAM = [
