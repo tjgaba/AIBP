@@ -172,3 +172,6 @@ pub(crate) fn splice_sse_frame(
 /// as one body without ever reaching the relay — so that branch needs the
 /// same pass applied in one go, or the identical request answers with the
 /// upstream id whenever such a guardrail is attached.
+pub(crate) fn restamp_sse_buffer(
+    buf: &[u8],
+    client_facing_model: &str,

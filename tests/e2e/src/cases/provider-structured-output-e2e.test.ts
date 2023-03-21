@@ -143,3 +143,7 @@ describe("chat response_format → Gemini and Bedrock", () => {
       ],
       usageMetadata: {
         promptTokenCount: 7,
+        candidatesTokenCount: 11,
+        totalTokenCount: 18,
+      },
+    }));
