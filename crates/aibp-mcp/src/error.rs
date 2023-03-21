@@ -22,3 +22,7 @@ pub enum McpError {
 
     /// An `oauth2_token_exchange` server could not obtain an upstream token
     /// for the caller.
+    #[error("upstream token exchange failed: {0}")]
+    TokenExchange(TokenExchangeError),
+}
+

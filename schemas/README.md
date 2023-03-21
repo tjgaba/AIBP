@@ -54,3 +54,5 @@ Four top-level resources intentionally **omit**
   outer deny; strict typo-rejection happens earlier via
   `aibp-core::models::schema::validate_guardrail`.
 - `cache_policy.schema.json` — historically open on write as well.
+- `guardrail_attachment.schema.json` — likewise.
+- `observability_exporter.schema.json` — the top level is open, but the
