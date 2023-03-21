@@ -105,3 +105,4 @@ async fn put_then_get_preserves_null_content_through_cache() {
         message,
         finish_reason: FinishReason::ToolCalls,
         usage: UsageStats::new(3, 5),
+        service_tier: None,
