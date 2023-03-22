@@ -827,3 +827,5 @@ impl Guardrail for GuardrailChain {
     }
 
     async fn check_input(&self, req: &ChatFormat) -> GuardrailVerdict {
+        let mut bypass: Option<String> = None;
+        let narrowed = latest_turn_view_if_needed(&self.members, req);

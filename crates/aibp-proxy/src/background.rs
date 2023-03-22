@@ -66,3 +66,7 @@ pub async fn run_background_model_check_once(
         let snapshot = Arc::clone(&snapshot);
         let hub = Arc::clone(&hub);
         let tracker = Arc::clone(&tracker);
+        let request_id = request_id.to_string();
+        let permits = Arc::clone(&semaphore);
+        tasks.push(tokio::spawn(async move {
+            // Acquire concurrency permit. If the semaphore is closed
