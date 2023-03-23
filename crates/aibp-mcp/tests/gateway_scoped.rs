@@ -86,3 +86,5 @@ impl ServerHandler for LabeledEcho {
 }
 
 /// Start a labeled upstream echo server; return its bound address.
+async fn spawn_upstream(label: &'static str, tool_name: &'static str) -> SocketAddr {
+    let service = StreamableHttpService::new(
