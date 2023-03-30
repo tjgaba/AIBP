@@ -21,3 +21,5 @@ export function configuredEtcdEndpoints(): string[] {
  *     developer with a single local etcd gets;
  *   - RANGE_SLOTS, because ports.ts hands fork `poolId % RANGE_SLOTS`
  *     its own port range and beyond that two forks share one;
+ *   - the core count, because each fork drives a real `aibp` process
+ *     and several cases assert wall-clock bounds derived on a loaded
