@@ -9,3 +9,6 @@ export default defineConfig({
     // means a dead one silently drops the quarter of the suite bound to
     // it while the leg still reports green.
     globalSetup: "./src/harness/global-setup.ts",
+
+    // E2E tests spin up the aibp binary, so what bounds concurrency is
+    // the shared infrastructure underneath. CPU is the thing to suspect

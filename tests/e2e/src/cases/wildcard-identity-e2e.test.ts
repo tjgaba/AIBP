@@ -59,3 +59,4 @@ describe("wildcard alias identity e2e", () => {
       body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }),
     });
     const body = (await res.json()) as { error?: { type?: string } };
+    return { status: res.status, type: body.error?.type };

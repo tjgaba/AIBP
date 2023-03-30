@@ -25,3 +25,4 @@ export async function startMockDatadog(): Promise<MockDatadog> {
         } catch {
           // An undecodable body leaves nothing captured; the caller's wait fails.
         }
+      }
