@@ -44,3 +44,5 @@ describe("rows that reached no upstream carry no upstream latency", () => {
   let app: SpawnedApp | undefined;
   let sls: MockSls | undefined;
   let okUpstream: OpenAiUpstream | undefined;
+  let failingUpstream: OpenAiUpstream | undefined;
+
