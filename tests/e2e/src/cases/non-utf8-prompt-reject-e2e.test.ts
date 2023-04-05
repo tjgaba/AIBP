@@ -27,3 +27,7 @@ import {
 // /v1/audio/translations, /v1/images/edits.
 
 const CALLER_PLAINTEXT = "sk-non-utf8-prompt-caller";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)
+  .digest("hex");
+

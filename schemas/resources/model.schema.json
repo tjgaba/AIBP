@@ -252,3 +252,4 @@
       "additionalProperties": false,
       "description": "One source for the `consistent_hash` hash key. Sources are tried in order; the first one that yields a non-empty value wins.",
       "properties": {
+        "name": {
