@@ -90,3 +90,5 @@ async function startEmbeddingMock(opts: { fail?: boolean } = {}): Promise<Embedd
       const inputs = Array.isArray(body.input)
         ? body.input
         : [body.input ?? ""];
+      receivedInputs.push([...inputs]);
+      const data = inputs.map((text, index) => ({
