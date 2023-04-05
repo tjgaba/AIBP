@@ -121,3 +121,4 @@ const SHAPES: &[Shape] = &[
     Shape {
         name: "chat-ratelimit",
         path: "/v1/chat/completions",
+        body: Some(
