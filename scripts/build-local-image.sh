@@ -6,3 +6,4 @@
 # reporting `dev+sha-<sha7>`; uncommitted changes are built but not reflected
 # in the tag.
 #
+# Usage: scripts/build-local-image.sh [image-tag]

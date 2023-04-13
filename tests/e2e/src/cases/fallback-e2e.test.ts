@@ -90,3 +90,6 @@ describe("fallback e2e: virtual routing fails over from 5xx to next target", () 
     await seed.createModel({
       display_name: "fb-good",
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: goodPk.id,
+    });
