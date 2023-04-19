@@ -38,3 +38,5 @@ pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool
         }
         ReasoningFamily::AzureOpenai => {
             name.contains("o1") || name.contains("o3") || name.contains("o4") || gpt_reasoning
+        }
+    }
