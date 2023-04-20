@@ -28,3 +28,5 @@ describe("vertex provider key with a mistyped secret field", () => {
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
     const pk = await seed.createProviderKey({
+      display_name: "vertex-secret-shape-pk",
+      provider: "google",

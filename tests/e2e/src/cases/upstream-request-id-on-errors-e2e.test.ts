@@ -123,3 +123,7 @@ async function startUpstream(): Promise<{ server: Server; baseUrl: string }> {
         res.writeHead(200, { "content-type": "application/json", "request-id": "req_ant_count" });
         res.end(JSON.stringify({ input_tokens: 13 }));
         return;
+      }
+      return fail(400, { "request-id": "req_ant_messages" }, {
+        type: "error",
+        error: { type: "invalid_request_error", message: "rejected by the mock" },
