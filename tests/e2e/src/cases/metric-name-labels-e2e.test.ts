@@ -71,3 +71,5 @@ describe("metric name labels resolve from the named documents", () => {
       display_name: MODEL, provider: "openai", model_name: "gpt-4o-mini", provider_key_id: pk.id,
     });
     // Its `user_name` is deliberately not the users document's name: the
+    // document is the member's current name and wins.
+    named = await seed.createApiKey({
