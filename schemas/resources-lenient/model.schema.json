@@ -373,3 +373,7 @@
       "anyOf": [
         {
           "allOf": [
+            {
+              "$ref": "#/definitions/EmbeddingFailureMode"
+            }
+          ],

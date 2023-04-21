@@ -49,3 +49,6 @@ echo "== rust toolchain =="
 RUSTUP_VERSION="1.28.2"
 RUSTUP_SHA256="e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c"
 if ! command -v "$HOME/.cargo/bin/cargo" >/dev/null 2>&1; then
+    tmp=$(mktemp -d)
+    curl -fsSL -o "$tmp/rustup-init" \
+        "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/aarch64-unknown-linux-gnu/rustup-init"
