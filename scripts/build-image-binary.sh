@@ -17,3 +17,7 @@
 # checkout's own `target/`, never one shared with another worktree.
 #
 # pgo runs the three phases, FAIL-CLOSED — any phase failing fails the script
+# and no binary is staged:
+#   A. instrumented build (-Cprofile-generate) in target-pgo-gen/;
+#   B. train.sh drives the committed shape matrix through it and merges the
+#      .profraw files with the pinned toolchain's own llvm-profdata;

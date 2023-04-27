@@ -133,3 +133,7 @@ pub struct Usage {
     pub prompt_cache_miss_tokens: Option<u32>,
 }
 
+#[derive(Debug, Serialize, Default)]
+pub struct PromptTokensDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u32>,
