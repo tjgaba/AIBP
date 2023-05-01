@@ -29,3 +29,7 @@ static INTERVAL: OnceLock<Option<Duration>> = OnceLock::new();
 /// calls are ignored.
 pub fn init(interval: Option<Duration>) {
     let _ = INTERVAL.set(interval);
+}
+
+/// The active interval, defaulting to `DownstreamConfig`'s 15s when
+/// [`init`] was never called (unit tests, embedded uses).

@@ -4,3 +4,5 @@ use axum::extract::Request;
 use axum::http::header;
 
 /// The URI authority takes precedence over `Host` for absolute-form requests
+/// (RFC 9112 section 3.2.2). Origin-form requests use `Host`.
+/// Lowercased, `:port` stripped.
