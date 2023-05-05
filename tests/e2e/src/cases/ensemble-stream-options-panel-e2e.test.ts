@@ -29,3 +29,4 @@ function startUpstream(received: Received[]): Server {
       received.push({ model, body });
       if (body.stream_options !== undefined && body.stream !== true) {
         res.writeHead(400, { "content-type": "application/json" });
+        res.end(
