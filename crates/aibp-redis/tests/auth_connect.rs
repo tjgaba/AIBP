@@ -132,3 +132,6 @@ async fn a_wrong_password_field_reads_as_a_refusal() {
     );
 }
 
+/// Precedence, stated in the field's rustdoc and in `config.example.yaml`:
+/// the explicit field wins. A stale credential left in the URL must not
+/// outrank the one the operator injected through the environment.

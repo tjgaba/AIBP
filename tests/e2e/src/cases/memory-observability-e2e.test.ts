@@ -163,3 +163,6 @@ const ANTHROPIC_SLOW = [
   ...Array.from({ length: 30 }, () =>
     JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: TEXT } }),
   ),
+  JSON.stringify({ type: "content_block_stop", index: 0 }),
+  JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 40 } }),
+  JSON.stringify({ type: "message_stop" }),
