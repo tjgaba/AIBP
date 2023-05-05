@@ -68,3 +68,6 @@ async function waitUntil(
   what: string,
   timeoutMs = 10_000,
 ): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;

@@ -86,3 +86,6 @@ describe("admin disabled, etcd source: gateway serves seeded-via-etcd config wit
 
   afterAll(async () => {
     await app?.exit();
+    await upstream?.close();
+  });
+
