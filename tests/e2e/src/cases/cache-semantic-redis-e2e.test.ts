@@ -91,3 +91,7 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
       res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify({
+          object: "list",
+          model: "embed-mock",
+          data: inputs.map((text, index) => ({
+            object: "embedding",
