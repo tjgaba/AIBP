@@ -123,3 +123,7 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
       display_name: "hdrctx-openai-model",
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: openaiPk.id,
+    });
+    openaiModelId = openaiModel.id;
+    openaiPkId = openaiPk.id;

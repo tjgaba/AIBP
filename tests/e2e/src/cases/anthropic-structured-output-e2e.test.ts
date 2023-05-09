@@ -85,3 +85,7 @@ function chat(app: SpawnedApp, body: unknown): Promise<Response> {
     headers: {
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
       "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
