@@ -94,3 +94,5 @@ const NO_USAGE_STREAM = [
   frame({ delta: { role: "assistant", content: [reasoningPart("mistral", LONG_THINKING)] } }),
   frame({ delta: { content: [{ type: "text", text: "Paris." }] }, finish_reason: "stop" }),
   "[DONE]",
+];
+

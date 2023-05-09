@@ -65,3 +65,6 @@ mapfile -t SHAPES < <("$TRAINER" --list-shapes)
 cat > "$PGO_DIR/config.yaml" <<EOF
 resources_file: "$PGO_DIR/resources.yaml"
 proxy:
+  addr: "127.0.0.1:$GW_PORT"
+admin:
+  enabled: false

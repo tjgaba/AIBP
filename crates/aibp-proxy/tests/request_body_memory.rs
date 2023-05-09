@@ -178,3 +178,4 @@ fn upstream_response(path: &str) -> serde_json::Value {
             "type": "message",
             "role": "assistant",
             "model": "claude-sonnet-4-5",
+            "content": [{"type": "text", "text": "ok"}],
