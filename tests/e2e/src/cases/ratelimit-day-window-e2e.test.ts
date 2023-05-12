@@ -55,3 +55,6 @@ describe("rate limit e2e: day window (#771)", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

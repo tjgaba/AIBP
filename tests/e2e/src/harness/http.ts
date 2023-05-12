@@ -34,3 +34,6 @@ export function asMethod(m: string): HttpMethod {
   if (!METHODS.has(upper)) throw new Error(`unsupported HTTP method: ${m}`);
   return upper;
 }
+
+export interface HarnessRequestOptions {
+  method?: HttpMethod | string;
