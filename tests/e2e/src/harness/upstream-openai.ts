@@ -66,3 +66,4 @@ export interface OpenAiUpstreamOptions {
    * precedence over `rawBody`; no Content-Length is sent.
    */
   rawBodyChunks?: Array<string | Buffer>;
+  /** Content-Type for `rawBody` (default `application/octet-stream`). */
