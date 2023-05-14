@@ -23,3 +23,4 @@ test("warmed JWT bindings follow key edits, revocation, ambiguity and claim fall
       await seed.createModel({ display_name: name, provider: "openai", model_name: "gpt-4o-mini", provider_key_id: pk.id });
     }
     await seed.createOidcProvider({ name: "provider", issuer: idp.url, audiences: ["aibp-gateway"], jwks_uri: idp.jwksUrl });
+    const fallback = await seed.createApiKey({ key_hash: createHash("sha256").update("fallback").digest("hex"), allowed_models: ["fallback-model"] });

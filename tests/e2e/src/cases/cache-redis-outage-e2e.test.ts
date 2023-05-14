@@ -204,3 +204,4 @@ const UPSTREAM_DELAY_MS = 7_000;
 async function seed(etcdRoot: string, embedBase: string, upstreamBase: string) {
   const seed = new SeedClient(new EtcdClient(), etcdRoot);
   const embedPk = await seed.createProviderKey({
+    display_name: "cache-outage-embed-pk",

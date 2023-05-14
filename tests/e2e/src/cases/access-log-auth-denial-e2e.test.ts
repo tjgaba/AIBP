@@ -63,3 +63,6 @@ async function send(
   app: SpawnedApp,
   method: string,
   path: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; id: string }> {
+  const res = await fetch(`${app.proxyUrl}${path}`, {
