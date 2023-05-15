@@ -7,3 +7,5 @@
       "description": "Display name of the team. An empty name is reported as `unknown`.",
       "type": "string"
     },
+    "tags": {
+      "additionalProperties": {

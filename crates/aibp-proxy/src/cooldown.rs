@@ -104,3 +104,7 @@ pub fn decide_cooldown(
             status: Some(status),
             ..
         } => {
+            let triggers = cfg.effective_trigger_statuses();
+            if !triggers.contains(status) {
+                return None;
+            }
