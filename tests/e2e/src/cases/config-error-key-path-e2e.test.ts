@@ -22,3 +22,5 @@ const BIN_PATH =
 async function boot(
   extra: Record<string, unknown>,
   extraEnv: Record<string, string> = {},
+): Promise<{ code: number | null; logs: string }> {
+  const dir = await mkdtemp(join(tmpdir(), "aibp-cfg-keypath-"));

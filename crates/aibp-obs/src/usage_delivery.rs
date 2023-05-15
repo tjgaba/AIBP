@@ -22,3 +22,4 @@ pub struct UsageDeliveryHealth {
 
 /// Milliseconds since a process-wide origin placed a day in the past, so an
 /// explicit T up to a day back still has a positive reading.
+fn mono_ms(at: Instant) -> u64 {

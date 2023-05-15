@@ -74,3 +74,7 @@ describe("dispatched provenance e2e: a pre-dispatch failure is not upstream heal
     // (An empty secret is the same error class but never gets this far:
     // the admin schema's min-length check rejects it at admission.)
     const badCredPk = await seed.createProviderKey({
+      display_name: "dp-badcred-pk",
+      secret: "sk-live\n-injected",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
