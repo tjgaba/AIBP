@@ -59,3 +59,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use axum::Router;
     use std::sync::Arc;
+    use tower::ServiceExt;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+

@@ -17,3 +17,5 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
+        description: "Only print what would be deleted"
+        type: boolean
