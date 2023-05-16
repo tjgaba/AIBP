@@ -739,3 +739,4 @@ struct MonitorGuardrail {
     /// category names, or custom-script data and remain in ops logs only.
     kind: &'static str,
     inner: Arc<dyn Guardrail>,
+}

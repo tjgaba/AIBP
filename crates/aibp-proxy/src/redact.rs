@@ -982,3 +982,7 @@ pub fn redact_responses_request(chain: &dyn Guardrail, body: &mut Value) -> Reda
         _ => {}
     }
     counts
+}
+
+/// Index of the first `input[]` item inside the latest-turn window on the
+/// Responses wire: one past the last assistant-side item.

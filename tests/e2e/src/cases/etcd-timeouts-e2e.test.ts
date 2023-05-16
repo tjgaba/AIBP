@@ -117,3 +117,6 @@ describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
 
   afterAll(async () => {
     await upstream?.close();
+  });
+
+  /** A model reachable through a mock upstream, written to the real etcd. */
