@@ -299,3 +299,6 @@ fn mcp_ref_id_field(kind: &str, doc: &Value) -> Option<&'static McpRefIdField> {
 /// Addressed by path rather than by walking the whole document for the
 /// field names: `secrets` and `headers` on a guardrail are operator-keyed
 /// maps, so a blind walk would treat a secret named `model_id` as a model
+/// reference and rewrite it. Extend this when a new nesting site gains a
+/// model reference.
+pub fn for_each_model_ref_node(
