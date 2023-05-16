@@ -52,3 +52,6 @@ if ! command -v "$HOME/.cargo/bin/cargo" >/dev/null 2>&1; then
     tmp=$(mktemp -d)
     curl -fsSL -o "$tmp/rustup-init" \
         "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/aarch64-unknown-linux-gnu/rustup-init"
+    echo "$RUSTUP_SHA256  $tmp/rustup-init" | sha256sum -c --quiet ||
+        { echo "setup: rustup-init does not match its pinned sha256"; exit 1; }
+    chmod +x "$tmp/rustup-init"

@@ -89,3 +89,5 @@ function chat(app: SpawnedApp, body: unknown): Promise<Response> {
     body: JSON.stringify(body),
   });
 }
+
+describe("chat response_format → Anthropic structured outputs", () => {

@@ -186,3 +186,4 @@ fn desugar_provider_key_ref(
     Ok(())
 }
 
+/// `passthrough_routes[].provider_key` (name) → `provider_key_id` and
