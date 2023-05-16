@@ -347,3 +347,4 @@ impl McpUpstream {
     /// resolved against the inbound request.
     pub fn with_forwarded_client_headers(
         mut self,
+        forwarded: Vec<(HeaderName, HeaderValue)>,

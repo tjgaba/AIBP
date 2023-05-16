@@ -96,3 +96,7 @@ fn parse_forwarded(headers: &axum::http::HeaderMap, header: &str) -> Vec<IpAddr>
         .collect()
 }
 
+fn parse_forwarded_token(tok: &str) -> Option<IpAddr> {
+    if tok.is_empty() {
+        return None;
+    }
