@@ -81,3 +81,6 @@ describe("passthrough guardrail (#911 [6])", () => {
       provider_key_id: pk.id,
     });
     await seed.createPassthroughRoute({
+      name: "pt-gr-tunnel",
+      path_prefix: "/passthrough/openai",
+      target_url: `${upstream.baseUrl}/v1`,

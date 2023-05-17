@@ -509,3 +509,7 @@ pub(crate) fn build_openai_url(base: &str, path: &str) -> String {
 /// unknown models keep answering 404 — and before the guardrail pass.
 pub(crate) fn require_utf8_prompt_fields(
     fields: &[(String, Option<String>, Option<String>, bytes::Bytes)],
+) -> Result<(), ProxyError> {
+    for (name, _, _, data) in fields {
+        if name == "prompt" && std::str::from_utf8(data).is_err() {
+            return Err(ProxyError::InvalidRequest(
