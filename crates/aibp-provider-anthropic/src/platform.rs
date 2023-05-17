@@ -255,3 +255,6 @@ pub fn shape_request(
     platform: Platform,
     upstream_id: &str,
     betas: Vec<String>,
+) -> Vec<String> {
+    let Some(obj) = body.as_object_mut() else {
+        return Vec::new();

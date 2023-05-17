@@ -218,3 +218,5 @@ fn is_ensemble(snap: &AibpSnapshot, requested_model: &str) -> bool {
     !requested_model.is_empty()
         && crate::model_resolve::resolve_model(snap, requested_model)
             .is_some_and(|entry| entry.value.is_ensemble())
+}
+
