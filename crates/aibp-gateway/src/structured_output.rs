@@ -333,3 +333,6 @@ fn narrow_schema_node(schema: &mut serde_json::Value, limits: &SchemaLimits) {
     for key in limits.dropped_keywords {
         obj.remove(*key);
     }
+    if limits.relax_one_of {
+        if let Some(branches) = obj.remove("oneOf") {
+            obj.entry("anyOf").or_insert(branches);

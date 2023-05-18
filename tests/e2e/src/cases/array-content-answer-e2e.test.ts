@@ -83,3 +83,5 @@ const LONG_THINKING = "Considering every European capital in turn before settlin
 interface OtlpReceiver {
   url: string;
   spanAttrs: Array<Record<string, string>>;
+  errors: string[];
+  close(): Promise<void>;
