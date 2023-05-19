@@ -536,3 +536,5 @@ const LATENCY_EWMA_ALPHA: f64 = 0.3;
 /// (target, reason). The exclusion happens on the per-request routing path,
 /// so an unthrottled line would be one log per request for as long as a
 /// target stays out of rotation — on a busy gateway that is a flood, and a
+/// flood is what gets a diagnostic turned off before the incident that
+/// needs it.

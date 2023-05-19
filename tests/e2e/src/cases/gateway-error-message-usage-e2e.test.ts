@@ -172,3 +172,7 @@ describe("gateway-side failures name themselves on the usage event", () => {
         choices: [{ index: 0, text: `here is ${FORBIDDEN}`, finish_reason: "stop" }],
         usage: { prompt_tokens: 3, completion_tokens: 3, total_tokens: 6 },
       },
+    });
+    leakyTranscript = await startOpenAiUpstream({
+      nonStreamBody: { text: `here is ${FORBIDDEN}` },
+    });

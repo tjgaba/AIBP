@@ -105,3 +105,5 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
 
   test("an api_key document with an unknown field authenticates and is reported partially compatible", async (ctx) => {
     if (!etcdReachable || !app || !etcd) {
+      ctx.skip();
+      return;
