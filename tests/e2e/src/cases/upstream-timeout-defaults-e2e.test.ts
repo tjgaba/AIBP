@@ -112,3 +112,4 @@ describe("deployment-wide upstream timeout default", () => {
       eventDelayMs: STALL_MS,
       streamEvents: [chunk("first "), chunk("never "), "[DONE]"],
     });
+    groupStalling = await startOpenAiUpstream({

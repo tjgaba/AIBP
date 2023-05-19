@@ -21,3 +21,4 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# Upstream OAuth 2.0 client-credentials token minting (`crate::oauth`) plus
