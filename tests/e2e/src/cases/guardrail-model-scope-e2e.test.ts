@@ -84,3 +84,4 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
         strategy: "failover",
         targets: [{ model: SCOPED_MODEL }],
         max_fallbacks: 0,
+      },
