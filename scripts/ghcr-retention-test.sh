@@ -44,3 +44,4 @@ if [ -s "$FIXTURE/$key" ]; then
   answer=$(sed -n 1p "$FIXTURE/$key")
   sed -i 1d "$FIXTURE/$key"
 fi
+case "$answer" in

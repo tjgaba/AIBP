@@ -121,3 +121,6 @@ const CHAT_TOOL_CALL_STREAM_EVENTS = [
               function: {
                 arguments: JSON.stringify({ content: PATCH_INPUT }).slice(0, 20),
               },
+            },
+          ],
+        },

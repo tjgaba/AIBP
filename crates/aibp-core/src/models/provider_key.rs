@@ -321,3 +321,6 @@ impl ProviderKey {
     pub fn upstream_connection(&self) -> Option<UpstreamConnection> {
         let tls = self.tls.clone().filter(|t| !t.is_noop());
         let addresses = self
+            .resolve_addresses
+            .as_deref()
+            .filter(|addrs| !addrs.is_empty());
