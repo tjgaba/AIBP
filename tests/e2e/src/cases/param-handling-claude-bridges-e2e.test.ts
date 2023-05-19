@@ -156,3 +156,4 @@ async function startUpstream() {
 
 function frames(text: string): any[] {
   return text
+    .split("\n")

@@ -1024,3 +1024,4 @@ const OPENAPI_JSON_BASE: &str = r##"{
                 "schema": {
                   "$ref": "#/components/schemas/CachePolicyEntry"
                 }
+              }

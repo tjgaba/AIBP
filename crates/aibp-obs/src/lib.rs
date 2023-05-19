@@ -76,3 +76,6 @@ pub enum ObsError {
         #[source]
         source: tracing_subscriber::filter::ParseError,
     },
+    #[error("tracing subscriber already initialised")]
+    AlreadyInitialised,
+}
