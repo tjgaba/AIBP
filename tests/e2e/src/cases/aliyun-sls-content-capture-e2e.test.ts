@@ -87,3 +87,6 @@ async function seedRouting(
     model_name: "gpt-4o-mini",
     provider_key_id: msgPk.id,
   });
+  await seed.createApiKey({
+    key_hash: CALLER_KEY_HASH,
+    allowed_models: [

@@ -43,3 +43,6 @@ const PANEL_BODY = {
     { index: 0, message: { role: "assistant", content: "a panel answer" }, finish_reason: "stop" },
   ],
   usage: { prompt_tokens: 5, completion_tokens: 11, total_tokens: 16 },
+};
+
+// Judge: cumulative usage on every chunk, final 30 / 7 / 37.

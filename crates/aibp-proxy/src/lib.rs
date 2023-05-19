@@ -3631,3 +3631,6 @@ mod tests {
         // Snapshot has a Model targeting openai, but the Hub is empty.
         let hub = Arc::new(Hub::new());
         let snap = seed_snapshot("my-gpt4", &["my-gpt4"], "http://unused");
+        let app = build_router(build_state(snap, hub));
+
+        let req = Request::builder()
