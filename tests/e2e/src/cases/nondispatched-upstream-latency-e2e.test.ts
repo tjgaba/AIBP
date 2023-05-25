@@ -46,3 +46,4 @@ describe("rows that reached no upstream carry no upstream latency", () => {
   let okUpstream: OpenAiUpstream | undefined;
   let failingUpstream: OpenAiUpstream | undefined;
 
+  beforeAll(async () => {

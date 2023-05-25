@@ -38,3 +38,7 @@ pub struct RateLimit {
     /// Requests per 86,400-second window.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rpd: Option<u64>,
+
+    /// Max concurrent in-flight requests.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<u32>,

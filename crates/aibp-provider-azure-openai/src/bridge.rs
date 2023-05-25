@@ -566,3 +566,7 @@ fn parse_azure_error_code(body: &[u8]) -> Option<String> {
     }
     let outer: Outer = serde_json::from_slice(body).ok()?;
     let inner_code = outer
+        .error
+        .inner_error
+        .as_ref()
+        .or(outer.error.innererror.as_ref())
