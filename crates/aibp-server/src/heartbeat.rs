@@ -358,3 +358,7 @@ struct HeartbeatBody<'a> {
 
 /// Cap on the `last_error` excerpt forwarded per exporter. The pipeline
 /// already trims sink errors to 200 chars; this is the wire-side
+/// guarantee so a future verbose sink can't bloat the heartbeat.
+const EXPORTER_LAST_ERROR_MAX_CHARS: usize = 256;
+
+/// Defensive cap on the reported `config_hash` length. The applied hash

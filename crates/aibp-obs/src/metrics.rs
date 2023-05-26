@@ -1748,3 +1748,4 @@ impl Metrics {
         self.cached_counter(
             M_USAGE_EVENTS_REJECTED_TOTAL,
             rejected,
+            |_| {},

@@ -65,3 +65,5 @@ const STREAM_WITH_TRAILING_USAGE = [
 ];
 
 // An upstream that ignores stream_options: stop chunk, no usage, ever.
+const STREAM_NO_USAGE = [
+  chunk({ choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] }),

@@ -50,3 +50,4 @@ export interface SignOpts {
 
 interface KeyEntry {
   kid: string;
+  privateKey: KeyObject;
