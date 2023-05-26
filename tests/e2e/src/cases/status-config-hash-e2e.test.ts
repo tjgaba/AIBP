@@ -47,3 +47,4 @@ test("configuration digests match the written rows through updates, rejection, d
   try {
     app = await spawnApp();
     const prefix = app.etcdPrefix;
+    const rows = new Map<string, string>();

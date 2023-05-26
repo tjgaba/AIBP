@@ -34,3 +34,6 @@ describe("a deleted or disabled exporter's pipeline is stopped (#954)", () => {
   let etcdReachable = false;
   let upstream: OpenAiUpstream | undefined;
   let app: SpawnedApp | undefined;
+  const receivers: MockOtlp[] = [];
+
+  beforeAll(async () => {
