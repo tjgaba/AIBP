@@ -88,3 +88,4 @@ const anthropicStream = (blocks: Array<{ kind: "thinking" | "text"; deltas: stri
     type: "message_start",
     message: {
       id: "msg_cap",
+      type: "message",

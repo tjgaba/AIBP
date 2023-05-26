@@ -59,3 +59,4 @@ export interface MockOtlp {
   url: string;
   spans: CapturedSpan[];
   /** Number of POSTs received so far (including ones answered 503). */
+  posts: number;

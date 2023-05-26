@@ -60,3 +60,5 @@ describe("request metrics endpoint coverage e2e", () => {
     await seed.createPassthroughRoute({
       name: PT_ROUTE,
       path_prefix: PT_PREFIX,
+      target_url: `${upstream.baseUrl}/v1`,
+      provider_key_id: pk.id,
