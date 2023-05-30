@@ -63,3 +63,7 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    use crate::{build_router, AdminState, InMemoryStore};
+    use aibp_proxy::ProxyState;
+
+    fn admin_cfg() -> AdminConfig {

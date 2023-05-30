@@ -80,3 +80,5 @@ pub struct AibpSnapshot {
     /// `/aibp/<env>/mcp_auth_settings/<env-uuid>` — a singleton row
     /// (cp-api keys it by the environment id). Together with at least
     /// one enabled `oidc_providers` row it activates the `/mcp`
+    /// RFC 9728 discovery surface (AIBP-Cloud#1143).
+    pub mcp_auth_settings: ResourceTable<McpAuthSettings>,

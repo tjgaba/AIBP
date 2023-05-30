@@ -52,3 +52,7 @@ describe("auth baseline e2e: missing/malformed/unknown bearer all fail closed", 
     upstream = await startOpenAiUpstream();
     // Held-back: this test drives the Admin API surface itself, so it
     // keeps the admin listener bound (the suite default is now admin-off).
+    app = await spawnApp({ admin: true });
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    // A single Model + ProviderKey + ApiKey configured. The valid
