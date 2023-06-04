@@ -135,3 +135,7 @@ async fn a_wrong_password_field_reads_as_a_refusal() {
 /// Precedence, stated in the field's rustdoc and in `config.example.yaml`:
 /// the explicit field wins. A stale credential left in the URL must not
 /// outrank the one the operator injected through the environment.
+#[tokio::test]
+async fn the_password_field_overrides_a_credential_in_the_url() {
+    let (Some(url), Some(pw)) = (plain_url(), password()) else {
+        return;

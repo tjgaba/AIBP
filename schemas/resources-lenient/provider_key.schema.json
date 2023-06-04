@@ -86,3 +86,6 @@
           ],
           "description": "OpenAI-wire `/v1/responses`."
         }
+      },
+      "type": "object"
+    },

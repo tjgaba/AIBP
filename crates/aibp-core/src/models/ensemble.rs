@@ -58,3 +58,6 @@ impl PanelMember {
             model: model.into(),
             model_id: None,
             temperature: None,
+            seed: None,
+            weight: None,
+        }
