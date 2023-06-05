@@ -67,3 +67,5 @@ describe("cache TTL eviction e2e: entry expires after ttl_seconds", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "cache-ttl-model",
+      provider: "openai",

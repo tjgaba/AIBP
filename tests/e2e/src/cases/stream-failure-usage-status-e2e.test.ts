@@ -131,3 +131,7 @@ const RESPONSES_FAILED_FRAMES = [
   }),
 ];
 
+// The `error` event in the shape that nests its fields under `error` (the
+// one OpenAI's own client reads), followed by a `response.failed` with a
+// different message. The error event is the stream's first failure, so its
+// message is the one the row must carry.

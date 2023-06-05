@@ -30,3 +30,6 @@ function startUpstream(received: Received[]): Server {
       if (body.stream_options !== undefined && body.stream !== true) {
         res.writeHead(400, { "content-type": "application/json" });
         res.end(
+          JSON.stringify({
+            error: {
+              message: "The 'stream_options' parameter is only allowed when 'stream' is enabled.",
