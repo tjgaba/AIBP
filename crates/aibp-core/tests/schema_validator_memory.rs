@@ -35,3 +35,5 @@ unsafe impl GlobalAlloc for CountingAllocator {
             Ordering::Relaxed,
         );
         unsafe { System.realloc(ptr, layout, new_size) }
+    }
+

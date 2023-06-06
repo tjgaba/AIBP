@@ -52,3 +52,7 @@ const OPENAI_SEQUENCE = [
   // No `choices` key at all.
   chunk({ usage: null, obfuscation: "x1y2" }),
   chunk({
+    choices: [],
+    usage: {
+      prompt_tokens: 40,
+      completion_tokens: 50,

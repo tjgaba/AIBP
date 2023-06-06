@@ -187,3 +187,6 @@ fn desugar_provider_key_ref(
 }
 
 /// `passthrough_routes[].provider_key` (name) → `provider_key_id` and
+/// `passthrough_routes[].anonymous_key` (name) → `anonymous_key_id`
+/// (derived ids). Name references are the file-mode ergonomic form; an
+/// unknown name is a load error listing the candidates, so a typo can
