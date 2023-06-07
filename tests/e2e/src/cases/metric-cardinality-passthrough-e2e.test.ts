@@ -29,3 +29,6 @@ describe("metric label cardinality for passthrough (#451)", () => {
   });
 
   test("unique unauthenticated passthrough paths collapse to one label", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;

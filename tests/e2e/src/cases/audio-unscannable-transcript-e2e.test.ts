@@ -68,3 +68,6 @@ async function startAudioUpstream(): Promise<AudioUpstream> {
         return;
       }
       res.writeHead(404, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
