@@ -6,3 +6,5 @@ use axum::http::header;
 /// The URI authority takes precedence over `Host` for absolute-form requests
 /// (RFC 9112 section 3.2.2). Origin-form requests use `Host`.
 /// Lowercased, `:port` stripped.
+pub(crate) fn inbound_host(req: &Request) -> Option<String> {
+    let raw = req.uri().authority().map(|a| a.as_str()).or_else(|| {

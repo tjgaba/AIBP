@@ -404,3 +404,6 @@ _format_version: "1"
 provider_keys:
   - display_name: dup
     api_key: sk-1
+  - display_name: dup
+    api_key: sk-2
+"#;

@@ -1058,3 +1058,6 @@ const MAX_SPAN_NAME_TARGET: usize = 64;
 fn operation_span_name(record: &SinkRecord) -> String {
     let event = &record.usage;
     let (operation, target) = if is_mcp(event) {
+        (MCP_TOOL_CALL_METHOD, event.mcp_tool_name.as_str())
+    } else if is_a2a(event) {
+        ("invoke_agent", event.a2a_agent_name.as_str())
