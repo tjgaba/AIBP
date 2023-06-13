@@ -1472,3 +1472,4 @@ pub fn translate_openai_tools_to_anthropic(
             let mut anthropic_tool = serde_json::Map::new();
             anthropic_tool.insert("name".into(), name.into());
             if let Some(desc) = function.get("description") {
+                anthropic_tool.insert("description".into(), desc.clone());

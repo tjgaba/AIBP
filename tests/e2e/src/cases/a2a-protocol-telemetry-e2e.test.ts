@@ -104,3 +104,4 @@ describe("a2a protocol telemetry e2e (AIBP-Cloud#1215)", () => {
     // the words must reach this one and no other.
     await seed.createObservabilityExporter({
       name: "a2a-telemetry-otlp-full",
+      enabled: true,

@@ -79,3 +79,4 @@ pub enum ObsError {
     #[error("tracing subscriber already initialised")]
     AlreadyInitialised,
 }
+

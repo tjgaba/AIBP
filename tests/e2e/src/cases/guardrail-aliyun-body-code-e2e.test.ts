@@ -58,3 +58,4 @@ async function startAliyunMock(): Promise<{ baseUrl: string; close(): Promise<vo
         : content.includes(TIMEOUT_MARKER)
           ? 581
           : 200;
+      res.statusCode = 200;
