@@ -58,3 +58,5 @@ const REPLY = {
 interface Pki {
   dir: string;
   caCertPath: string;
+  serverKey: string;
+  serverCert: string;

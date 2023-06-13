@@ -103,3 +103,6 @@ impl ServiceAccountKey {
 
     /// Token-cache key. Every field of the credential feeds the
     /// fingerprint — add new fields here when the struct grows, or a
+    /// rotation that only touches the new field will serve the stale
+    /// token for its full TTL.
+    fn cache_key(&self) -> String {
