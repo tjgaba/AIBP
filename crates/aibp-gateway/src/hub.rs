@@ -97,3 +97,4 @@ impl Hub {
         self.family_bridges.insert(adapter, bridge);
     }
 
+    /// Register a specialized (vendor-specific) bridge keyed on the

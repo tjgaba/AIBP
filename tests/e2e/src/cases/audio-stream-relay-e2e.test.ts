@@ -87,3 +87,6 @@ describe("the audio endpoints relay their response as it arrives (#998)", () => 
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
