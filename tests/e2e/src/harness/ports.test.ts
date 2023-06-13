@@ -37,3 +37,7 @@ describe("harness port allocator", () => {
     const squatter = await listen(next);
     try {
       const picked = await pickFreePort();
+      expect(picked).not.toBe(next);
+    } finally {
+      await close(squatter);
+    }

@@ -147,3 +147,7 @@ describe("chat response_format → Gemini and Bedrock", () => {
         totalTokenCount: 18,
       },
     }));
+    // One Bedrock endpoint serves both routes: the Anthropic Messages
+    // envelope on `/invoke`, the Converse envelope on `/converse`.
+    bedrock = await startJsonUpstream((path) =>
+      path.endsWith("/invoke")

@@ -24,3 +24,4 @@ pub static BUILD_VERSION: LazyLock<String> =
     LazyLock::new(|| resolve_version(BUILD_VERSION_STAMP, BUILD_SHA_STAMP));
 
 /// Version reported in the heartbeat. Release builds append the image sha
+/// (`1.4.0+sha-103d3ec`) so a node can be matched to its image; every other
