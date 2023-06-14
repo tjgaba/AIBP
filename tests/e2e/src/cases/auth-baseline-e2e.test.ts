@@ -56,3 +56,7 @@ describe("auth baseline e2e: missing/malformed/unknown bearer all fail closed", 
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     // A single Model + ProviderKey + ApiKey configured. The valid
+    // ApiKey is what makes the negative cases meaningful: failing
+    // auth must happen even though a valid key exists; failing auth
+    // must NOT degrade to "any-key-works".
+    const pk = await seed.createProviderKey({

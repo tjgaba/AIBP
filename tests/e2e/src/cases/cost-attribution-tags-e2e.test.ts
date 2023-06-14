@@ -100,3 +100,5 @@ describe("cost-attribution tags e2e", () => {
   const upstreams: OpenAiUpstream[] = [];
 
   async function chat(
+    credential: string,
+    content: string,

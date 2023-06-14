@@ -55,3 +55,7 @@ pub struct McpToolRef {
     /// covers every tool the server exposes.
     #[serde(default)]
     pub tool: String,
+}
+
+/// The registered MCP servers' names, mapped to the resource ids they are
+/// stored under — the direction an ACL check needs, because the tool name a
