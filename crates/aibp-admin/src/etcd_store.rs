@@ -100,3 +100,6 @@ impl EtcdConfigStore {
     /// Extract the id segment given we already know which kind-prefix was used.
     pub(crate) fn id_from_key<'a>(&self, full_key: &'a str, kind: &str) -> Option<&'a str> {
         let needle = format!("{}/{}/", self.prefix, kind);
+        full_key.strip_prefix(&needle)
+    }
+

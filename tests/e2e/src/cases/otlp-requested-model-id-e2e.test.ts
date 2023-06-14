@@ -52,3 +52,4 @@ function streamChunk(json: Record<string, unknown>): string {
   });
 }
 
+const STREAM_EVENTS = [

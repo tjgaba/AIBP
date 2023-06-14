@@ -81,3 +81,6 @@ async function startGcsReceiver(status = 200): Promise<GcsReceiver> {
     url: `http://127.0.0.1:${port}`,
     uploads,
     async close() {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      );
