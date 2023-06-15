@@ -121,3 +121,4 @@ const bufferedResponse = {
   ],
 };
 
+const streamedResponse = [

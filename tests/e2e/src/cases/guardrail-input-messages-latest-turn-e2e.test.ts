@@ -154,3 +154,5 @@ describe("guardrail input_messages: latest_turn (AIBP-Cloud#1558)", () => {
       timeout_ms: 5000,
     });
     await lane(maskLatest, {
+      name: "lt-mask-latest-row",
+      enabled: true,
