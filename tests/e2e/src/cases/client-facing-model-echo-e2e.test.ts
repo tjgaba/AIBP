@@ -345,3 +345,5 @@ describe("client-facing model echo e2e: the response names what the caller asked
     upstreams.push(upstream);
     await seedAlias("echo-eof-tail", upstream);
 
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
