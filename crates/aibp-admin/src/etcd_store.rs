@@ -103,3 +103,6 @@ impl EtcdConfigStore {
         full_key.strip_prefix(&needle)
     }
 
+    /// One read against etcd, on this store's own connection — separate
+    /// from the config provider's, so neither queues behind the other's
+    /// connect (`aibp-server` builds the two deliberately). Each

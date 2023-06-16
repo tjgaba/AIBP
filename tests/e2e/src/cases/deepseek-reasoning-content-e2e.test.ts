@@ -54,3 +54,4 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
       nonStreamBody: {
         id: "cmpl-ds-reasoner",
         object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
