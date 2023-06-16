@@ -163,3 +163,5 @@ impl OpenaiModerationGuardrail {
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
             return Err(clock.fail(ModerationFailure::Throttled));
         }
+        if status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+            return Err(clock.fail(ModerationFailure::TooLarge));

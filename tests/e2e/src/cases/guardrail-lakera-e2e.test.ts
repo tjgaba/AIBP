@@ -66,3 +66,7 @@ async function startLakeraMock(): Promise<LakeraMock> {
       requests.push({
         auth: req.headers.authorization,
         projectId,
+        messages,
+      });
+
+      if (messages.some((m) => m.content.includes(ERROR_MARKER))) {
