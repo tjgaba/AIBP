@@ -100,3 +100,7 @@ function metricValue(
     .reduce((sum, value) => sum + value, 0);
 }
 
+describe("responses streaming with monitor-mode output guardrail (AIBP-Cloud#1010)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

@@ -258,3 +258,6 @@ pub fn shape_request(
 ) -> Vec<String> {
     let Some(obj) = body.as_object_mut() else {
         return Vec::new();
+    };
+    obj.remove("model");
+    if platform == Platform::Bedrock {

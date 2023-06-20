@@ -124,3 +124,7 @@ const CHAT_TOOL_CALL_STREAM_EVENTS = [
             },
           ],
         },
+        finish_reason: null,
+      },
+    ],
+  }),
