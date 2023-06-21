@@ -39,3 +39,4 @@ impl ExpBackoff {
         d
     }
 
+    /// Reset the backoff after a successful reconnect so the next failure

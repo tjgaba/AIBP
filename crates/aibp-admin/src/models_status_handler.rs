@@ -28,3 +28,7 @@ pub enum ModelKind {
 pub struct ModelStatusView {
     pub id: String,
     pub display_name: String,
+    pub kind: ModelKind,
+    #[serde(flatten)]
+    pub details: RuntimeStatusSnapshot,
+}
