@@ -100,3 +100,7 @@ fn parse_forwarded_token(tok: &str) -> Option<IpAddr> {
     if tok.is_empty() {
         return None;
     }
+    // Bracketed IPv6, optionally with a port: `[::1]` or `[::1]:443`.
+    if let Some(rest) = tok.strip_prefix('[') {
+        let inner = rest.split(']').next().unwrap_or("");
+        return inner.parse().ok();

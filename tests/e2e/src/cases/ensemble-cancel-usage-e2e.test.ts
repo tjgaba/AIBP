@@ -68,3 +68,6 @@ describe("an ensemble abandoned after its panel answered", () => {
       },
     });
     const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "sls-ensemble-cancel",
+      enabled: true,

@@ -80,3 +80,5 @@ describe("a refused request shape is described as a request error", () => {
     app = await spawnApp({ logLevel: "info" });
     const seed = new SeedClient(etcd, app.etcdPrefix);
     const vertexPk = await seed.createProviderKey({
+      display_name: "refusal-vertex-pk",
+      provider: "google",
