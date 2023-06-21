@@ -113,3 +113,5 @@ pub(crate) fn reject_before_dispatch(
     match envelope {
         Envelope::OpenAi => err.into_response(),
         Envelope::Anthropic => err.into_anthropic_response(),
+    }
+}
