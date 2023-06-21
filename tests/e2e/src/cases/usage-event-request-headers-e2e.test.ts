@@ -97,3 +97,6 @@ describe("exporters record the request and upstream response headers they list",
     pred: (l: Map<string, string>) => boolean = () => true,
   ): Promise<Map<string, string>> {
     expect(requestId, `${what}: response carries x-aibp-request-id`).toBeTruthy();
+    return waitForSlsLog(sls!, store, (l) => l.get("request_id") === requestId && pred(l), what);
+  }
+

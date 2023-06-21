@@ -166,3 +166,6 @@ describe("passthrough-route usage event: token dimensions and the caller's wait"
     app = await spawnApp({
       // The access-log line is written at `info`.
       logLevel: "info",
+      extraEnv: {
+        [`DD_CRED_${CREDENTIAL_REF.toUpperCase()}_API_KEY`]: DD_API_KEY,
+      },
