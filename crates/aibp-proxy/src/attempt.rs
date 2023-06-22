@@ -208,3 +208,6 @@ impl RoutingTelemetry {
         crate::attribution::note_attempt_started(crate::attribution::InFlightAttempt {
             index,
             kind,
+            target_model: target.target_model.to_string(),
+            model_id: target.model_id.to_string(),
+        });

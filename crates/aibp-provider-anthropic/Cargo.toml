@@ -9,3 +9,4 @@ authors.workspace = true
 description = "aibp: Anthropic Messages provider with full bidirectional Hub bridge"
 
 [dependencies]
+aibp-core = { path = "../aibp-core" }
