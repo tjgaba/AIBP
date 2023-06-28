@@ -137,3 +137,6 @@ describe("reasoning effort → Claude families without effort support: thinking 
         headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
       });
       if (res.status !== 200) {
+        await res.text();
+        return false;
+      }

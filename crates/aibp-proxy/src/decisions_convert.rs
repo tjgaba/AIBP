@@ -355,3 +355,4 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
                         description: (!matches!(description, Json::Null))
                             .then(|| description.clone()),
                     })
+                    .collect(),
