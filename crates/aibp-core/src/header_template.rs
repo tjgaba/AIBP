@@ -64,3 +64,6 @@ pub struct HeaderVars<'a> {
     pub provider_key_id: Option<&'a str>,
     pub provider_key_name: Option<&'a str>,
 }
+
+impl<'a> HeaderVars<'a> {
+    /// Resolve one variable name. `None` for both an unknown name and a

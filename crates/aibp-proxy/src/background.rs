@@ -70,3 +70,7 @@ pub async fn run_background_model_check_once(
         let permits = Arc::clone(&semaphore);
         tasks.push(tokio::spawn(async move {
             // Acquire concurrency permit. If the semaphore is closed
+            // (only happens during shutdown), the check is skipped
+            // and the tracker stays at last-known state — fine.
+            let _permit = match permits.acquire_owned().await {
+                Ok(p) => p,

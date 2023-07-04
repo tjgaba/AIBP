@@ -700,3 +700,4 @@ impl ChoiceToolCallIndexer {
 /// [`aibp_gateway::chat::reasoning_part_text`]; a part-array delta with
 /// neither text nor reasoning keeps relaying an empty `content`.
 fn delta_runs(
+    reasoning_field: Option<String>,

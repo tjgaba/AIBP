@@ -67,3 +67,5 @@ impl RedisCache {
     pub async fn connect_with(
         cfg: &RedisConnConfig,
         policy: &aibp_redis::FailurePolicy,
+    ) -> Result<Self, CacheError> {
+        // `connect_bounded`, not `connect_with`: the gateway awaits this
