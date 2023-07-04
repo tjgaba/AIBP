@@ -10,3 +10,4 @@ description = "aibp: fixed-window rate limiter (commit/read-only modes) + semaph
 
 [dependencies]
 aibp-core = { path = "../aibp-core" }
+aibp-redis = { path = "../aibp-redis" }
