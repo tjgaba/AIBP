@@ -80,3 +80,5 @@ describe("mcp anonymous access e2e", () => {
       method: "POST",
       headers,
       body: JSON.stringify(body),
+    });
+    const text = await res.text();

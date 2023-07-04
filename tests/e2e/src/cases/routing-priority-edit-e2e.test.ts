@@ -46,3 +46,7 @@ function upstreamBody(content: string, id: string): Record<string, unknown> {
     id,
     object: "chat.completion",
     created: Math.floor(Date.now() / 1000),
+    model: "gpt-4o-mini",
+    choices: [
+      { index: 0, message: { role: "assistant", content }, finish_reason: "stop" },
+    ],
