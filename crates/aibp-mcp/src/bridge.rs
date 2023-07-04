@@ -348,3 +348,6 @@ impl McpUpstream {
     pub fn with_forwarded_client_headers(
         mut self,
         forwarded: Vec<(HeaderName, HeaderValue)>,
+    ) -> Self {
+        self.forwarded_client_headers = forwarded;
+        self

@@ -147,3 +147,7 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
               video_url: "https://cdn.example.com/videos/seedance-e2e.mp4",
             },
             usage: { completion_tokens: 108900 },
+            duration: 5,
+            resolution: "720p",
+            created_at: 1770000000,
+            updated_at: 1770000060,

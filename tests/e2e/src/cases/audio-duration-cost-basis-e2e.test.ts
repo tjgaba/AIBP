@@ -52,3 +52,7 @@ function wavBytes(seconds: number): Uint8Array {
   buf.write("data", 36, "ascii");
   buf.writeUInt32LE(dataLen, 40);
   return new Uint8Array(buf);
+}
+
+interface OtlpReceiver {
+  url: string;
