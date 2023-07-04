@@ -443,3 +443,6 @@ async fn dispatch(
     let _reservation = reservation;
 
     let bridge = HttpBridge::new(upstream).with_forwarded_client_headers(forwarded);
+    let started = Instant::now();
+    crate::attribution::note_upstream_wait_begin();
+    let result = bridge.send(&value).await;

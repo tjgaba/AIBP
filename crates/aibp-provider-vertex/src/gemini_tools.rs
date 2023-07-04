@@ -195,3 +195,5 @@ pub(crate) fn gemini_tools(
         let mut declaration = Map::new();
         declaration.insert("name".into(), name.into());
         if let Some(description) = function.get("description").filter(|d| !d.is_null()) {
+            declaration.insert("description".into(), description.clone());
+        }
