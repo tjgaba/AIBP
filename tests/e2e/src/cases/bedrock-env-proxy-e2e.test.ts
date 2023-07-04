@@ -60,3 +60,7 @@ async function listen(
   const paths: string[] = [];
   const onRequest = (req: IncomingMessage, res: import("node:http").ServerResponse) => {
     let raw = "";
+    req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
+    req.on("end", () => {
+      const path = decodeURIComponent(req.url ?? "");
+      paths.push(path);

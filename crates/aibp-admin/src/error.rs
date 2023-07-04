@@ -34,3 +34,4 @@ impl AdminError {
             AdminError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
+}

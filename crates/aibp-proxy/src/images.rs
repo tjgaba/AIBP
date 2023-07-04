@@ -383,3 +383,5 @@ async fn dispatch(
         } = verdict
         {
             // Per #153 the matched-pattern detail stays in ops logs only.
+            tracing::warn!(
+                guardrail_name = crate::guardrail_stream::guardrail_name_field(guardrail_name.as_deref()),
