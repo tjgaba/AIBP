@@ -331,3 +331,5 @@ impl GenAiRequestParams {
         Self {
             max_tokens: int(body.get("max_tokens")),
             temperature: num(body.get("temperature")),
+            top_p: num(body.get("top_p")),
+            stop_sequences: strings(body.get("stop")),
