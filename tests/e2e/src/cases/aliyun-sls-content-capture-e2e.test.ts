@@ -90,3 +90,6 @@ async function seedRouting(
   await seed.createApiKey({
     key_hash: CALLER_KEY_HASH,
     allowed_models: [
+      "content-capture-model",
+      "content-capture-stream-model",
+      "content-capture-messages-model",

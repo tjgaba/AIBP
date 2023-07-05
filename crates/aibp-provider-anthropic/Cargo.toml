@@ -10,3 +10,5 @@ description = "aibp: Anthropic Messages provider with full bidirectional Hub bri
 
 [dependencies]
 aibp-core = { path = "../aibp-core" }
+aibp-gateway = { path = "../aibp-gateway" }
+reqwest.workspace = true
