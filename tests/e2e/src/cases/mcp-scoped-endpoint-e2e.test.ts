@@ -60,3 +60,4 @@ describe("mcp scoped endpoint e2e: /mcp/{server}", () => {
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
+        accept: "application/json, text/event-stream",

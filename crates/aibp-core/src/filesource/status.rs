@@ -62,3 +62,4 @@ pub fn load_resources_file_tracked(
                     config_hash: source_hash,
                     revision: None,
                     resource_counts: resource_counts(snapshot),
+                }),
