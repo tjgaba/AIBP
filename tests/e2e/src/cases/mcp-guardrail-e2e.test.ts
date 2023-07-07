@@ -67,3 +67,6 @@ describe("mcp guardrails e2e: /mcp", () => {
     } catch {
       json = undefined;
     }
+    return { status: res.status, json };
+  };
+

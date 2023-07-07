@@ -69,3 +69,6 @@ impl RedisCache {
         policy: &aibp_redis::FailurePolicy,
     ) -> Result<Self, CacheError> {
         // `connect_bounded`, not `connect_with`: the gateway awaits this
+        // before it binds a listener, and the driver's own retry schedule
+        // for the initial connect runs for minutes against an unreachable
+        // Redis — see `aibp_redis::connect_bounded`.
