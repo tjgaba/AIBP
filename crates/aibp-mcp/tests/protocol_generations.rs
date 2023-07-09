@@ -169,3 +169,6 @@ async fn non_loopback_host_is_served() {
     assert_eq!(
         status, 200,
         "non-loopback Host must be accepted (API-key auth is the real gate): {body}"
+    );
+}
+

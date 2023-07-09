@@ -73,3 +73,5 @@ function responsesBody(text: string) {
     status: "completed",
     model: "mock-model",
     output: [
+      {
+        type: "message",
