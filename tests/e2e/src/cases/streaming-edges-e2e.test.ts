@@ -62,3 +62,5 @@ describe("streaming edges e2e: client abort mid-stream", () => {
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["*"],
     });
+  });
+

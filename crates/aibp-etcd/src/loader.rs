@@ -390,3 +390,4 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
             "rate_limit_policies" => {
                 // The condition-tree caps, operator×dimension matrix and
                 // regex compilability are beyond the JSON Schema — the
+                // semantic hook rejects such rows inside
