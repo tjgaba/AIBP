@@ -80,3 +80,7 @@ async function streamOnce(app: SpawnedApp): Promise<void> {
  */
 async function scrapeBothSeries(app: SpawnedApp): Promise<string> {
   const deadline = Date.now() + 10_000;
+  for (;;) {
+    const res = await fetch(`${app.metricsUrl}/metrics`);
+    expect(res.status).toBe(200);
+    const body = await res.text();
