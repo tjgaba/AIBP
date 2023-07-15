@@ -17,3 +17,6 @@
 //! - [x] D5.2.b — Gemini streaming via
 //!   `:streamGenerateContent?alt=sse` (SSE chunks, no `[DONE]`
 //!   sentinel — Gemini closes the connection cleanly)
+//! - [x] D5.5 — `BridgeContext.deadline` plumbing on `chat()`
+//! - [ ] D5.3 — Anthropic-on-Vertex dispatch
+//!   (`publishers/anthropic/models/<model>:rawPredict`,

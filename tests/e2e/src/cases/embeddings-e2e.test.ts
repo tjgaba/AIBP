@@ -61,3 +61,6 @@ const VEC_FOO = [0.01, 0.02, 0.03, 0.04, 0.05];
 describe("embeddings e2e: /v1/embeddings dispatch + response passthrough", () => {
   let app: SpawnedApp | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  const upstreams: OpenAiUpstream[] = [];
+

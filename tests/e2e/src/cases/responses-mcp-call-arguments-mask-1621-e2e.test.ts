@@ -56,3 +56,4 @@ const STREAM_EVENTS = [
     item_id: MCP_ITEM.id,
     output_index: 0,
     delta: ARGS.slice(SPLIT),
+  }),
