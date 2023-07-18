@@ -26,3 +26,5 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
  *
  * Nearly every case file opens with `if (!(await etcd.ping())) return;`
  * or `ctx.skip()`, which is right for a developer without etcd running
+ * — but it means an unreachable cluster produces a GREEN run with those
+ * files contributing nothing. With one shared cluster that was at least

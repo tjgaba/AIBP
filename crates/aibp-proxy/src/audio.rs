@@ -786,3 +786,6 @@ pub async fn speech(
             // Per #655 parity: surface the failed request in Logs with a
             // zero-token event (status + error class).
             // Per #655: one zero-token event per failed upstream attempt,
+            // the last of them terminal when every attempt failed.
+            let failed_terminal = crate::usage_attr::failed_attempts_are_terminal(&routing);
+            crate::usage_attr::emit_failed_attempts(

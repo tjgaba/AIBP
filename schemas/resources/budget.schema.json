@@ -71,3 +71,6 @@
       ],
       "type": "object"
     },
+    "BudgetMemberExhausted": {
+      "additionalProperties": false,
+      "description": "One member's share of a `team_member` budget is exhausted.",
