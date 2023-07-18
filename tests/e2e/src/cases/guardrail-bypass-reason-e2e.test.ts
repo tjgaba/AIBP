@@ -54,3 +54,4 @@ const UNSCANNABLE_TAG = "unscannable_body";
 /**
  * Faults instead of deciding. Paired with `fail_open: true` this is the
  * outage shape: the chain runs, decides nothing, and the request goes
+ * upstream with nothing screening it.

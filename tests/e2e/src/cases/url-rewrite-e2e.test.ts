@@ -48,3 +48,4 @@ describe("url rewrite e2e: proxy.url_rewrites", () => {
 
   const post = async (
     path: string,
+    body: unknown,

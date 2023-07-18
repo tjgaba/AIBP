@@ -29,3 +29,4 @@ export {
   sumMetric,
   metricDelta,
   type MetricSample,
+} from "./metrics.js";
