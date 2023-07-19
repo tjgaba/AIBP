@@ -740,3 +740,6 @@ struct MonitorGuardrail {
     kind: &'static str,
     inner: Arc<dyn Guardrail>,
 }
+
+impl MonitorGuardrail {
+    /// Log the mask counts a monitor-mode redacting guardrail WOULD have

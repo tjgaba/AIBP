@@ -10,3 +10,6 @@
       "type": "number"
     },
     "key": {
+      "description": "Value a model's `pricing_key` is matched against, compared as an exact string. Conventionally `<provider>/<model_name>`, but the gateway attaches no meaning to its parts.",
+      "maxLength": 255,
+      "minLength": 1,

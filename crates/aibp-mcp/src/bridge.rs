@@ -351,3 +351,7 @@ impl McpUpstream {
     ) -> Self {
         self.forwarded_client_headers = forwarded;
         self
+    }
+
+    /// Select the protocol revision the session is opened with.
+    pub fn with_protocol(mut self, protocol: McpProtocol) -> Self {

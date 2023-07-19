@@ -71,3 +71,6 @@ function accessLogFor(output: string, requestId: string): string | undefined {
     .split("\n")
     .find(
       (line) =>
+        line.includes("proxy request completed") &&
+        line.includes(`request_id="${requestId}"`),
+    );
