@@ -66,3 +66,6 @@ async function send(
   headers: Record<string, string>,
 ): Promise<{ status: number; id: string }> {
   const res = await fetch(`${app.proxyUrl}${path}`, {
+    method,
+    headers: { ...headers, "content-type": "application/json" },
+    body: method === "GET" ? undefined : "{}",
