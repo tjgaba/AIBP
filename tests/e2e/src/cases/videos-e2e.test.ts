@@ -84,3 +84,6 @@ describe("videos e2e: unified submit/poll/content surface", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    app = await spawnApp();
