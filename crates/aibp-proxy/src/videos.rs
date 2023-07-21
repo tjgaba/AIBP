@@ -1313,3 +1313,6 @@ async fn poll_task(
 /// Stream a Proxy-delivery provider's authenticated content endpoint back to
 /// the caller with **constant memory**.
 ///
+/// The gateway issues `GET <url>` with the provider bearer injected (the same
+/// credential the submit used; it never reaches the client), then — crucially
+/// — checks the upstream status BEFORE constructing any streaming body: a

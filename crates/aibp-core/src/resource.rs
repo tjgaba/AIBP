@@ -33,3 +33,7 @@ pub trait Resource: Send + Sync + 'static {
     /// Prefix segment used for the etcd key (e.g. `"models"`, `"apikeys"`).
     /// Constant per type.
     fn kind() -> &'static str
+    where
+        Self: Sized;
+}
+
