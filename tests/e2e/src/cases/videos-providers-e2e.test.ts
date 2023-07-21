@@ -151,3 +151,6 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
             resolution: "720p",
             created_at: 1770000000,
             updated_at: 1770000060,
+          },
+        },
+      ],

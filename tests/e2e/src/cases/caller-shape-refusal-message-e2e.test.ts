@@ -82,3 +82,7 @@ describe("a refused request shape is described as a request error", () => {
     const vertexPk = await seed.createProviderKey({
       display_name: "refusal-vertex-pk",
       provider: "google",
+      adapter: "vertex",
+      secret: JSON.stringify({
+        access_token: "ya29.caller-shape-refusal",
+        project: "proj-e2e",
