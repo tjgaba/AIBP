@@ -14,3 +14,6 @@ use crate::resource::Resource;
 ///
 /// The document's id is the value API keys carry in `user_id`. The gateway
 /// reads the name only to label telemetry, as the `user_name` metric label,
+/// where it takes precedence over the key's own `user_name`, and the tags
+/// only to attribute requests and to match `tag:` rate-limit policy
+/// dimensions; it never uses either for authentication or routing.

@@ -186,3 +186,6 @@ impl OutputCollector {
         if self.captured_bytes() + len > self.cap {
             self.truncated = true;
             return false;
+        }
+        true
+    }

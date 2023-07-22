@@ -417,3 +417,6 @@ struct EmbedDispatchSuccess {
     captured_content: Option<CapturedContent>,
     prompt_tokens: u32,
     /// True when `prompt_tokens` came from the local estimator because
+    /// the upstream reported no usage (AIBP-Cloud#1074).
+    usage_estimated: bool,
+    /// The upstream's own `usage.total_tokens`; 0 when it reported none.
