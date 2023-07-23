@@ -137,3 +137,6 @@ const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.str
 
 /** An Anthropic stream: thinking (signed), a redacted block, text, tool_use. */
 const ANTHROPIC_STREAM = [
+  sse("message_start", {
+    type: "message_start",
+    message: {
