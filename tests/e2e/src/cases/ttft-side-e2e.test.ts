@@ -82,3 +82,6 @@ const MESSAGES_EVENTS = [
       stop_reason: null,
       usage: { input_tokens: 3, output_tokens: 1 },
     },
+  }),
+  JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+  JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hi" } }),
