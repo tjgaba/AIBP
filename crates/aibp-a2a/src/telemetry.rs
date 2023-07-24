@@ -280,3 +280,6 @@ impl A2aCallFacts {
 
     fn set_context_id(&mut self, value: Option<&str>) {
         if let Some(value) = value {
+            self.context_id = value.to_string();
+        }
+    }

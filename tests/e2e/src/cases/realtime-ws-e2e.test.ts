@@ -134,3 +134,5 @@ async function startDroppingUpstream(): Promise<{
 }> {
   const received: string[] = [];
   const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  wss.on("connection", (socket: WsSocket) => {
+    socket.on("message", (data) => {

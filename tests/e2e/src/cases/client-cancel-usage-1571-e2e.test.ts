@@ -140,3 +140,7 @@ describe("client cancel before the response head (AIBP-Cloud#1571)", () => {
     });
     providerKeyId = pk.id;
     await seed.createModel({
+      display_name: GROUP,
+      routing: { strategy: "failover", targets: [{ model: TARGET }] },
+    });
+    const target = await seed.createModel({
