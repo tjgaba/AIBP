@@ -312,3 +312,6 @@ describe("passthrough-route e2e: explicit routes, BYO credentials, unclaimed pat
     });
     expect(migrated.status).toBe(200);
     await migrated.text();
+  });
+
+  test("anthropic inject shape: x-api-key + anthropic-version, no Bearer", async (ctx) => {

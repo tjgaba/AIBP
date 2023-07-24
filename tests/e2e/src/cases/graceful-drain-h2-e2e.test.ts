@@ -63,3 +63,7 @@ function chatOverH2(session: http2.ClientHttp2Session): Promise<H2Response> {
     stream.on("data", (chunk: Buffer) => chunks.push(chunk));
     stream.on("end", () => resolve({ status, body: Buffer.concat(chunks).toString() }));
     stream.on("error", reject);
+    stream.end(
+      JSON.stringify({ model: "drain-h2", messages: [{ role: "user", content: "hi" }] }),
+    );
+  });
