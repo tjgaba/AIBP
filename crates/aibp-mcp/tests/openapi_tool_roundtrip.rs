@@ -106,3 +106,4 @@ fn erp_spec() -> Value {
             },
             "/orders": {
                 "post": {
+                    "operationId": "createOrder",
