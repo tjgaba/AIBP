@@ -167,3 +167,6 @@ impl SemanticCacheStore for MemorySemanticCache {
             // fold — see the trait docs.
             (similarity >= threshold && similarity > 0.0).then(|| SemanticHit {
                 response: entry.response.clone(),
+                similarity,
+                expires_at: entry.expires_at,
+            })

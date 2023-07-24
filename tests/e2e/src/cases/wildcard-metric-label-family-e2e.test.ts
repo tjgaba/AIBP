@@ -41,3 +41,7 @@ const OK_BODY = {
   stop_reason: "end_turn",
   output: [
     {
+      type: "message",
+      id: "msg_1",
+      role: "assistant",
+      status: "completed",
