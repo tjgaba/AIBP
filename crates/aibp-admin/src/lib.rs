@@ -496,3 +496,5 @@ async fn livez(
 
 async fn readyz(
     axum::extract::State(state): axum::extract::State<AdminState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {

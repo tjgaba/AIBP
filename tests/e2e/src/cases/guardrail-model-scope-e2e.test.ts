@@ -85,3 +85,4 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
         targets: [{ model: SCOPED_MODEL }],
         max_fallbacks: 0,
       },
+    });
