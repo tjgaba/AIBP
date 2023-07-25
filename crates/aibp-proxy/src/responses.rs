@@ -1558,3 +1558,7 @@ async fn responses_to_target(
                     .map_err(|e| {
                         crate::cooldown::note_failure(
                             &state.runtime_status,
+                            model_id,
+                            model.cooldown.as_ref(),
+                            aibp_gateway::BridgeError::UpstreamDecode(e.to_string()),
+                        )

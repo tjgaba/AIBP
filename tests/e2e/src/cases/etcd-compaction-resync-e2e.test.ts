@@ -52,3 +52,5 @@ const WATCH_STREAM_BUFFERED = 128 + 1;
 describe("etcd compaction behind a lagging watch", () => {
   let etcd: EtcdClient | undefined;
   let etcdReachable = false;
+  let upstream: OpenAiUpstream | undefined;
+  let relay: EtcdRelay | undefined;
