@@ -103,3 +103,6 @@ const UPSTREAM_ERROR_TYPE: &str = "upstream_error";
 fn generic(message: &str) -> ErrorBody {
     ErrorBody {
         message: message.to_string(),
+        kind: UPSTREAM_ERROR_TYPE.to_string(),
+        param: None,
+        code: None,

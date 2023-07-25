@@ -54,3 +54,4 @@ describe("mcp server rate limit e2e: per api key × mcp server", () => {
   let beta: McpUpstream | undefined;
   let etcdReachable = false;
   let seed: SeedClient;
+

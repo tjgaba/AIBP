@@ -41,3 +41,4 @@ export async function scrapeMetrics(
  * Total of every sample of `name` whose labels include `want`, or that
  * satisfies `want` when it is a predicate.
  *
+ * Summing rather than requiring a single matching series is deliberate:
