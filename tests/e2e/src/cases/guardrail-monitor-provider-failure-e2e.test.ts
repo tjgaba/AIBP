@@ -62,3 +62,6 @@ async function startModerationMock(
         res.end("mock moderation outage");
         return;
       }
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(

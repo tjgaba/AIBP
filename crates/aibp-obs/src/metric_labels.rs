@@ -290,3 +290,4 @@ pub static METRIC_DEFINITIONS: &[MetricDefinition] = &[
         M_LLM_CACHE_CREATION_INPUT_TOKENS_TOTAL,
         USAGE,
         extra = CALLER_NAMES
+    ),
