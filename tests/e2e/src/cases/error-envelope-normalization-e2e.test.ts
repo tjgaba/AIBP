@@ -72,3 +72,5 @@ interface ProviderCase {
   readonly upstreamMessageSubstr: string;
   // Anthropic's documented endpoint is
   // `https://api.anthropic.com/v1/messages` so api_base is the bare
+  // host (the bridge composes `/v1/messages` on its own).
+  // OpenAI-compat providers expose at `<host>/v1/chat/completions`

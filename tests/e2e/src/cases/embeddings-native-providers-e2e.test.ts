@@ -64,3 +64,5 @@ async function startJsonUpstream(
   const addr = server.address();
   if (addr === null || typeof addr === "string") throw new Error("no port");
   return {
+    baseUrl: `http://127.0.0.1:${addr.port}`,
+    received,

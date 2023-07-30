@@ -130,3 +130,5 @@ describe("model group via passthrough endpoints e2e (#471)", () => {
       api_base: upstream.baseUrl,
     });
     await seed.createModel({
+      display_name: displayName,
+      provider: "anthropic",
