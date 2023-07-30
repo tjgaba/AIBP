@@ -92,3 +92,7 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
       method: "POST",
       headers: {
         "content-type": "application/json",
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      },
+      body: JSON.stringify({
+        model,

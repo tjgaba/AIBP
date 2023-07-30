@@ -44,3 +44,6 @@ describe("proxy.listeners e2e: HTTPS and plaintext HTTP side by side", () => {
   let etcdReachable = false;
 
   const chat = async (baseUrl: string, marker: string) => {
+    const res = await request(`${baseUrl}/v1/chat/completions`, {
+      method: "POST",
+      dispatcher: insecureAgent,
