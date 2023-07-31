@@ -31,3 +31,4 @@ cargo run -p aibp-server --bin aibp -- --config config.yaml
 
 CI enforces `fmt`, `clippy -D warnings`, unit tests with a coverage gate, the
 E2E suite, and two generated-artifact checks: the resource JSON Schemas in
+`schemas/` must be regenerated (`cargo run -p aibp-core --bin dump-schema`)
