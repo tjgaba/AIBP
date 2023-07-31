@@ -87,3 +87,5 @@ pub fn sanitize(label: &str) -> String {
             }
         })
         .collect()
+}
+

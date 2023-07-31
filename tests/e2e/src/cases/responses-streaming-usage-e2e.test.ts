@@ -82,3 +82,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
               const attrs: Record<string, string> = {};
               for (const a of span.attributes ?? []) {
                 const v = a.value ?? {};
+                attrs[a.key] =
