@@ -59,3 +59,4 @@ pub struct McpToolRef {
 
 /// The registered MCP servers' names, mapped to the resource ids they are
 /// stored under — the direction an ACL check needs, because the tool name a
+/// client sends carries the server's NAME.
