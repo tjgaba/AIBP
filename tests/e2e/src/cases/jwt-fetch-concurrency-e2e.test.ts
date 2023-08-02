@@ -39,3 +39,7 @@ async function fixture(ctx: { onTestFinished: (fn: () => Promise<void>) => void 
     res.end(JSON.stringify(path === "/.well-known/openid-configuration"
       ? { issuer, jwks_uri: `${issuer}/jwks` } : keys));
   });
+  ctx.onTestFinished(async () => {
+    release();
+    server.closeAllConnections();
+    if (server.listening) {

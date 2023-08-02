@@ -81,3 +81,7 @@ pub fn provider_request_id(headers: &http::HeaderMap) -> String {
             (!value.is_empty()).then(|| value.to_string())
         })
         .unwrap_or_default()
+}
+
+/// What one upstream response head left for the request's telemetry.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
