@@ -362,3 +362,7 @@ struct HeartbeatBody<'a> {
 const EXPORTER_LAST_ERROR_MAX_CHARS: usize = 256;
 
 /// Defensive cap on the reported `config_hash` length. The applied hash
+/// is a 64-char sha256 hex string, so this never triggers in practice —
+/// it matches the cp-api ingestion contract (`config_hash` ≤ 128 chars)
+/// so a future hash-scheme change can't overflow the CP's column.
+const CONFIG_HASH_MAX_CHARS: usize = 128;
