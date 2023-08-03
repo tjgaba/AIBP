@@ -356,3 +356,6 @@ impl SemanticGuardrail {
 
     /// `started` is when the failed embedding call was made.
     fn on_failure(
+        &self,
+        failure: EmbedError,
+        started: std::time::Instant,

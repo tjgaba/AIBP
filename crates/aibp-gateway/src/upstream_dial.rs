@@ -35,3 +35,4 @@ fn proxies() -> &'static Matcher {
     PROXIES.get_or_init(Matcher::from_system)
 }
 
+/// Open a stream to `host:port`, directly or through the environment

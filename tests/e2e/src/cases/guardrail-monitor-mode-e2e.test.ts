@@ -34,3 +34,4 @@ function guardrailBody(enforcementMode: "block" | "monitor") {
     hook_point: "input",
     enforcement_mode: enforcementMode,
     kind: "keyword",
+    patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
