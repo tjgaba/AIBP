@@ -88,3 +88,7 @@ interface EmbeddingMock {
 /** OpenAI-compatible `/v1/embeddings` mock over {@link keywordVector}. */
 async function startEmbeddingMock(): Promise<EmbeddingMock> {
   const server: Server = createServer((req, res) => {
+    res.on("error", () => {});
+    let raw = "";
+    req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
+    req.on("end", () => {
