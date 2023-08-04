@@ -32,3 +32,5 @@ pub struct ModelStatusView {
     #[serde(flatten)]
     pub details: RuntimeStatusSnapshot,
 }
+
+pub async fn get_models_status(

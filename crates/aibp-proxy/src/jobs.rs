@@ -839,3 +839,4 @@ fn finish(
             let status = err.status().as_u16();
             emit_access_log(
                 &method,
+                &path,

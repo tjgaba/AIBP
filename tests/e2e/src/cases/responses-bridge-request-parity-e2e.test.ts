@@ -105,3 +105,7 @@ const CHAT_STREAM_NO_USAGE = [
     choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
   }),
   "[DONE]",
+];
+
+function sseData(raw: string): Record<string, any>[] {
+  return raw
