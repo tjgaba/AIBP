@@ -40,3 +40,6 @@ pub fn client_for(conn: Option<&UpstreamConnection>) -> Client {
 /// The client for a raw passthrough relay. Unlike [`client_for`], this opts
 /// out of reqwest's transparent content decoders so provider error and binary
 /// responses retain their encoded bytes and representation headers.
+pub fn raw_relay_client_for(conn: Option<&UpstreamConnection>) -> Client {
+    aibp_gateway::upstream_tls::raw_client_for_provider_key(conn)
+}

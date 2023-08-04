@@ -37,3 +37,6 @@ describe("Vertex Gemini: a system-only chat request", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = createServer((req, res) => {
