@@ -17,3 +17,5 @@ aibp-gateway = { path = "../aibp-gateway" }
 # Vertex-specific `anthropic_version`.
 aibp-provider-anthropic = { path = "../aibp-provider-anthropic" }
 # Llama + the OpenAI-compatible MaaS family (DeepSeek / Qwen / gpt-oss /
+# MiniMax / Moonshot / Z.ai) on Vertex use the OpenAI chat-completions
+# shim at `endpoints/openapi/chat/completions`; reuse the OpenAI request
