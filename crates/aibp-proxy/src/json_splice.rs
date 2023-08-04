@@ -206,3 +206,5 @@ pub fn rewrite_string_values(
                 _ => i += 1,
             }
         }
+        Err(err(start))
+    };

@@ -21,3 +21,5 @@ pub enum CacheError {
 /// `x-aibp-cache: hit|miss` header without owning string literals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheOutcome {
+    Hit,
+    Miss,
