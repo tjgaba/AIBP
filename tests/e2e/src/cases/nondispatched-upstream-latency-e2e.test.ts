@@ -47,3 +47,5 @@ describe("rows that reached no upstream carry no upstream latency", () => {
   let failingUpstream: OpenAiUpstream | undefined;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
