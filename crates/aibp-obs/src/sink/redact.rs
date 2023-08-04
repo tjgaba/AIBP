@@ -27,3 +27,6 @@ impl ErrorRedactor {
     /// Redact a configured secret value (a key, a token, a header value)
     /// wherever it appears.
     pub fn secret(mut self, value: &str) -> Self {
+        self.push(value.to_string(), "***");
+        self
+    }

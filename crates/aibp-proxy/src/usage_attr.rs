@@ -468,3 +468,6 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
 /// COLLAPSE-ONLY: a name only a wildcard row serves folds to the row's
 /// `(display_name, model_name template)` (both halves of a wildcard hit
 /// are caller-derived); every other value passes through verbatim.
+/// Sentinel fallbacks stay a HANDLER decision (`metric_model_label` on
+/// the pre-resolution error paths) — the chokepoint must never rewrite
+/// a caller's fixed surface label.
