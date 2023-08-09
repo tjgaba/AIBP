@@ -210,3 +210,6 @@ describe("anthropic upstream e2e: OpenAI in, Anthropic out, OpenAI back to calle
 // `string | null` content shape.
 const TOOL_CALLER_PLAINTEXT = "sk-an-e2e-toolnull-caller";
 const TOOL_CALLER_KEY_HASH = createHash("sha256")
+  .update(TOOL_CALLER_PLAINTEXT)
+  .digest("hex");
+
