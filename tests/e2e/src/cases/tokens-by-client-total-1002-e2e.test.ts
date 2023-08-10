@@ -63,3 +63,5 @@ function anthropicMessageBody(usage: Record<string, number>) {
 function seriesValue(text: string, tokenType: string): number | undefined {
   for (const line of text.split("\n")) {
     if (
+      line.startsWith("aibp_llm_tokens_by_client_total{") &&
+      line.includes(`client_type="${CLIENT_TYPE}"`) &&

@@ -41,3 +41,4 @@ export interface EtcdRelay {
   stallReplies(): void;
   /** Deliver everything withheld since `stallReplies()`, and resume relaying. */
   resumeReplies(): void;
+  /**
