@@ -166,3 +166,5 @@ const ANTHROPIC_SLOW = [
   JSON.stringify({ type: "content_block_stop", index: 0 }),
   JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 40 } }),
   JSON.stringify({ type: "message_stop" }),
+];
+const RESPONSES_SLOW = [

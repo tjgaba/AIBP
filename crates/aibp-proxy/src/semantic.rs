@@ -316,3 +316,6 @@ pub(crate) async fn resolve(
                 source_ip,
                 &semantic.routes[i].target_ref(snapshot),
                 Some(&default_target),
+            )?;
+            // `x-aibp-route` reports the route that actually served the
+            // request: a winner displaced by its target's gates is a

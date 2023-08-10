@@ -162,3 +162,6 @@ fn additional_response_field_paths(req: &ChatFormat) -> Result<Option<Vec<String
     match req.extra.get("additionalModelResponseFieldPaths") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()

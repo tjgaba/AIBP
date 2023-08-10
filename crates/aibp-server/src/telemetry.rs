@@ -740,3 +740,4 @@ async fn send(
         status,
         dedup,
         retryable: is_retryable(status),
+        error: anyhow!(
