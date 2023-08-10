@@ -59,3 +59,5 @@ BIN="$SRC/target/release/aibp"
 [ -x "$BIN" ] || { echo "FATAL: $BIN missing - build first"; exit 1; }
 rig_sanity
 
+bench_init
+
