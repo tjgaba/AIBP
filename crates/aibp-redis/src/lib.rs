@@ -591,3 +591,6 @@ impl Breaker {
     }
 
     /// Close the breaker on the prober's evidence and release the
+    /// prober's claim. False when a failure newer than `seen` re-opened
+    /// it, which leaves the claim in place — the prober keeps going.
+    fn close_from_prober(&self, claim: u64, seen: u64) -> bool {

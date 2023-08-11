@@ -83,3 +83,7 @@ describe("cache streaming bypass e2e: streaming responses are never cached", () 
       nonStreamMock;
 
     app = await spawnApp({ exposeDebugHeaders: true });
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pkStream = await seed.createProviderKey({
+      display_name: "stream-nocache-stream-pk",

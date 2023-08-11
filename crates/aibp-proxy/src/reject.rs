@@ -115,3 +115,4 @@ pub(crate) fn reject_before_dispatch(
         Envelope::Anthropic => err.into_anthropic_response(),
     }
 }
+
