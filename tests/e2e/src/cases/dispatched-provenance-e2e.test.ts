@@ -78,3 +78,4 @@ describe("dispatched provenance e2e: a pre-dispatch failure is not upstream heal
       secret: "sk-live\n-injected",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    // Usable secret, but an api_base that is not a URL. The schema types

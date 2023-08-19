@@ -102,3 +102,7 @@ impl DnsCache {
         }
     }
 
+    /// Take the answer for `host`, or the right to resolve it.
+    fn claim(&self, host: &str) -> Claim {
+        let now = Instant::now();
+        let mut names = self.names.lock().expect("dns cache");

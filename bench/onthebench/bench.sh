@@ -17,3 +17,5 @@ RIG="${1:-${BENCH_RIG:-}}"
 DEST="${2:-bench-results}"
 
 SRC_LOCAL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+COMMIT=$(git -C "$SRC_LOCAL" rev-parse HEAD)
+DIRTY=$(git -C "$SRC_LOCAL" status --porcelain | wc -l)
