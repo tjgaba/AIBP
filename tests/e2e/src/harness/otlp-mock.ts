@@ -60,3 +60,5 @@ export interface MockOtlp {
   spans: CapturedSpan[];
   /** Number of POSTs received so far (including ones answered 503). */
   posts: number;
+  /**
+   * Bodies this receiver could not parse, empty on a healthy run. Without it a

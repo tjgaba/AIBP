@@ -61,3 +61,4 @@ rig_sanity
 
 bench_init
 
+# ---- config: same default-shipped-config claim set as run-baseline.sh -------
