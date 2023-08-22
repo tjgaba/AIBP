@@ -151,3 +151,4 @@ describe("chat response_format → Gemini and Bedrock", () => {
     // envelope on `/invoke`, the Converse envelope on `/converse`.
     bedrock = await startJsonUpstream((path) =>
       path.endsWith("/invoke")
+        ? {

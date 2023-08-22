@@ -85,3 +85,5 @@ describe("input guardrails read replayed reasoning content parts", () => {
     });
     await seed.createPassthroughRoute({
       name: "reasoning-parts-tunnel",
+      path_prefix: "/reasoning-parts",
+      target_url: `${upstream.baseUrl}/v1`,
