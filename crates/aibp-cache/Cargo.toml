@@ -13,3 +13,4 @@ aibp-gateway = { path = "../aibp-gateway" }
 aibp-core = { path = "../aibp-core" }
 aibp-obs = { path = "../aibp-obs" }
 aibp-redis = { path = "../aibp-redis", optional = true }
+tokio.workspace = true

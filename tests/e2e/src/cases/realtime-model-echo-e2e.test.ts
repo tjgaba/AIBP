@@ -67,3 +67,4 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
       input: { transcription: { model: CLIENT_TRANSCRIPTION_MODEL } },
     },
   };
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
