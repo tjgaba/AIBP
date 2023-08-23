@@ -35,3 +35,4 @@ aibp-provider-openai = { path = "../aibp-provider-openai" }
 aibp-provider-azure-openai = { path = "../aibp-provider-azure-openai" }
 aibp-obs = { path = "../aibp-obs" }
 aibp-ratelimit = { path = "../aibp-ratelimit" }
+aibp-cache = { path = "../aibp-cache" }

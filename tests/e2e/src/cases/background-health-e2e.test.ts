@@ -53,3 +53,7 @@ describe("background health e2e", () => {
             index: 0,
             message: { role: "assistant", content: "healthy target" },
             finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      },
