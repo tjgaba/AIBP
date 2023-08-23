@@ -37,3 +37,6 @@
 
 /// Wording a provider uses when it refuses a payload for its size.
 ///
+/// Sourced, not guessed: the first six are AWS's, the last two are
+/// spaCy's `E088` (which surfaces through Presidio's analyzer when the
+/// text exceeds the deployed pipeline's `nlp.max_length`). Matching is

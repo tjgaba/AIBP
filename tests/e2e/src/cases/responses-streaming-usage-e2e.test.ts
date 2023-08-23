@@ -83,3 +83,6 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
               for (const a of span.attributes ?? []) {
                 const v = a.value ?? {};
                 attrs[a.key] =
+                  v.stringValue ?? String(v.intValue ?? v.boolValue ?? "");
+              }
+              spanAttrs.push(attrs);

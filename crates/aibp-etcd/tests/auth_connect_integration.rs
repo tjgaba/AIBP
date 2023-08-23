@@ -47,3 +47,6 @@ fn host_port(url: &str) -> String {
 /// moment this is called — so a test can leave the endpoint dead first
 /// and bring it up afterwards.
 async fn start_forwarder(listen: std::net::SocketAddr, target: String) {
+    let listener = tokio::net::TcpListener::bind(listen)
+        .await
+        .expect("relay bind");

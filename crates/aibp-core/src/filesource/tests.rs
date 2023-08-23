@@ -407,3 +407,4 @@ provider_keys:
   - display_name: dup
     api_key: sk-2
 "#;
+    let errs = errors_of(load(contents, &env_of(&[])));
