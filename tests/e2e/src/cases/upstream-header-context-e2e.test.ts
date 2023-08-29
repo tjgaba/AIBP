@@ -127,3 +127,6 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
     });
     openaiModelId = openaiModel.id;
     openaiPkId = openaiPk.id;
+
+    const anthropicPk = await seed.createProviderKey({
+      display_name: "hdrctx-anthropic-pk",

@@ -3634,3 +3634,4 @@ mod tests {
         let app = build_router(build_state(snap, hub));
 
         let req = Request::builder()
+            .method("POST")

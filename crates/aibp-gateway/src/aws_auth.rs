@@ -140,3 +140,4 @@ pub fn resolve(spec: &AwsAuthSpec) -> AwsAuth {
             PROVIDER_NAME,
         ))),
         _ => {
+            static PROVIDERS: OnceLock<Mutex<HashMap<AwsAuthSpec, SharedCredentialsProvider>>> =
