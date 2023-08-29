@@ -149,3 +149,6 @@ pub fn cached_model_endpoint_url<E>(
     resolved
 }
 
+thread_local! {
+    /// Reused row-key buffer, so the model-keyed hit path allocates
+    /// nothing; only a miss allocates the stored `Box<str>`.

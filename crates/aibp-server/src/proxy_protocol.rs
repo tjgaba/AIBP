@@ -100,3 +100,6 @@ pub(crate) async fn read<S: AsyncRead + Unpin>(
         }
         buf.extend_from_slice(&chunk[..n]);
     };
+
+    if !trusted.iter().any(|net| net.contains(&socket_peer.ip())) {
+        return Err(Refused::Untrusted);
