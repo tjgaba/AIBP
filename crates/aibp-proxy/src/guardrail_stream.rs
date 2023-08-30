@@ -54,3 +54,4 @@ impl EosOutputScan {
     ) -> Self {
         Self {
             chain,
+            upstream_model,

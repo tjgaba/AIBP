@@ -122,3 +122,4 @@ const SHAPES: &[Shape] = &[
         name: "chat-ratelimit",
         path: "/v1/chat/completions",
         body: Some(
+            r#"{"model":"gpt-4o-mini-rl","messages":[{"role":"user","content":"hello"}],"max_tokens":16}"#,
