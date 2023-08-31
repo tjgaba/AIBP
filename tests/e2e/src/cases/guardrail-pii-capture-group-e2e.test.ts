@@ -46,3 +46,7 @@ const REPLY_JSON = `{"tool":"vcs","version": "12.1","cells":42}`;
 const REPLY = `config ${REPLY_JSON} ok ${NEGATIVES}`;
 
 describe("pii capture-group + replacement e2e", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+

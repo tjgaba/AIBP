@@ -68,3 +68,5 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
 
   afterAll(async () => {
     await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
