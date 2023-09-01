@@ -79,3 +79,7 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
     });
   });
   const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${port}/v1/traces`,
+    spans,

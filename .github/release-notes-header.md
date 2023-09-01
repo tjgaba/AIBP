@@ -11,3 +11,6 @@ Pull the container image from the GitHub Container Registry:
 
 ```bash
 docker pull ghcr.io/api7/aibp:__VERSION__
+```
+
+__ROLLING_TAGS__
