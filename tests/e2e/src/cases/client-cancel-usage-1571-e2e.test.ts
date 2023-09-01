@@ -144,3 +144,6 @@ describe("client cancel before the response head (AIBP-Cloud#1571)", () => {
       routing: { strategy: "failover", targets: [{ model: TARGET }] },
     });
     const target = await seed.createModel({
+      display_name: TARGET,
+      provider: "openai",
+      model_name: UPSTREAM_MODEL,

@@ -66,3 +66,6 @@ async function startJsonUpstream(
   return {
     baseUrl: `http://127.0.0.1:${addr.port}`,
     received,
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((e) => (e ? reject(e) : resolve())),

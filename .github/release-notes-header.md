@@ -14,3 +14,4 @@ docker pull ghcr.io/api7/aibp:__VERSION__
 ```
 
 __ROLLING_TAGS__
+
