@@ -97,3 +97,7 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
       method: "initialize",
       params: {
         protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "mcp-anon-ids-e2e", version: "0.1" },
+      },
+    });

@@ -197,3 +197,6 @@ pub enum CacheTtl {
     FiveMinutes,
     #[serde(rename = "1h")]
     OneHour,
+}
+
+impl CacheTtl {
