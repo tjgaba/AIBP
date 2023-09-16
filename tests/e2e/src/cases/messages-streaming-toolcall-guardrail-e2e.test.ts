@@ -51,3 +51,4 @@ describe("streaming /v1/messages tool_use output guardrail (#448)", () => {
       api_base: upstream.baseUrl,
     });
     await seed.createModel({
+      display_name: "msgtool-gr",

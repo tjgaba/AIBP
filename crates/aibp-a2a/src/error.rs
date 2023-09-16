@@ -11,3 +11,5 @@
 pub enum A2aError {
     /// The upstream agent could not be reached — DNS/TCP/TLS failure, timeout,
     /// or a non-success HTTP status when fetching the agent card. Non-retryable
+    /// without operator action.
+    #[error("failed to reach upstream A2A agent: {0}")]
