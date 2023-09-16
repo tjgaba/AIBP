@@ -70,3 +70,6 @@ async function startLakeraMock(): Promise<LakeraMock> {
       });
 
       if (messages.some((m) => m.content.includes(ERROR_MARKER))) {
+        res.statusCode = 500;
+        res.end("mock lakera outage");
+        return;

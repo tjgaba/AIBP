@@ -51,3 +51,7 @@ async function startUpstream(): Promise<CloseUpstream> {
             ? Buffer.from([0x88, payload.length])
             : Buffer.from([0x88, 126, payload.length >> 8, payload.length & 0xff]);
         (socket as unknown as { _socket: NodeJS.WritableStream })._socket.write(
+          Buffer.concat([header, payload]),
+        );
+      }
+    });

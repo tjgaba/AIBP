@@ -53,3 +53,4 @@ pub(crate) fn with_read_timeout(
                         elapsed_ms: d.as_millis() as u64,
                         cause: String::new(),
                     });
+                    break;
