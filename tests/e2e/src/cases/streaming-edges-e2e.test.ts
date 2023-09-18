@@ -64,3 +64,4 @@ describe("streaming edges e2e: client abort mid-stream", () => {
     });
   });
 
+  afterAll(async () => {

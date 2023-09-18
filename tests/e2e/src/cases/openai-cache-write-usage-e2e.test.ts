@@ -47,3 +47,6 @@ describe("OpenAI cache-write usage survives every supported entry point", () => 
         : { prompt_tokens: 101, completion_tokens: 11, total_tokens: 112, prompt_tokens_details: details };
       const response = responses ? {
         id: "resp-write", object: "response", model: request.model, status: "completed",
+        output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }], usage,
+      } : {
+        id: "chatcmpl-write", object: "chat.completion", created: 1, model: request.model,

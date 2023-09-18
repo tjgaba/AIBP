@@ -31,3 +31,6 @@ impl Clock for SystemClock {
 pub struct TestClock {
     now: Arc<AtomicU64>,
 }
+
+impl TestClock {
+    pub fn new(initial_secs: u64) -> Self {
