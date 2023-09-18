@@ -40,3 +40,4 @@ describe("usage occurred_at has millisecond precision (AIBP-Cloud#1368)", () => 
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

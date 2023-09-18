@@ -53,3 +53,4 @@ type Key =
   | "openrouter";
 type Inbound = "chat" | "chat-stream" | "messages" | "responses";
 
+interface Case {
