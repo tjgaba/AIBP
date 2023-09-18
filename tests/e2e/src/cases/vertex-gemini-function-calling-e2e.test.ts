@@ -296,3 +296,6 @@ describe("function calling on Vertex's native Gemini wire", () => {
     });
   });
 
+  test("chat streaming: each call is its own indexed delta, the turn ends as tool_calls", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) return ctx.skip();
+    const res = await post(app, "/v1/chat/completions", {

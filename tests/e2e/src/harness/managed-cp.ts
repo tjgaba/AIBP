@@ -34,3 +34,7 @@ export interface MockControlPlane {
   /** Telemetry POSTs received, by the status they were answered with. */
   telemetryAnswers: number[];
   /** Every request path seen on the REST surface, in arrival order. */
+  calls: string[];
+  close(): Promise<void>;
+}
+
