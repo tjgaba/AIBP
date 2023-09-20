@@ -67,3 +67,5 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
       api_base: `${upstream.baseUrl}/v1`,
     });
     providerKeyId = pk.id;
+    const model = (display_name: string) =>
+      seed!.createModel({
