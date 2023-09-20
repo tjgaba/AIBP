@@ -41,3 +41,4 @@ describe("strict budget mode follows usage delivery", () => {
     new ProxyClient(app!.proxyUrl, key).chat({ model, messages: [{ role: "user", content: "hi" }] });
   const unhealthySeconds = async () =>
     sumMetric(await scrapeMetrics(app!.metricsUrl), "aibp_usage_delivery_unhealthy_seconds");
+

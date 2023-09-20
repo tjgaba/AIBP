@@ -96,3 +96,7 @@
       ]
     },
     "PolicyAction": {
+      "description": "What the policy does past its limits. v1 has the single `reject` (429); the enum reserves the field for `fallback`/`queue`/`alert`.",
+      "enum": [
+        "reject"
+      ],

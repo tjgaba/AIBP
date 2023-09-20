@@ -8,3 +8,4 @@ use axum::http::header;
 /// Lowercased, `:port` stripped.
 pub(crate) fn inbound_host(req: &Request) -> Option<String> {
     let raw = req.uri().authority().map(|a| a.as_str()).or_else(|| {
+        req.headers()

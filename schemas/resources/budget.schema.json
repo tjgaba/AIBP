@@ -74,3 +74,5 @@
     "BudgetMemberExhausted": {
       "additionalProperties": false,
       "description": "One member's share of a `team_member` budget is exhausted.",
+      "properties": {
+        "period_start": {
