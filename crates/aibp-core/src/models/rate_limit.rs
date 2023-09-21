@@ -42,3 +42,7 @@ pub struct RateLimit {
     /// Max concurrent in-flight requests.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub concurrency: Option<u32>,
+}
+
+impl RateLimit {
+    pub const fn is_unrestricted(&self) -> bool {
