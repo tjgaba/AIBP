@@ -58,3 +58,5 @@ describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
   let etcdReachable = false;
   const caller = "sk-tpm-exact-caller";
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

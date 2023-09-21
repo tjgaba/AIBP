@@ -92,3 +92,5 @@ function anthropicReply(split: Split): Record<string, unknown> {
     role: "assistant",
     model: "claude-sonnet-4-5-20250929",
     content: [{ type: "text", text: "ok" }],
+    stop_reason: "end_turn",
+    stop_sequence: null,
