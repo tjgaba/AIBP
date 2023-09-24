@@ -45,3 +45,5 @@ if [ -s "$FIXTURE/$key" ]; then
   sed -i 1d "$FIXTURE/$key"
 fi
 case "$answer" in
+  "")
+    $headers && printf 'HTTP/2.0 204 No Content\r\n\r\n'

@@ -335,3 +335,7 @@ pub fn build_export_document(snapshot: &AibpSnapshot, reveal_secrets: bool) -> E
             &snapshot.oidc_providers,
             |p| p.name.clone(),
             "oidc_providers",
+            &mut diag,
+            |_, _, _| {},
+            |doc, identity| {
+                let mut ctx = RedactionCtx {
