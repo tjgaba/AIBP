@@ -43,3 +43,5 @@ function chunk(delta: Record<string, unknown>, finish: string | null = null) {
     choices: [{ index: 0, delta, finish_reason: finish }],
   });
 }
+
+describe("openrouter delta.reasoning normalization on streaming /v1/chat/completions (#502)", () => {

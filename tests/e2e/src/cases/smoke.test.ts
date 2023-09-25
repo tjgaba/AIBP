@@ -35,3 +35,5 @@ provider_keys:
     api_key: sk-mock
     # The OpenAI bridge appends \`/chat/completions\`, so the api_base
     # already needs the \`/v1\` segment to land on \`/v1/chat/completions\`.
+    api_base: ${upstreamBase}/v1
+models:
