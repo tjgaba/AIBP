@@ -36,3 +36,6 @@ aibp-provider-azure-openai = { path = "../aibp-provider-azure-openai" }
 aibp-obs = { path = "../aibp-obs" }
 aibp-ratelimit = { path = "../aibp-ratelimit" }
 aibp-cache = { path = "../aibp-cache" }
+aibp-guardrails = { path = "../aibp-guardrails" }
+tokio.workspace = true
+axum.workspace = true

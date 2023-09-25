@@ -197,3 +197,7 @@ pub(crate) fn gemini_tools(
         if let Some(description) = function.get("description").filter(|d| !d.is_null()) {
             declaration.insert("description".into(), description.clone());
         }
+        match function.get("parameters") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(s)) if s.is_empty() => {
+                let key = if json_schema {
