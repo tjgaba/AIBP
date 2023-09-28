@@ -86,3 +86,6 @@ pub struct InMemoryStore {
     mcp_servers: DashMap<String, ResourceEntry<McpServer>>,
     a2a_agents: DashMap<String, ResourceEntry<A2aAgent>>,
     passthrough_routes: DashMap<String, ResourceEntry<PassthroughRoute>>,
+}
+
+impl InMemoryStore {

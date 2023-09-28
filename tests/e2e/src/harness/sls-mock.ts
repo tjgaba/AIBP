@@ -76,3 +76,7 @@ export async function startMockSls(): Promise<MockSls> {
         const rawSize = Number(Array.isArray(rawSizeHeader) ? rawSizeHeader[0] : rawSizeHeader);
         requests.push({ logstore, rawSize, body: Buffer.concat(chunks) });
       }
+      res.statusCode = 200;
+      res.end();
+    });
+  });

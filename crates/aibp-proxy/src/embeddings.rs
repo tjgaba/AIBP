@@ -420,3 +420,6 @@ struct EmbedDispatchSuccess {
     /// the upstream reported no usage (AIBP-Cloud#1074).
     usage_estimated: bool,
     /// The upstream's own `usage.total_tokens`; 0 when it reported none.
+    upstream_total_tokens: u32,
+    /// `true` when the dispatch produced a real 200 from the upstream
+    /// (we have authoritative usage data to attribute). `false` for the
