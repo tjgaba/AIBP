@@ -30,3 +30,6 @@ impl ErrorRedactor {
         self.push(value.to_string(), "***");
         self
     }
+
+    fn push(&mut self, needle: String, replacement: &'static str) {
+        if needle.is_empty() || self.rules.iter().any(|(n, _)| *n == needle) {

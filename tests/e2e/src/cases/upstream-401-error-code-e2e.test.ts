@@ -43,3 +43,5 @@ const OPENAI_401_BODY = {
     type: "invalid_request_error",
     code: "invalid_api_key",
     param: null,
+  },
+};
