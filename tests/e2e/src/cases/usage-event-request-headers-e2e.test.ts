@@ -100,3 +100,5 @@ describe("exporters record the request and upstream response headers they list",
     return waitForSlsLog(sls!, store, (l) => l.get("request_id") === requestId && pred(l), what);
   }
 
+  function map(row: Map<string, string>, field: string): Record<string, string> | undefined {
+    const raw = row.get(field);

@@ -40,3 +40,6 @@ pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool
             name.contains("o1") || name.contains("o3") || name.contains("o4") || gpt_reasoning
         }
     }
+}
+
+/// Move `max_tokens` to `max_completion_tokens`; when the caller sent
