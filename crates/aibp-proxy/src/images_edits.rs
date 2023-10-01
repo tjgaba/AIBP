@@ -268,3 +268,5 @@ pub async fn image_edits(
                     "openai",
                     &request_id,
                     &attributed.requested_model,
+                    &api_key_id,
+                    status,

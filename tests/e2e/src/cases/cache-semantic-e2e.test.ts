@@ -148,3 +148,5 @@ interface CountingUpstream {
 
 /**
  * A chat upstream whose reply body CHANGES on every call
+ * (`reply-1`, `reply-2`, …). Refresh contracts need this: with a
+ * fixed-body mock, "the entry was re-stored" and "the old entry
