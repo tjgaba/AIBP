@@ -74,3 +74,6 @@ interface ProviderCase {
   // `https://api.anthropic.com/v1/messages` so api_base is the bare
   // host (the bridge composes `/v1/messages` on its own).
   // OpenAI-compat providers expose at `<host>/v1/chat/completions`
+  // — `/v1` belongs to api_base; cf. `docs/api-admin.md` example
+  // `"api_base": "https://api.openai.com/v1"`.
+  readonly apiBaseSuffix: "" | "/v1";

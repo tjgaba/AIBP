@@ -105,3 +105,7 @@ describe("a2a protocol telemetry e2e (AIBP-Cloud#1215)", () => {
     await seed.createObservabilityExporter({
       name: "a2a-telemetry-otlp-full",
       enabled: true,
+      kind: "otlp_http",
+      endpoint: otlpFull.url,
+      content_mode: "full",
+    });
