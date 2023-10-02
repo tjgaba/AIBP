@@ -15,3 +15,4 @@
 #         -e AIBP_MANAGED__CP_CERT_PEM \
 #         -e AIBP_MANAGED__CP_KEY_PEM \
 #         -e AIBP_MANAGED__CP_CA_PEM \
+#         -v aibp-mtls:/var/lib/aibp \

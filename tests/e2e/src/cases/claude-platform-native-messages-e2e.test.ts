@@ -230,3 +230,4 @@ async function startUpstream(): Promise<Upstream> {
         return;
       }
       res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: `no route ${path}` }));
