@@ -72,3 +72,7 @@ describe("guardrail unattached notice", () => {
   }
 
   // awaitInForce gates on a guardrail actually screening traffic — its own
+  // pattern coming back blocked. Every assertion about the notice is
+  // negative, so without a positive gate they pass just as well on a
+  // guardrail that never reached the snapshot. Blocking is a different
+  // surface from the log line under test, and `chat` returns a status

@@ -69,3 +69,7 @@ async function staysClosed(port: number, windowMs: number): Promise<void> {
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
+
+describe("the proxy listener waits for the first configuration", () => {
+  let etcd: EtcdClient | undefined;
+  let etcdReachable = false;

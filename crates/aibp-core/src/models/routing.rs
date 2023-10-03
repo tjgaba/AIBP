@@ -170,3 +170,7 @@ pub struct RoutingTarget {
     /// way is still rejected.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[schemars(length(min = 1))]
+    pub model: String,
+    /// Resource id of the direct model that can receive routed traffic.
+    /// Present, it is authoritative and `model` is ignored: the id is
+    /// resolved against the models in the current configuration and the
