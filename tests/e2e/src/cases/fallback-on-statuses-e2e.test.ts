@@ -50,3 +50,6 @@ describe("fallback_on_statuses e2e: opt-in 4xx failover (#1012)", () => {
       status: 400,
       errorBody: { error: { message: "bad request", type: "invalid_request_error" } },
     });
+    healthy = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-fos",

@@ -228,3 +228,6 @@ impl TextModerationGuardrail {
         None
     }
 
+    fn handle_failure(
+        &self,
+        failure: CallFailure<AcsFailure>,

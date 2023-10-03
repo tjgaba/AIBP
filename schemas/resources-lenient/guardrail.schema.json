@@ -452,3 +452,6 @@
         "guardrail_version": {
           "description": "Version label: `DRAFT`, `1`, `2`, ...",
           "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
