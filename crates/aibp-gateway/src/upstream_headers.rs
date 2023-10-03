@@ -143,3 +143,6 @@ impl<'a> UpstreamHeaderContext<'a> {
     pub fn with_client_headers(mut self, headers: &'a HeaderMap) -> Self {
         self.client_headers = Some(headers);
         self
+    }
+
+    /// Names this surface refuses on top of the shared lists — see

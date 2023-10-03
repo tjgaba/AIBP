@@ -87,3 +87,4 @@ describe("videos e2e: unified submit/poll/content surface", () => {
     if (!etcdReachable) return;
 
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);

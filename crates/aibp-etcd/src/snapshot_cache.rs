@@ -163,3 +163,7 @@ impl SnapshotCache {
                 return None;
             }
         };
+        let cached: CachedFile = match serde_json::from_slice(&bytes) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(error = %e, path = %path.display(), "snapshot cache parse failed; ignoring");
