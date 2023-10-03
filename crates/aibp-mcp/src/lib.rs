@@ -10,3 +10,6 @@
 //! crate keeps every rmcp type behind [`McpBridge`] so the SDK's still-moving
 //! API stays contained here.
 
+#![forbid(unsafe_code)]
+#![deny(rust_2018_idioms)]
+

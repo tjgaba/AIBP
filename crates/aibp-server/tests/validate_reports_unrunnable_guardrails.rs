@@ -44,3 +44,5 @@ _format_version: "1"
 
 guardrails:
   - name: screen-with-my-service
+    kind: custom
+    hook_point: input
