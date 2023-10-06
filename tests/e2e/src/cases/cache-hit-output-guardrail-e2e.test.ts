@@ -50,3 +50,6 @@ describe("cache hit runs output guardrails (#448)", () => {
       provider_key_id: pk.id,
     });
     await seed.createCachePolicy({
+      name: "cache-gr-policy",
+      enabled: true,
+      applies_to: "all",

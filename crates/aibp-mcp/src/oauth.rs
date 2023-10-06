@@ -151,3 +151,5 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
     if !status.is_success() {
         return Err(McpError::Connect(format!(
             "upstream OAuth token endpoint returned HTTP {status}"
+        )));
+    }

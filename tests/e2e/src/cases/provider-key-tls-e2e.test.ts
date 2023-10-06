@@ -72,3 +72,6 @@ function makeCa(name: string): Ca {
     "-days", "1", "-sha256", "-subj", `/CN=aibp-e2e-${name}`,
   ]);
   return { certPem: readFileSync(certPath, "utf8"), keyPath, certPath };
+}
+
+/** A leaf for 127.0.0.1 signed by `ca`. */
