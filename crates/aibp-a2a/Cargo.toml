@@ -15,3 +15,6 @@ aibp-core = { path = "../aibp-core" }
 # crate's outbound calls share them too.
 aibp-gateway = { path = "../aibp-gateway" }
 tokio.workspace = true
+async-trait.workspace = true
+async-stream = "0.3"
+futures.workspace = true
