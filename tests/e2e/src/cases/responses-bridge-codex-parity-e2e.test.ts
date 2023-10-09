@@ -161,3 +161,7 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
     // Lets the headers reach the socket before the connection is destroyed.
     firstEventDelayMs: 50,
   },
+  "parity-usage-only-stream": { streamEvents: [chunk({}, null, USAGE), "[DONE]"] },
+  "parity-output-blocked": {
+    streamEvents: [chunk({ content: `this carries ${FORBIDDEN_OUTPUT}` }), chunk({}, "stop", USAGE), "[DONE]"],
+  },

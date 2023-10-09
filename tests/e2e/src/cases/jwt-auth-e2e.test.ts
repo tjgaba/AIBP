@@ -178,3 +178,5 @@ describe("jwt auth e2e: OIDC trust providers + jwt_subject key binding", () => {
       allowed_models: [],
     });
     const proxy = new ProxyClient(app.proxyUrl, readyKey);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  });
