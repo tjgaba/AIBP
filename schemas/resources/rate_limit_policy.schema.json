@@ -100,3 +100,7 @@
       "enum": [
         "reject"
       ],
+      "type": "string"
+    },
+    "PolicyCondition": {
+      "additionalProperties": false,

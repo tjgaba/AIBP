@@ -65,3 +65,6 @@ async function startEmbeddingMock(): Promise<{ baseUrl: string; close(): Promise
     close: () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
   };
 }
+
+describe.each([
+  { expose: undefined, label: "default config" },

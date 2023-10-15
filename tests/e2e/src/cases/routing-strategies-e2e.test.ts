@@ -119,3 +119,5 @@ describe("routing strategies and retry behavior e2e", () => {
         created: Math.floor(Date.now() / 1000),
         model: "gpt-4o-mini",
         choices: [
+          {
+            index: 0,
