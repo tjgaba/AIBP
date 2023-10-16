@@ -129,3 +129,6 @@ describe("failed-request upstream attribution #1325 e2e", () => {
       display_name: GROUP_MODEL,
       routing: {
         strategy: "failover",
+        targets: [{ model: GROUP_A_MODEL }, { model: FAIL2_MODEL }],
+      },
+    });

@@ -82,3 +82,6 @@ pub struct AibpSnapshot {
     /// one enabled `oidc_providers` row it activates the `/mcp`
     /// RFC 9728 discovery surface (AIBP-Cloud#1143).
     pub mcp_auth_settings: ResourceTable<McpAuthSettings>,
+    /// The environment's own pricing documents:
+    /// `/aibp/<env>/pricing/<uuid>`. Indexed by `key`, and consulted
+    /// before [`AibpSnapshot::global_pricing`] so an organization can
