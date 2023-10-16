@@ -60,3 +60,7 @@ interface Pki {
   caCertPath: string;
   serverKey: string;
   serverCert: string;
+}
+
+/**
+ * A throwaway CA and a leaf it signs for 127.0.0.1. Deliberately NOT
