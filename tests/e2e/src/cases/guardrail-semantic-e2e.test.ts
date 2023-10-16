@@ -145,3 +145,4 @@ async function chatUpstreamReplying(content: string): Promise<OpenAiUpstream> {
       object: "chat.completion",
       created: Math.floor(Date.now() / 1000),
       model: "gpt-4o-mini",
+      choices: [

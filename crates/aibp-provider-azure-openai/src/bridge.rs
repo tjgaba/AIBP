@@ -570,3 +570,5 @@ fn parse_azure_error_code(body: &[u8]) -> Option<String> {
         .inner_error
         .as_ref()
         .or(outer.error.innererror.as_ref())
+        .and_then(|i| i.code.clone());
+    // Content-policy violation on `inner_error` overrides the outer

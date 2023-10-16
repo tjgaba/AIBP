@@ -24,3 +24,7 @@ test("warmed JWT bindings follow key edits, revocation, ambiguity and claim fall
     }
     await seed.createOidcProvider({ name: "provider", issuer: idp.url, audiences: ["aibp-gateway"], jwks_uri: idp.jwksUrl });
     const fallback = await seed.createApiKey({ key_hash: createHash("sha256").update("fallback").digest("hex"), allowed_models: ["fallback-model"] });
+    await seed.createClaimMapping({ name: "fallback", jwt_provider: "provider", priority: 1,
+      match: [{ claim: "department", op: "exact", values: ["test"] }], resolve: { api_key_id: fallback.id } });
+    const binding = await seed.createApiKey({
+      key_hash: createHash("sha256").update("bound").digest("hex"), allowed_models: ["direct-model"],
