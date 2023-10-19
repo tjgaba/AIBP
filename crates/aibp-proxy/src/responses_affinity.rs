@@ -114,3 +114,6 @@ impl Boundary {
 
 /// What a request's tags said, recorded while removing them.
 #[derive(Debug, Default)]
+pub(crate) struct ContextAffinity {
+    previous_origin: Option<String>,
+    /// `(original, as the client sent it)` for a tagged `previous_response_id`,
