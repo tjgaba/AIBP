@@ -76,3 +76,4 @@ describe("guardrail unattached notice", () => {
   // negative, so without a positive gate they pass just as well on a
   // guardrail that never reached the snapshot. Blocking is a different
   // surface from the log line under test, and `chat` returns a status
+  // rather than throwing, so a transport failure still surfaces as itself

@@ -107,3 +107,4 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
     if (!etcdReachable || !app || !etcd) {
       ctx.skip();
       return;
+    }

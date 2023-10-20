@@ -27,3 +27,7 @@ pub fn api_root(base: &str) -> &str {
     [COMPATIBILITY_PATH, "/v1", "/v2"]
         .iter()
         .find_map(|suffix| trimmed.strip_suffix(suffix))
+        .unwrap_or(trimmed)
+        .trim_end_matches('/')
+}
+
