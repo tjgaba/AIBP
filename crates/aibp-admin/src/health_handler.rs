@@ -77,3 +77,4 @@ pub struct HealthResponse {
     pub config: Option<ConfigStatus>,
 }
 
+/// A snapshot older than this (or never applied) means the etcd watch is
