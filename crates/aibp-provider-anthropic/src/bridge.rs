@@ -291,3 +291,5 @@ where
 /// `request.default_headers` / `request.forward_client_headers` through the
 /// shared pipeline: a static operator header cannot displace them, and a
 /// forwarded client header displaces only the credential slot it was
+/// explicitly pointed at. Building a map rather than chaining
+/// `RequestBuilder::header` — which APPENDS — is what keeps a slot both

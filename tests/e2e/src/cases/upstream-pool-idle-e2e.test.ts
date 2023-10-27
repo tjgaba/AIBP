@@ -63,3 +63,4 @@ async function startCountingUpstream(): Promise<CountingUpstream> {
   server.headersTimeout = 125_000;
   server.on("connection", () => {
     connections += 1;
+  });
