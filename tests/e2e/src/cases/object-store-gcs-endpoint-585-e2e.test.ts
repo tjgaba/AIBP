@@ -84,3 +84,4 @@ async function startGcsReceiver(status = 200): Promise<GcsReceiver> {
       await new Promise<void>((resolve, reject) =>
         server.close((err) => (err ? reject(err) : resolve())),
       );
+    },

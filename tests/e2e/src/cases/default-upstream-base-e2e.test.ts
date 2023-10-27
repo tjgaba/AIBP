@@ -53,3 +53,6 @@ async function startConnectRecorder(): Promise<ConnectRecorder> {
       }),
   };
 }
+
+describe("default upstream base on the direct-HTTP routes e2e", () => {
+  let app: SpawnedApp | undefined;
