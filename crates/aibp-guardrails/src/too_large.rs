@@ -40,3 +40,7 @@
 /// Sourced, not guessed: the first six are AWS's, the last two are
 /// spaCy's `E088` (which surfaces through Presidio's analyzer when the
 /// text exceeds the deployed pipeline's `nlp.max_length`). Matching is
+/// case-insensitive and substring-based because these arrive inside
+/// longer sentences that also carry the offending numbers.
+const TOO_LARGE_MARKERS: &[&str] = &[
+    "text unit",

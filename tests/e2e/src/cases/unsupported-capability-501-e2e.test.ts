@@ -56,3 +56,6 @@ describe("unsupported capability e2e: an adapter that lacks the operation answer
     // cannot be an artefact of an unreachable upstream.
     upstream = await startOpenAiUpstream({ nonStreamBody: { ok: true } });
 
+    const pk = await seed.createProviderKey({
+      display_name: "capability-gap-pk",
+      secret: "sk-anthropic-mock",

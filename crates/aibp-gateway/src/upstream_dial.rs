@@ -36,3 +36,5 @@ fn proxies() -> &'static Matcher {
 }
 
 /// Open a stream to `host:port`, directly or through the environment
+/// proxy that takes it. The caller runs its own TLS over the result.
+/// `host` is as an `http::Uri` spells it (an IPv6 literal in brackets).
