@@ -129,3 +129,7 @@ const CHAT_NON_STREAM_REASONING = {
     total_tokens: 30,
     completion_tokens_details: { reasoning_tokens: 15 },
   },
+};
+
+/**
+ * Chat SSE from a relay that ignores `stream_options.include_usage`: content,

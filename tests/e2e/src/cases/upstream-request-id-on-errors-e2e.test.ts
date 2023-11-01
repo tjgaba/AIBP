@@ -127,3 +127,7 @@ async function startUpstream(): Promise<{ server: Server; baseUrl: string }> {
       return fail(400, { "request-id": "req_ant_messages" }, {
         type: "error",
         error: { type: "invalid_request_error", message: "rejected by the mock" },
+      });
+    }
+    // Decisions, on its own provider.
+    if (path.startsWith("/dec/")) {
