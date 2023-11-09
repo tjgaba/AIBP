@@ -141,3 +141,4 @@ function callGateway(
     headers: {
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
       "content-type": "application/json",
+    },

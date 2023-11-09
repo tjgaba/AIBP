@@ -40,3 +40,7 @@ import {
 // actually reaches upstream (old rejected / new accepted). The mock
 // ignores the credential, so that needs a credential-sensitive mock —
 // tracked separately, not closed by this test.
+//
+// Reference: OpenAI Chat Completions shape the caller sees
+// (https://platform.openai.com/docs/api-reference/chat). The rotation is
+// an in-place update of the provider_key document (same id, new secret).

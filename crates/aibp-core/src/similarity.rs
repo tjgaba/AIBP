@@ -65,3 +65,4 @@ pub fn best_similarity_by<'a, K>(
 ) -> Option<(K, f32)> {
     let mut best: Option<(K, f32)> = None;
     for (key, p) in prototypes {
+        let score = cosine_similarity(probe, p);
