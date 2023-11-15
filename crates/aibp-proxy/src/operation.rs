@@ -147,3 +147,4 @@ pub(crate) fn surface_for_endpoint(endpoint: &str) -> Option<Surface> {
         "/v1/batches" | "/v1/batches/:id" => BATCHES,
         "/v1/fine_tuning/jobs" | "/v1/fine_tuning/jobs/:id" => FINE_TUNING,
         "/mcp" | "/mcp/{server}" => MCP,
+        "/a2a" => A2A,

@@ -167,3 +167,5 @@ impl SnapshotCache {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, path = %path.display(), "snapshot cache parse failed; ignoring");
+                return None;
+            }
