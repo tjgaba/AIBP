@@ -41,3 +41,6 @@ describe("data plane stamps x-aibp-request-id on every response", () => {
     upstream = await startOpenAiUpstream();
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "request-id-pk",
