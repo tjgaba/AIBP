@@ -47,3 +47,5 @@ describe("proxy.listeners e2e: HTTPS and plaintext HTTP side by side", () => {
     const res = await request(`${baseUrl}/v1/chat/completions`, {
       method: "POST",
       dispatcher: insecureAgent,
+      headers: {
+        authorization: `Bearer ${PLAINTEXT_KEY}`,

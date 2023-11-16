@@ -64,3 +64,6 @@ describe("embeddings e2e: /v1/embeddings dispatch + response passthrough", () =>
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
