@@ -102,3 +102,6 @@ describe("cost-attribution tags e2e", () => {
   async function chat(
     credential: string,
     content: string,
+    model = MODEL,
+  ): Promise<{ status: number; requestId: string }> {
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
