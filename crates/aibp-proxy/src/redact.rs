@@ -986,3 +986,7 @@ pub fn redact_responses_request(chain: &dyn Guardrail, body: &mut Value) -> Reda
 
 /// Index of the first `input[]` item inside the latest-turn window on the
 /// Responses wire: one past the last assistant-side item.
+///
+/// Assistant-side is broader than `role: "assistant"` here, because this
+/// API spells a model turn as a typed item with no role at all — see
+/// [`responses_item_is_assistant`].

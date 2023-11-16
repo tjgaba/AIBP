@@ -172,3 +172,5 @@ async fn non_loopback_host_is_served() {
     );
 }
 
+/// `server/discover` advertises exactly the supported list — the same list
+/// `initialize` negotiates against and the proxy header gate enforces.

@@ -67,3 +67,5 @@ pub struct HeaderVars<'a> {
 
 impl<'a> HeaderVars<'a> {
     /// Resolve one variable name. `None` for both an unknown name and a
+    /// known-but-absent value — the caller treats them identically
+    /// (the header is dropped), and cp-api has already rejected the
