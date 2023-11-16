@@ -69,3 +69,4 @@
       "oneOf": [
         {
           "description": "No authentication; the agent is reached as-is.",
+          "enum": [

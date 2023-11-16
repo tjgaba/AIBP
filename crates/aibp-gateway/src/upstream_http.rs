@@ -187,3 +187,7 @@ fn base_client_builder() -> reqwest::ClientBuilder {
 /// per-ProviderKey clients get byte-for-byte the same treatment as the
 /// shared one.
 pub(crate) fn apply_tls(
+    mut b: reqwest::ClientBuilder,
+    tls: &TlsSettings,
+) -> reqwest::ClientBuilder {
+    let material = crate::upstream_tls::reqwest_material();

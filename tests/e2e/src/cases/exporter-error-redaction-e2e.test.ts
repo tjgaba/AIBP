@@ -36,3 +36,5 @@ async function closedPort(): Promise<number> {
   await new Promise<void>((resolve) => srv.close(() => resolve()));
   return port;
 }
+
+describe("exporter delivery errors carry no configured credential", () => {
