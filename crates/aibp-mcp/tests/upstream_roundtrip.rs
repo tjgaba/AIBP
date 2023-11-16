@@ -119,3 +119,6 @@ async fn require_exact_header(
         .and_then(|v| v.to_str().ok());
     if presented != Some(required.expected.as_str()) {
         let mut response =
+            (axum::http::StatusCode::UNAUTHORIZED, "credential rejected").into_response();
+        if required.www_authenticate {
+            response.headers_mut().insert(

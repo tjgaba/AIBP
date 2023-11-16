@@ -84,3 +84,4 @@ async function rawChat(
 /**
  * Assert the four contracted headers plus the scope extension, and
  * return the parsed reset so a caller can bound it against the window
+ * the refusing dimension actually has.

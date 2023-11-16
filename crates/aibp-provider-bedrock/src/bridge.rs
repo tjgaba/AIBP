@@ -1766,3 +1766,6 @@ impl BedrockBridge {
             &fetched,
             tool_config.as_ref(),
             native.guardrail.is_some(),
+            ctx,
+        )?;
+
