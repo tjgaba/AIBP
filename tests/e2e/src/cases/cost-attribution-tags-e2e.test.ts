@@ -105,3 +105,5 @@ describe("cost-attribution tags e2e", () => {
     model = MODEL,
   ): Promise<{ status: number; requestId: string }> {
     const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
