@@ -141,3 +141,4 @@ describe("cache-hit attribution e2e (AIBP-Cloud#1571)", () => {
       if (!line.includes(`provider_key_id="${providerKeyId}"`)) continue;
       total += Number(line.slice(line.lastIndexOf(" ") + 1)) || 0;
     }
+    return total;
