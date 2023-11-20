@@ -32,3 +32,6 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
       key_hash: sha256(KEY),
       allowed_models: ["*"],
     });
+
+    // Propagation probe: the key authenticates (any status but 401).
+    for (let i = 0; i < 100; i += 1) {

@@ -265,3 +265,4 @@ describe("cooldown contract (M1) — 429 cools down even when retry_on_429=false
       provider_key_id: stablePk.id,
     });
     // Note: retry_on_429 defaults to false here. The pre-#268-fix
+    // behavior would NOT cooldown a 429 in this configuration; the
