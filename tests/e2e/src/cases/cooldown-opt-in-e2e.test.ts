@@ -124,3 +124,5 @@ describe("cooldown is opt-in — an unconfigured model stays in rotation", () =>
     await failing?.close();
     await stable?.close();
   });
+
+  test("a 503 on a model with no cooldown config leaves it in the candidate list", async (ctx) => {
