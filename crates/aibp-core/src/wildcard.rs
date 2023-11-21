@@ -53,3 +53,6 @@ pub fn wildcard_matches(pattern: &str, candidate: &str) -> bool {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+

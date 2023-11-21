@@ -73,3 +73,6 @@ const STREAM_EVENTS = [
         cache_read_input_tokens: 16,
       },
     },
+  }),
+  JSON.stringify({
+    type: "content_block_delta",

@@ -21,3 +21,5 @@
 //!
 //! Streaming responses aren't cached at this layer — the upstream stream
 //! has no terminal value to store.
+
+#![forbid(unsafe_code)]
