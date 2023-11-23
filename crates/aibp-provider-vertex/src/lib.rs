@@ -20,3 +20,6 @@
 //! - [x] D5.5 — `BridgeContext.deadline` plumbing on `chat()`
 //! - [ ] D5.3 — Anthropic-on-Vertex dispatch
 //!   (`publishers/anthropic/models/<model>:rawPredict`,
+//!   `anthropic_version: "vertex-2023-10-16"`)
+//! - [ ] D5.4 — Llama / Mistral / AI21 publisher dispatch
+//!
