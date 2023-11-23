@@ -55,3 +55,4 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
       nonStreamBody: {
         id: "cmpl-monitor",
         object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),

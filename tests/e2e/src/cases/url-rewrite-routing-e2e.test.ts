@@ -64,3 +64,4 @@ describe("URL rewrite precedes every route and respects host scope", () => {
       display_name: "chat-alias", provider: "openai", model_name: "upstream-model",
       provider_key_id: pk.id,
     });
+    for (const [prefix, mount] of [["/pjt", "/path"], ["/rewritten", "/path"], ["/chat", "/unchanged"]]) {
