@@ -446,3 +446,7 @@ async fn dispatch(
     let started = Instant::now();
     crate::attribution::note_upstream_wait_begin();
     let result = bridge.send(&value).await;
+    crate::attribution::note_upstream_wait_end(result.is_ok());
+    let latency = started.elapsed();
+
+    match result {

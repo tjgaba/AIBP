@@ -169,3 +169,5 @@ impl SnapshotCache {
                 tracing::warn!(error = %e, path = %path.display(), "snapshot cache parse failed; ignoring");
                 return None;
             }
+        };
+        if cached.version != FORMAT_VERSION {

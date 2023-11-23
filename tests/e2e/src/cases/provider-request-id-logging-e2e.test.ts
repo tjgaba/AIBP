@@ -55,3 +55,4 @@ async function call(
       "content-type": "application/json",
     },
     body: JSON.stringify(body),
+  });
