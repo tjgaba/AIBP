@@ -51,3 +51,4 @@ const CUSTOM_RULES = [
   { pattern: "billing-batcher", client: "billing-batcher" },
 ];
 
+function seriesValue(

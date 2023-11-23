@@ -26,3 +26,4 @@ hex.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# A real HTTP/2 server that completes the handshake, accepts the request
