@@ -1823,3 +1823,6 @@ async fn dispatch(
         let mut last_reserve_reject: Option<ProxyError> = None;
 
         struct StreamWin {
+            model: aibp_core::Model,
+            /// Snapshot id of the winning target — the emitted event's
+            /// `model_id` (AIBP-Cloud#790). Equals the requested

@@ -265,3 +265,4 @@ pub fn data_ranges(frame: &[u8]) -> Vec<Range<usize>> {
 
 /// The fields of one frame.
 #[derive(Debug, Default, PartialEq, Eq)]
+pub struct SseFields<'a> {

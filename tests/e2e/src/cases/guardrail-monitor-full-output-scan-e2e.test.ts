@@ -86,3 +86,7 @@ const responsesText = [
   "[DONE]",
 ];
 
+const anthropicText = [
+  JSON.stringify({
+    type: "message_start",
+    message: {

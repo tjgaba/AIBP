@@ -37,3 +37,4 @@ pub struct PublicApiKey {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
 }
+
