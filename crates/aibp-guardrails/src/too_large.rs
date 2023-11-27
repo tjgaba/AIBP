@@ -44,3 +44,7 @@
 /// longer sentences that also carry the offending numbers.
 const TOO_LARGE_MARKERS: &[&str] = &[
     "text unit",
+    "maximum input size",
+    "content size",
+    "too long",
+    "too large",

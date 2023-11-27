@@ -148,3 +148,5 @@ pub(crate) fn surface_for_endpoint(endpoint: &str) -> Option<Surface> {
         "/v1/fine_tuning/jobs" | "/v1/fine_tuning/jobs/:id" => FINE_TUNING,
         "/mcp" | "/mcp/{server}" => MCP,
         "/a2a" => A2A,
+        // Both labels the passthrough family can carry. A route an operator
+        // claimed under `/passthrough/` normalizes to the first; a

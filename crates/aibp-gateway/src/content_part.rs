@@ -120,3 +120,6 @@ fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
     let url = url
         .filter(|u| !u.is_empty())
         .ok_or("an image_url part must carry image_url.url")?;
+    Ok(Media {
+        kind: MediaKind::Image,
+        source: source_from_url(url, explicit)?,

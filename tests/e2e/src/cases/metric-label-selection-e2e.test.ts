@@ -35,3 +35,4 @@ const streams: Record<string, unknown[]> = {
 };
 
 describe("metric label configuration is applied to real request observations", () => {
+  let app: SpawnedApp | undefined;
