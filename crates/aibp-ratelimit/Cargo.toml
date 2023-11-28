@@ -13,3 +13,4 @@ aibp-core = { path = "../aibp-core" }
 aibp-redis = { path = "../aibp-redis" }
 aibp-obs = { path = "../aibp-obs" }
 tokio.workspace = true
+dashmap.workspace = true

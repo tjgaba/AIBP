@@ -252,3 +252,5 @@ impl PresidioGuardrail {
             let Ok(response_body) = clock
                 .within(crate::read_error_body_capped(resp, &self.row_name))
                 .await
+            else {
+                return Err(clock.fail(PresidioFailure::Timeout));

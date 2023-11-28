@@ -109,3 +109,6 @@ async fn put_then_get_preserves_null_content_through_cache() {
     };
 
     let key = "fp-null-content";
+    cache.put(key, resp).await.unwrap();
+    let got = cache.get(key).await.unwrap().expect("hit");
+    assert!(
