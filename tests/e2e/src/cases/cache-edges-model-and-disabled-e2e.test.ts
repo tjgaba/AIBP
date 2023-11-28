@@ -66,3 +66,5 @@ describe("cache edges: model in fingerprint + enabled:false bypass", () => {
     // `model_name` value the proxy rewrites to). If the cache
     // fingerprint correctly includes the model identifier, requests
     // against the two Models must be cached independently.
+    const pk = await seed.createProviderKey({
+      display_name: "cache-edges-pk",

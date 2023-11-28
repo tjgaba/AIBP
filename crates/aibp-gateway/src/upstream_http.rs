@@ -191,3 +191,6 @@ pub(crate) fn apply_tls(
     tls: &TlsSettings,
 ) -> reqwest::ClientBuilder {
     let material = crate::upstream_tls::reqwest_material();
+    for root in &material.roots {
+        b = b.add_root_certificate(root.clone());
+    }
