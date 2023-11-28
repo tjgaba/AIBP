@@ -27,3 +27,4 @@ pub const CONCURRENCY_DIMENSION: &str = "concurrency";
 /// key's limits actually fired.
 ///
 /// `dimension` is finer-grained than [`RateLimitScope`]: the scope only
+/// separates request-counting from token-counting (it labels the

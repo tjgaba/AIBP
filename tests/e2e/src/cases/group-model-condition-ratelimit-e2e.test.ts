@@ -141,3 +141,4 @@ describe("group-referencing model conditions e2e (AIBP-Cloud#1267)", () => {
     // Members + groups first: the policies below embed their ids.
     const a = await newUpstream("served-a");
     const b = await newUpstream("served-b");
+    const c = await newUpstream("served-c");

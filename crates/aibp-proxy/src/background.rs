@@ -74,3 +74,4 @@ pub async fn run_background_model_check_once(
             // and the tracker stays at last-known state — fine.
             let _permit = match permits.acquire_owned().await {
                 Ok(p) => p,
+                Err(_) => return,
