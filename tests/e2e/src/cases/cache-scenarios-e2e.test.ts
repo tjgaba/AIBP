@@ -30,3 +30,7 @@ import {
 // (depended on by cp-api / dashboard `/logs`).
 
 const CALLER_PLAINTEXT = "sk-cache-scen-caller";
+const CALLER_KEY_HASH = createHash("sha256")
+  .update(CALLER_PLAINTEXT)
+  .digest("hex");
+
