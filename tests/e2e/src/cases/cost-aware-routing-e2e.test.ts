@@ -77,3 +77,6 @@ describe("cost-aware (least_cost) routing e2e", () => {
     });
   }
 
+  function client(): OpenAI {
+    return new OpenAI({
+      apiKey: CALLER_PLAINTEXT,

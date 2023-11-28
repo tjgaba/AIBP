@@ -122,3 +122,5 @@ const bufferedResponse = {
 };
 
 const streamedResponse = [
+  `data: ${JSON.stringify({
+    id: "chat_media_stream",

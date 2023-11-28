@@ -86,3 +86,5 @@ gh_read() {
   cat "$work/gh.out"
 }
 
+gh_read rate_limit --jq '.resources.core | "API rate limit: \(.remaining)/\(.limit) remaining"'
+
