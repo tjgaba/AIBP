@@ -302,3 +302,5 @@ impl<'de> Deserialize<'de> for GroupByDimension {
     }
 }
 
+impl schemars::JsonSchema for GroupByDimension {
+    fn schema_name() -> String {

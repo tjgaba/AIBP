@@ -220,3 +220,6 @@ fn is_ensemble(snap: &AibpSnapshot, requested_model: &str) -> bool {
             .is_some_and(|entry| entry.value.is_ensemble())
 }
 
+/// The upstream a request had committed to when it FAILED, recovered from
+/// the request's attribution cell.
+///
