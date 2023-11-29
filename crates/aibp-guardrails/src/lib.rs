@@ -330,3 +330,4 @@ pub struct EmbedError {
     /// when the failure is ours, not the provider's (an unresolved alias,
     /// a vector count that does not match).
     pub error: Option<String>,
+    /// The embedding model as the gateway's other logs name a model: its

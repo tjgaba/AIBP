@@ -59,3 +59,4 @@ async function startModerationSink(): Promise<ModerationSink> {
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     inputs,
+    async close() {
