@@ -118,3 +118,4 @@ describe("Amazon Bedrock: request fields by the target's contract", () => {
     await new Promise<void>((resolve) => upstream!.listen(0, "127.0.0.1", resolve));
     const addr = upstream.address();
     if (addr === null || typeof addr === "string") throw new Error("no port");
+

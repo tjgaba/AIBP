@@ -34,3 +34,4 @@ function chatBody(content: string) {
     object: "chat.completion",
     created: 0,
     model: "gpt-4o-mini",
+    choices: [
