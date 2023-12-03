@@ -100,3 +100,7 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
   /** Upstream-neutral readiness: `/v1/models` lists the named rows. */
   async function waitForModels(...names: string[]): Promise<void> {
     await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });
+      if (res.status !== 200) return false;

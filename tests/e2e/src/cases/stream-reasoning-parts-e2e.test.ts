@@ -96,3 +96,5 @@ const NO_USAGE_STREAM = [
   "[DONE]",
 ];
 
+async function stream(app: SpawnedApp, path: string, body: Record<string, unknown>): Promise<string> {
+  const res = await fetch(`${app.proxyUrl}${path}`, {

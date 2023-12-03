@@ -97,3 +97,5 @@ describe("Anthropic Messages → OpenAI upstream: Anthropic-only extras are not 
       allowed_models: ["anth-extras-xprov"],
     });
   });
+
+  afterAll(async () => {
