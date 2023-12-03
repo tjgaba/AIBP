@@ -196,3 +196,7 @@ function restSpec(): Record<string, unknown> {
 describe("oauth2_token_exchange (entra_obo) e2e", () => {
   let app: SpawnedApp | undefined;
   let idp: MockIdp | undefined;
+  let entra: MockEntra | undefined;
+  let upstream: McpUpstream | undefined;
+  let retryUpstream: McpUpstream | undefined;
+  let rest: OpenAiUpstream | undefined;

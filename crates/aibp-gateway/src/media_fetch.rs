@@ -329,3 +329,7 @@ pub async fn fetch_urls(
 }
 
 /// Whether `upstream.media_fetch` is on, i.e. whether a URL the upstream
+/// cannot read is downloaded rather than refused.
+pub fn enabled() -> bool {
+    settings().enabled
+}

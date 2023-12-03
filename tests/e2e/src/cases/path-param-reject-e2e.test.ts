@@ -35,3 +35,7 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
 
     // Propagation probe: the key authenticates (any status but 401).
     for (let i = 0; i < 100; i += 1) {
+      const res = await fetch(`${app.proxyUrl}/v1/files/probe`, {
+        headers: { authorization: `Bearer ${KEY}` },
+      });
+      if (res.status !== 401) return;
