@@ -106,3 +106,5 @@ describe("aibp_llm_tokens_by_client_total model label (AIBP-Cloud#1044)", () => 
     });
 
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+

@@ -140,3 +140,7 @@ const ANTHROPIC_STREAM = [
   sse("message_start", {
     type: "message_start",
     message: {
+      id: "msg_structured",
+      type: "message",
+      role: "assistant",
+      model: "claude-sonnet-4-5",
