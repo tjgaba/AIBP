@@ -44,3 +44,5 @@ function chatReply(content: string): unknown {
 }
 
 describe("audio request timeout (#911 [22])", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;

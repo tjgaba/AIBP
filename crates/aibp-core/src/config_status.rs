@@ -523,3 +523,7 @@ struct ConfigStatusInner {
     // separate because `record_load` replaces only the loader's observation;
     // a watch event unrelated to the broken row must not clear its signal.
     build_rejected: BTreeMap<String, RetainedRejection>,
+    build_rejected_counts: BTreeMap<String, usize>,
+    build_rejected_identity_hash: Option<String>,
+
+    // Partially compatible observations for the served snapshot (#871).
