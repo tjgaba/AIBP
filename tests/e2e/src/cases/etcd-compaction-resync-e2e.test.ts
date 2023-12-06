@@ -54,3 +54,7 @@ describe("etcd compaction behind a lagging watch", () => {
   let etcdReachable = false;
   let upstream: OpenAiUpstream | undefined;
   let relay: EtcdRelay | undefined;
+  let app: SpawnedApp | undefined;
+
+  beforeAll(async () => {
+    etcd = new EtcdClient();
