@@ -254,3 +254,4 @@ impl PresidioGuardrail {
                 .await
             else {
                 return Err(clock.fail(PresidioFailure::Timeout));
+            };

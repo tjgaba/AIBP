@@ -266,3 +266,6 @@ export async function checkInput(ctx) {
       headers: HEADERS,
       body: JSON.stringify({
         model: "split-frame-usage",
+        input: "hi",
+        stream: true,
+      }),

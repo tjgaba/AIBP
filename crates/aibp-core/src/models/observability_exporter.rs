@@ -182,3 +182,4 @@ const fn default_dd_content_max_bytes() -> u32 {
 pub struct ObjectStoreConfig {
     /// Which object-storage backend the bucket lives in.
     pub provider: ObjectStoreProvider,
+
