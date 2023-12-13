@@ -471,3 +471,5 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
 /// Sentinel fallbacks stay a HANDLER decision (`metric_model_label` on
 /// the pre-resolution error paths) — the chokepoint must never rewrite
 /// a caller's fixed surface label.
+pub(crate) fn metric_model_label_pair<'a>(
+    snap: &AibpSnapshot,

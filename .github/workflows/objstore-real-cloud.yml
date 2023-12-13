@@ -30,3 +30,4 @@
 #   Azure Blob:
 #     AIBP_E2E_OBJSTORE_AZURE_ACCOUNT         storage account name
 #     AIBP_E2E_OBJSTORE_AZURE_ACCESS_KEY      a storage account access key
+#     AIBP_E2E_OBJSTORE_AZURE_CONTAINER       test container name

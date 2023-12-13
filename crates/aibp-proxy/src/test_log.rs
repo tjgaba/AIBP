@@ -70,3 +70,7 @@ impl Capture {
         String::from_utf8_lossy(&self.buf.lock().unwrap()).into_owned()
     }
 
+    /// The request's one and only line. Panics with the captured text when
+    /// there is not exactly one — which is the failure this whole module
+    /// exists to catch.
+    pub(crate) fn only(&self, what: &str) -> AccessLine {
