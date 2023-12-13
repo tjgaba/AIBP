@@ -31,3 +31,6 @@ describe("completions output guardrail (#911 [23])", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {

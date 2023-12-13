@@ -103,3 +103,6 @@ function anthropicBody(): unknown {
     type: "message",
     role: "assistant",
     content: [{ type: "text", text: "cached hello" }],
+    model: "claude-3-5-haiku-20241022",
+    stop_reason: "end_turn",
+    usage: {

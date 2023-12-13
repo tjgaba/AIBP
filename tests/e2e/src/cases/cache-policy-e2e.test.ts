@@ -59,3 +59,7 @@ describe("cache policy e2e: identical request hits cache", () => {
       model_name: "gpt-4o-mini",
       provider_key_id: pk.id,
     });
+    // A policy requires `name`, `enabled`, and `applies_to` to take
+    // effect.
+    await seed.createCachePolicy({
+      name: "cache-e2e-policy",

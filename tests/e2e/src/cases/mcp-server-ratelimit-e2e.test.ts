@@ -55,3 +55,5 @@ describe("mcp server rate limit e2e: per api key × mcp server", () => {
   let etcdReachable = false;
   let seed: SeedClient;
 
+  const post = async (token: string, body: unknown): Promise<RpcReply> => {
+    const res = await fetch(`${app!.proxyUrl}/mcp`, {
