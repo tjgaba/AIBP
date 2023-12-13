@@ -84,3 +84,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
                 const v = a.value ?? {};
                 attrs[a.key] =
                   v.stringValue ?? String(v.intValue ?? v.boolValue ?? "");
+              }

@@ -39,3 +39,6 @@ pub use config::{
     RateLimitConfig, RealIpConfig, RedisConnConfig, RedisMode, RequestIdConfig, TlsConfig,
     UrlRewriteRule, CREDENTIAL_HEADERS,
 };
+pub use config_status::{
+    hash_bytes, hash_entries, AppliedSnapshot, ConfigMetricsView, ConfigRejectionSnapshot,
+    ConfigState, ConfigStatus, ConfigStatusView, IncomingRejection, LazyHash, LoadObservation,
