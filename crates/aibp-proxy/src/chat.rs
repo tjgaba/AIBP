@@ -1826,3 +1826,5 @@ async fn dispatch(
             model: aibp_core::Model,
             /// Snapshot id of the winning target — the emitted event's
             /// `model_id` (AIBP-Cloud#790). Equals the requested
+            /// entry's id for direct (non-routing) requests.
+            target_id: String,
