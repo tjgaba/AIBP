@@ -67,3 +67,7 @@ function chatOverH2(session: http2.ClientHttp2Session): Promise<H2Response> {
       JSON.stringify({ model: "drain-h2", messages: [{ role: "user", content: "hi" }] }),
     );
   });
+}
+
+function getOverH2(session: http2.ClientHttp2Session, path: string): Promise<H2Response> {
+  return new Promise((resolve, reject) => {
