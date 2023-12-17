@@ -65,3 +65,4 @@ function seriesValue(text: string, tokenType: string): number | undefined {
     if (
       line.startsWith("aibp_llm_tokens_by_client_total{") &&
       line.includes(`client_type="${CLIENT_TYPE}"`) &&
+      // AIBP-Cloud#1044: the series carries the requested logical model.
