@@ -40,3 +40,4 @@ rustls-pemfile.workspace = true
 rustls.workspace = true
 clap.workspace = true
 config.workspace = true
+serde.workspace = true
