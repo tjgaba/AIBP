@@ -93,3 +93,5 @@ describe("fallback e2e: virtual routing fails over from 5xx to next target", () 
       model_name: "gpt-4o-mini",
       provider_key_id: goodPk.id,
     });
+    // Virtual Model: routing-only. The schema is `oneOf` — a model
+    // either carries a `routing` block (virtual router — no

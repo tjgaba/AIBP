@@ -109,3 +109,6 @@ const CHAT_STREAM_NO_USAGE = [
 
 function sseData(raw: string): Record<string, any>[] {
   return raw
+    .split("\n")
+    .filter((l) => l.startsWith("data: "))
+    .map((l) => l.slice("data: ".length))
