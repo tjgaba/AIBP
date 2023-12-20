@@ -119,3 +119,6 @@
           }
         },
         "required": [
+          "secret",
+          "client_id",
+          "token_url",

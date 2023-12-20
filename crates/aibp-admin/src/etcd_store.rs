@@ -106,3 +106,4 @@ impl EtcdConfigStore {
     /// One read against etcd, on this store's own connection — separate
     /// from the config provider's, so neither queues behind the other's
     /// connect (`aibp-server` builds the two deliberately). Each
+    /// recovers on its own, and this is where that happens for the admin

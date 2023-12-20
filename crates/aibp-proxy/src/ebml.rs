@@ -85,3 +85,7 @@ fn is_unknown_size(size: &VInt) -> bool {
 /// Audio length in seconds, or `None` if this is not a readable
 /// Matroska/WebM header.
 pub(crate) fn duration_seconds(data: &[u8]) -> Option<f64> {
+    if !data.starts_with(&EBML_MAGIC) {
+        return None;
+    }
+    let mut budget = MAX_ELEMENTS;
