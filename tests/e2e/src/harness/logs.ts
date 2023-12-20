@@ -32,3 +32,6 @@ export function completeLines(app: SpawnedApp): string[] {
  * something the spec just did. A line written before the gateway was
  * ready (a boot warning, a rejected configuration at startup) is already
  * in `output()` by the time `spawnApp` resolves and needs no wait.
+ *
+ * Throws with the whole captured output, which is the only diagnostic a
+ * spec has when the line never arrives.
