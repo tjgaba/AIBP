@@ -46,3 +46,7 @@ const PANEL_BODY = {
 };
 
 // Judge: cumulative usage on every chunk, final 30 / 7 / 37.
+const judgeChunk = (delta: object, finish: string | null, completion: number) =>
+  JSON.stringify({
+    id: "chatcmpl-judge",
+    object: "chat.completion.chunk",

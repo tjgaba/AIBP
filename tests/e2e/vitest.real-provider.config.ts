@@ -6,3 +6,4 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     globalSetup: "./src/harness/global-setup.ts",
+    include: ["src/real-provider/**/*.smoke.ts"],

@@ -81,3 +81,4 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
             if matches!(stub.call_behavior, Some(CallBehavior::ExpiredSession)) {
                 return (
                     [
+                        (axum::http::header::CONTENT_TYPE, "application/json"),
