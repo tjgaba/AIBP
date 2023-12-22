@@ -252,3 +252,6 @@ describe("rate limit is shared across replicas with backend=redis (#798)", () =>
     // straddles a boundary gets a fresh allowance and the 429 assertion
     // below flaps. Keep the whole burst inside one window.
     await awaitWindowHeadroom();
+    const first = await chatRequest(appA.proxyUrl, model);
+    expect(first.status).toBe(200);
+    await first.body?.cancel();

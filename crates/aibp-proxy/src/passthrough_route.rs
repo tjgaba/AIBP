@@ -3350,3 +3350,4 @@ fn responses_stream_event_is_visible(kind: &str) -> bool {
             "response.content_part.added"
                 | "response.content_part.done"
                 | "response.output_item.added"
+                | "response.output_item.done"

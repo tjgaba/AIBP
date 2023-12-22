@@ -180,3 +180,5 @@ pub fn apply_content_list_to_string(body: &mut Value) {
         let Some(content) = message_obj.get_mut("content") else {
             continue;
         };
+        let Some(blocks) = content.as_array() else {
+            continue;
