@@ -171,3 +171,6 @@ impl SnapshotCache {
             }
         };
         if cached.version != FORMAT_VERSION {
+            tracing::warn!(
+                got = cached.version,
+                want = FORMAT_VERSION,

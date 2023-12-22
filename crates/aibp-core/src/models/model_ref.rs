@@ -27,3 +27,7 @@ use std::borrow::Cow;
 /// unrelated resource can hold a stale answer.
 ///
 /// An id matching no model yields the id itself. Every caller goes on to
+/// look the result up by name and finds nothing — which is exactly what a
+/// DANGLING NAME does at the same site. So an unresolvable id degrades the
+/// way the site already degrades (a routing target that does not exist, an
+/// embedder that cannot be resolved, a cache policy that matches nothing)
