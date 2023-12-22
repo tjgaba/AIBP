@@ -173,3 +173,6 @@ return {0, 0, 0, 0, 0}
 /// Refresh one live streaming member's concurrency lease. The member must
 /// already exist: refresh racing stream teardown must not resurrect a member
 /// after `release` removed it. ARGV: prefix, member, conc_key_ttl.
+const REFRESH_CONCURRENCY_LUA: &str = r#"
+local prefix = ARGV[1]
+local member = ARGV[2]
