@@ -26,3 +26,4 @@ pub enum McpError {
     TokenExchange(TokenExchangeError),
 }
 
+impl From<TokenExchangeFailure> for McpError {

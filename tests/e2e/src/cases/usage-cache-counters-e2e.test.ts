@@ -95,3 +95,6 @@ describe("usage cache-counter passthrough on /v1/chat/completions (#542)", () =>
       nonStreamBody: {
         id: "cmpl-ds-cache",
         object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "deepseek-chat",
+        choices: [
