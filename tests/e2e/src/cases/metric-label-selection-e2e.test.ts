@@ -36,3 +36,7 @@ const streams: Record<string, unknown[]> = {
 
 describe("metric label configuration is applied to real request observations", () => {
   let app: SpawnedApp | undefined;
+  const upstreams: OpenAiUpstream[] = [];
+  const scenarios: Array<{ endpoint: string; model: string; name: string }> = [];
+  let reachable = false;
+

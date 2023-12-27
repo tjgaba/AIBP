@@ -741,3 +741,4 @@ async fn send(
         dedup,
         retryable: is_retryable(status),
         error: anyhow!(
+            "telemetry {} returned {} — {}",

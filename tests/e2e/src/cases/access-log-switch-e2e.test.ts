@@ -59,3 +59,5 @@ async function chat(app: SpawnedApp, body: string): Promise<{ status: number; re
     method: "POST",
     headers: { authorization: `Bearer ${CALLER_PLAINTEXT}`, "content-type": "application/json" },
     body,
+  });
+  await res.text();

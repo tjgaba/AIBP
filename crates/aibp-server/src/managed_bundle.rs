@@ -61,3 +61,7 @@ pub async fn persist_dp_id_for_provisioning(
     env_id: &str,
 ) -> anyhow::Result<()> {
     persist_dp_id(&cfg.dp_id_file, dp_id).await?;
+    persist_env_id(&cfg.mtls_dir, env_id).await?;
+    Ok(())
+}
+
