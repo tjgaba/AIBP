@@ -28,3 +28,7 @@ pub static BUILD_VERSION: LazyLock<String> =
 /// build reports [`BUILD_VERSION`] as is, which already carries the sha.
 pub static HEARTBEAT_VERSION: LazyLock<String> =
     LazyLock::new(|| heartbeat_version(BUILD_VERSION_STAMP, BUILD_SHA_STAMP));
+
+fn stamped(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| !v.is_empty())
+}
