@@ -213,3 +213,4 @@ const TOOL_CALLER_KEY_HASH = createHash("sha256")
   .update(TOOL_CALLER_PLAINTEXT)
   .digest("hex");
 
+describe("anthropic upstream e2e: tool_use-only response surfaces content:null (#395)", () => {

@@ -74,3 +74,7 @@ describe("chat developer role → native provider instruction slots", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    anthropic = await startJsonUpstream({
+      id: "msg_dev",
+      type: "message",
+      role: "assistant",

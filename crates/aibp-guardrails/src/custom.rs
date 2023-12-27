@@ -392,3 +392,4 @@ impl CustomGuardrail {
         // because such a script never returns control to the executor.
         let deadline = Instant::now() + self.budget;
         runtime
+            .set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)))
