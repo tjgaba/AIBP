@@ -56,3 +56,6 @@ async function startMockBedrock(): Promise<MockBedrock> {
     req.on("data", () => {});
     req.on("end", () => {
       received.push({
+        path: (req.url ?? "/").split("?")[0],
+        headers: Object.fromEntries(
+          Object.entries(req.headers).map(([k, v]) => [

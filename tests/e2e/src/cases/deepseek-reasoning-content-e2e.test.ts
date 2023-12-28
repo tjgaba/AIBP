@@ -55,3 +55,7 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
         id: "cmpl-ds-reasoner",
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
+        model: "deepseek-reasoner",
+        choices: [
+          {
+            index: 0,
