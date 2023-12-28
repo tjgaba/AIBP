@@ -71,3 +71,4 @@ async function waitUntil(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (check()) return;
+    await new Promise((r) => setTimeout(r, 25));
