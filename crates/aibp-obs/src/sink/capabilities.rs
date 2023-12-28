@@ -55,3 +55,4 @@ pub enum BatchUnit {
     /// Bound by record count.
     Records,
     /// Bound by encoded byte size.
+    Bytes,

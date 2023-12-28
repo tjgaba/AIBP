@@ -22,3 +22,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 # Upstream OAuth 2.0 client-credentials token minting (`crate::oauth`) plus
+# header types for the `api_key` transport headers.
+http.workspace = true
+reqwest.workspace = true

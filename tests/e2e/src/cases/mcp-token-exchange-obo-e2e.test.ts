@@ -200,3 +200,7 @@ describe("oauth2_token_exchange (entra_obo) e2e", () => {
   let upstream: McpUpstream | undefined;
   let retryUpstream: McpUpstream | undefined;
   let rest: OpenAiUpstream | undefined;
+  let rejectingUpstream: McpUpstream | undefined;
+  let items: RestUpstream | undefined;
+  let sls: MockSls | undefined;
+  let etcdReachable = false;
