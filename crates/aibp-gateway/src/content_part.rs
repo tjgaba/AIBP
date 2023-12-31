@@ -123,3 +123,5 @@ fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
     Ok(Media {
         kind: MediaKind::Image,
         source: source_from_url(url, explicit)?,
+    })
+}

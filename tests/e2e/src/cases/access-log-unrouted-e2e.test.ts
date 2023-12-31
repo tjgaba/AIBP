@@ -50,3 +50,7 @@ const LOGGED: readonly Probe[] = [
     path: "/.well-known/oauth-protected-resource/mcp",
     auth: false,
     status: 404,
+  },
+  { label: "unrouted path", method: "GET", path: "/v1/no-such-route", auth: true, status: 404 },
+  { label: "unrouted path, no credential", method: "POST", path: "/nothing/here", auth: false, status: 404 },
+  { label: "wrong method on chat", method: "GET", path: "/v1/chat/completions", auth: true, status: 405 },
