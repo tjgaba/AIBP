@@ -170,3 +170,4 @@ impl SemanticCacheStore for MemorySemanticCache {
                 similarity,
                 expires_at: entry.expires_at,
             })
+        }))

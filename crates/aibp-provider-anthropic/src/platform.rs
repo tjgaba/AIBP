@@ -261,3 +261,7 @@ pub fn shape_request(
     };
     obj.remove("model");
     if platform == Platform::Bedrock {
+        obj.remove("stream");
+    }
+    obj.insert(
+        "anthropic_version".to_string(),
