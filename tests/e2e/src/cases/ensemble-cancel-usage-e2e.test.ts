@@ -71,3 +71,7 @@ describe("an ensemble abandoned after its panel answered", () => {
     await seed.createObservabilityExporter({
       name: "sls-ensemble-cancel",
       enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: SLS_PROJECT,
+      logstore: LOGSTORE,
