@@ -90,3 +90,6 @@ function selfSigned(): KeyPair | undefined {
   execFileSync(
     "openssl",
     [
+      "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+      "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem"),
+      "-subj", `/CN=${PROXIED_HOST}`,
