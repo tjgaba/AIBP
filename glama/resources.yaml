@@ -10,3 +10,4 @@ api_keys:
     key_env: ANON_PRINCIPAL_KEY
     allowed_models: []
     mcp_access:
+      allow: ["*"]
