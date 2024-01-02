@@ -79,3 +79,4 @@ const SCENARIOS: Scenario[] = [
   {
     name: "one of three members fails, the other two are enough",
     panel: ["efs-ok-a", "efs-fail-a", "efs-ok-b"],
+    judge: JUDGE_OK,

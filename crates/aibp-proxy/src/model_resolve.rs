@@ -104,3 +104,6 @@ fn best_wildcard_row(
     }
     best.map(|(_, entry, upstream)| (entry, upstream))
 }
+
+/// Whether `model` is a row that would actually serve the caller-facing
+/// name `requested` — an exact `display_name`, or a wildcard glob covering
