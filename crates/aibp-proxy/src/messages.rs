@@ -1806,3 +1806,7 @@ async fn anthropic_passthrough_dispatch(
             usage_handled_by_stream: true,
             routing: RoutingTelemetry::default(),
             // Streaming content capture lands in C3b.
+            captured_content: None,
+            // Streaming: the end-of-stream closure owns the counts.
+            output_redactions: crate::redact::RedactionCounts::new(),
+            output_monitor_hits: Vec::new(),

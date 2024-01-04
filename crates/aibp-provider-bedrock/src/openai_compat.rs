@@ -136,3 +136,5 @@ pub(crate) fn needs_converse(req: &ChatFormat, model_id: &str) -> bool {
 
 /// Whether this request is served by the Chat Completions endpoint.
 pub(crate) fn serves(req: &ChatFormat, model_id: &str) -> bool {
+    is_default_route(model_id) && !needs_converse(req, model_id)
+}
