@@ -23,3 +23,4 @@
 //!   `anthropic_version: "vertex-2023-10-16"`)
 //! - [ ] D5.4 — Llama / Mistral / AI21 publisher dispatch
 //!
+//! # Multi-publisher single-entry model

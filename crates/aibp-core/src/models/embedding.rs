@@ -15,3 +15,5 @@
 use serde::{Deserialize, Serialize};
 
 fn default_normalize() -> bool {
+    true
+}
