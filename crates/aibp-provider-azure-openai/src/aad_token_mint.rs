@@ -156,3 +156,6 @@ impl AadCredentials {
             // A bare trailing slash is tolerated for symmetry with the Vertex
             // `resolve_api_base` check. Backslashes are rejected too: the
             // WHATWG URL parser the HTTP client uses normalizes `\` to `/` on
+            // http(s) URLs, so `host\evil` injects a path exactly like
+            // `host/evil`. `host` has no `?`/`#` here. Audit #434 LOW-1 / #435 (+ #464 audit MEDIUM).
+            let after_scheme = host

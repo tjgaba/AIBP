@@ -87,3 +87,7 @@ const NON_STREAM_BODY = {
 function chunk(json: Record<string, unknown>): string {
   return JSON.stringify({
     id: "chatcmpl-cache-test",
+    object: "chat.completion.chunk",
+    created: 1_700_000_000,
+    model: "MiniMax-M3",
+    ...json,
