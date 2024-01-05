@@ -157,3 +157,6 @@ describe("body edges e2e: multi-turn, oversize body, empty messages", () => {
     // message (or dropped the system primer) would fail here.
     const testCalls = upstream.receivedRequests
       .slice(baseline)
+      .filter((r) => r.path === "/v1/chat/completions");
+    expect(testCalls).toHaveLength(1);
+    const sentBody = JSON.parse(testCalls[0]!.body) as {

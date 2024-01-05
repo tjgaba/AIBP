@@ -102,3 +102,7 @@ impl KeywordBlocklist {
             fail_open: false,
         }
     }
+
+    fn first_match<'a>(&'a self, text: &str) -> Option<&'a KeywordRule> {
+        self.rules.iter().find(|r| r.matches(text))
+    }
