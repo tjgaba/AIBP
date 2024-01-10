@@ -96,3 +96,7 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
       },
       body: JSON.stringify({
         model,
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 8,
+      }),
+    });

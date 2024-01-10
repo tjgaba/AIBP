@@ -67,3 +67,7 @@ describe("embeddings e2e: /v1/embeddings dispatch + response passthrough", () =>
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
