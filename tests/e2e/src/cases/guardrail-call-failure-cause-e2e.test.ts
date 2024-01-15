@@ -95,3 +95,4 @@ describe("guardrail call failure logs its underlying cause", () => {
           fail_open: true,
           kind: "aliyun_ai_guardrail",
           region: "cn-shanghai",
+          endpoint: row.endpoint,

@@ -164,3 +164,7 @@ pub struct OidcProvider {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub jwks_uri: Option<String>,
+
+    /// Shared secret for HMAC-signed tokens, whose presence selects
+    /// HMAC verification for this provider. Its UTF-8 bytes are the
+    /// HMAC key as-is — nothing is base64-decoded or derived — and it

@@ -86,3 +86,5 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
         max_fallbacks: 0,
       },
     });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
