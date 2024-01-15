@@ -56,3 +56,6 @@ async function call(
     },
     body: JSON.stringify(body),
   });
+  const requestId = res.headers.get("x-aibp-request-id") ?? "";
+  // Drain: a streamed body must run to completion before the end-of-stream
+  // telemetry (and its log line) exists at all.

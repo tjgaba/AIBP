@@ -23,3 +23,5 @@ export function configuredEtcdEndpoints(): string[] {
  *     its own port range and beyond that two forks share one;
  *   - the core count, because each fork drives a real `aibp` process
  *     and several cases assert wall-clock bounds derived on a loaded
+ *     runner (audio-timeout, ttft-first-frame, per-attempt-telemetry).
+ *

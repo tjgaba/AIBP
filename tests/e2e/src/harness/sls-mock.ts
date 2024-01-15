@@ -84,3 +84,5 @@ export async function startMockSls(): Promise<MockSls> {
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   return {
     url: `http://127.0.0.1:${port}`,
+    requests,
+    async close() {
