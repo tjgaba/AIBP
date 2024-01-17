@@ -161,3 +161,6 @@ const ANTHROPIC_STREAM = [
   }),
   JSON.stringify({ type: "message_stop" }),
 ];
+
+interface SseEvent {
+  event: string;

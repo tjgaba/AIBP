@@ -316,3 +316,6 @@ fn default_export_emits_no_live_provider_secret() {
         1,
     ));
     let doc = build_export_document(&snap, false);
+    let pks = find(&doc, "provider_keys");
+    assert_eq!(
+        pks[0]["api_key"],

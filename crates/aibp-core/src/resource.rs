@@ -37,3 +37,7 @@ pub trait Resource: Send + Sync + 'static {
         Self: Sized;
 }
 
+/// Generic wrapper over a typed resource with its etcd coordinates.
+///
+/// Cheap to clone (fields are small / already Arc'd for nested payloads).
+#[derive(Debug, Clone, Serialize, Deserialize)]
