@@ -789,3 +789,7 @@ pub async fn speech(
             // the last of them terminal when every attempt failed.
             let failed_terminal = crate::usage_attr::failed_attempts_are_terminal(&routing);
             crate::usage_attr::emit_failed_attempts(
+                &state,
+                &snapshot,
+                crate::operation::SPEECH,
+                &request_id,

@@ -12,3 +12,4 @@ use crate::state::AdminState;
 
 pub async fn list_guardrails(
     _auth: AdminAuth,
+    State(state): State<AdminState>,
