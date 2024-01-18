@@ -104,3 +104,7 @@ impl BedrockBridge {
         };
         let frames = async_stream::stream! {
             if let Some(frame) = first {
+                yield Ok(frame);
+            }
+            loop {
+                match resp.body.recv().await {

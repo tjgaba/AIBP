@@ -142,3 +142,7 @@ describe("group-referencing model conditions e2e (AIBP-Cloud#1267)", () => {
     const a = await newUpstream("served-a");
     const b = await newUpstream("served-b");
     const c = await newUpstream("served-c");
+    memberAId = await seedOpenAiModel("m-1267-a", a);
+    await seedOpenAiModel("m-1267-b", b);
+    await seedOpenAiModel("m-1267-c", c);
+    groupMainId = (
