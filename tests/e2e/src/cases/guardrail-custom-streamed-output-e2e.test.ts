@@ -79,3 +79,7 @@ const anthropicEvents = (risky: boolean) => [
     delta: { stop_reason: "end_turn" },
     usage: { output_tokens: 12 },
   }),
+  JSON.stringify({ type: "message_stop" }),
+];
+
+const chatEvents = (risky: boolean) => [

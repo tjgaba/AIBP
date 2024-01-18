@@ -229,3 +229,7 @@ impl LakeraGuardrail {
     }
 
     /// Segment-mode guard: one message per non-empty text slot, verdict +
+    /// positional mask write-back for PII-only detections.
+    async fn guard_segments(
+        &self,
+        role: &'static str,

@@ -35,3 +35,4 @@ export function completeLines(app: SpawnedApp): string[] {
  *
  * Throws with the whole captured output, which is the only diagnostic a
  * spec has when the line never arrives.
+ */
