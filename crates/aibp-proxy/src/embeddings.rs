@@ -423,3 +423,5 @@ struct EmbedDispatchSuccess {
     upstream_total_tokens: u32,
     /// `true` when the dispatch produced a real 200 from the upstream
     /// (we have authoritative usage data to attribute). `false` for the
+    /// 501-NotImplemented branch where no upstream call was made.
+    ///

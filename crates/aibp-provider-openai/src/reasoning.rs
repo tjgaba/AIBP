@@ -43,3 +43,5 @@ pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool
 }
 
 /// Move `max_tokens` to `max_completion_tokens`; when the caller sent
+/// both, the explicit `max_completion_tokens` wins and `max_tokens` is
+/// dropped. Every other field is left as it is.
