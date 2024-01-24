@@ -78,3 +78,4 @@ describe("upstream responses without `model` (#533)", () => {
     });
   });
 
+  afterAll(async () => {

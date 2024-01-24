@@ -89,3 +89,7 @@ pub struct InMemoryStore {
 }
 
 impl InMemoryStore {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+}
