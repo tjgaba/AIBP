@@ -124,3 +124,5 @@ pub struct CachePolicy {
     #[schemars(length(min = 1, max = 120))]
     pub name: String,
 
+    /// When false, the cache gate skips this policy. Allows operators
+    /// to stage a rule before enabling it.

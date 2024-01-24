@@ -362,3 +362,4 @@ pub enum BridgeError {
     },
     /// A 2xx model answer the gateway could not read. Never retried,
     /// failed over or counted toward cooldown: the upstream already served
+    /// — and billed — the call.

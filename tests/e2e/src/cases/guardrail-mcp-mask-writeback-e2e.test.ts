@@ -104,3 +104,5 @@ describe("mcp mask write-back e2e: /mcp", () => {
     }
     return { status: res.status, body: text, json };
   };
+
+  /** Per-operation handshake; both apps serve the stateless endpoint. */
