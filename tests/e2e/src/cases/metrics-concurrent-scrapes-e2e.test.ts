@@ -39,3 +39,5 @@ describe("concurrent and cancelled metric scrapes preserve request observations"
   beforeAll(async () => {
     upstream = await startOpenAiUpstream({
       nonStreamBody: {
+        id: "metrics-response",
+        object: "chat.completion",

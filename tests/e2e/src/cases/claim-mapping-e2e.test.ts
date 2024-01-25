@@ -111,3 +111,4 @@ async function waitForSpan(
       (a) =>
         a["aibp.request_id"] === requestId &&
         a["aibp.attempt_index"] !== undefined,
+    );
