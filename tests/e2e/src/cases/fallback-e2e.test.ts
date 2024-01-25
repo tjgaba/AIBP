@@ -95,3 +95,5 @@ describe("fallback e2e: virtual routing fails over from 5xx to next target", () 
     });
     // Virtual Model: routing-only. The schema is `oneOf` — a model
     // either carries a `routing` block (virtual router — no
+    // provider/model_name/provider_key_id) or carries those three
+    // (direct upstream — no routing). `failover` is the default

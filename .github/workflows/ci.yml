@@ -155,3 +155,6 @@ jobs:
       CACHE_TEST_REDIS_MASTER: mymaster
       # Picked up by crates/aibp-redis/tests/auth_connect.rs. A
       # password-protected Redis of its own (6390), started by the step
+      # below: `requirepass` is server-wide, so putting it on the shared
+      # service would lock every other Redis test out of it. The URL
+      # carries NO credential — the tests supply it, in each of the ways
