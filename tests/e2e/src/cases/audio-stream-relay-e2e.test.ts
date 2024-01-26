@@ -90,3 +90,7 @@ describe("the audio endpoints relay their response as it arrives (#998)", () => 
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    // The upload is multipart, so the mock can't be driven off a
+    // `stream: true` JSON field — it serves the SSE frames as the raw
+    // streaming 200 body instead.

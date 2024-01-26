@@ -39,3 +39,6 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
         headers: { authorization: `Bearer ${KEY}` },
       });
       if (res.status !== 401) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error("seeded key never became active");

@@ -38,3 +38,7 @@ pub struct PublicApiKey {
     pub disabled: bool,
 }
 
+impl From<ApiKey> for PublicApiKey {
+    fn from(value: ApiKey) -> Self {
+        Self {
+            key_hash: value.key_hash,
