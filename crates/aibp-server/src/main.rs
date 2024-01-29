@@ -1273,3 +1273,4 @@ async fn run(mut cfg: Config) -> anyhow::Result<()> {
     proxy_state =
         proxy_state.with_default_timeouts(cfg.upstream.timeout_ms, cfg.upstream.stream_timeout_ms);
     // Live guardrail index: resolves per-request chains from
+    // attachment scope + priority, rebuilding lazily whenever the
