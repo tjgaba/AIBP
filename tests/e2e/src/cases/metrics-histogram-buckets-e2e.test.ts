@@ -84,3 +84,4 @@ async function scrapeBothSeries(app: SpawnedApp): Promise<string> {
     const res = await fetch(`${app.metricsUrl}/metrics`);
     expect(res.status).toBe(200);
     const body = await res.text();
+    const ready = edgesOf(body, E2E_SERIES).length > 0 && edgesOf(body, TTFT_SERIES).length > 0;

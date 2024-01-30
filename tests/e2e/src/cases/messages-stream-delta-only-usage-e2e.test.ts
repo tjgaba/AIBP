@@ -55,3 +55,5 @@ const STREAM_EVENTS = [
     delta: { stop_reason: "end_turn" },
     usage: { input_tokens: INPUT_TOKENS, output_tokens: OUTPUT_TOKENS },
   }),
+  JSON.stringify({ type: "message_stop" }),
+];

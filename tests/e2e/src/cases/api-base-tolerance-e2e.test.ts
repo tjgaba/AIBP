@@ -51,3 +51,4 @@ describe("api_base tolerance e2e: endpoint suffix is stripped before dispatch", 
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

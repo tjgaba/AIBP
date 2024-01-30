@@ -73,3 +73,4 @@ describe("metric name labels resolve from the named documents", () => {
     // Its `user_name` is deliberately not the users document's name: the
     // document is the member's current name and wins.
     named = await seed.createApiKey({
+      key_hash: hash(NAMED_KEY), allowed_models: [MODEL], display_name: "Billing key",
