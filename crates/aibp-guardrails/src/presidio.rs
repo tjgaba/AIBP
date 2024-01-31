@@ -255,3 +255,4 @@ impl PresidioGuardrail {
             else {
                 return Err(clock.fail(PresidioFailure::Timeout));
             };
+            tracing::error!(

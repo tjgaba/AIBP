@@ -63,3 +63,5 @@ describe("cache policy e2e: identical request hits cache", () => {
     // effect.
     await seed.createCachePolicy({
       name: "cache-e2e-policy",
+      enabled: true,
+      applies_to: "all",

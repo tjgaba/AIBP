@@ -64,3 +64,7 @@ const FLOAT_VECTOR = [0.1, -0.2, 0.3, 0.4, -0.5];
 // is 28 chars (incl. padding). We don't need a "correct" base64
 // for any particular floats — just a valid base64-shaped string
 // that the gateway must pass through verbatim.
+const BASE64_VECTOR = "zczMPc3MzL3NzEw+zcxMPgAAAL8=";
+
+const FLOAT_RESPONSE = {
+  object: "list",

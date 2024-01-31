@@ -41,3 +41,5 @@ describe("retry backoff e2e: same-target retries wait before re-hitting upstream
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
