@@ -36,3 +36,5 @@ describe("upstream error with no message → caller sees the upstream status (#9
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    app = await spawnApp();
