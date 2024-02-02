@@ -248,3 +248,5 @@ pub struct SinkPipeline {
 impl SinkPipeline {
     /// Build a pipeline for one sink. Returns the producer handle and the
     /// worker; spawn `worker.run(cancel)` on the runtime.
+    pub fn new(
+        sink: Arc<dyn ObservabilitySink>,

@@ -86,3 +86,5 @@ describe("config last-known-good: rejected updates keep serving across resync an
 
     const seed = new SeedClient(etcd, etcdPrefix);
     const pk = await seed.createProviderKey({
+      display_name: "lkg-pk",
+      secret: "sk-mock",
