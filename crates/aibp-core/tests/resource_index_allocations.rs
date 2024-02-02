@@ -40,3 +40,7 @@ impl Resource for Item {
         ""
     }
     fn name(&self) -> &str {
+        &self.0
+    }
+    fn kind() -> &'static str {
+        "items"

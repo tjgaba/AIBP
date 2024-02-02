@@ -94,3 +94,6 @@ function anthropicReply(split: Split): Record<string, unknown> {
     content: [{ type: "text", text: "ok" }],
     stop_reason: "end_turn",
     stop_sequence: null,
+    usage: anthropicUsage(split, 2),
+  };
+}

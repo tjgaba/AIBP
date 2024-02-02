@@ -30,3 +30,6 @@ export {
   metricDelta,
   type MetricSample,
 } from "./metrics.js";
+export {
+  startMockSls,
+  decodedTextFor,
