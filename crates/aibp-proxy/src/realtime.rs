@@ -778,3 +778,7 @@ async fn run_session(
         provider_label,
     } = prep;
 
+    let guardrail_ctx = aibp_guardrails::RequestContext {
+        passthrough_route_id: "",
+        model_id: &model_entry.id,
+        mcp_server_id: "",

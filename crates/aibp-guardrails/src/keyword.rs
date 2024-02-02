@@ -106,3 +106,7 @@ impl KeywordBlocklist {
     fn first_match<'a>(&'a self, text: &str) -> Option<&'a KeywordRule> {
         self.rules.iter().find(|r| r.matches(text))
     }
+}
+
+#[async_trait]
+impl Guardrail for KeywordBlocklist {
