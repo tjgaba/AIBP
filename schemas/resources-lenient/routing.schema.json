@@ -95,3 +95,7 @@
             "least_latency"
           ],
           "type": "string"
+        },
+        {
+          "description": "Rank targets least-loaded-first by in-flight requests divided by target `weight` (the APISIX least_conn score), then fall forward.",
+          "enum": [
