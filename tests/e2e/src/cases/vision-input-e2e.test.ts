@@ -76,3 +76,6 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
         choices: [
           {
             index: 0,
+            message: {
+              role: "assistant",
+              content: "I see a 1x1 transparent pixel.",

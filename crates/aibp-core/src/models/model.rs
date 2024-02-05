@@ -200,3 +200,4 @@ pub enum CacheTtl {
 }
 
 impl CacheTtl {
+    /// The value emitted on the upstream `cache_control.ttl` field.

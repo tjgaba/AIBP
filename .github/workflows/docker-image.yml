@@ -127,3 +127,5 @@ jobs:
             # disagree.
             refs/tags/v*)
               profile=release
+              case "$GITHUB_REF_NAME" in
+                *-*) ;;

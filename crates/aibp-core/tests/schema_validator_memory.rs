@@ -37,3 +37,4 @@ unsafe impl GlobalAlloc for CountingAllocator {
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
