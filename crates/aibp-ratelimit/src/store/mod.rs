@@ -62,3 +62,7 @@ pub enum StreamLeaseRefresh {
     Unavailable,
 }
 
+/// A windowed request/token dimension active on a [`RateLimit`]:
+/// `(name, window_secs, limit)`. Shared by both stores so the Redis key
+/// layout and the local counter set never drift.
+pub(crate) struct Dim {
