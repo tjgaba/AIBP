@@ -30,3 +30,5 @@ describe("vertex provider key with a mistyped secret field", () => {
     const pk = await seed.createProviderKey({
       display_name: "vertex-secret-shape-pk",
       provider: "google",
+      adapter: "vertex",
+      secret: JSON.stringify({ project: "p", region: "us-central1", service_account_json: JSON.stringify(SA_KEY) }),

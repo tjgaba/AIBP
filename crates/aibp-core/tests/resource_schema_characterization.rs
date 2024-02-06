@@ -495,3 +495,4 @@ fn observability_exporter_corpus() {
             ),
             (
                 "otlp plain http any host",
+                true,

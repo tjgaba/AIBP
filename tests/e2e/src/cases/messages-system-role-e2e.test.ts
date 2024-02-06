@@ -35,3 +35,6 @@ describe("anthropic /v1/messages with system role in messages[] (#597)", () => {
 
     upstream = await startOpenAiUpstream({
       nonStreamBody: {
+        id: "cmpl-issue597",
+        object: "chat.completion",
+        created: 1765000000,
