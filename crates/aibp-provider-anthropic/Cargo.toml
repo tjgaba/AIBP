@@ -13,3 +13,5 @@ aibp-core = { path = "../aibp-core" }
 aibp-gateway = { path = "../aibp-gateway" }
 reqwest.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true

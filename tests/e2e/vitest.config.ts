@@ -12,3 +12,4 @@ export default defineConfig({
 
     // E2E tests spin up the aibp binary, so what bounds concurrency is
     // the shared infrastructure underneath. CPU is the thing to suspect
+    // first if the wall-clock assertions in audio-timeout /
