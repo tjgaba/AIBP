@@ -47,3 +47,6 @@ fi
 case "$answer" in
   "")
     $headers && printf 'HTTP/2.0 204 No Content\r\n\r\n'
+    cat "$body"; exit 0 ;;
+  conn)
+    # A paginated listing has printed its earlier pages before a later one

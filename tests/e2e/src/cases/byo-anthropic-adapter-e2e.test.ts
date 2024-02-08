@@ -96,3 +96,5 @@ describe("byo + anthropic adapter e2e: the Anthropic-native routes key on the ad
       model_name: UPSTREAM_MODEL_ID,
       provider_key_id: firstPartyPk.id,
     });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,

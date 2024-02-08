@@ -37,3 +37,7 @@ provider_keys:
     # already needs the \`/v1\` segment to land on \`/v1/chat/completions\`.
     api_base: ${upstreamBase}/v1
 models:
+  - display_name: smoke-gpt
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: smoke-openai
