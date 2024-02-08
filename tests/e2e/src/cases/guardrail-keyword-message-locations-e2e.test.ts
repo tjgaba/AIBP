@@ -136,3 +136,7 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
       let caught: unknown;
       try {
         await client.chat.completions.create({
+          model: "gr-loc-model",
+          messages: [
+            {
+              role: "system",

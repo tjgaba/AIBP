@@ -79,3 +79,5 @@ async function waitFor<T>(probe: () => T | undefined, what: string): Promise<T> 
 async function chat(app: SpawnedApp): Promise<string> {
   const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
     method: "POST",
+    headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }] }),
