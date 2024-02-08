@@ -168,3 +168,6 @@ const ANTHROPIC_SLOW = [
   JSON.stringify({ type: "message_stop" }),
 ];
 const RESPONSES_SLOW = [
+  JSON.stringify({
+    type: "response.created",
+    response: { id: "resp_mem", object: "response", status: "in_progress", model: "gpt-4o-mini", output: [] },

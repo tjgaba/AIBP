@@ -107,3 +107,5 @@ fn erp_spec() -> Value {
             "/orders": {
                 "post": {
                     "operationId": "createOrder",
+                    "requestBody": {
+                        "required": true,
