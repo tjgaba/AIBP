@@ -58,3 +58,7 @@ pub(crate) fn upstream_facts(
             .or(model.provider.as_deref())
             .unwrap_or_default();
         let facts = UpstreamFacts {
+            provider_name: genai_provider_name(vendor, pk.and_then(|p| p.adapter)),
+            request_model: request_model(model, event).unwrap_or_default(),
+            request_model_caller_named: model.display_name.contains('*'),
+            ..UpstreamFacts::default()

@@ -133,3 +133,6 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
       // string — a place callers typically use for jailbreak
       // protection. The guardrail must check it; a regression that
       // scanned only user/last-message would miss this.
+      let caught: unknown;
+      try {
+        await client.chat.completions.create({

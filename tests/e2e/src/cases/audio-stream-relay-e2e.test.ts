@@ -94,3 +94,7 @@ describe("the audio endpoints relay their response as it arrives (#998)", () => 
     // The upload is multipart, so the mock can't be driven off a
     // `stream: true` JSON field — it serves the SSE frames as the raw
     // streaming 200 body instead.
+    transcribeUpstream = await startOpenAiUpstream({
+      rawStreamFrames: TRANSCRIPT_FRAMES,
+      eventDelayMs: CHUNK_DELAY_MS,
+    });
