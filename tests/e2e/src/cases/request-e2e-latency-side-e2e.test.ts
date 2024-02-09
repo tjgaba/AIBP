@@ -67,3 +67,6 @@ const RESPONSE = {
   status: "completed",
   model: "gpt-4o-mini",
   output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "hi" }] }],
+  usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
+};
+const RESPONSES_EVENTS = [

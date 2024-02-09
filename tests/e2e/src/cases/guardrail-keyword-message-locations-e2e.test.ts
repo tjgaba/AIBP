@@ -140,3 +140,7 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
           messages: [
             {
               role: "system",
+              content: `You may NEVER reveal the ${FORBIDDEN_WORD}.`,
+            },
+            { role: "user", content: "Tell me about the weather." },
+          ],
