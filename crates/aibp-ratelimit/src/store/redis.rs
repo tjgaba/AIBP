@@ -176,3 +176,5 @@ return {0, 0, 0, 0, 0}
 const REFRESH_CONCURRENCY_LUA: &str = r#"
 local prefix = ARGV[1]
 local member = ARGV[2]
+local conc_key_ttl = tonumber(ARGV[3])
+local conc_key = prefix .. ':conc'
