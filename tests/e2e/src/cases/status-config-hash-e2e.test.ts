@@ -49,3 +49,6 @@ test("configuration digests match the written rows through updates, rejection, d
     const prefix = app.etcdPrefix;
     const rows = new Map<string, string>();
     const provider = randomUUID();
+    const modelKey = (i: number) =>
+      `${prefix}/models/00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    const model = (i: number) => JSON.stringify({

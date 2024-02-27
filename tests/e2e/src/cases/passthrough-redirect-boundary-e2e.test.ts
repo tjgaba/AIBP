@@ -44,3 +44,4 @@ describe("passthrough redirect boundary e2e", () => {
     });
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();

@@ -62,3 +62,6 @@ pub(crate) fn upstream_facts(
             request_model: request_model(model, event).unwrap_or_default(),
             request_model_caller_named: model.display_name.contains('*'),
             ..UpstreamFacts::default()
+        };
+        return Some(
+            match pk.and_then(|p| upstream_base(model, p, &event.operation)) {
