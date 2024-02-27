@@ -58,3 +58,4 @@ const CHAT_STREAM = [
   "[DONE]",
 ];
 const ANTHROPIC_BODY = {
+  id: "msg_1136",
