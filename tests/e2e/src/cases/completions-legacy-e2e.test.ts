@@ -96,3 +96,7 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
       provider: "openai",
       model_name: "gpt-3.5-turbo-instruct",
       provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["completions-legacy-model"],
