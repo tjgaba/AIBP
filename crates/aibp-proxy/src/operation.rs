@@ -150,3 +150,6 @@ pub(crate) fn surface_for_endpoint(endpoint: &str) -> Option<Surface> {
         "/a2a" => A2A,
         // Both labels the passthrough family can carry. A route an operator
         // claimed under `/passthrough/` normalizes to the first; a
+        // host-matched route, or a claimed prefix anywhere else, is not a
+        // path this gateway knows before routing and lands in `other` — and
+        // `other` IS the passthrough family, because every path no typed

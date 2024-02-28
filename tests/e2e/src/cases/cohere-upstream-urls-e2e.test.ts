@@ -49,3 +49,6 @@ const routes = [
     route: "chat",
     path: "/v1/chat/completions",
     upstreamPath: "/compatibility/v1/chat/completions",
+    model: "command-a-03-2025",
+    body: (model: string) => ({ model, messages: [{ role: "user", content: "hi" }] }),
+  },

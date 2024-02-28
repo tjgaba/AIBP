@@ -366,3 +366,5 @@ const EXPORTER_LAST_ERROR_MAX_CHARS: usize = 256;
 /// it matches the cp-api ingestion contract (`config_hash` ≤ 128 chars)
 /// so a future hash-scheme change can't overflow the CP's column.
 const CONFIG_HASH_MAX_CHARS: usize = 128;
+
+/// On-the-wire shape of one exporter's delivery health (#519 D.2). Kept
