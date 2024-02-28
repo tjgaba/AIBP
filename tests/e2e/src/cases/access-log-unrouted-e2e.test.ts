@@ -54,3 +54,7 @@ const LOGGED: readonly Probe[] = [
   { label: "unrouted path", method: "GET", path: "/v1/no-such-route", auth: true, status: 404 },
   { label: "unrouted path, no credential", method: "POST", path: "/nothing/here", auth: false, status: 404 },
   { label: "wrong method on chat", method: "GET", path: "/v1/chat/completions", auth: true, status: 405 },
+  { label: "wrong method on files", method: "PUT", path: "/v1/files", auth: true, status: 405 },
+  { label: "wrong method on realtime", method: "POST", path: "/v1/realtime", auth: false, status: 405 },
+];
+

@@ -28,3 +28,6 @@ test("startup assertions retain an error between long logs and a backtrace", asy
     writeFileSync(2, "startup warning\\n".repeat(300));
     writeFileSync(2, 'Error: unsupported variable "request_id"\\n');
     writeFileSync(2, "backtrace frame\\n".repeat(300));
+    process.exit(1);
+  `);
+  await expect(spawnApp({ resourcesFile: '_format_version: "1"\n' })).rejects.toThrow(/unsupported variable.*request_id/);
