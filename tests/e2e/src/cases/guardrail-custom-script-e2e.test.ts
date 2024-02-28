@@ -89,3 +89,6 @@ async function startScreeningMock(): Promise<ScreeningMock> {
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     requests,
+    async close() {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
