@@ -425,3 +425,4 @@ struct EmbedDispatchSuccess {
     /// (we have authoritative usage data to attribute). `false` for the
     /// 501-NotImplemented branch where no upstream call was made.
     ///
+    /// Explicitly distinguished from `prompt_tokens == 0` so a future

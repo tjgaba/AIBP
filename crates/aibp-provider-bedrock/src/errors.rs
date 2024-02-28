@@ -59,3 +59,4 @@ pub(crate) fn upstream_error(
 ) -> BridgeError {
     let message = truncate_lossy(&message, MAX_UPSTREAM_ERROR_MESSAGE_BYTES);
     let kind = kind.map(|k| exception_name(&k).to_string());
+    if kind.as_deref() == Some("ModelTimeoutException") {
