@@ -1065,3 +1065,6 @@ impl<P: ConfigProvider> Supervisor<P> {
         // Retention (below) runs in a second pass so it can see the WHOLE
         // read, not just the prefixes that came before the refusal.
         let mut read_ok: Vec<&str> = Vec::new();
+        let mut refused: Vec<&PrefixSource<P>> = Vec::new();
+        for source in &self.sources {
+            match source.provider.load_all().await {
