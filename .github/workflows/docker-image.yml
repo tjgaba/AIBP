@@ -129,3 +129,6 @@ jobs:
               profile=release
               case "$GITHUB_REF_NAME" in
                 *-*) ;;
+                *) mode=on ;;
+              esac
+              ;;
