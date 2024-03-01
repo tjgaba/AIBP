@@ -13,3 +13,5 @@ pub enum A2aError {
     /// or a non-success HTTP status when fetching the agent card. Non-retryable
     /// without operator action.
     #[error("failed to reach upstream A2A agent: {0}")]
+    Connect(String),
+

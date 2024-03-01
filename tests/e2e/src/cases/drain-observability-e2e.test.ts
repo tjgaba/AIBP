@@ -75,3 +75,4 @@ function accessLogFor(output: string, requestId: string): string | undefined {
         line.includes(`request_id="${requestId}"`),
     );
 }
+
