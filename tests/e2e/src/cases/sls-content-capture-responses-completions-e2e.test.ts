@@ -120,3 +120,6 @@ async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<R
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
       "content-type": "application/json",
     },
+    body: JSON.stringify(body),
+  });
+}
