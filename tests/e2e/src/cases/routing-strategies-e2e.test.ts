@@ -123,3 +123,4 @@ describe("routing strategies and retry behavior e2e", () => {
             index: 0,
             message: { role: "assistant", content: "after retries" },
             finish_reason: "stop",
+          },
