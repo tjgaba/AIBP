@@ -24,3 +24,5 @@
 //! - [ ] D5.4 — Llama / Mistral / AI21 publisher dispatch
 //!
 //! # Multi-publisher single-entry model
+//!
+//! Google Vertex AI hosts several **publishers** (Google's own Gemini
