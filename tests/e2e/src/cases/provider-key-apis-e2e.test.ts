@@ -142,3 +142,7 @@ function callGateway(
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
       "content-type": "application/json",
     },
+    body: JSON.stringify(body),
+  });
+}
+

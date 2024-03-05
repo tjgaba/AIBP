@@ -208,3 +208,4 @@ observability:
     # Env: AIBP_OBSERVABILITY__METRICS__LABELS='{"aibp_request_ttft_seconds":["provider_key_name","model"]}'
     # labels:
     #   aibp_request_ttft_seconds:
+    #     - env_id
