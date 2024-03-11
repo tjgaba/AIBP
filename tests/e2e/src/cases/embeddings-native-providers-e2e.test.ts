@@ -69,3 +69,5 @@ async function startJsonUpstream(
     close: () =>
       new Promise<void>((resolve, reject) =>
         server.close((e) => (e ? reject(e) : resolve())),
+      ),
+  };

@@ -339,3 +339,5 @@ pub fn build_export_document(snapshot: &AibpSnapshot, reveal_secrets: bool) -> E
             |_, _, _| {},
             |doc, identity| {
                 let mut ctx = RedactionCtx {
+                    kind_token: "OIDC_PROVIDER",
+                    kind: "oidc_providers",

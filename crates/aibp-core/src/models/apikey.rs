@@ -175,3 +175,4 @@ pub struct ApiKey {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_routes: Option<Vec<String>>,
 
+    /// RFC 3339 timestamp after which the key stops authenticating.
