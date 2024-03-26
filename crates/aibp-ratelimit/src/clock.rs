@@ -34,3 +34,5 @@ pub struct TestClock {
 
 impl TestClock {
     pub fn new(initial_secs: u64) -> Self {
+        Self {
+            now: Arc::new(AtomicU64::new(initial_secs)),

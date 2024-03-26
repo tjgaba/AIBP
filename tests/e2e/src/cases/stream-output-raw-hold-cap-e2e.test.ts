@@ -145,3 +145,4 @@ const RESPONSES_PARTIAL_IMAGES = [
   ),
   JSON.stringify({
     type: "response.output_text.delta",
+    item_id: "msg_raw",
