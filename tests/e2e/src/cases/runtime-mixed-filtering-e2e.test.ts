@@ -42,3 +42,5 @@ describe("runtime mixed filtering e2e", () => {
           errorBody: { error: { message: "cooldown target failed", type: "server_error" } },
         },
         {
+          nonStreamBody: {
+            id: "cmpl-cooldown-recovered",

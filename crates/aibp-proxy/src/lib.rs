@@ -3635,3 +3635,5 @@ mod tests {
 
         let req = Request::builder()
             .method("POST")
+            .uri("/v1/chat/completions")
+            .header("authorization", "Bearer sk-caller")

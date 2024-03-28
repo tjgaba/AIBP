@@ -65,3 +65,7 @@ function chatStreamEvents(marker: string): string[] {
       usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
     }),
     "[DONE]",
+  ];
+}
+
+async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<Response> {

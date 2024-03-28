@@ -209,3 +209,7 @@ async fn aggregates_and_routes_across_upstreams() {
 async fn skips_failing_upstream_keeping_the_rest() {
     // One healthy upstream + one that fails every call. tools/list must still
     // return the healthy upstream's tools, not collapse to empty or error.
+    let gateway = McpGateway::new([
+        ("alpha".to_string(), bridge_to("alpha").await),
+        (
+            "down".to_string(),
