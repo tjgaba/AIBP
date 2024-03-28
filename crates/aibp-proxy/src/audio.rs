@@ -793,3 +793,4 @@ pub async fn speech(
                 &snapshot,
                 crate::operation::SPEECH,
                 &request_id,
+                &model_name,
