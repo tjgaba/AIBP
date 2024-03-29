@@ -604,3 +604,4 @@ pub struct PiiConfig {
 }
 
 fn default_pii_action() -> String {
+    "mask".to_owned()

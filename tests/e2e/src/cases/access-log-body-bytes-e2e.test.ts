@@ -103,3 +103,4 @@ describe("the access log reports request and response body sizes", () => {
     return u;
   };
 
+  beforeAll(async () => {
