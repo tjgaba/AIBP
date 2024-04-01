@@ -69,3 +69,6 @@ async function startEmbeddingMock(): Promise<{ baseUrl: string; close(): Promise
 describe.each([
   { expose: undefined, label: "default config" },
   { expose: true, label: "proxy.expose_debug_headers: true" },
+])("debug response headers ($label)", ({ expose }) => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

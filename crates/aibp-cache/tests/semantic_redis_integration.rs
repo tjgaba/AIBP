@@ -131,3 +131,4 @@ async fn nearest_above_threshold_round_trips() {
     assert_eq!(hit.response.message.content_str(), "a");
     assert!(hit.similarity > 0.999, "got {}", hit.similarity);
     // Remaining lifetime is reported for the backfill cap.
+    let remaining = hit
