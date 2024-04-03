@@ -49,3 +49,6 @@ type Kind = "audio" | "plain" | "zero";
 const modelName = (kind: Kind, stream: boolean) => `usage-${kind}${stream ? "-stream" : ""}`;
 
 /** The mock streams whenever it has stream events, so each mode gets its own. */
+function upstreamReporting(usage: Record<string, unknown>, stream: boolean) {
+  if (!stream) {
+    return startOpenAiUpstream({

@@ -162,3 +162,6 @@ impl BudgetIndex {
             .chain(by(&self.team_member, team_member))
             .chain(tags)
     }
+}
+
+#[derive(Default)]

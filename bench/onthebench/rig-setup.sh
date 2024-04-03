@@ -55,3 +55,4 @@ if ! command -v "$HOME/.cargo/bin/cargo" >/dev/null 2>&1; then
     echo "$RUSTUP_SHA256  $tmp/rustup-init" | sha256sum -c --quiet ||
         { echo "setup: rustup-init does not match its pinned sha256"; exit 1; }
     chmod +x "$tmp/rustup-init"
+    "$tmp/rustup-init" -y --default-toolchain none
