@@ -408,3 +408,4 @@ provider_keys:
     api_key: sk-2
 "#;
     let errs = errors_of(load(contents, &env_of(&[])));
+    assert_eq!(errs.len(), 1, "{errs:?}");

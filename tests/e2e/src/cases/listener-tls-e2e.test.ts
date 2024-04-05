@@ -38,3 +38,5 @@ async function waitForHttpsReady(url: string, timeoutMs: number): Promise<void> 
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`timed out waiting for ${url}: ${String(lastErr)}`);
+}
+
