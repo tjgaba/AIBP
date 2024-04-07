@@ -225,3 +225,6 @@ pub const A2A_PROTOCOL_HEADERS: &[&str] = &["a2a-version"];
 /// The inbound client headers `agent` forwards out of `client_headers`.
 ///
 /// `None` — a gateway operation with no calling request behind it — forwards
+/// nothing.
+pub fn forwarded_client_headers(
+    agent: &A2aAgent,

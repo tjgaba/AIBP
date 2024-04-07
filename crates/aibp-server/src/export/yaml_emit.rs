@@ -63,3 +63,7 @@ fn json_to_yaml(value: &Value) -> Yaml {
             for (key, child) in map {
                 hash.insert(Yaml::String(key.clone()), json_to_yaml(child));
             }
+            Yaml::Hash(hash)
+        }
+    }
+}

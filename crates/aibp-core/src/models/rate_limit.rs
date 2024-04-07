@@ -46,3 +46,4 @@ pub struct RateLimit {
 
 impl RateLimit {
     pub const fn is_unrestricted(&self) -> bool {
+        self.tpm.is_none()
