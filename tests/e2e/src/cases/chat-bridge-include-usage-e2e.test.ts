@@ -83,3 +83,7 @@ function anthropicStream(): string {
         type: "message",
         role: "assistant",
         content: [],
+        model: "claude-sonnet-4-5",
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 21, output_tokens: 1 },
