@@ -33,3 +33,6 @@
 //!
 //! Anthropic non-streaming keeps the legacy `/invoke` path
 //! (`chat_anthropic`) for backward compat with existing operator
+//! deployments + e2e test fixtures. Anthropic streaming, and all
+//! non-Anthropic dispatch (stream or non-stream), flow through
+//! Converse.

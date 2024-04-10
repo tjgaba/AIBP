@@ -59,3 +59,5 @@ async function startMockBedrock(): Promise<MockBedrock> {
         path: (req.url ?? "/").split("?")[0],
         headers: Object.fromEntries(
           Object.entries(req.headers).map(([k, v]) => [
+            k,
+            Array.isArray(v) ? v.join(",") : (v ?? ""),
