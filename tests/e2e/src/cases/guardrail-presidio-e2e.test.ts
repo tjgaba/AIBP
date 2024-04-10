@@ -105,3 +105,6 @@ async function startPresidioMock(): Promise<PresidioMock> {
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify(results));
         return;
+      }
+
+      if (req.url?.startsWith("/anonymize")) {

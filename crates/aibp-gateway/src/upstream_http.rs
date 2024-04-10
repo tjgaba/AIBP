@@ -194,3 +194,6 @@ pub(crate) fn apply_tls(
     for root in &material.roots {
         b = b.add_root_certificate(root.clone());
     }
+    if let Some(identity) = &material.identity {
+        b = b.identity(identity.clone());
+    }
