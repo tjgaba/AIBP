@@ -68,3 +68,7 @@ async function redisPing(url: string): Promise<boolean> {
  *  apart while both still point at ONE Redis. */
 function envEtcd(prefix: string, envId: string) {
   return {
+    endpoints: [ETCD_ENDPOINT],
+    prefix,
+    env_id: envId,
+  };
