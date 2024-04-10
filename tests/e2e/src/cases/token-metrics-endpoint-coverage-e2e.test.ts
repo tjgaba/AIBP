@@ -60,3 +60,4 @@ describe("token metrics endpoint coverage e2e", () => {
         provider_key_id: pk.id,
       });
     }
+    await seed.createApiKey({

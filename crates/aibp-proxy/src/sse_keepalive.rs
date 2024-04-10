@@ -33,3 +33,5 @@ pub fn init(interval: Option<Duration>) {
 
 /// The active interval, defaulting to `DownstreamConfig`'s 15s when
 /// [`init`] was never called (unit tests, embedded uses).
+pub(crate) fn interval() -> Option<Duration> {
+    *INTERVAL.get_or_init(|| Some(Duration::from_secs(15)))
