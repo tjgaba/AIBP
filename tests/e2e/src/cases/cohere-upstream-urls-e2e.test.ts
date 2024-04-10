@@ -52,3 +52,7 @@ const routes = [
     model: "command-a-03-2025",
     body: (model: string) => ({ model, messages: [{ role: "user", content: "hi" }] }),
   },
+  {
+    route: "embeddings",
+    path: "/v1/embeddings",
+    upstreamPath: "/compatibility/v1/embeddings",

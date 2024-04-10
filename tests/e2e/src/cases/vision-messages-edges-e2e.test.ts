@@ -87,3 +87,5 @@ const NON_STREAM_BODY = {
       finish_reason: "stop",
     },
   ],
+  usage: {
+    prompt_tokens: 4,
