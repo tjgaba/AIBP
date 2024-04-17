@@ -146,3 +146,4 @@ describe("semantic router member gates e2e", () => {
     await seed.createModel({
       display_name: displayName,
       provider: "openai",
+      model_name: "gpt-4o-mini",

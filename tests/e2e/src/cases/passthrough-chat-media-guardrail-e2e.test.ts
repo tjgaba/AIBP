@@ -124,3 +124,6 @@ const bufferedResponse = {
 const streamedResponse = [
   `data: ${JSON.stringify({
     id: "chat_media_stream",
+    object: "chat.completion.chunk",
+    model: "gpt-4o-mini",
+    choices: [
