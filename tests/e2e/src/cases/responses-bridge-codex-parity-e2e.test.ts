@@ -165,3 +165,5 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
   "parity-output-blocked": {
     streamEvents: [chunk({ content: `this carries ${FORBIDDEN_OUTPUT}` }), chunk({}, "stop", USAGE), "[DONE]"],
   },
+  "parity-namespace-call": {
+    nonStreamBody: {

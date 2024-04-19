@@ -68,3 +68,5 @@ async function startMockBedrock(): Promise<MockBedrock> {
     req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
     req.on("end", () => {
       const pm = pathRe.exec(req.url ?? "");
+      const am = credRe.exec(req.headers.authorization ?? "");
+      if (pm && am) {

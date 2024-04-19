@@ -1026,3 +1026,7 @@ const OPENAPI_JSON_BASE: &str = r##"{
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid admin key",
+            "content": {
