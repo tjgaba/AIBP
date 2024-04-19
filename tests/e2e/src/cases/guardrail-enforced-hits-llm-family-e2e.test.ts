@@ -207,3 +207,5 @@ describe("guardrail enforced hits on the LLM handler family", () => {
     sls = await startMockSls();
     app = await spawnApp({
       extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: "mock-akid",
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: "mock-secret",

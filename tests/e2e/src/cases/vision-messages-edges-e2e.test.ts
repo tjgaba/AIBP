@@ -89,3 +89,5 @@ const NON_STREAM_BODY = {
   ],
   usage: {
     prompt_tokens: 4,
+    completion_tokens: 4,
+    total_tokens: 8,
