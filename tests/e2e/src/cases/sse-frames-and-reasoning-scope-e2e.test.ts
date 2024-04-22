@@ -269,3 +269,6 @@ export async function checkInput(ctx) {
         input: "hi",
         stream: true,
       }),
+    });
+    expect(res.status).toBe(200);
+    // The whole document reaches the caller, not just its first line.
