@@ -65,3 +65,4 @@ impl LiveJwtBindings {
         {
             None => (None, false),
             Some(None) => (None, true),
+            Some(Some(id)) => (table.get_by_id(id), false),

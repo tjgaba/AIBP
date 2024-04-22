@@ -331,3 +331,7 @@ pub struct EmbedError {
     /// a vector count that does not match).
     pub error: Option<String>,
     /// The embedding model as the gateway's other logs name a model: its
+    /// current display name when the reference resolved, else the id or
+    /// alias as configured. For the log line only. `None` when the
+    /// embedder never got as far as resolving it.
+    pub model: Option<String>,
