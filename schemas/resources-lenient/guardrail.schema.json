@@ -455,3 +455,5 @@
           "minLength": 1,
           "type": "string"
         },
+        "hook_point": {
+          "allOf": [

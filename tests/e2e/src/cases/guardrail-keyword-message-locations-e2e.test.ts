@@ -144,3 +144,6 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
             },
             { role: "user", content: "Tell me about the weather." },
           ],
+        });
+      } catch (e) {
+        caught = e;
