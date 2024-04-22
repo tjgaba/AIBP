@@ -10,3 +10,4 @@
     "tags": {
       "additionalProperties": {
         "maxLength": 128,
+        "minLength": 1,

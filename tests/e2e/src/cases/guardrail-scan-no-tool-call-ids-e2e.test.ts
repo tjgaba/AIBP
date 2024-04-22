@@ -71,3 +71,7 @@ function chatReply(stream: boolean): string {
     });
   }
   const chunk = (delta: Record<string, unknown>, finish_reason: string | null = null) => ({
+    id: "chatcmpl-1",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "gpt-4o",

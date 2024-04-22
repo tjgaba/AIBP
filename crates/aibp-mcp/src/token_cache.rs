@@ -34,3 +34,4 @@ pub(crate) fn token_lifetime(expires_in: Option<u64>) -> Duration {
 }
 
 /// One cached upstream access token. Never printed: the struct deliberately
+/// has no `Debug` impl.

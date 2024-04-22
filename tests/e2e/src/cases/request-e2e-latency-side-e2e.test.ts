@@ -70,3 +70,4 @@ const RESPONSE = {
   usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
 };
 const RESPONSES_EVENTS = [
+  JSON.stringify({ type: "response.created", response: { ...RESPONSE, status: "in_progress", output: [] } }),
