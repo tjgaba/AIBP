@@ -33,3 +33,5 @@ function startUpstream(received: Received[]): Server {
           JSON.stringify({
             error: {
               message: "The 'stream_options' parameter is only allowed when 'stream' is enabled.",
+              type: "invalid_request_error",
+              param: "stream_options",

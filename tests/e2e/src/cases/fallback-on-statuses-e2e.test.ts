@@ -53,3 +53,5 @@ describe("fallback_on_statuses e2e: opt-in 4xx failover (#1012)", () => {
     healthy = await startOpenAiUpstream({
       nonStreamBody: {
         id: "cmpl-fos",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
