@@ -35,3 +35,4 @@ test("configuration replacement preserves held requests and accepts cancellation
     app = await spawnApp();
     const prefix = app.etcdPrefix;
     const provider = randomUUID();
+    const modelId = randomUUID();

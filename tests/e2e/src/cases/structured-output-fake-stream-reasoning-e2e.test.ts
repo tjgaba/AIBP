@@ -76,3 +76,7 @@ function parseNamedSse(raw: string): SseEvent[] {
 }
 
 function parseChatSse(raw: string): Array<Record<string, any>> {
+  return raw
+    .split("\n")
+    .filter((l) => l.startsWith("data: ") && l !== "data: [DONE]")
+    .map((l) => JSON.parse(l.slice(6)));

@@ -104,3 +104,6 @@ describe("responses streaming with monitor-mode output guardrail (AIBP-Cloud#101
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  let guardrailId: string | undefined;
+
