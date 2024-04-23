@@ -201,3 +201,6 @@ pub(crate) fn gemini_tools(
             None | Some(Value::Null) => {}
             Some(Value::String(s)) if s.is_empty() => {
                 let key = if json_schema {
+                    "parametersJsonSchema"
+                } else {
+                    "parameters"

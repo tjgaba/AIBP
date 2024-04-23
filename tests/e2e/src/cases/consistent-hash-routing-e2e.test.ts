@@ -85,3 +85,5 @@ describe("consistent-hash routing + priority tiers e2e", () => {
     extra: Record<string, unknown> = {},
   ): Promise<void> {
     if (!seed) throw new Error("seed client not initialized");
+    const providerKey = await seed.createProviderKey({
+      display_name: `${displayName}-pk`,

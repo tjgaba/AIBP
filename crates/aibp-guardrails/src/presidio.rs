@@ -256,3 +256,4 @@ impl PresidioGuardrail {
                 return Err(clock.fail(PresidioFailure::Timeout));
             };
             tracing::error!(
+                guardrail_name = %self.row_name,
