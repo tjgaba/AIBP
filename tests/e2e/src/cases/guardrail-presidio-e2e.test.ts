@@ -108,3 +108,6 @@ async function startPresidioMock(): Promise<PresidioMock> {
       }
 
       if (req.url?.startsWith("/anonymize")) {
+        const anonymizers = (body.anonymizers ?? {}) as Record<
+          string,
+          { type?: string }

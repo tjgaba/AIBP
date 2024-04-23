@@ -38,3 +38,6 @@ describe("retry_on_429 vs background ignore e2e", () => {
         },
         {
           status: 429,
+          errorBody: { error: { message: "request path 429", type: "rate_limit_error" } },
+        },
+        {

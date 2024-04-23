@@ -1061,3 +1061,7 @@ fn operation_span_name(record: &SinkRecord) -> String {
         (MCP_TOOL_CALL_METHOD, event.mcp_tool_name.as_str())
     } else if is_a2a(event) {
         ("invoke_agent", event.a2a_agent_name.as_str())
+    } else {
+        let operation = genai_operation_name(event).unwrap_or("unknown");
+        let target = if event.inbound_protocol == "passthrough" {
+            event.passthrough_route_name.as_str()
