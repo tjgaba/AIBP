@@ -49,3 +49,7 @@ describe("proxy.listeners e2e: HTTPS and plaintext HTTP side by side", () => {
       dispatcher: insecureAgent,
       headers: {
         authorization: `Bearer ${PLAINTEXT_KEY}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: MODEL,

@@ -57,3 +57,4 @@ impl EosOutputScan {
             upstream_model,
         }
     }
+

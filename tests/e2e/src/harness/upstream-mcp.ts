@@ -90,3 +90,5 @@ export async function startMcpUpstream(
   if (address === null || typeof address === "string") {
     throw new Error("mcp upstream: no listen address");
   }
+  return {
+    url: `http://127.0.0.1:${address.port}/mcp`,
