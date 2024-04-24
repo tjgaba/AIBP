@@ -334,3 +334,5 @@ impl AliyunTextModerationGuardrail {
             // region/endpoint (#773). Only the code: an RPC-layer error body is
             // untrusted free text that can quote the request back at us. A wrong
             // access-key SECRET answers `SignatureDoesNotMatch` with the whole
+            // StringToSign in `Message`, which embeds our percent-encoded
+            // `ServiceParameters` — i.e. the caller's prompt, plus the AccessKey

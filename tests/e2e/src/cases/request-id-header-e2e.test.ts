@@ -46,3 +46,4 @@ describe("data plane stamps x-aibp-request-id on every response", () => {
       display_name: "request-id-pk",
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
+    });
