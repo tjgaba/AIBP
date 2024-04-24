@@ -83,3 +83,4 @@ const anthropicEvents = (risky: boolean) => [
 ];
 
 const chatEvents = (risky: boolean) => [
+  JSON.stringify({
