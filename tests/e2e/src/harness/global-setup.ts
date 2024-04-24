@@ -28,3 +28,4 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
  * or `ctx.skip()`, which is right for a developer without etcd running
  * — but it means an unreachable cluster produces a GREEN run with those
  * files contributing nothing. With one shared cluster that was at least
+ * all-or-nothing and impossible to miss. Splitting the suite across four

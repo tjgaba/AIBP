@@ -49,3 +49,5 @@
           "default": "",
           "description": "Resource id of the registered MCP server (`mcp_servers/<id>`) this entry refers to. An id matching no registered server refers to nothing: the entry never matches, and the other entries are unaffected.",
           "type": "string"
+        },
+        "tool": {
