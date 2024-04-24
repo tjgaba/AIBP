@@ -106,3 +106,7 @@ pub fn strip_thought_signatures_in_body(body: &mut Value) {
 /// How a request that used the deprecated function-calling fields is
 /// answered, returned by [`legacy_functions_as_tools`].
 #[derive(Debug, Clone, Copy, Default)]
+#[must_use = "the reply must be rendered back in the shape the caller asked for"]
+pub struct LegacyFunctionCalling {
+    /// The caller declared `functions` (and no `tools`), so it reads the
+    /// answer's call from `message.function_call`.
