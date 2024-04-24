@@ -167,3 +167,7 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
   },
   "parity-namespace-call": {
     nonStreamBody: {
+      id: "chatcmpl-ns",
+      object: "chat.completion",
+      created: 1_700_000_000,
+      model: "relay-mini",

@@ -70,3 +70,6 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     const pk = await seed.createProviderKey({
+      display_name: "img-edits-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
