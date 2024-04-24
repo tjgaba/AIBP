@@ -62,3 +62,4 @@ describe("request metrics endpoint coverage e2e", () => {
       path_prefix: PT_PREFIX,
       target_url: `${upstream.baseUrl}/v1`,
       provider_key_id: pk.id,
+    });
