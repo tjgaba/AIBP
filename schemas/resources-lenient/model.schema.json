@@ -377,3 +377,7 @@
               "$ref": "#/definitions/EmbeddingFailureMode"
             }
           ],
+          "description": "`\"default\"` or `\"fail\"`."
+        },
+        {
+          "allOf": [

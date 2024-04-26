@@ -111,3 +111,5 @@ async function startPresidioMock(): Promise<PresidioMock> {
         const anonymizers = (body.anonymizers ?? {}) as Record<
           string,
           { type?: string }
+        >;
+        const operatorType = anonymizers.DEFAULT?.type;
