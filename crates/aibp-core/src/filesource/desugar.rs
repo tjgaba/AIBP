@@ -190,3 +190,5 @@ fn desugar_provider_key_ref(
 /// `passthrough_routes[].anonymous_key` (name) → `anonymous_key_id`
 /// (derived ids). Name references are the file-mode ergonomic form; an
 /// unknown name is a load error listing the candidates, so a typo can
+/// never become a route that 400s on every request at runtime.
+pub(crate) fn desugar_passthrough_route(
