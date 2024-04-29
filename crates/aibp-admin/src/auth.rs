@@ -52,3 +52,7 @@ fn extract_bearer(headers: &axum::http::HeaderMap) -> Result<String, AdminError>
     if let Some(auth) = headers.get(axum::http::header::AUTHORIZATION) {
         let s = auth.to_str().map_err(|_| AdminError::Unauthorized)?;
         if let Some(rest) = aibp_core::forwarded_headers::strip_bearer_scheme(s) {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                return Err(AdminError::Unauthorized);
+            }

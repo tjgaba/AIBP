@@ -158,3 +158,5 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
     upstreams.push(arkUpstream);
 
     runwayUpstream = await startOpenAiUpstream({
+      scriptedResponses: [
+        // submit → only the task id (no status → queued)

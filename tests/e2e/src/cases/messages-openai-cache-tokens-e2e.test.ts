@@ -91,3 +91,5 @@ function chunk(json: Record<string, unknown>): string {
     created: 1_700_000_000,
     model: "MiniMax-M3",
     ...json,
+  });
+}
