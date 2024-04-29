@@ -38,3 +38,7 @@ pub enum WatchEvent {
     },
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    #[error("etcd connection failed: {0}")]
+    Connect(String),

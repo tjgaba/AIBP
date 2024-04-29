@@ -61,3 +61,6 @@ async fn sentinel_query<T: redis::FromRedisValue>(
 /// Whether the sentinel is in TILT mode. A sentinel that finds its own
 /// timer ran more than two seconds late — a runner that descheduled it
 /// under load — stops acting for thirty seconds, failovers included, so
+/// a failover it accepted does not start until TILT ends.
+async fn sentinel_tilted(sentinel_url: &str) -> bool {
+    sentinel_query::<String>(sentinel_url, redis::cmd("INFO").arg("sentinel"))

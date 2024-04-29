@@ -215,3 +215,5 @@ export interface SpawnedApp {
    * Every bound proxy listener, in configured order. One element unless
    * `proxyListeners` asked for more.
    */
+  proxyUrls: string[];
+  adminUrl: string;
