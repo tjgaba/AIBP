@@ -64,3 +64,6 @@ async fn sentinel_query<T: redis::FromRedisValue>(
 /// a failover it accepted does not start until TILT ends.
 async fn sentinel_tilted(sentinel_url: &str) -> bool {
     sentinel_query::<String>(sentinel_url, redis::cmd("INFO").arg("sentinel"))
+        .await
+        .is_ok_and(|info| info.lines().any(|l| l.trim() == "sentinel_tilt:1"))
+}

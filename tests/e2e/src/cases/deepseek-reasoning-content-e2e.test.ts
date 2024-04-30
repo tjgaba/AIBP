@@ -59,3 +59,6 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
         choices: [
           {
             index: 0,
+            message: {
+              role: "assistant",
+              content: FINAL_ANSWER,
