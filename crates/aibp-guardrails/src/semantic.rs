@@ -359,3 +359,4 @@ impl SemanticGuardrail {
         &self,
         failure: EmbedError,
         started: std::time::Instant,
+        fail_open: bool,
