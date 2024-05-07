@@ -77,3 +77,4 @@ describe("status/models: etcd mode — equivalence with the admin endpoint", () 
         model: "gpt-4o-mini",
         choices: [
           {
+            index: 0,

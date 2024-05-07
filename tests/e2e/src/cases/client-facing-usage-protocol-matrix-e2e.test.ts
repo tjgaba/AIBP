@@ -117,3 +117,5 @@ const ANTHROPIC_STREAM_FRAMES = [
     type: "content_block_delta",
     index: 0,
     delta: { type: "text_delta", text: "ok" },
+  })}\n\n`,
+  `event: message_delta\ndata: ${JSON.stringify({

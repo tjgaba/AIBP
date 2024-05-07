@@ -157,3 +157,6 @@ async function startUpstream() {
 function frames(text: string): any[] {
   return text
     .split("\n")
+    .filter((l) => l.startsWith("data: "))
+    .map((l) => JSON.parse(l.slice(6)));
+}
