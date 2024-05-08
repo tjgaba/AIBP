@@ -101,3 +101,4 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
         clientInfo: { name: "mcp-anon-ids-e2e", version: "0.1" },
       },
     });
+    if (init.status === 200) {

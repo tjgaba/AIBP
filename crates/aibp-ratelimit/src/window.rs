@@ -56,3 +56,5 @@ impl FixedWindowCounter {
                 .saturating_sub(now_secs.saturating_sub(self.window_start));
             return WindowCheck::Full {
                 retry_after_secs: remainder.max(1),
+            };
+        }

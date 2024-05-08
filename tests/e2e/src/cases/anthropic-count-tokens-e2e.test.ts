@@ -48,3 +48,4 @@ const MODEL_ALIAS = "ct-e2e";
 
 describe("anthropic count_tokens e2e: /v1/messages/count_tokens through the DP (#418)", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;

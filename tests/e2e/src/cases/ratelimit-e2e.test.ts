@@ -44,3 +44,5 @@ describe("rate limit e2e: RPM=1 second call gets 429", () => {
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     const pk = await seed.createProviderKey({
+      display_name: "rl-e2e-pk",
+      secret: "sk-mock",
