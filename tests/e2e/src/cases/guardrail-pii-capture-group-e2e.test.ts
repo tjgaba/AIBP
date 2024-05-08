@@ -50,3 +50,5 @@ describe("pii capture-group + replacement e2e", () => {
   let upstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

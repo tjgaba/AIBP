@@ -89,3 +89,7 @@ pub fn unwrap(message: &mut Value) {
     };
     if !content.iter().any(is_json_tool) {
         return;
+    }
+    let real_calls_remain = content
+        .iter()
+        .any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use") && !is_json_tool(b));

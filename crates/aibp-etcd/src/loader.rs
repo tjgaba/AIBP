@@ -391,3 +391,4 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                 // The condition-tree caps, operator×dimension matrix and
                 // regex compilability are beyond the JSON Schema — the
                 // semantic hook rejects such rows inside
+                // `validate_and_parse`, BEFORE any accept accounting, so a
