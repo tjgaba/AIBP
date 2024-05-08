@@ -104,3 +104,5 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
         headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
       });
       if (res.status !== 200) return false;
+      const ids =
+        ((await res.json()) as { data?: Array<{ id?: string }> }).data?.map((m) => m.id) ?? [];
