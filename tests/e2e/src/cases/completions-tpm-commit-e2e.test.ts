@@ -60,3 +60,7 @@ describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({ nonStreamBody: EXACT_BODY });
