@@ -92,3 +92,4 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
       socket.send(
         JSON.stringify({
           type: "response.done",
+          response: {

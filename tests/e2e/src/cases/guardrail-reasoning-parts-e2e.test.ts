@@ -88,3 +88,4 @@ describe("input guardrails read replayed reasoning content parts", () => {
       path_prefix: "/reasoning-parts",
       target_url: `${upstream.baseUrl}/v1`,
       provider_key_id: pk.id,
+    });
