@@ -165,3 +165,5 @@ impl OpenaiModerationGuardrail {
         }
         if status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
             return Err(clock.fail(ModerationFailure::TooLarge));
+        }
+        if status.is_server_error() {
