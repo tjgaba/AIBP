@@ -1473,3 +1473,7 @@ pub fn translate_openai_tools_to_anthropic(
             anthropic_tool.insert("name".into(), name.into());
             if let Some(desc) = function.get("description") {
                 anthropic_tool.insert("description".into(), desc.clone());
+            }
+            if let Some(strict) = function.get("strict").filter(|v| !v.is_null()) {
+                anthropic_tool.insert("strict".into(), strict.clone());
+            }
