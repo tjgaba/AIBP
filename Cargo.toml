@@ -58,3 +58,6 @@ http = "1.2"
 # Direct because the proxy implements `Body` itself: the response body
 # carries the request's telemetry guards, and only a real implementation
 # can observe the first poll (AIBP-Cloud#1571). Already in the tree via
+# axum/hyper; this adds an edge, not a crate.
+http-body = "1"
+http-body-util = "0.1"

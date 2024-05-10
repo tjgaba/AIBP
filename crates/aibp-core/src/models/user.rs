@@ -18,3 +18,6 @@ use crate::resource::Resource;
 /// only to attribute requests and to match `tag:` rate-limit policy
 /// dimensions; it never uses either for authentication or routing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct User {
+    /// Display name of the member. An empty name is reported as `unknown`.
+    pub name: String,
