@@ -33,3 +33,5 @@
 //!
 //! # Why Azure-OpenAI is a separate `Adapter::AzureOpenai` family bridge
 //!
+//! 1. **Auth header differs** — Azure uses `api-key: <key>`, not
+//!    `Authorization: Bearer <key>`. The OpenAiBridge's header-builder

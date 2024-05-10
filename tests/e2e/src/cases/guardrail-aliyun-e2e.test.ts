@@ -77,3 +77,6 @@ async function startAliyunMock(): Promise<AliyunMock> {
       res.statusCode = 200;
       res.setHeader("content-type", "application/json");
       res.end(
+        JSON.stringify({
+          Code: 200,
+          Data: {

@@ -197,3 +197,6 @@ pub(crate) fn apply_tls(
     if let Some(identity) = &material.identity {
         b = b.identity(identity.clone());
     }
+    if !tls.verify {
+        b = b.danger_accept_invalid_certs(true);
+    }

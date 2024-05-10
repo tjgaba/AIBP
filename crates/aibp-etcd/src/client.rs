@@ -229,3 +229,7 @@ pub(crate) fn classify(err: &EtcdError) -> ConnectError {
             // is a call that ran out of time. `Unknown` and `Internal`
             // are what a connection broken mid-call surfaces as.
             // `Cancelled` and `Aborted` are what a peer or an
+            // intermediary resetting the stream produces — an ingress in
+            // front of etcd restarting looks like this — and
+            // `ResourceExhausted` is an etcd throttling a fleet of
+            // gateways that all restarted at once. None of them is an
