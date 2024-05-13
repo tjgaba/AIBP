@@ -65,3 +65,6 @@ pub async fn persist_dp_id_for_provisioning(
     Ok(())
 }
 
+async fn persist_dp_id(path: &str, id: &str) -> anyhow::Result<()> {
+    let path = PathBuf::from(path);
+    if let Some(parent) = path.parent() {

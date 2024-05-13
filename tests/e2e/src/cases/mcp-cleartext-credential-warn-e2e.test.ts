@@ -40,3 +40,7 @@ describe("mcp cleartext credential warning e2e", () => {
         params: {
           protocolVersion: "2025-11-25",
           capabilities: {},
+          clientInfo: { name: "cleartext-warn-e2e", version: "0.1" },
+        },
+      }),
+    });
