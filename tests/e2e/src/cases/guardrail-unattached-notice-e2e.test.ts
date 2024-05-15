@@ -77,3 +77,6 @@ describe("guardrail unattached notice", () => {
   // guardrail that never reached the snapshot. Blocking is a different
   // surface from the log line under test, and `chat` returns a status
   // rather than throwing, so a transport failure still surfaces as itself
+  // rather than as this timeout.
+  async function awaitInForce(probe: string): Promise<void> {
+    await waitConfigPropagation(async () => (await chat(probe)) === 422);
