@@ -51,3 +51,7 @@
             "null"
           ]
         }
+      },
+      "type": "object"
+    },
+    "PanelMember": {

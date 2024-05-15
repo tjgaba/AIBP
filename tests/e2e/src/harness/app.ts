@@ -217,3 +217,6 @@ export interface SpawnedApp {
    */
   proxyUrls: string[];
   adminUrl: string;
+  adminKey: string;
+  etcdPrefix: string;
+  /**
