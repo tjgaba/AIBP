@@ -324,3 +324,7 @@ impl ProviderKey {
             .resolve_addresses
             .as_deref()
             .filter(|addrs| !addrs.is_empty());
+        let resolve: Vec<(String, Vec<IpAddr>)> = match (addresses, self.base_hostname()) {
+            (Some(addrs), Some(host)) => vec![(host, addrs.to_vec())],
+            _ => Vec::new(),
+        };

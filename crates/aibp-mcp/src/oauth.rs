@@ -153,3 +153,5 @@ async fn fetch_token(cfg: &OAuthClientConfig) -> Result<(String, Duration), McpE
             "upstream OAuth token endpoint returned HTTP {status}"
         )));
     }
+
+    let token: TokenResponse = response.json().await.map_err(|_| {
