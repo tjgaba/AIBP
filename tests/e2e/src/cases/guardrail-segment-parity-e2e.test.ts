@@ -148,3 +148,6 @@ describe("guardrail segment parity e2e: /mcp", () => {
       kind: "aliyun_sls",
       endpoint: sls.url,
       project: SLS_PROJECT,
+      logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,
+      content_mode: "metadata_only",

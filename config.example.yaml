@@ -209,3 +209,6 @@ observability:
     # labels:
     #   aibp_request_ttft_seconds:
     #     - env_id
+    #     - endpoint
+    #     - model
+    #     - provider
