@@ -96,3 +96,4 @@ const INVOKE_STREAM = Buffer.concat(
     { type: "content_block_stop", index: 2 },
     { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 119 } },
     { type: "message_stop" },
+  ].map(invokeChunk),

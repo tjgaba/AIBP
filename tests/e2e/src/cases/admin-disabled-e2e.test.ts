@@ -92,3 +92,7 @@ describe("admin disabled, etcd source: gateway serves seeded-via-etcd config wit
   test("a request seeded only through etcd succeeds with the admin listener off", async (ctx) => {
     if (!etcdReachable || !app) {
       ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
