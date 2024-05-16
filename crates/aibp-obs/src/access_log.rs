@@ -225,3 +225,6 @@ pub struct AccessLog<'a> {
 /// Without it the line has NO marker for a cache hit, so a request served
 /// entirely out of Redis is indistinguishable from one that went to the
 /// provider except by the absence of fields that are also absent for other
+/// reasons. The two names match the usage event's `cache_status` /
+/// `cache_hit_layer` exactly, so a line and the row cp-api stores for the
+/// same `request_id` read the same way.

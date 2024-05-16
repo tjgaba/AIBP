@@ -71,3 +71,5 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
   wss.on("connection", (socket: WsSocket) => {
     socket.send(
       JSON.stringify({
+        type: "session.created",
+        event_id: "ev_created",
