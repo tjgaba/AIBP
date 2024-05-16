@@ -112,3 +112,6 @@ function sseData(raw: string): Record<string, any>[] {
     .split("\n")
     .filter((l) => l.startsWith("data: "))
     .map((l) => l.slice("data: ".length))
+    .filter((p) => p !== "[DONE]")
+    .map((p) => JSON.parse(p));
+}

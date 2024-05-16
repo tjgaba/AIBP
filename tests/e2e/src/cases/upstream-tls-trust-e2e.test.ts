@@ -64,3 +64,5 @@ interface Pki {
 
 /**
  * A throwaway CA and a leaf it signs for 127.0.0.1. Deliberately NOT
+ * self-signed at the leaf: the gateway must be shown to trust the *issuer*
+ * from `ca_file`, which a self-signed leaf would not distinguish from
