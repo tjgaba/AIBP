@@ -179,3 +179,4 @@ function responsesSilentThinkingStream(): string[] {
       type: "response.output_item.added",
       output_index: 0,
       item: { type: "reasoning", id: "rs_ttft", summary: [] },
+    }),
