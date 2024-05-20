@@ -27,3 +27,5 @@ pub enum McpError {
 }
 
 impl From<TokenExchangeFailure> for McpError {
+    fn from(failure: TokenExchangeFailure) -> Self {
+        McpError::TokenExchange(TokenExchangeError {

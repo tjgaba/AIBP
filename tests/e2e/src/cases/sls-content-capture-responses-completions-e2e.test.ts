@@ -123,3 +123,6 @@ async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<R
     body: JSON.stringify(body),
   });
 }
+
+describe("sls content capture e2e (AIBP-Cloud#947): /v1/responses + /v1/completions", () => {
+  let etcdReachable = false;

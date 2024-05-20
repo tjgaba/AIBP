@@ -71,3 +71,4 @@ function chatOverH2(session: http2.ClientHttp2Session): Promise<H2Response> {
 
 function getOverH2(session: http2.ClientHttp2Session, path: string): Promise<H2Response> {
   return new Promise((resolve, reject) => {
+    const stream = session.request({ ":method": "GET", ":path": path });
