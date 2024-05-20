@@ -31,3 +31,4 @@ class H(BaseHTTPRequestHandler):
             self.send_response(202); self.send_header("Content-Length", "0"); self.end_headers()
         elif method == "tools/list":
             self._json(200, {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}})
+        elif method == "tools/call":
