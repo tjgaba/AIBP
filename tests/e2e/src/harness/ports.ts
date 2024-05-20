@@ -19,3 +19,6 @@ import { createServer } from "node:net";
 // port, and within a process a port is never re-issued while a
 // previous owner may still be starting up. The only remaining
 // collision source is an unrelated external process, which the
+// bind-probe skips when static and `spawnApp`'s AddrInUse retry
+// absorbs when racing. The range sits below Linux's default ephemeral
+// range (32768+) so the kernel never assigns from it.

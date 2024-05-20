@@ -135,3 +135,5 @@
         ]
       },
       "then": {
+        "properties": {
+          "target_url": {

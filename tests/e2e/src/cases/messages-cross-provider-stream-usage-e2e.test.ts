@@ -68,3 +68,7 @@ const STREAM_WITH_TRAILING_USAGE = [
 const STREAM_NO_USAGE = [
   chunk({ choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] }),
   chunk({ choices: [{ index: 0, delta: { content: "hello from mog-6" }, finish_reason: null }] }),
+  chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+  "[DONE]",
+];
+

@@ -63,3 +63,7 @@ describe("request metrics endpoint coverage e2e", () => {
       target_url: `${upstream.baseUrl}/v1`,
       provider_key_id: pk.id,
     });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [MODEL],
+      allowed_routes: [PT_ROUTE],
