@@ -30,3 +30,5 @@ import {
 //
 // The batch has to write more than the pipe holds to mean anything: at
 // `info` the gateway emits an access-log line and a usage line per
+// request, a few hundred bytes each, so several hundred requests is
+// comfortably past 64 KiB.

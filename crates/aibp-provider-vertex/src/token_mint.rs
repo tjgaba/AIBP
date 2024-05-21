@@ -106,3 +106,7 @@ impl ServiceAccountKey {
     /// rotation that only touches the new field will serve the stale
     /// token for its full TTL.
     fn cache_key(&self) -> String {
+        credential_fingerprint(&[
+            &self.typ,
+            &self.private_key,
+            &self.client_email,

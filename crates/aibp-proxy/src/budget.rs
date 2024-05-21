@@ -165,3 +165,6 @@ impl BudgetIndex {
 }
 
 #[derive(Default)]
+pub(crate) struct LiveBudgetIndex {
+    cached: ArcSwapOption<BudgetIndex>,
+}
