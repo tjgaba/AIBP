@@ -73,3 +73,5 @@ async function startLakeraMock(): Promise<LakeraMock> {
         res.statusCode = 500;
         res.end("mock lakera outage");
         return;
+      }
+

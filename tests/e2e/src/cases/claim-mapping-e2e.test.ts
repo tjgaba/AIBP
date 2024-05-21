@@ -112,3 +112,6 @@ async function waitForSpan(
         a["aibp.request_id"] === requestId &&
         a["aibp.attempt_index"] !== undefined,
     );
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 50));
+  }

@@ -70,3 +70,7 @@ describe("mcp guardrails e2e: /mcp", () => {
     return { status: res.status, json };
   };
 
+  /** Spec-faithful per-operation handshake (the endpoint is stateless). */
+  const callTool = async (name: string, text: string): Promise<RpcReply> => {
+    await post({
+      jsonrpc: "2.0",

@@ -389,3 +389,4 @@ fn count_responses_prompt(bpe: &CoreBPE, body: &Value) -> u32 {
             n = n.saturating_add(enc(bpe, "user"));
             n = n.saturating_add(enc(bpe, text));
         }
+        Some(Value::Array(items)) => {
