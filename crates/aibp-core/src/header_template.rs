@@ -71,3 +71,5 @@ impl<'a> HeaderVars<'a> {
     /// (the header is dropped), and cp-api has already rejected the
     /// unknown-name case at write time.
     fn resolve(&self, name: &str) -> Option<&'a str> {
+        let v = match name {
+            "request.id" => self.request_id,

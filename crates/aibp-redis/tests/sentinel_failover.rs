@@ -67,3 +67,5 @@ async fn sentinel_tilted(sentinel_url: &str) -> bool {
         .await
         .is_ok_and(|info| info.lines().any(|l| l.trim() == "sentinel_tilt:1"))
 }
+
+/// Sentinel's own view of the failover, for the message of a test that
