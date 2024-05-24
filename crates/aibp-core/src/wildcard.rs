@@ -56,3 +56,6 @@ pub fn wildcard_matches(pattern: &str, candidate: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn trailing_star_captures_the_rest() {
+        assert_eq!(
