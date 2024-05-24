@@ -334,3 +334,4 @@ impl GenAiRequestParams {
             top_p: num(body.get("top_p")),
             stop_sequences: strings(body.get("stop")),
             frequency_penalty: num(body.get("frequency_penalty")),
+            presence_penalty: num(body.get("presence_penalty")),

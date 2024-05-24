@@ -145,3 +145,6 @@ pub(crate) fn http_status_error(
 }
 
 /// The `Retry-After` on a throttled or overloaded response, as the HTTP
+/// spec allows it: delta-seconds, or an HTTP date to wait until.
+///
+/// Read only for 429 and 503, the two statuses where it means "come back
