@@ -69,3 +69,6 @@ async fn sentinel_tilted(sentinel_url: &str) -> bool {
 }
 
 /// Sentinel's own view of the failover, for the message of a test that
+/// gave up on it.
+async fn sentinel_state(sentinel_url: &str, master: &str) -> String {
+    let info = sentinel_query::<String>(sentinel_url, redis::cmd("INFO").arg("sentinel"))

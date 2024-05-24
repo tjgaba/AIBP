@@ -151,3 +151,6 @@ describe("guardrail segment parity e2e: /mcp", () => {
       logstore: LOGSTORE,
       credential_ref: CREDENTIAL_REF,
       content_mode: "metadata_only",
+    });
+
+    // One MCP server per guardrail, all pointing at the same upstream, so

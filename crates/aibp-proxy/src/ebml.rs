@@ -89,3 +89,7 @@ pub(crate) fn duration_seconds(data: &[u8]) -> Option<f64> {
         return None;
     }
     let mut budget = MAX_ELEMENTS;
+    let segment = find_child(data, 0, data.len(), ID_SEGMENT, &mut budget)?;
+    let info = find_child(data, segment.0, segment.1, ID_INFO, &mut budget)?;
+
+    let mut duration: Option<f64> = None;
