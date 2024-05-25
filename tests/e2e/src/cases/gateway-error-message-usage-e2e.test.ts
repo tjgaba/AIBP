@@ -176,3 +176,5 @@ describe("gateway-side failures name themselves on the usage event", () => {
     leakyTranscript = await startOpenAiUpstream({
       nonStreamBody: { text: `here is ${FORBIDDEN}` },
     });
+    leakyAnthropic = await startOpenAiUpstream({ rawStreamFrames: LEAKY_ANTHROPIC_STREAM });
+    agent = await startA2aUpstream({ cardMount: "origin" });

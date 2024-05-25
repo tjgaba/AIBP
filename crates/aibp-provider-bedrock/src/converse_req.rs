@@ -168,3 +168,4 @@ fn additional_response_field_paths(req: &ChatFormat) -> Result<Option<Vec<String
             .map(Some)
             .ok_or_else(|| invalid("additionalModelResponseFieldPaths", WANT)),
         Some(_) => Err(invalid("additionalModelResponseFieldPaths", WANT)),
+    }

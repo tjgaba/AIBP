@@ -108,3 +108,6 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
       ctx.skip();
       return;
     }
+
+    // A document as a newer CP would write it: canonical api_key fields
+    // plus one this DP version has never heard of.

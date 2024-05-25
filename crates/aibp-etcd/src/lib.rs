@@ -22,3 +22,6 @@
 
 pub mod backoff;
 pub mod client;
+pub mod etcd_provider;
+pub mod key;
+pub mod loader;
