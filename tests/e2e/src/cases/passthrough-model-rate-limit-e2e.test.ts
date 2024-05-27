@@ -48,3 +48,4 @@ const VIDEO_MODEL = "pt-rl-video-model";
 const SYNTH_PATH = "api/v1/services/aigc/video-generation/video-synthesis";
 
 describe("passthrough e2e: body-model rate limiting on the raw tunnel", () => {
+  let app: SpawnedApp | undefined;

@@ -66,3 +66,6 @@ const STREAM_EVENTS = [
     type: "content_block_start",
     index: 0,
     content_block: { type: "text", text: "" },
+  }),
+  JSON.stringify({
+    type: "content_block_delta",

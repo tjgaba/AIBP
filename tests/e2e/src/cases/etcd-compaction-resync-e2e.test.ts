@@ -58,3 +58,7 @@ describe("etcd compaction behind a lagging watch", () => {
 
   beforeAll(async () => {
     etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    upstream = await startOpenAiUpstream();
+    relay = await startEtcdRelay();

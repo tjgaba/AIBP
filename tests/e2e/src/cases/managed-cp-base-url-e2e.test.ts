@@ -25,3 +25,6 @@ describe("managed.cp_base_url scheme handling", () => {
   // nothing reads the value) — the reject spec below is the one that
   // goes red without the fix.
   test("a scheme-less control-plane URL is accepted and the gateway boots", async () => {
+    let app: SpawnedApp | undefined;
+    try {
+      app = await spawnApp({
