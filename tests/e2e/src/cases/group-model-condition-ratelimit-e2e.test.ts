@@ -146,3 +146,5 @@ describe("group-referencing model conditions e2e (AIBP-Cloud#1267)", () => {
     await seedOpenAiModel("m-1267-b", b);
     await seedOpenAiModel("m-1267-c", c);
     groupMainId = (
+      await seed.createModel({
+        display_name: "grp-1267-main",
