@@ -183,3 +183,4 @@ pub struct ObjectStoreConfig {
     /// Which object-storage backend the bucket lives in.
     pub provider: ObjectStoreProvider,
 
+    /// Bucket for S3 or GCS, or container for Azure Blob, that receives exported files.
