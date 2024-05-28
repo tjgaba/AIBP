@@ -29,3 +29,4 @@ describe("/v1/messages output guardrail (#448)", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
