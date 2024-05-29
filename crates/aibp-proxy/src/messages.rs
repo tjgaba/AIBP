@@ -1810,3 +1810,4 @@ async fn anthropic_passthrough_dispatch(
             // Streaming: the end-of-stream closure owns the counts.
             output_redactions: crate::redact::RedactionCounts::new(),
             output_monitor_hits: Vec::new(),
+        })

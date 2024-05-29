@@ -130,3 +130,6 @@ pub struct PassthroughRoute {
     /// (`"authorization"`, `"x-trace-*"`). Empty — the default — overrides
     /// no stripping.
     ///
+    /// A header the caller sends more than once is forwarded with every
+    /// value preserved.
+    ///

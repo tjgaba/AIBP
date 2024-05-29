@@ -75,3 +75,6 @@ function startUpstream(): Server {
       const body = JSON.parse(raw || "{}") as Record<string, unknown>;
       const target = path.includes(":stream") ? path : String(body.model ?? "");
       res.writeHead(200, { "content-type": "text/event-stream" });
+      if (target.includes("gemini")) {
+        res.write(GEMINI_FIRST_FRAME);
+        if (target.includes("cut-error")) {
