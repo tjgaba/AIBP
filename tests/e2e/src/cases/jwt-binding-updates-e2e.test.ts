@@ -29,3 +29,6 @@ test("warmed JWT bindings follow key edits, revocation, ambiguity and claim fall
     const binding = await seed.createApiKey({
       key_hash: createHash("sha256").update("bound").digest("hex"), allowed_models: ["direct-model"],
       jwt_provider: "provider", jwt_subject: "subject",
+    });
+    // An ordinary final key proves each entire update has landed without exercising JWT resolution.
+    const applied = async () => {

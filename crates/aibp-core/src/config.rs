@@ -1390,3 +1390,7 @@ impl ObservabilityConfig {
     }
     const fn default_access_log() -> bool {
         true
+    }
+}
+
+/// Metric families the gateway no longer emits whose name an

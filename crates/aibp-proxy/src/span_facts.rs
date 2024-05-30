@@ -65,3 +65,4 @@ pub(crate) fn upstream_facts(
         };
         return Some(
             match pk.and_then(|p| upstream_base(model, p, &event.operation)) {
+                Some(base) => facts.with_base_url(&base),
