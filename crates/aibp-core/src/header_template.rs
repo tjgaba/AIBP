@@ -73,3 +73,6 @@ impl<'a> HeaderVars<'a> {
     fn resolve(&self, name: &str) -> Option<&'a str> {
         let v = match name {
             "request.id" => self.request_id,
+            "request.api_key.id" => self.api_key_id,
+            "request.api_key.name" => self.api_key_name,
+            "request.api_key.team_id" => self.api_key_team_id,
