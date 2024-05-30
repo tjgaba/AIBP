@@ -55,3 +55,4 @@ const CLI_CONNECT_POLICY: ConnectPolicy = ConnectPolicy {
 pub async fn run(args: ExportArgs) -> anyhow::Result<()> {
     if args.endpoints.iter().all(|e| e.trim().is_empty()) {
         anyhow::bail!("--etcd requires at least one endpoint");
+    }

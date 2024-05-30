@@ -108,3 +108,5 @@ const CASES: Case[] = [
       startOpenAiUpstream({
         nonStreamBody: {
           output: { embeddings: [{ index: 0, embedding: [0.3], type: "image" }] },
+          usage: {
+            input_tokens: 903,
