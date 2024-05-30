@@ -26,3 +26,5 @@ mod tests {
     fn reserved_query_params_covers_vertex_auth_keys() {
         // Vertex accepts `?key=<api-key>` (legacy / Gemini-API path)
         // and `?access_token=<bearer>` (OAuth path) on top of the
+        // Authorization header. An override block must not be able
+        // to inject either of these.

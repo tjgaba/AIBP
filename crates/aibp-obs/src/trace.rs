@@ -209,3 +209,6 @@ impl TraceClock {
             .saturating_add(self.base.elapsed().as_nanos().min(u64::MAX as u128) as u64)
     }
 }
+
+/// One upstream attempt's span identity and real dispatch boundaries.
+#[derive(Debug, Clone, Copy)]
