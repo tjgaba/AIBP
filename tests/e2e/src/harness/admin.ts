@@ -27,3 +27,5 @@ export class AdminClient {
       "GET",
       "/admin/v1/models",
     );
+    return entries.map((entry) => entry.value);
+  }
