@@ -28,3 +28,7 @@ hex.workspace = true
 tempfile.workspace = true
 # A real HTTP/2 server that completes the handshake, accepts the request
 # and then never answers it — the shape of an etcd that is reachable but
+# never confirms a call. See the `etcd_provider` tests.
+h2.workspace = true
+# Builds the responses that h2 server sends back — a trailers-only gRPC
+# error is how a test stands in for an etcd that answered and refused.
