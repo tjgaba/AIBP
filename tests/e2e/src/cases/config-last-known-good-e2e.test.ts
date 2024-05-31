@@ -88,3 +88,4 @@ describe("config last-known-good: rejected updates keep serving across resync an
     const pk = await seed.createProviderKey({
       display_name: "lkg-pk",
       secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,

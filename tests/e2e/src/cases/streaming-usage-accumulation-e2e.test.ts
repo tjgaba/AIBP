@@ -78,3 +78,4 @@ describe("streaming usage accumulation e2e: stream final usage == non-stream usa
   let app: SpawnedApp | undefined;
   let nonStreamUpstream: OpenAiUpstream | undefined;
   let streamUpstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
