@@ -80,3 +80,5 @@ pub enum ObsError {
     AlreadyInitialised,
 }
 
+/// Third-party log targets pinned below WARN. Applied after the
+/// configured level and after `RUST_LOG`, so they hold for these targets
