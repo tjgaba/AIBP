@@ -84,3 +84,4 @@ pub struct ClaimMapping {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub priority: u32,
 
+    /// Claim conditions, all of which must hold for the mapping to
