@@ -69,3 +69,5 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
     providerKeyId = pk.id;
     const model = (display_name: string) =>
       seed!.createModel({
+        display_name,
+        provider: "openai",

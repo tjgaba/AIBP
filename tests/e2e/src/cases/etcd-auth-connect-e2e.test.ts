@@ -69,3 +69,6 @@ function tcpAccepts(port: number, timeoutMs = 1_000): Promise<boolean> {
     sock.once("error", () => settle(false));
     sock.setTimeout(timeoutMs, () => settle(false));
   });
+}
+
+describe("etcd credentials: unreachable is waited out, refused is not", () => {
