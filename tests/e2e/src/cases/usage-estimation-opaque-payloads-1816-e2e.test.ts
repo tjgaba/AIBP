@@ -74,3 +74,4 @@ describe("usage estimation (AIBP-Cloud#1816): images and opaque payloads are not
   let messagesUpstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
