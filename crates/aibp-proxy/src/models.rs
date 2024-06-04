@@ -141,3 +141,4 @@ mod tests {
     use aibp_gateway::Hub;
     use aibp_provider_openai::OpenAiBridge;
     use axum::body::to_bytes;
+    use axum::http::{Request, StatusCode};

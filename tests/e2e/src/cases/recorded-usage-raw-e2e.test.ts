@@ -161,3 +161,4 @@ interface Called {
   text: string;
 }
 
+/** A `key=value` field of a log line. */

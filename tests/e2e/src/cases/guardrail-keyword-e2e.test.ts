@@ -60,3 +60,7 @@ describe("guardrail e2e: keyword block returns 422 and skips upstream", () => {
       allowed_models: ["gr-e2e"],
     });
     // In-process keyword blocklist. `hook_point: "input"` runs the
+    // check on the request payload before bridge dispatch — a match
+    // short-circuits with 422 and the upstream is never called.
+    await seed.createGuardrail({
+      name: "gr-e2e-keyword",
