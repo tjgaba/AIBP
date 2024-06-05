@@ -101,3 +101,5 @@ interface OtlpReceiver {
 async function startOtlpReceiver(): Promise<OtlpReceiver> {
   const spanAttrs: Array<Record<string, string>> = [];
   const errors: string[] = [];
+  const server: Server = createServer((req, res) => {
+    let raw = "";
