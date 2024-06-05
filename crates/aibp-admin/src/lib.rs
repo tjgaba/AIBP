@@ -498,3 +498,6 @@ async fn readyz(
     axum::extract::State(state): axum::extract::State<AdminState>,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
+    let config_block = state
+        .watch_status
+        .as_ref()

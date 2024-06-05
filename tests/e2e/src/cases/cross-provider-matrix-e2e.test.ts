@@ -77,3 +77,5 @@ describe("cross-provider matrix: OpenAI-compat upstreams", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    app = await spawnApp();
