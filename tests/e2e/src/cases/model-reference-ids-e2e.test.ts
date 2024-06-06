@@ -178,3 +178,4 @@ describe("model references by resource id", () => {
     // the recorded request bodies say which target actually served —
     // the ensemble sub-calls carry no response header to read.
     const direct = async (name: string) => {
+      const upstreamName = `up-${name}`;

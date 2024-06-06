@@ -336,3 +336,6 @@ impl AliyunTextModerationGuardrail {
             // access-key SECRET answers `SignatureDoesNotMatch` with the whole
             // StringToSign in `Message`, which embeds our percent-encoded
             // `ServiceParameters` — i.e. the caller's prompt, plus the AccessKey
+            // id. Logging the raw body therefore leaked every moderated prompt
+            // the moment someone fanned an access key wrong. `Code` is a symbolic
+            // error class from a closed vocabulary and structurally cannot carry
