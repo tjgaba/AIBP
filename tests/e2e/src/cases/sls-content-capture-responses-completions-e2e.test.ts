@@ -126,3 +126,6 @@ async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<R
 
 describe("sls content capture e2e (AIBP-Cloud#947): /v1/responses + /v1/completions", () => {
   let etcdReachable = false;
+  let responsesUpstream: OpenAiUpstream | undefined;
+  let responsesStreamUpstream: OpenAiUpstream | undefined;
+  let bridgeUpstream: OpenAiUpstream | undefined;

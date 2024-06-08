@@ -79,3 +79,5 @@ describe("metrics dimensions #890 e2e", () => {
       provider: "openai",
       model_name: "gpt-4o-mini",
       provider_key_id: stPk.id,
+    });
+

@@ -133,3 +133,7 @@
           "items": {
             "type": "string"
           },
+          "type": "array"
+        },
+        "param_constraints": {
+          "anyOf": [

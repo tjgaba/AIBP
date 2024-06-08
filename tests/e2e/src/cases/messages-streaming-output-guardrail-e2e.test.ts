@@ -49,3 +49,4 @@ describe("streaming /v1/messages output guardrail (#448)", () => {
       display_name: "msgstream-gr-pk",
       secret: "sk-anth-mock",
       api_base: upstream.baseUrl,
+    });
