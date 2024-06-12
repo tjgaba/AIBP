@@ -123,3 +123,4 @@
           "client_id",
           "token_url",
           "scopes",
+          "token_exchange_profile"
