@@ -31,3 +31,5 @@ pub(crate) fn reserved_sigv4_headers() -> &'static [&'static str] {
         // injecting the wrong value would break stream parsing.
         "x-amzn-bedrock-accept",
     ]
+}
+

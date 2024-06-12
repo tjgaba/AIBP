@@ -58,3 +58,4 @@ describe("default upstream base on the direct-HTTP routes e2e", () => {
   let app: SpawnedApp | undefined;
   let proxy: ConnectRecorder | undefined;
   let etcdReachable = false;
+
