@@ -42,3 +42,7 @@ describe("strict budget mode follows usage delivery", () => {
   const unhealthySeconds = async () =>
     sumMetric(await scrapeMetrics(app!.metricsUrl), "aibp_usage_delivery_unhealthy_seconds");
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

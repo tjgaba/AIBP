@@ -93,3 +93,5 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
         JSON.stringify({
           type: "response.done",
           response: {
+            output: [{ type: "message", content: [{ type: "text", text: REPLY }] }],
+            usage: { input_tokens: 2, output_tokens: 1 },
