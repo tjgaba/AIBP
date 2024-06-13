@@ -98,3 +98,7 @@ impl Hub {
     }
 
     /// Register a specialized (vendor-specific) bridge keyed on the
+    /// `ProviderKey.provider` vendor string. Overwrites any previous
+    /// entry for the same vendor key.
+    pub fn register_specialized(&self, provider: impl Into<String>, bridge: Arc<dyn Bridge>) {
+        self.specialized_bridges.insert(provider.into(), bridge);

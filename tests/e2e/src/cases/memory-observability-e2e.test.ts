@@ -171,3 +171,7 @@ const RESPONSES_SLOW = [
   JSON.stringify({
     type: "response.created",
     response: { id: "resp_mem", object: "response", status: "in_progress", model: "gpt-4o-mini", output: [] },
+  }),
+  ...Array.from({ length: 30 }, () =>
+    JSON.stringify({ type: "response.output_text.delta", item_id: "msg_mem", output_index: 0, content_index: 0, delta: TEXT }),
+  ),
