@@ -103,3 +103,6 @@ pub(crate) async fn read<S: AsyncRead + Unpin>(
 
     if !trusted.iter().any(|net| net.contains(&socket_peer.ip())) {
         return Err(Refused::Untrusted);
+    }
+
+    loop {

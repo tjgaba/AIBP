@@ -72,3 +72,4 @@ describe.each([
 ])("debug response headers ($label)", ({ expose }) => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let embed: Awaited<ReturnType<typeof startEmbeddingMock>> | undefined;

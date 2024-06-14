@@ -62,3 +62,5 @@ describe("etcd compaction behind a lagging watch", () => {
     if (!etcdReachable) return;
     upstream = await startOpenAiUpstream();
     relay = await startEtcdRelay();
+    await relay.release();
+  });
