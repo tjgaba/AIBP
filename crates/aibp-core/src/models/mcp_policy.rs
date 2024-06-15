@@ -74,3 +74,6 @@ pub struct McpPolicy {
     ///
     /// It cannot express "every server": each entry names one server
     /// exactly and `server_id` is never a glob, so an enumeration of the
+    /// servers registered today silently fails to cover one registered
+    /// tomorrow. To allow (or deny) every server, present and future,
+    /// leave this absent and use the name form's `"*"`.
