@@ -303,3 +303,4 @@ describe("function calling on Vertex's native Gemini wire", () => {
       messages: [{ role: "user", content: "Weather in Paris and Rome?" }],
       tools: [WEATHER_TOOL],
       stream: true,
+    });

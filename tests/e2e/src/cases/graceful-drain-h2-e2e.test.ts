@@ -74,3 +74,6 @@ function getOverH2(session: http2.ClientHttp2Session, path: string): Promise<H2R
     const stream = session.request({ ":method": "GET", ":path": path });
     let status = 0;
     const chunks: Buffer[] = [];
+    stream.on("response", (headers) => {
+      status = Number(headers[":status"] ?? 0);
+    });

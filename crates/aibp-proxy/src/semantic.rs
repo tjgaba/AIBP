@@ -319,3 +319,5 @@ pub(crate) async fn resolve(
             )?;
             // `x-aibp-route` reports the route that actually served the
             // request: a winner displaced by its target's gates is a
+            // fall-through to `default`, not a served route.
+            let name = (!fell_back).then(|| semantic.routes[i].name.clone());
