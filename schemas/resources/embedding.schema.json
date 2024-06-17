@@ -7,3 +7,4 @@
       "description": "Output vector dimensionality. Used to validate vectors, key the example-vector cache, and (for endpoints that support it) request a reduced output size.",
       "format": "uint32",
       "minimum": 1.0,
+      "type": "integer"

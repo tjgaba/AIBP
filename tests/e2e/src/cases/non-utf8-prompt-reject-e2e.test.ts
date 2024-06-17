@@ -31,3 +31,4 @@ const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
 
+/** Raw multipart body with an invalid-UTF-8 `prompt` part (0xFF prefix

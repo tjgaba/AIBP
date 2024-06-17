@@ -93,3 +93,7 @@ pub(crate) fn duration_seconds(data: &[u8]) -> Option<f64> {
     let info = find_child(data, segment.0, segment.1, ID_INFO, &mut budget)?;
 
     let mut duration: Option<f64> = None;
+    let mut scale = DEFAULT_TIMECODE_SCALE;
+    let mut pos = info.0;
+    while pos < info.1 {
+        if budget == 0 {
