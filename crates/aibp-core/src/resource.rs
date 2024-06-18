@@ -41,3 +41,6 @@ pub trait Resource: Send + Sync + 'static {
 ///
 /// Cheap to clone (fields are small / already Arc'd for nested payloads).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResourceEntry<T> {
+    pub id: String,
+    pub value: T,

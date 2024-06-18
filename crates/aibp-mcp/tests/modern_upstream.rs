@@ -106,3 +106,5 @@ async fn stub_mcp(
             .into_response()
     };
     match method.as_str() {
+        "initialize" => {
+            stub.recorder.initialize.fetch_add(1, Ordering::SeqCst);

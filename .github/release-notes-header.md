@@ -18,3 +18,4 @@ __ROLLING_TAGS__
 ---
 
 <!-- ─────────────────────────────────────────────────────────────────────────
+     RELEASE NOTES — polish this section before publishing, then delete this
