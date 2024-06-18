@@ -180,3 +180,5 @@ function responsesSilentThinkingStream(): string[] {
       output_index: 0,
       item: { type: "reasoning", id: "rs_ttft", summary: [] },
     }),
+    ...Array.from({ length: QUIET_FRAMES - 1 }, () =>
+      JSON.stringify({ type: "response.in_progress", response: { id: "resp_ttft" } }),
