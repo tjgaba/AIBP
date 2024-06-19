@@ -68,3 +68,4 @@ const BASE64_VECTOR = "zczMPc3MzL3NzEw+zcxMPgAAAL8=";
 
 const FLOAT_RESPONSE = {
   object: "list",
+  model: "text-embedding-3-small",

@@ -224,3 +224,7 @@ fn match_conditional_layer(
     let mut bucket_key = format!("policy:v2:{policy_entry_id}");
     for dim in group_by {
         let value = input.get_group_by(dim)?;
+        bucket_key = format!("{bucket_key}:{dim}={}", escape_bucket_segment(value));
+    }
+    let limits = policy.limits.clone()?;
+    if limits.is_unrestricted() {
