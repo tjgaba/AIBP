@@ -92,3 +92,7 @@ const NON_STREAM_BODY = {
     completion_tokens: 4,
     total_tokens: 8,
   },
+};
+
+describe("vision messages edges e2e: multi-image, detail param, mixed-source", () => {
+  let app: SpawnedApp | undefined;

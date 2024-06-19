@@ -73,3 +73,4 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
       JSON.stringify({
         type: "session.created",
         event_id: "ev_created",
+        session: sessionObject,
