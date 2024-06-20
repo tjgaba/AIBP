@@ -23,3 +23,6 @@ pub enum CacheError {
 pub enum CacheOutcome {
     Hit,
     Miss,
+}
+
+impl CacheOutcome {
