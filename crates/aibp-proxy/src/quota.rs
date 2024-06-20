@@ -221,3 +221,6 @@ fn match_conditional_layer(
         .iter()
         .collect();
     group_by.sort_by_key(|dim| dim.canonical_rank());
+    let mut bucket_key = format!("policy:v2:{policy_entry_id}");
+    for dim in group_by {
+        let value = input.get_group_by(dim)?;

@@ -37,3 +37,5 @@ describe("etcdEndpoint", () => {
       // and etcd.ts owns the single-endpoint fallback and the
       // fork-to-cluster mapping. Anything else is the bug this catches.
       if (
+        file.endsWith(join("harness", "forks.ts")) ||
+        file.endsWith(join("harness", "etcd.ts")) ||
