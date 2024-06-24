@@ -333,3 +333,5 @@ pub async fn fetch_urls(
 pub fn enabled() -> bool {
     settings().enabled
 }
+
+fn dedupe(urls: Vec<MediaUrl>, uses: impl Fn(&str) -> usize) -> Vec<Wanted> {

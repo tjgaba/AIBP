@@ -106,3 +106,7 @@ describe("global pricing e2e: pricing documents drive least_cost", () => {
       if (res.status !== 200) return false;
       const ids =
         ((await res.json()) as { data?: Array<{ id?: string }> }).data?.map((m) => m.id) ?? [];
+      return names.every((n) => ids.includes(n));
+    });
+  }
+

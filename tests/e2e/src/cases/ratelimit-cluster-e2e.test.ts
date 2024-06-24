@@ -255,3 +255,7 @@ describe("rate limit is shared across replicas with backend=redis (#798)", () =>
     const first = await chatRequest(appA.proxyUrl, model);
     expect(first.status).toBe(200);
     await first.body?.cancel();
+
+    // Different process, shared Redis counter → already over the cap.
+    const second = await chatRequest(appB.proxyUrl, model);
+    expect(second.status).toBe(429);
