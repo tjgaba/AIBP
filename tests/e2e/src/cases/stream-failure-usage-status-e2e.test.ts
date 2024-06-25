@@ -136,3 +136,6 @@ const RESPONSES_FAILED_FRAMES = [
 // different message. The error event is the stream's first failure, so its
 // message is the one the row must carry.
 const NESTED_ERROR_MESSAGE = "The deployment hit an internal error while generating.";
+const NESTED_ERROR_FRAME = sseFrame("error", {
+  type: "error",
+  sequence_number: 2,

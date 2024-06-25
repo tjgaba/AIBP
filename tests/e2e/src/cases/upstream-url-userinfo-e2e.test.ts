@@ -21,3 +21,7 @@ const MODEL = "azure-userinfo";
 
 describe("configured upstream URL with userinfo is used as configured", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
