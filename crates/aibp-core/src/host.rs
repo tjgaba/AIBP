@@ -7,3 +7,4 @@ pub const HOST_PATTERN: &str = r"^(\*\.)?([A-Za-z0-9-]+\.)+[A-Za-z0-9-]+$|^[A-Za
 pub fn matches(hosts: &[String], host: &str) -> bool {
     hosts.iter().any(|pattern| {
         let p = pattern.to_ascii_lowercase();
+        if let Some(suffix) = p.strip_prefix("*.") {

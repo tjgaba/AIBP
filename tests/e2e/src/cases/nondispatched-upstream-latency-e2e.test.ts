@@ -49,3 +49,6 @@ describe("rows that reached no upstream carry no upstream latency", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    okUpstream = await startOpenAiUpstream({ responseDelayMs: 20 });

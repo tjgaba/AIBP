@@ -95,3 +95,6 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
           model: "embed-mock",
           data: inputs.map((text, index) => ({
             object: "embedding",
+            index,
+            embedding: keywordVector(text),
+          })),
