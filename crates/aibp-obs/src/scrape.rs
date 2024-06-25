@@ -127,3 +127,5 @@ fn hand_over(
     runtime: &tokio::runtime::Handle,
     sender: &mpsc::Sender<Result<Bytes, std::io::Error>>,
     piece: Bytes,
+) -> bool {
+    // The timeout is built INSIDE the block, where the runtime context

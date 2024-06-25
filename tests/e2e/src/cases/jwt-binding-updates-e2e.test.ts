@@ -32,3 +32,7 @@ test("warmed JWT bindings follow key edits, revocation, ambiguity and claim fall
     });
     // An ordinary final key proves each entire update has landed without exercising JWT resolution.
     const applied = async () => {
+      const secret = `sk-ready-${randomUUID()}`;
+      await seed.update("api_keys", marker, { key_hash: createHash("sha256").update(secret).digest("hex"), allowed_models: [] });
+      const proxy = new ProxyClient(app!.proxyUrl, secret);
+      await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
