@@ -228,3 +228,6 @@ pub const A2A_PROTOCOL_HEADERS: &[&str] = &["a2a-version"];
 /// nothing.
 pub fn forwarded_client_headers(
     agent: &A2aAgent,
+    client_headers: Option<&http::HeaderMap>,
+) -> Vec<(HeaderName, HeaderValue)> {
+    let Some(client) = client_headers else {

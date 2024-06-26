@@ -223,3 +223,7 @@ fn is_ensemble(snap: &AibpSnapshot, requested_model: &str) -> bool {
 /// The upstream a request had committed to when it FAILED, recovered from
 /// the request's attribution cell.
 ///
+/// A handler's failure branch holds a `ProxyError`, which carries no
+/// upstream identity, so every failed request used to emit
+/// [`Upstream::default()`] — `provider="unknown"`, no ProviderKey — even
+/// when it had reached a real provider and been answered 5xx. That split
