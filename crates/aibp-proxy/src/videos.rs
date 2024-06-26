@@ -1316,3 +1316,6 @@ async fn poll_task(
 /// The gateway issues `GET <url>` with the provider bearer injected (the same
 /// credential the submit used; it never reaches the client), then — crucially
 /// — checks the upstream status BEFORE constructing any streaming body: a
+/// non-2xx (403 expired/not-ready, 404, …) is read as a small body, mapped to
+/// a typed [`ProxyError`], and returned as a JSON error envelope. It must
+/// never be streamed back to the client labelled `video/mp4`.

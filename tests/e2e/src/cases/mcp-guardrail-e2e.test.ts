@@ -74,3 +74,6 @@ describe("mcp guardrails e2e: /mcp", () => {
   const callTool = async (name: string, text: string): Promise<RpcReply> => {
     await post({
       jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
