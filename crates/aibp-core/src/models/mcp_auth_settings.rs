@@ -159,3 +159,6 @@ pub struct McpAnonymousAccess {
     /// Whether the aggregated `/mcp` endpoint ALSO serves anonymous
     /// callers. It exposes the same allowlisted servers, under their
     /// `<server>__<tool>` namespaced names. It cannot stand in for the
+    /// allowlist: with no server allowlisted the aggregated entry stays
+    /// closed whatever this says, the same way every scoped entry does.
+    ///

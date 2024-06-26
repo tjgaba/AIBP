@@ -68,3 +68,7 @@ describe("sse line terminators e2e: a CR-framed upstream is read like any other"
       model_name: "provider-model-v1",
       provider_key_id: pk.id,
     });
+    await seed!.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },

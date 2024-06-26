@@ -62,3 +62,5 @@ describe("unsupported capability e2e: an adapter that lacks the operation answer
       api_base: upstream.baseUrl,
       provider: "anthropic",
       adapter: "anthropic",
+    });
+    await seed.createModel({
