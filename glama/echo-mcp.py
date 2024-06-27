@@ -32,3 +32,5 @@ class H(BaseHTTPRequestHandler):
         elif method == "tools/list":
             self._json(200, {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}})
         elif method == "tools/call":
+            text = req.get("params", {}).get("arguments", {}).get("text", "")
+            self._json(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": text}]}})
