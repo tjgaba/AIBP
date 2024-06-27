@@ -22,3 +22,6 @@ pub async fn get_observability_exporter(
     _auth: AdminAuth,
     Path(id): Path<String>,
     State(state): State<AdminState>,
+) -> Result<Json<ResourceEntry<ObservabilityExporter>>, AdminError> {
+    let entry = state
+        .store
