@@ -32,3 +32,7 @@ import {
 // `info` the gateway emits an access-log line and a usage line per
 // request, a few hundred bytes each, so several hundred requests is
 // comfortably past 64 KiB.
+
+const PLAINTEXT = "sk-log-backpressure";
+const KEY_HASH = createHash("sha256").update(PLAINTEXT).digest("hex");
+const REQUESTS = 600;
