@@ -50,3 +50,7 @@ case "$answer" in
     cat "$body"; exit 0 ;;
   conn)
     # A paginated listing has printed its earlier pages before a later one
+    # fails; those rows are not in the listing that later succeeds.
+    $headers || cat "$FIXTURE/$pkg.leak"
+    echo "Get \"https://api.github.com/x\": read tcp 10.0.0.1:443: connection reset by peer" >&2; exit 1 ;;
+  *)

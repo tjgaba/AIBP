@@ -28,3 +28,6 @@ pub struct AdminState {
     pub health_tracker: Option<Arc<HealthTracker>>,
     /// Shared in-process runtime status tracker from the proxy. Used by
     /// `/admin/v1/models/status` to report direct-model runtime state.
+    pub runtime_status_tracker: Option<Arc<ModelRuntimeStatusTracker>>,
+    /// Watch supervisor's freshness state. When wired, the
+    /// `/admin/v1/health` endpoint includes etcd revision +

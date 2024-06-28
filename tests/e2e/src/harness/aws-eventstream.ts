@@ -37,3 +37,6 @@ function stringHeader(name: string, value: string): Buffer {
 
 /** One `:message-type: event` frame carrying a JSON payload. */
 export function eventStreamFrame(eventType: string, payload: unknown): Buffer {
+  const headers = Buffer.concat([
+    stringHeader(":event-type", eventType),
+    stringHeader(":content-type", "application/json"),
