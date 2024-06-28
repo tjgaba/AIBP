@@ -328,3 +328,7 @@ impl ProviderKey {
             (Some(addrs), Some(host)) => vec![(host, addrs.to_vec())],
             _ => Vec::new(),
         };
+        if tls.is_none() && resolve.is_empty() {
+            return None;
+        }
+        Some(UpstreamConnection { tls, resolve })

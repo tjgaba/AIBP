@@ -103,3 +103,6 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
   const errors: string[] = [];
   const server: Server = createServer((req, res) => {
     let raw = "";
+    req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
+    req.on("end", () => {
+      try {

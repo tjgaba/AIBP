@@ -1394,3 +1394,4 @@ impl ObservabilityConfig {
 }
 
 /// Metric families the gateway no longer emits whose name an
+/// `observability.metrics.labels` entry may still carry: accepted and

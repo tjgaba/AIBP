@@ -228,3 +228,5 @@ fn match_conditional_layer(
     }
     let limits = policy.limits.clone()?;
     if limits.is_unrestricted() {
+        return None;
+    }
