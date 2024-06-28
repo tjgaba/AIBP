@@ -63,3 +63,5 @@ pub(crate) fn upstream_error(
         return BridgeError::Timeout {
             elapsed_ms: started.elapsed().as_millis() as u64,
             cause: message,
+        };
+    }

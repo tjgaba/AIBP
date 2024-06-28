@@ -63,3 +63,7 @@ async function startFailingBedrock(): Promise<{ url: string; server: Server }> {
     req.resume();
     req.on("end", () => {
       const id = /\/guardrail\/([^/]+)\//.exec(req.url ?? "")?.[1] ?? "";
+      const failure = FAILURES[id] ?? { status: 500, type: "InternalServerException" };
+      res.writeHead(failure.status, {
+        "content-type": "application/json",
+        "x-amzn-errortype": failure.type,
