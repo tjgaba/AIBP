@@ -41,3 +41,6 @@ describe("harness port allocator", () => {
     } finally {
       await close(squatter);
     }
+  });
+});
+
