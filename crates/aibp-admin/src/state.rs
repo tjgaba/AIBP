@@ -31,3 +31,4 @@ pub struct AdminState {
     pub runtime_status_tracker: Option<Arc<ModelRuntimeStatusTracker>>,
     /// Watch supervisor's freshness state. When wired, the
     /// `/admin/v1/health` endpoint includes etcd revision +
+    /// snapshot age so operators can detect a frozen / wedged config

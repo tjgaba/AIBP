@@ -65,3 +65,4 @@ describe("cache policy e2e: identical request hits cache", () => {
       name: "cache-e2e-policy",
       enabled: true,
       applies_to: "all",
+    });
