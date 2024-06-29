@@ -577,3 +577,6 @@ pub struct UsageEvent {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub redacted_entity_counts: std::collections::BTreeMap<String, u32>,
 
+    /// What each `enforcement_mode: monitor` guardrail WOULD have done to
+    /// this request (AIBP-Cloud#562): one entry per suppressed Block
+    /// (`would_block`, with a code-owned kind/outcome summary) or suppressed

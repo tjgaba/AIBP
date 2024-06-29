@@ -22,3 +22,7 @@ import { createServer } from "node:net";
 // bind-probe skips when static and `spawnApp`'s AddrInUse retry
 // absorbs when racing. The range sits below Linux's default ephemeral
 // range (32768+) so the kernel never assigns from it.
+
+const RANGE_BASE = 21000;
+const RANGE_SIZE = 800;
+// Exported so vitest.config.ts can cap fork concurrency at it: a fork

@@ -37,3 +37,7 @@
 /// never restored: raising a priority back DOES need `CAP_SYS_NICE` or
 /// `RLIMIT_NICE` headroom, which a container image does not have. Every
 /// caller therefore demotes a thread it owns for the duration of that
+/// thread's life ([`run_demoted`] gives one out per unit of work).
+pub fn demote_current_thread() {
+    #[cfg(target_os = "linux")]
+    {
