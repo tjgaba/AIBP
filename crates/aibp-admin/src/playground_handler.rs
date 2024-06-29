@@ -67,3 +67,6 @@ mod tests {
     use aibp_proxy::ProxyState;
 
     fn admin_cfg() -> AdminConfig {
+        AdminConfig {
+            enabled: true,
+            addr: "127.0.0.1:0".into(),

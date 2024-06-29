@@ -141,3 +141,5 @@ const UNTERMINATED_TAIL_STREAM = [
   UNTERMINATED_TAIL_JSON.slice(150_000),
 ];
 
+// This malformed frame is fully terminated, so the SSE splitter returns it
+// without an overflow marker. Its raw bytes still exceed the hold-back cap
