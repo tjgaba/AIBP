@@ -70,3 +70,7 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
     await app?.exit();
     await Promise.all(upstreams.map((u) => u.close()));
   });
+
+  test("OpenAI provider: caller receives upstream Responses body byte-for-byte", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();

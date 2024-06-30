@@ -115,3 +115,6 @@ async function waitForSpan(
     if (hit) return hit;
     await new Promise((r) => setTimeout(r, 50));
   }
+  throw new Error(`no usage span for request_id=${requestId}`);
+}
+
