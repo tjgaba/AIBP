@@ -13,3 +13,5 @@ use crate::auth::AdminAuth;
 use crate::error::AdminError;
 use crate::state::AdminState;
 
+pub async fn list_mcp_servers(
+    _auth: AdminAuth,

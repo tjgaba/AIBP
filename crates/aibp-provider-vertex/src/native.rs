@@ -40,3 +40,7 @@ impl VertexBridge {
             model,
             &[
                 ctx.provider_key.api_base.as_deref().unwrap_or(""),
+                &creds.project,
+                &creds.region,
+            ],
+            || {

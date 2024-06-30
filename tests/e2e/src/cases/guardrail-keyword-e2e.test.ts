@@ -64,3 +64,5 @@ describe("guardrail e2e: keyword block returns 422 and skips upstream", () => {
     // short-circuits with 422 and the upstream is never called.
     await seed.createGuardrail({
       name: "gr-e2e-keyword",
+      enabled: true,
+      hook_point: "input",

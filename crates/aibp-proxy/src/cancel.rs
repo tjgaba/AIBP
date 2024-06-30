@@ -95,3 +95,4 @@ impl Phase {
     /// body phase, and is built beside it on the head phase.
     pub(crate) fn message(self) -> &'static str {
         match self {
+            Phase::BeforeHead => CANCELLED_BEFORE_HEAD,
