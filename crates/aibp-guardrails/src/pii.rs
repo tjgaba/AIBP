@@ -279,3 +279,7 @@ fn china_id_checksum(s: &str) -> bool {
 /// Luhn check for payment-card numbers.
 fn luhn_checksum(s: &str) -> bool {
     let mut sum = 0u32;
+    let mut double = false;
+    for b in s.bytes().rev() {
+        if !b.is_ascii_digit() {
+            return false;

@@ -87,3 +87,4 @@ describe("a refused request shape is described as a request error", () => {
         access_token: "ya29.caller-shape-refusal",
         project: "proj-e2e",
         region: "us-central1",
+      }),
