@@ -26,3 +26,5 @@ pub enum CacheOutcome {
 }
 
 impl CacheOutcome {
+    pub fn as_header_value(self) -> &'static str {
+        match self {

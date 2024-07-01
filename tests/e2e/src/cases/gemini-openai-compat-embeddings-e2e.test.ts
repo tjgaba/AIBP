@@ -45,3 +45,7 @@ const BATCH_RESPONSE = {
 describe("Gemini OpenAI-compatible /v1/embeddings", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let proxy: ProxyClient;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
