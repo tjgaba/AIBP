@@ -80,3 +80,5 @@ function getOverH2(session: http2.ClientHttp2Session, path: string): Promise<H2R
     stream.on("data", (chunk: Buffer) => chunks.push(chunk));
     stream.on("end", () => resolve({ status, body: Buffer.concat(chunks).toString() }));
     stream.on("error", reject);
+    stream.end();
+  });

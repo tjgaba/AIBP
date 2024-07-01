@@ -35,3 +35,7 @@ function guardrailBody(enforcementMode: "block" | "monitor") {
     enforcement_mode: enforcementMode,
     kind: "keyword",
     patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
+  };
+}
+
+describe("guardrail e2e: enforcement_mode monitor observes without blocking", () => {

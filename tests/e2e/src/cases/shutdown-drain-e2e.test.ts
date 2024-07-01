@@ -39,3 +39,5 @@ describe("graceful shutdown drains in-flight requests", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    // A deliberately slow upstream: answers every POST with a valid
+    // chat completion after UPSTREAM_DELAY_MS, so one request is

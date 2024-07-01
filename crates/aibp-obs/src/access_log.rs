@@ -228,3 +228,5 @@ pub struct AccessLog<'a> {
 /// reasons. The two names match the usage event's `cache_status` /
 /// `cache_hit_layer` exactly, so a line and the row cp-api stores for the
 /// same `request_id` read the same way.
+#[derive(Debug, Clone, Default)]
+pub struct CacheAccessLog<'a> {
