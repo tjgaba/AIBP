@@ -107,3 +107,4 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

@@ -93,3 +93,6 @@ api_keys:
         "m-v2-root",
         "m-bare-host",
         "m-anthropic-mounted",
+        "m-realtime-v2-root",
+        "m-videos-v2-root",
+      ]

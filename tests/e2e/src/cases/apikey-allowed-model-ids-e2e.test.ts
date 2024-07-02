@@ -71,3 +71,7 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
       seed!.createModel({
         display_name,
         provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: pk.id,
+      });
+
