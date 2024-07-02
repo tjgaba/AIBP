@@ -34,3 +34,6 @@ jobs:
       - name: Create draft release with header + generated notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |

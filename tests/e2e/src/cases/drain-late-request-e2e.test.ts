@@ -52,3 +52,6 @@ async function startMock(): Promise<Mock> {
         model: "gpt-4o-mini",
         choices: [
           { index: 0, message: { role: "assistant", content: marker }, finish_reason: "stop" },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }),
