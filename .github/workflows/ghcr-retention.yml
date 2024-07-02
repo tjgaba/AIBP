@@ -19,3 +19,5 @@ on:
       dry_run:
         description: "Only print what would be deleted"
         type: boolean
+        default: false
+      max_deletes:
