@@ -80,3 +80,7 @@ const startEnv = async (
   key: string,
   guardrail: Record<string, unknown>,
 ): Promise<Env> => {
+  const llm = await startOpenAiUpstream({ nonStreamBody: { input_tokens: 7 } });
+  const mcp = await startMcpUpstream("textless");
+  const app = await spawnApp();
+  const seed = new SeedClient(etcd, app.etcdPrefix);
