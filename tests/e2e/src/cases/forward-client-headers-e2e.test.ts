@@ -137,3 +137,4 @@ describe("forward_client_headers e2e: one capability across every proxy face", (
       },
       body: JSON.stringify({
         model,
+        messages: [{ role: "user", content: "probe" }],

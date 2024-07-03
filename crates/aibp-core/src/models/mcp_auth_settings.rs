@@ -162,3 +162,6 @@ pub struct McpAnonymousAccess {
     /// allowlist: with no server allowlisted the aggregated entry stays
     /// closed whatever this says, the same way every scoped entry does.
     ///
+    /// Off by default: it is the entry a standard MCP client uses for
+    /// OAuth discovery, and the namespaced names are not what a client
+    /// migrating from a single-server endpoint uses. Turning it on
