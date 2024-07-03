@@ -100,3 +100,5 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["completions-legacy-model"],
+    });
+
