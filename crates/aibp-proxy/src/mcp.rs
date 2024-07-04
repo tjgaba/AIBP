@@ -801,3 +801,7 @@ async fn dispatch(
             Some(&client_headers),
             &caller_credentials,
             acl,
+        ),
+    };
+    // The single-server endpoint answers a token-exchange failure with an
+    // HTTP status, which is where an MCP client looks for a sign-in
