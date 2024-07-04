@@ -77,3 +77,7 @@ interface ProviderCase {
   // — `/v1` belongs to api_base; cf. `docs/api-admin.md` example
   // `"api_base": "https://api.openai.com/v1"`.
   readonly apiBaseSuffix: "" | "/v1";
+}
+
+const CASES: ReadonlyArray<ProviderCase> = [
+  {

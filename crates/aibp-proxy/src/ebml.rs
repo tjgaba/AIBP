@@ -97,3 +97,5 @@ pub(crate) fn duration_seconds(data: &[u8]) -> Option<f64> {
     let mut pos = info.0;
     while pos < info.1 {
         if budget == 0 {
+            return None;
+        }

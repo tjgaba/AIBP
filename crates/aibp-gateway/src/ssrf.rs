@@ -125,3 +125,7 @@ fn host_of(url: &Url) -> Option<(String, Option<IpAddr>)> {
 }
 
 /// The client a permitted request goes out on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// Direct, through the resolver that refuses non-public addresses.
+    Pinned,

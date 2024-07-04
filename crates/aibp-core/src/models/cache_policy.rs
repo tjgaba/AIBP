@@ -126,3 +126,7 @@ pub struct CachePolicy {
 
     /// When false, the cache gate skips this policy. Allows operators
     /// to stage a rule before enabling it.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+
+    /// Cache backend used for matching requests.
