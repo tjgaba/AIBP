@@ -171,3 +171,6 @@ describe("status/config: etcd watch source", () => {
     }
     await waitConfigPropagation(async () => (await getStatusConfig(app!)).state === "synced");
 
+    const text = await scrape(app);
+    expect(gaugeValue(text, "aibp_config_last_reload_successful")).toBe(1);
+    expect(gaugeValue(text, "aibp_config_source_connected")).toBe(1);

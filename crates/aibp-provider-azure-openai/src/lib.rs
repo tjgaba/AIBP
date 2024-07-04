@@ -35,3 +35,5 @@
 //!
 //! 1. **Auth header differs** — Azure uses `api-key: <key>`, not
 //!    `Authorization: Bearer <key>`. The OpenAiBridge's header-builder
+//!    hard-codes Bearer; using it for Azure would either reject or
+//!    silently 401.

@@ -82,3 +82,7 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
                 return (
                     [
                         (axum::http::header::CONTENT_TYPE, "application/json"),
+                        (
+                            axum::http::HeaderName::from_static("mcp-session-id"),
+                            "sess-1",
+                        ),
