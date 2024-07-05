@@ -75,3 +75,4 @@ describe("an ensemble abandoned after its panel answered", () => {
       endpoint: sls.url,
       project: SLS_PROJECT,
       logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,

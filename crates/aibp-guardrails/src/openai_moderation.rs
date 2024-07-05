@@ -167,3 +167,4 @@ impl OpenaiModerationGuardrail {
             return Err(clock.fail(ModerationFailure::TooLarge));
         }
         if status.is_server_error() {
+            // A 5xx is normally an outage, but a Presidio-style analyzer
