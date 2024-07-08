@@ -76,3 +76,6 @@
       "description": "One member's share of a `team_member` budget is exhausted.",
       "properties": {
         "period_start": {
+          "description": "Start of the period the member exhausted their share in, as an RFC 3339 timestamp. The block holds only while this is the start of the current period.",
+          "type": "string"
+        },

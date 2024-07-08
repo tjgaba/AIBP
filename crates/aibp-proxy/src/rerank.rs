@@ -458,3 +458,4 @@ async fn dispatch(
                 // rewritten. Anthropic, Gemini, and DeepSeek do not expose
                 // this surface — routing a Model with one of those providers
                 // here would silently 404 upstream, so reject explicitly at
+                // the gateway boundary (parallel to `/v1/responses` §4.6).
