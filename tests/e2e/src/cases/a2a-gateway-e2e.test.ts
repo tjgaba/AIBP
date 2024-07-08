@@ -126,3 +126,7 @@ describe("a2a gateway e2e: /a2a/{agent}", () => {
       url: pathHosted.url,
       protocol_version: "1.0",
       auth_type: "none",
+      enabled: true,
+    });
+    await seed.update("a2a_agents", randomUUID(), {
+      name: "multiline",

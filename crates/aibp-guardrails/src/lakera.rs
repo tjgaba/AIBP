@@ -233,3 +233,5 @@ impl LakeraGuardrail {
     async fn guard_segments(
         &self,
         role: &'static str,
+        texts: &[String],
+        fail_open: bool,

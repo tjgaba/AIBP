@@ -102,3 +102,7 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
       allowed_models: ["completions-legacy-model"],
     });
 
+    // The caller key is seeded last, so it authenticating implies every
+    // earlier resource is in the snapshot (see this directory's AGENTS.md).
+    // Gating here rather than inside a test means each test does not depend
+    // on an earlier one having warmed the snapshot — an ordering dependency
