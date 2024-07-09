@@ -78,3 +78,6 @@ function startUpstream(): Server {
       if (target.includes("gemini")) {
         res.write(GEMINI_FIRST_FRAME);
         if (target.includes("cut-error")) {
+          res.end("data: {not json\r\n\r\n");
+        } else {
+          stalled.push(res);

@@ -41,3 +41,6 @@ const JINA_SHAPE_RESPONSE = {
 describe("OpenAI /v1/embeddings tolerates missing usage.prompt_tokens (#474)", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
