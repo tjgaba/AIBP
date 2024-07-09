@@ -267,3 +267,5 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         self.stop_refresh();
         if self.committed {
+            return;
+        }

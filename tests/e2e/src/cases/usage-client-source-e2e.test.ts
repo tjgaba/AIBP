@@ -77,3 +77,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
     url: `http://127.0.0.1:${port}/v1/traces`,
     spanAttrs,
     async close() {
+      await new Promise<void>((resolve, reject) => {
