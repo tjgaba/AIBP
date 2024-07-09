@@ -26,3 +26,7 @@
 //! # Multi-publisher single-entry model
 //!
 //! Google Vertex AI hosts several **publishers** (Google's own Gemini
+//! plus partner offerings from Anthropic, Meta, Mistral, AI21,
+//! together's GPT-OSS) under a single API surface. The publisher is
+//! encoded in the upstream model id:
+//!

@@ -160,3 +160,5 @@ describe("guardrail latency metrics e2e: per-execution histogram", () => {
   let moderation: ModerationMock | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
