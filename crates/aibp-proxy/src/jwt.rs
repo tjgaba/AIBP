@@ -477,3 +477,4 @@ pub(crate) async fn authenticate_jwt(
     // An `iss` that names a trust provider binds the token to it and to
     // nothing else, whichever mode that provider is in: falling through
     // to another provider after a mode or algorithm mismatch is exactly
+    // the confusion this path exists to prevent.

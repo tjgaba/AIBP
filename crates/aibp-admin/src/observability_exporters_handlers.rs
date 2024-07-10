@@ -25,3 +25,5 @@ pub async fn get_observability_exporter(
 ) -> Result<Json<ResourceEntry<ObservabilityExporter>>, AdminError> {
     let entry = state
         .store
+        .get_observability_exporter(&id)
+        .await?
