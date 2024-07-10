@@ -160,3 +160,5 @@ async function startMockDatadog(): Promise<MockDatadog> {
 async function waitFor<T>(what: string, probe: () => T | undefined, timeoutMs = 15_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    const hit = probe();
+    if (hit !== undefined) return hit;

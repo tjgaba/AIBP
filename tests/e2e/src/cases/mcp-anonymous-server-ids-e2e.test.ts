@@ -102,3 +102,6 @@ describe("mcp anonymous access: the allowlist may name servers by id", () => {
       },
     });
     if (init.status === 200) {
+      await post(path, token, {
+        jsonrpc: "2.0",
+        method: "notifications/initialized",
