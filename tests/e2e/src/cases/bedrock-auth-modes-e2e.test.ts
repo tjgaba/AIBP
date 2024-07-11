@@ -179,3 +179,6 @@ function bedrockReply(r: Received): { status?: number; headers?: Record<string, 
   if (r.path.endsWith("/openai/v1/chat/completions")) {
     return {
       body: {
+        id: "chatcmpl-auth",
+        object: "chat.completion",
+        model: "global.openai.gpt-6.1-sol",
