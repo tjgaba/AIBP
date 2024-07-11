@@ -649,3 +649,7 @@ fn batch_by_chars(texts: &[String], budget: usize) -> Vec<Vec<String>> {
             batches.push(std::mem::take(&mut current));
             used = 0;
         }
+        used += len;
+        current.push(text.clone());
+    }
+    if !current.is_empty() {
