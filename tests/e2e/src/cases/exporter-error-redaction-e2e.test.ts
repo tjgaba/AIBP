@@ -40,3 +40,6 @@ async function closedPort(): Promise<number> {
 describe("exporter delivery errors carry no configured credential", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let echoing: Server | undefined;
+  let unreachablePort = 0;
+  let etcdReachable = false;

@@ -102,3 +102,5 @@ describe("budgets pushed as documents decide requests locally", () => {
     const pkA = await pk("bd-pk-a", upA);
     const pkB = await pk("bd-pk-b", upB);
     const pkOut1 = await pk("bd-pk-out-1", upA);
+    const pkOut2 = await pk("bd-pk-out-2", upA);
+    const model = (display_name: string, provider_key_id: string) =>
