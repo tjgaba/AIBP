@@ -438,3 +438,4 @@ async fn legacy_integer_member_survives_the_upgrade_prune_boundary() {
     let Some(url) = redis_url() else {
         eprintln!("skipping: RATELIMIT_TEST_REDIS_URL not set");
         return;
+    };

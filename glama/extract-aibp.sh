@@ -25,3 +25,7 @@ if "manifests" not in m:
 want = os.environ["ARCH"]
 hit = [e["digest"] for e in m["manifests"]
        if e.get("platform", {}).get("os") == "linux"
+       and e.get("platform", {}).get("architecture") == want]
+if not hit:
+    sys.exit("no linux/%s manifest in the index for this tag" % want)
+print(hit[0])')
