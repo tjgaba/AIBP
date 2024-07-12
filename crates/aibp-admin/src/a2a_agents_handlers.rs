@@ -22,3 +22,6 @@ pub async fn list_a2a_agents(
 }
 
 pub async fn get_a2a_agent(
+    _auth: AdminAuth,
+    Path(id): Path<String>,
+    State(state): State<AdminState>,
