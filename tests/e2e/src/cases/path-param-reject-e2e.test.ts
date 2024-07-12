@@ -42,3 +42,4 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error("seeded key never became active");
+  }, 60_000);

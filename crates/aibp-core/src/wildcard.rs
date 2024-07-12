@@ -59,3 +59,5 @@ mod tests {
     #[test]
     fn trailing_star_captures_the_rest() {
         assert_eq!(
+            wildcard_capture("openai/*", "openai/gpt-4o").as_deref(),
+            Some("gpt-4o")
