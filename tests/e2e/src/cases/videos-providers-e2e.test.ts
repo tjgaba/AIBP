@@ -160,3 +160,7 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
     runwayUpstream = await startOpenAiUpstream({
       scriptedResponses: [
         // submit → only the task id (no status → queued)
+        { nonStreamBody: { id: "rw-e2e-task-1" } },
+        // poll → RUNNING (in_progress)
+        { nonStreamBody: { id: "rw-e2e-task-1", status: "RUNNING" } },
+        // fetch poll → SUCCEEDED with an array of signed output URLs

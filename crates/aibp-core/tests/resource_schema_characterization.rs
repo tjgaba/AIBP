@@ -497,3 +497,7 @@ fn observability_exporter_corpus() {
                 "otlp plain http any host",
                 true,
                 json!({"name": "x", "kind": "otlp_http", "endpoint": "http://otel-collector-dev:4318/v1/traces"}),
+            ),
+            (
+                "otlp non-http scheme (pattern)",
+                false,

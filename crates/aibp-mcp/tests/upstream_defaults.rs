@@ -86,3 +86,7 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
                             axum::http::HeaderName::from_static("mcp-session-id"),
                             "sess-1",
                         ),
+                    ],
+                    serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
+                )
+                    .into_response();

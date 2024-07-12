@@ -73,3 +73,7 @@ describe.each([
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let embed: Awaited<ReturnType<typeof startEmbeddingMock>> | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
