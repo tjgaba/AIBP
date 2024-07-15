@@ -15,3 +15,5 @@ pub(crate) fn outbound_json(
         )))
     })
 }
+
+/// The outbound request as text, for content capture: the wire bytes are

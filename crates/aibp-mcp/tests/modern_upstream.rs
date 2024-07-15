@@ -108,3 +108,5 @@ async fn stub_mcp(
     match method.as_str() {
         "initialize" => {
             stub.recorder.initialize.fetch_add(1, Ordering::SeqCst);
+            match stub.generation {
+                StubGeneration::ModernOnly => method_not_found("initialize"),

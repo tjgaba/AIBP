@@ -74,3 +74,6 @@ export interface A2aUpstreamOptions {
    * Write each streamed envelope pretty-printed across several `data:` lines,
    * every line ended with CRLF. The event-stream format joins an event's data
    * lines with `\n`, so this is the same envelope in a framing a reader that
+   * parses line by line cannot handle.
+   */
+  multiLineData?: boolean;

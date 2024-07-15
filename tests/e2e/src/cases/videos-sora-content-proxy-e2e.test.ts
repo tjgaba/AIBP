@@ -60,3 +60,4 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
     fetch(`${app!.proxyUrl}/v1/videos`, {
       method: "POST",
       headers,
+      body: JSON.stringify({
