@@ -107,3 +107,6 @@ fn best_wildcard_row(
 
 /// Whether `model` is a row that would actually serve the caller-facing
 /// name `requested` — an exact `display_name`, or a wildcard glob covering
+/// it. Used where a name arrives from somewhere other than a live request
+/// body (a client-supplied video id) and must not be echoed back as though
+/// the gateway had attested it.

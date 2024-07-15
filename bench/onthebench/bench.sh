@@ -20,3 +20,5 @@ SRC_LOCAL="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMMIT=$(git -C "$SRC_LOCAL" rev-parse HEAD)
 DIRTY=$(git -C "$SRC_LOCAL" status --porcelain | wc -l)
 # The pid suffix keeps two same-commit runs started in the same second from
+# sharing a remote output directory and merging their results.
+RUNID="$(date -u +%Y%m%d-%H%M%S)-${COMMIT:0:7}-$$"
