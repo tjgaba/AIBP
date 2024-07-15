@@ -191,3 +191,4 @@ pub(crate) fn anonymous_entry(
     // front of the principal, which is why the schema forces a non-empty
     // list. The address comes from the proxy's real-ip chain, never from
     // a caller-supplied header the gateway does not trust.
+    let source_ip = crate::client_ip::source_ip_from_parts(parts, state.real_ip.as_ref());
