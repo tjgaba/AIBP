@@ -283,3 +283,4 @@ impl A2aCallFacts {
             self.context_id = value.to_string();
         }
     }
+}

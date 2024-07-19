@@ -272,3 +272,4 @@ export async function checkInput(ctx) {
     });
     expect(res.status).toBe(200);
     // The whole document reaches the caller, not just its first line.
+    const text = await res.text();
