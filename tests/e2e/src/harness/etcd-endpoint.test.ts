@@ -39,3 +39,5 @@ describe("etcdEndpoint", () => {
       if (
         file.endsWith(join("harness", "forks.ts")) ||
         file.endsWith(join("harness", "etcd.ts")) ||
+        file.endsWith(join("harness", "etcd-endpoint.test.ts"))
+      ) {

@@ -42,3 +42,5 @@ describe("invalid upstream credentials maps to 401 e2e", () => {
     if (!etcdReachable) return;
 
     upstream = await startOpenAiUpstream();
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);

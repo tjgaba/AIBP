@@ -55,3 +55,5 @@ describe("fallback_on_statuses e2e: opt-in 4xx failover (#1012)", () => {
         id: "cmpl-fos",
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
