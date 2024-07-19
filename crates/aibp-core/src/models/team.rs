@@ -30,3 +30,6 @@ pub struct Team {
     #[serde(
         default,
         deserialize_with = "crate::models::tags::null_as_empty",
+        skip_serializing_if = "crate::models::Tags::is_empty"
+    )]
+    #[schemars(schema_with = "crate::models::tags::tags_schema")]

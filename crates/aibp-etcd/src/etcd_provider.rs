@@ -265,3 +265,6 @@ impl ConfigProvider for EtcdConfigProvider {
         // The dial it may have to make first is bounded like the call it
         // is part of. Without credentials there is nothing to dial here —
         // the channel connects inside the `get`, under the same bound —
+        // but with them the `Authenticate` round trip happens on the way
+        // in, and an endpoint that accepts TCP and answers nothing would
+        // otherwise hold this read open forever: no backoff, no failure
