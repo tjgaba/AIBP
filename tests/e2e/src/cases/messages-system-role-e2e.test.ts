@@ -38,3 +38,7 @@ describe("anthropic /v1/messages with system role in messages[] (#597)", () => {
         id: "cmpl-issue597",
         object: "chat.completion",
         created: 1765000000,
+        model: "deepseek-chat",
+        choices: [
+          {
+            index: 0,

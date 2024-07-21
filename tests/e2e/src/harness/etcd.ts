@@ -86,3 +86,5 @@ export class EtcdClient {
    * fast — retrying 226 files' worth of beforeAll hooks would not be.
    *
    * The SLEEP between attempts is the part that does the work. A
+   * container that is restarting REFUSES the connection in about a
+   * millisecond rather than hanging, so escalating only the abort

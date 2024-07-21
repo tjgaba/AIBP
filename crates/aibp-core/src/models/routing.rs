@@ -174,3 +174,6 @@ pub struct RoutingTarget {
     /// Resource id of the direct model that can receive routed traffic.
     /// Present, it is authoritative and `model` is ignored: the id is
     /// resolved against the models in the current configuration and the
+    /// name it resolves to is the target, so renaming that model keeps
+    /// this target pointing at it with no edit to this document. An id
+    /// resolving to no model is a target that does not exist, exactly as
