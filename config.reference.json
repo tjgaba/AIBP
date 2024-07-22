@@ -63,3 +63,7 @@
       "metrics": {
         "buckets": {
           "a2a_ttfb": null,
+          "guardrail_latency": null,
+          "request_e2e_latency": null,
+          "request_ttft": null
+        },
