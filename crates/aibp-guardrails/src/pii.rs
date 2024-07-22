@@ -283,3 +283,6 @@ fn luhn_checksum(s: &str) -> bool {
     for b in s.bytes().rev() {
         if !b.is_ascii_digit() {
             return false;
+        }
+        let mut d = u32::from(b - b'0');
+        if double {

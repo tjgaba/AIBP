@@ -450,3 +450,5 @@ async fn dispatch(
     let latency = started.elapsed();
 
     match result {
+        Ok(response_value) => {
+            call.facts.observe_result(&response_value);

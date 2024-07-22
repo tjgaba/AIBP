@@ -29,3 +29,4 @@ hit = [e["digest"] for e in m["manifests"]
 if not hit:
     sys.exit("no linux/%s manifest in the index for this tag" % want)
 print(hit[0])')
+if [ -n "$SUB" ]; then
