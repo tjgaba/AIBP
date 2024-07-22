@@ -70,3 +70,5 @@ describe("count_tokens usage e2e: served and refused requests both leave a row (
   ): Promise<{ status: number; requestId: string }> {
     const res = await fetch(`${app!.proxyUrl}/v1/messages/count_tokens`, {
       method: "POST",
+      headers: {
+        "x-api-key": CALLER_PLAINTEXT,

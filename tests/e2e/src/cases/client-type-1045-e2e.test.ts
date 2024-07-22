@@ -52,3 +52,5 @@ const CUSTOM_RULES = [
 ];
 
 function seriesValue(
+  text: string,
+  clientType: string,

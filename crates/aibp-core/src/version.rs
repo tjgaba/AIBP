@@ -32,3 +32,4 @@ pub static HEARTBEAT_VERSION: LazyLock<String> =
 fn stamped(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
 }
+

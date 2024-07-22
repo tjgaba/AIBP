@@ -68,3 +68,6 @@ proxy:
   addr: "127.0.0.1:$GW_PORT"
 admin:
   enabled: false
+observability:
+  metrics:
+    prometheus:
