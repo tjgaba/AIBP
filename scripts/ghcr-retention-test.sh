@@ -54,3 +54,5 @@ case "$answer" in
     $headers || cat "$FIXTURE/$pkg.leak"
     echo "Get \"https://api.github.com/x\": read tcp 10.0.0.1:443: connection reset by peer" >&2; exit 1 ;;
   *)
+    $headers || cat "$FIXTURE/$pkg.leak"
+    $headers && printf 'HTTP/2.0 %s Error\r\nContent-Type: application/json\r\n\r\n{"message":"Error"}' "$answer"

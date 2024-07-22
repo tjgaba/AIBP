@@ -110,3 +110,5 @@
         "rph": {
           "description": "Tool calls per 3,600-second window.",
           "format": "uint64",
+          "minimum": 0.0,
+          "type": [
