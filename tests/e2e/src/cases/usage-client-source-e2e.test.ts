@@ -78,3 +78,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
     spanAttrs,
     async close() {
       await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));

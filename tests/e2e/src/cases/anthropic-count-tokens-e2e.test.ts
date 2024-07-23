@@ -53,3 +53,5 @@ describe("anthropic count_tokens e2e: /v1/messages/count_tokens through the DP (
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
