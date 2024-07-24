@@ -106,3 +106,5 @@ impl AuthEtcd {
     async fn provider(&self, prefix: &str) -> EtcdConfigProvider {
         EtcdConfigProvider::connect(
             std::slice::from_ref(&self.url),
+            prefix,
+            Some(self.credentials()),

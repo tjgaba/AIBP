@@ -64,3 +64,5 @@
           "type": "string"
         },
         "message": {
+          "description": "Human-readable message returned to the caller.",
+          "type": "string"
