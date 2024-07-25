@@ -452,3 +452,5 @@ async fn dispatch(
     match result {
         Ok(response_value) => {
             call.facts.observe_result(&response_value);
+            if meters_content(call.operation) {
+                call.text

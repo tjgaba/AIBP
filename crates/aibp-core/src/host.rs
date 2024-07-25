@@ -10,3 +10,4 @@ pub fn matches(hosts: &[String], host: &str) -> bool {
         if let Some(suffix) = p.strip_prefix("*.") {
             match host.strip_suffix(suffix) {
                 Some(head) => {
+                    head.ends_with('.')
