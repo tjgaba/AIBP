@@ -52,3 +52,6 @@ describe("weighted round-robin distribution e2e: 70/30 split is exact over one W
     if (!etcdReachable) return;
 
     upstreamA = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-wr-a",
+        object: "chat.completion",

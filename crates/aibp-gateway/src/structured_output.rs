@@ -337,3 +337,5 @@ fn narrow_schema_node(schema: &mut serde_json::Value, limits: &SchemaLimits) {
         if let Some(branches) = obj.remove("oneOf") {
             obj.entry("anyOf").or_insert(branches);
         }
+    }
+

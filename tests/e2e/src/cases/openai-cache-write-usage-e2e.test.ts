@@ -50,3 +50,6 @@ describe("OpenAI cache-write usage survives every supported entry point", () => 
         output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }], usage,
       } : {
         id: "chatcmpl-write", object: "chat.completion", created: 1, model: request.model,
+        choices: [{ index: 0, text: "ok", message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage,
+      };
+      if (!request.stream) {

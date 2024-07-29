@@ -28,3 +28,7 @@ describe("managed.cp_base_url scheme handling", () => {
     let app: SpawnedApp | undefined;
     try {
       app = await spawnApp({
+        extra: { managed: { cp_base_url: "cp.example.com:7944" } },
+      });
+      const res = await fetch(`${app.proxyUrl}/livez`);
+      expect(res.status).toBe(200);
