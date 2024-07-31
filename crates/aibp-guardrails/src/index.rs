@@ -208,3 +208,5 @@ impl GuardrailIndex {
                 entry.guardrail_name.clone(),
                 Arc::clone(&entry.guardrail),
                 entry.input_messages,
+            ));
+            applied.push(entry.applied.clone());

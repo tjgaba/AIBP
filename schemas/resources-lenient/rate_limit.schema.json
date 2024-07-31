@@ -26,3 +26,7 @@
       "type": [
         "integer",
         "null"
+      ]
+    },
+    "rpm": {
+      "description": "Requests per 60-second window.",
