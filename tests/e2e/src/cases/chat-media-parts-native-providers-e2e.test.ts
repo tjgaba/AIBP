@@ -371,3 +371,7 @@ describe("chat media content parts → native provider media shapes", () => {
     const viaMessages = await forwarded("/v1/messages", {
       model: "media-gemini",
       max_tokens: 16,
+      messages: [
+        {
+          role: "user",
+          content: [

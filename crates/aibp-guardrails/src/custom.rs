@@ -393,3 +393,6 @@ impl CustomGuardrail {
         let deadline = Instant::now() + self.budget;
         runtime
             .set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)))
+            .await;
+
+        let context = rquickjs::AsyncContext::full(&runtime).await.map_err(|e| {
