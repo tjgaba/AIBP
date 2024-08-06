@@ -115,3 +115,6 @@ function sseData(raw: string): Record<string, any>[] {
     .filter((p) => p !== "[DONE]")
     .map((p) => JSON.parse(p));
 }
+
+describe("bridged request direction: multimodal input, text.format, /v1/messages usage", () => {
+  let app: SpawnedApp | undefined;

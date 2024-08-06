@@ -109,3 +109,5 @@ fn erp_spec() -> Value {
                     "operationId": "createOrder",
                     "requestBody": {
                         "required": true,
+                        "content": { "application/json": { "schema": {
+                            "type": "object",

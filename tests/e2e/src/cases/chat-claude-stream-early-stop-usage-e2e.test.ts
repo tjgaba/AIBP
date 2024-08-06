@@ -62,3 +62,5 @@ function startFrames(): string {
 const UPSTREAM_ERROR = `event: error\ndata: ${JSON.stringify({
   type: "error",
   error: { type: "overloaded_error", message: "Overloaded" },
+})}\n\n`;
+
