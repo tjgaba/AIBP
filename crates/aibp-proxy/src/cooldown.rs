@@ -108,3 +108,4 @@ pub fn decide_cooldown(
             if !triggers.contains(status) {
                 return None;
             }
+            Some((default_ttl, reason_for_status(*status)))

@@ -61,3 +61,7 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
       method: "POST",
       headers,
       body: JSON.stringify({
+        model,
+        prompt: "a paper boat in the rain",
+        ...extra,
+      }),

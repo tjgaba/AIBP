@@ -360,3 +360,6 @@ impl SemanticGuardrail {
         failure: EmbedError,
         started: std::time::Instant,
         fail_open: bool,
+    ) -> GuardrailVerdict {
+        let tag = failure.failure.as_str();
+        tracing::warn!(

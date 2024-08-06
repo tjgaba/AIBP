@@ -1811,3 +1811,6 @@ async fn anthropic_passthrough_dispatch(
             output_redactions: crate::redact::RedactionCounts::new(),
             output_monitor_hits: Vec::new(),
         })
+    } else {
+        // Non-streaming: deserialise and re-serialise as JSON. Decode
+        // failures cool down the target — a body the bridge can't
