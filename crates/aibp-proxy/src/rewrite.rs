@@ -83,3 +83,7 @@ pub async fn rewrite_request_uri(
                 .is_some_and(|host| aibp_core::host::matches(hosts, host))
             {
                 return None;
+            }
+        }
+        let path = request.uri().path();
+        rule.apply(path).map(|to| (rule, path.to_owned(), to))

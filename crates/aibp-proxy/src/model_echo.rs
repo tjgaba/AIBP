@@ -175,3 +175,5 @@ pub(crate) fn splice_sse_frame(
 pub(crate) fn restamp_sse_buffer(
     buf: &[u8],
     client_facing_model: &str,
+    selects_model: fn(&[PathSeg]) -> bool,
+) -> Vec<u8> {

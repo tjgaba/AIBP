@@ -43,3 +43,5 @@ async function fixture(ctx: { onTestFinished: (fn: () => Promise<void>) => void 
     release();
     server.closeAllConnections();
     if (server.listening) {
+      await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+    }

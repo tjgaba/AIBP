@@ -250,3 +250,7 @@ impl SinkPipeline {
     /// worker; spawn `worker.run(cancel)` on the runtime.
     pub fn new(
         sink: Arc<dyn ObservabilitySink>,
+        cfg: PipelineConfig,
+    ) -> (SinkHandle, SinkPipeline) {
+        Self::with_metrics(sink, cfg, None)
+    }
