@@ -64,3 +64,5 @@ async function listen(
     req.on("end", () => {
       const path = decodeURIComponent(req.url ?? "");
       paths.push(path);
+      const reply = handler(path, raw);
+      res.writeHead(reply.status ?? 200, { "content-type": "application/json", ...(reply.headers ?? {}) });

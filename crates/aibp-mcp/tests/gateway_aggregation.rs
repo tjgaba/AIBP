@@ -213,3 +213,6 @@ async fn skips_failing_upstream_keeping_the_rest() {
         ("alpha".to_string(), bridge_to("alpha").await),
         (
             "down".to_string(),
+            Arc::new(FailingBridge) as Arc<dyn McpBridge>,
+        ),
+    ]);

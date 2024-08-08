@@ -104,3 +104,6 @@
     },
     "PolicyCondition": {
       "additionalProperties": false,
+      "description": "One condition leaf: `dimension operator value`, with `negate` as the lua-resty-expr `!` prefix.",
+      "properties": {
+        "dimension": {

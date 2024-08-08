@@ -147,3 +147,5 @@ describe("semantic router member gates e2e", () => {
       display_name: displayName,
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+      ...extra,
