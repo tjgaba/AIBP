@@ -34,3 +34,5 @@ const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
   .digest("hex");
 
+describe("cache scenarios e2e: different prompt → miss", () => {
+  let app: SpawnedApp | undefined;
