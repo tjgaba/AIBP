@@ -152,3 +152,6 @@ describe("chat response_format → Gemini and Bedrock", () => {
     bedrock = await startJsonUpstream((path) =>
       path.endsWith("/invoke")
         ? {
+            id: "msg_bedrock_json",
+            type: "message",
+            role: "assistant",

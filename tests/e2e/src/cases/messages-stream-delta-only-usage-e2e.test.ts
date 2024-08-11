@@ -58,3 +58,4 @@ const STREAM_EVENTS = [
   JSON.stringify({ type: "message_stop" }),
 ];
 
+describe("anthropic /v1/messages stream with usage only on message_delta (#952)", () => {

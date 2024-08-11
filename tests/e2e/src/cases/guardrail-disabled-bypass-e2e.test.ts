@@ -57,3 +57,6 @@ describe("guardrail disabled-bypass e2e: enabled:false → no block", () => {
     if (!etcdReachable) return;
 
     upstream = await startOpenAiUpstream();
+    // No admin listener: resources are seeded to etcd and load-state is
+    // read from the metrics/status listener.
+    app = await spawnApp({ admin: false });
