@@ -44,3 +44,6 @@ describe("invalid upstream credentials maps to 401 e2e", () => {
     upstream = await startOpenAiUpstream();
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+
+    // Valid api_base (routing shape is fine) but a secret that can't be
+    // an Authorization header value (embedded newline) — the openai

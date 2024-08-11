@@ -108,3 +108,7 @@ impl<T: Resource> ResourceTable<T> {
     /// Invalidation key for anything DERIVED from this table's rows.
     ///
     /// Monotonic and unique process-wide: it changes whenever this table
+    /// is mutated and is carried unchanged across [`Clone`], so a cache
+    /// that keys on it rebuilds when — and only when — the rows it reads
+    /// actually changed.
+    ///

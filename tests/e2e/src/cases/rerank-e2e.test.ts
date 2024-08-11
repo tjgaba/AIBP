@@ -175,3 +175,6 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
     expect(body.results?.[0]?.index).toBe(2);
     expect(body.results?.[0]?.relevance_score).toBe(0.92);
     expect(body.results?.[1]?.index).toBe(0);
+    expect(body.results?.[1]?.relevance_score).toBe(0.78);
+    expect(body.results?.[2]?.index).toBe(1);
+    expect(body.results?.[2]?.relevance_score).toBe(0.31);
