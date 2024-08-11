@@ -80,3 +80,4 @@ describe("guardrail unattached notice", () => {
   // rather than as this timeout.
   async function awaitInForce(probe: string): Promise<void> {
     await waitConfigPropagation(async () => (await chat(probe)) === 422);
+  }

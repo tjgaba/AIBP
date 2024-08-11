@@ -47,3 +47,4 @@ describe("data plane stamps x-aibp-request-id on every response", () => {
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({

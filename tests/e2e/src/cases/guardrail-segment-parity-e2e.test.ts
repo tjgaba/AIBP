@@ -154,3 +154,6 @@ describe("guardrail segment parity e2e: /mcp", () => {
     });
 
     // One MCP server per guardrail, all pointing at the same upstream, so
+    // each rule governs exactly the calls routed to its own server.
+    const pinPattern = (action: string) => [{ name: "pin", regex: PIN, action }];
+    const guarded: Array<[string, Record<string, unknown>]> = [

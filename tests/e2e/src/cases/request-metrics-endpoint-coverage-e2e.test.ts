@@ -67,3 +67,7 @@ describe("request metrics endpoint coverage e2e", () => {
       key_hash: CALLER_KEY_HASH,
       allowed_models: [MODEL],
       allowed_routes: [PT_ROUTE],
+    });
+  });
+
+  afterAll(async () => {
