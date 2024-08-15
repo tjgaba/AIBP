@@ -106,3 +106,6 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
     // earlier resource is in the snapshot (see this directory's AGENTS.md).
     // Gating here rather than inside a test means each test does not depend
     // on an earlier one having warmed the snapshot — an ordering dependency
+    // that passes locally and races the moment a test is run on its own.
+    // `/v1/models` is also not a request that exercises anything asserted
+    // below, so a broken dispatch surfaces as its own assertion rather than

@@ -72,3 +72,7 @@ async fn watch_stream_delivers_events_after_put() {
         .expect("put");
 
     // The stream must deliver the event within a reasonable window.
+    let event = timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("timed out — watch stream likely dead (watcher dropped?)")
+        .expect("stream ended unexpectedly");
