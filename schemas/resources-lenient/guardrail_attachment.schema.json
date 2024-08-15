@@ -36,3 +36,6 @@
     "priority": {
       "description": "Higher number = higher precedence. When the same guardrail appears via multiple matching scopes, the highest-priority attachment wins and duplicates are dropped.",
       "format": "int32",
+      "type": "integer"
+    },
+    "scope_id": {

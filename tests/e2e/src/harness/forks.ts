@@ -25,3 +25,5 @@ export function configuredEtcdEndpoints(): string[] {
  *     and several cases assert wall-clock bounds derived on a loaded
  *     runner (audio-timeout, ttft-first-frame, per-attempt-telemetry).
  *
+ * The core cap is why adding a fifth etcd service to a 4-core runner
+ * would buy nothing: the endpoint list is a ceiling on concurrency, not
