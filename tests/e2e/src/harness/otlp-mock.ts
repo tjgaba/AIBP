@@ -62,3 +62,7 @@ export interface MockOtlp {
   posts: number;
   /**
    * Bodies this receiver could not parse, empty on a healthy run. Without it a
+   * malformed export and a never-sent one look identical: both end as "no
+   * matching span arrived".
+   */
+  parseFailures: string[];
