@@ -133,3 +133,7 @@ pub struct SemanticMatch {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum EmbeddingFailureMode {
+    /// Route to the semantic router's `default` model.
+    #[default]
+    Default,
+    /// Reject the request with `503`.

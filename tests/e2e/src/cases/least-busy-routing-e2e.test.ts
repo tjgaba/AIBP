@@ -46,3 +46,4 @@ describe("least-busy (least_busy) routing e2e", () => {
 
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createApiKey({
