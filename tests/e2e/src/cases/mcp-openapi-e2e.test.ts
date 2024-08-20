@@ -65,3 +65,6 @@ describe("mcp openapi e2e: REST API exposed as MCP tools", () => {
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify(body),
