@@ -96,3 +96,6 @@ describe("chat response_format → Anthropic structured outputs", () => {
   let toolUpstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

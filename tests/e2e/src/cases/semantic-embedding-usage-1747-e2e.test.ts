@@ -280,3 +280,5 @@ function expectSucceededCall(
 
 function expectUnchangedParentUsage(row: Map<string, string>): void {
   // The chat upstream's own usage remains the parent usage. The embedding
+  // model must not inflate its token totals or the cost field in Phase 1.
+  expect(row.get("prompt_tokens")).toBe("11");

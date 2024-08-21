@@ -195,3 +195,6 @@ interface EnforcedHit {
 
 describe("a window-mode output guardrail holds a streamed response it cannot release by window", () => {
   let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  let azure: { url: string; close: () => Promise<void> } | undefined;
+  const upstreams: OpenAiUpstream[] = [];
