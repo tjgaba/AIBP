@@ -92,3 +92,6 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
     let raw = "";
     req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
     req.on("end", () => {
+      if (!req.url?.includes("/embeddings")) {
+        res.statusCode = 404;
+        res.end("{}");

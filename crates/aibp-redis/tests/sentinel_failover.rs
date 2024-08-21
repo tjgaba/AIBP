@@ -72,3 +72,7 @@ async fn sentinel_tilted(sentinel_url: &str) -> bool {
 /// gave up on it.
 async fn sentinel_state(sentinel_url: &str, master: &str) -> String {
     let info = sentinel_query::<String>(sentinel_url, redis::cmd("INFO").arg("sentinel"))
+        .await
+        .unwrap_or_else(|e| format!("INFO sentinel failed: {e}"));
+    let fields = sentinel_query::<Vec<String>>(
+        sentinel_url,
