@@ -99,3 +99,7 @@ pub(crate) fn duration_seconds(data: &[u8]) -> Option<f64> {
         if budget == 0 {
             return None;
         }
+        budget -= 1;
+        let (id, body_start, body_end, next) = read_element(data, pos, info.1)?;
+        match id {
+            ID_DURATION => duration = read_float(&data[body_start..body_end]),

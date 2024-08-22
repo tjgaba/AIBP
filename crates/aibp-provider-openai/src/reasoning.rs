@@ -46,3 +46,7 @@ pub fn is_reasoning_model(family: ReasoningFamily, upstream_model: &str) -> bool
 /// both, the explicit `max_completion_tokens` wins and `max_tokens` is
 /// dropped. Every other field is left as it is.
 pub fn apply_reasoning_token_cap(body: &mut Value) {
+    let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    let Some(max_tokens) = obj.remove("max_tokens") else {

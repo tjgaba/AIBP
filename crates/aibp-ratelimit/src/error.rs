@@ -28,3 +28,7 @@ pub const CONCURRENCY_DIMENSION: &str = "concurrency";
 ///
 /// `dimension` is finer-grained than [`RateLimitScope`]: the scope only
 /// separates request-counting from token-counting (it labels the
+/// rejection metric), while this names the exact window — `rpm` and
+/// `rpd` share a scope but are different limits with different reset
+/// instants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
