@@ -473,3 +473,5 @@ const FIXED_SURFACE_MODEL_LABELS: &[&str] = &[
 /// a caller's fixed surface label.
 pub(crate) fn metric_model_label_pair<'a>(
     snap: &AibpSnapshot,
+    model_name: &'a str,
+    upstream_model: &'a str,

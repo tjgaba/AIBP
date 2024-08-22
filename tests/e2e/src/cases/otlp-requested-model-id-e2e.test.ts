@@ -53,3 +53,4 @@ function streamChunk(json: Record<string, unknown>): string {
 }
 
 const STREAM_EVENTS = [
+  streamChunk({ choices: [{ index: 0, delta: { role: "assistant", content: "hi" }, finish_reason: null }] }),
