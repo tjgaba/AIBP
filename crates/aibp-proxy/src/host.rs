@@ -11,3 +11,5 @@ pub(crate) fn inbound_host(req: &Request) -> Option<String> {
         req.headers()
             .get(header::HOST)
             .and_then(|v| v.to_str().ok())
+    })?;
+    let no_port = raw.rsplit_once(':').map_or(raw, |(head, port)| {

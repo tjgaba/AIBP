@@ -51,3 +51,5 @@ const CALLER_KEY_HASH = createHash("sha256")
 // 1×1 transparent PNG, base64-encoded. Small enough that the test
 // fixture is human-inspectable; not so small that an accidental
 // substring match could pass off as a full-payload preserve.
+const PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";

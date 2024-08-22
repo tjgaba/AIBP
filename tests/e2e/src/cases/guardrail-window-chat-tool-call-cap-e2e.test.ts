@@ -59,3 +59,6 @@ const toolCallEvents = [
 
 // Azure Content Safety `text:analyze` that finds nothing.
 async function startMockAzure(): Promise<{ url: string; close: () => Promise<void> }> {
+  const server: Server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {

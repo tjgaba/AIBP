@@ -46,3 +46,7 @@ describe("audio + images UsageEvent emission (#406/#407)", () => {
       ctx.skip();
       return;
     }
+    const upstream: OpenAiUpstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        created: 1_700_000_000,
+        data: [{ b64_json: "aGVsbG8=" }],
