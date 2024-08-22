@@ -129,3 +129,7 @@ describe("sls content capture e2e (AIBP-Cloud#947): /v1/responses + /v1/completi
   let responsesUpstream: OpenAiUpstream | undefined;
   let responsesStreamUpstream: OpenAiUpstream | undefined;
   let bridgeUpstream: OpenAiUpstream | undefined;
+  let bridgeStreamUpstream: OpenAiUpstream | undefined;
+  let completionsUpstream: OpenAiUpstream | undefined;
+  let sls: MockSls | undefined;
+  const apps: SpawnedApp[] = [];

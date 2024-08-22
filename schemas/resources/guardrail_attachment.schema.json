@@ -19,3 +19,5 @@
     "enabled": {
       "default": true,
       "description": "When `false`, AIBP ignores this attachment.",
+      "type": "boolean"
+    },

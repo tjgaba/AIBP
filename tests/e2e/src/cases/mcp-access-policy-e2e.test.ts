@@ -99,3 +99,4 @@ describe("mcp access policy e2e: env, team and key layers intersect", () => {
       },
     });
     await post(token, { jsonrpc: "2.0", method: "notifications/initialized" });
+    return init.status;
