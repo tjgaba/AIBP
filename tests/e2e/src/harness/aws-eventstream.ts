@@ -40,3 +40,6 @@ export function eventStreamFrame(eventType: string, payload: unknown): Buffer {
   const headers = Buffer.concat([
     stringHeader(":event-type", eventType),
     stringHeader(":content-type", "application/json"),
+    stringHeader(":message-type", "event"),
+  ]);
+  const body = Buffer.from(JSON.stringify(payload), "utf8");

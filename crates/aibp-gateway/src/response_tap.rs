@@ -85,3 +85,5 @@ pub fn provider_request_id(headers: &http::HeaderMap) -> String {
 
 /// What one upstream response head left for the request's telemetry.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct UpstreamResponseCapture {
+    /// The headers the request's exporters asked for.

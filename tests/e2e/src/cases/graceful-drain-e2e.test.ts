@@ -72,3 +72,5 @@ async function waitUntil(
   while (Date.now() < deadline) {
     if (check()) return;
     await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`timed out waiting for ${what}`);
