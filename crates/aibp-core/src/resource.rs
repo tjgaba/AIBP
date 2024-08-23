@@ -44,3 +44,6 @@ pub trait Resource: Send + Sync + 'static {
 pub struct ResourceEntry<T> {
     pub id: String,
     pub value: T,
+    pub revision: i64,
+}
+

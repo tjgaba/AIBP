@@ -231,3 +231,7 @@ impl TextModerationGuardrail {
     fn handle_failure(
         &self,
         failure: CallFailure<AcsFailure>,
+        fail_open: bool,
+    ) -> GuardrailVerdict {
+        let tag = failure.failure.bypass_tag();
+        if !matches!(failure.failure, AcsFailure::ConfigError) {

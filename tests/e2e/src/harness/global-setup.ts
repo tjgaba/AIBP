@@ -29,3 +29,5 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
  * — but it means an unreachable cluster produces a GREEN run with those
  * files contributing nothing. With one shared cluster that was at least
  * all-or-nothing and impossible to miss. Splitting the suite across four
+ * clusters (see etcdEndpoint) turns it into a partial, silent loss: one
+ * dead endpoint takes out only the quarter of the files whose fork was

@@ -62,3 +62,5 @@ async function startMockAzure(): Promise<{ url: string; close: () => Promise<voi
   const server: Server = createServer((req, res) => {
     req.resume();
     req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ categoriesAnalysis: [{ category: "Violence", severity: 0 }], blocklistsMatch: [] }));
