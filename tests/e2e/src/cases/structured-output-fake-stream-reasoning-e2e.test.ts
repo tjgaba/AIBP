@@ -80,3 +80,7 @@ function parseChatSse(raw: string): Array<Record<string, any>> {
     .split("\n")
     .filter((l) => l.startsWith("data: ") && l !== "data: [DONE]")
     .map((l) => JSON.parse(l.slice(6)));
+}
+
+describe("streaming tool-route structured output keeps the reasoning", () => {
+  let app: SpawnedApp | undefined;

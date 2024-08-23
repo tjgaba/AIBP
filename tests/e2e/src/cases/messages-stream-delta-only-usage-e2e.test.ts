@@ -59,3 +59,4 @@ const STREAM_EVENTS = [
 ];
 
 describe("anthropic /v1/messages stream with usage only on message_delta (#952)", () => {
+  let app: SpawnedApp | undefined;
