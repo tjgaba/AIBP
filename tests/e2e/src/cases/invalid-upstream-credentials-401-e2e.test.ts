@@ -47,3 +47,7 @@ describe("invalid upstream credentials maps to 401 e2e", () => {
 
     // Valid api_base (routing shape is fine) but a secret that can't be
     // an Authorization header value (embedded newline) — the openai
+    // bridge's api_key() guard rejects this before dispatch as a
+    // credential problem.
+    const pk = await seed.createProviderKey({
+      display_name: "invalid-cred-pk",

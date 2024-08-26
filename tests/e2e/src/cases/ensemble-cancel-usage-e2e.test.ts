@@ -76,3 +76,7 @@ describe("an ensemble abandoned after its panel answered", () => {
       project: SLS_PROJECT,
       logstore: LOGSTORE,
       credential_ref: CREDENTIAL_REF,
+      content_mode: "metadata_only",
+    });
+    for (const [name, upstream] of [
+      ["ec-panel-a", panelA],

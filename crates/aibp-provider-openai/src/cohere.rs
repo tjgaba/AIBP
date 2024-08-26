@@ -31,3 +31,4 @@ pub fn api_root(base: &str) -> &str {
         .trim_end_matches('/')
 }
 
+#[cfg(test)]
