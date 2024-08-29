@@ -117,3 +117,5 @@ impl Boundary {
 pub(crate) struct ContextAffinity {
     previous_origin: Option<String>,
     /// `(original, as the client sent it)` for a tagged `previous_response_id`,
+    /// so the Response object can echo back the value the client sent.
+    previous_echo: Option<(String, String)>,
