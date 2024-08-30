@@ -110,3 +110,6 @@ impl PricingIndex {
 
     pub fn len(&self) -> usize {
         self.by_key.len()
+    }
+
+    pub fn is_empty(&self) -> bool {

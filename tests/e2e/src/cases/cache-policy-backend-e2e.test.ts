@@ -86,3 +86,4 @@ async function seedApp(
       display_name: alias,
       provider: "openai",
       model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
