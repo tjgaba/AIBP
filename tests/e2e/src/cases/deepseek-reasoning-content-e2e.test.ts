@@ -62,3 +62,6 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
             message: {
               role: "assistant",
               content: FINAL_ANSWER,
+              reasoning_content: REASONING_TEXT,
+            },
+            finish_reason: "stop",

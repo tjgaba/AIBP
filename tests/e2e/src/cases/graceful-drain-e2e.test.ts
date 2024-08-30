@@ -74,3 +74,7 @@ async function waitUntil(
     await new Promise((r) => setTimeout(r, 25));
   }
   throw new Error(`timed out waiting for ${what}`);
+}
+
+/** Poll until `/readyz` reports the expected status, or time out. */
+async function waitReadyz(
