@@ -274,3 +274,6 @@ export async function checkInput(ctx) {
     // The whole document reaches the caller, not just its first line.
     const text = await res.text();
     expect(text).toContain(`"input_tokens":${PROVIDER_PROMPT_TOKENS}`);
+
+    const log = await waitForSlsLog(
+      sls,

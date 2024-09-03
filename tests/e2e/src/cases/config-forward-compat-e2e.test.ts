@@ -111,3 +111,6 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
 
     // A document as a newer CP would write it: canonical api_key fields
     // plus one this DP version has never heard of.
+    yellowKeyId = randomUUID();
+    await etcd.put(
+      `${app.etcdPrefix}/api_keys/${yellowKeyId}`,

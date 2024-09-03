@@ -38,3 +38,4 @@ export function asMethod(m: string): HttpMethod {
 export interface HarnessRequestOptions {
   method?: HttpMethod | string;
   headers?: Record<string, string>;
+  body?: string | Buffer;
