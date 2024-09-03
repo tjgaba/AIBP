@@ -61,3 +61,4 @@ async function startMockBedrock(): Promise<MockBedrock> {
           Object.entries(req.headers).map(([k, v]) => [
             k,
             Array.isArray(v) ? v.join(",") : (v ?? ""),
+          ]),

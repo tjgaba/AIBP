@@ -794,3 +794,6 @@ pub async fn speech(
                 crate::operation::SPEECH,
                 &request_id,
                 &model_name,
+                &api_key_id,
+                &client,
+                &crate::usage_attr::applied_guardrails(&audit),
