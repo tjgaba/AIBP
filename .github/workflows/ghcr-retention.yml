@@ -21,3 +21,5 @@ on:
         type: boolean
         default: false
       max_deletes:
+        description: "Most DELETEs this run makes; the rest wait for the next run"
+        type: number
