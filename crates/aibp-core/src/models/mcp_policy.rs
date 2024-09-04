@@ -77,3 +77,5 @@ pub struct McpPolicy {
     /// servers registered today silently fails to cover one registered
     /// tomorrow. To allow (or deny) every server, present and future,
     /// leave this absent and use the name form's `"*"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_ids: Option<Vec<McpToolRef>>,

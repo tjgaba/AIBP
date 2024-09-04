@@ -34,3 +34,6 @@ class H(BaseHTTPRequestHandler):
         elif method == "tools/call":
             text = req.get("params", {}).get("arguments", {}).get("text", "")
             self._json(200, {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": text}]}})
+        else:
+            self._json(200, {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "method not found"}})
+

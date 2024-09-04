@@ -426,3 +426,6 @@ struct EmbedDispatchSuccess {
     /// 501-NotImplemented branch where no upstream call was made.
     ///
     /// Explicitly distinguished from `prompt_tokens == 0` so a future
+    /// provider that legitimately reports zero tokens on a 200 (empty
+    /// input, special billing convention) still gets emitted — the
+    /// "no upstream call" channel must not piggyback on a numeric
