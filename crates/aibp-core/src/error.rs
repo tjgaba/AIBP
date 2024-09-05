@@ -99,3 +99,5 @@ impl ProxyError {
             Self::BudgetExceeded => "billing_error",
             Self::RequestTimeout(_) => "api_error",
             Self::ProviderError(_) => "api_error",
+            Self::ContentPolicyViolation => "invalid_request_error",
+            Self::Internal(_) => "api_error",

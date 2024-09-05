@@ -56,3 +56,7 @@ const OPENAI_SEQUENCE = [
     usage: {
       prompt_tokens: 40,
       completion_tokens: 50,
+      total_tokens: 90,
+      prompt_tokens_details: { cached_tokens: 0, audio_tokens: 24, text_tokens: 16 },
+      completion_tokens_details: { reasoning_tokens: 0, audio_tokens: 30, text_tokens: 20 },
+    },
