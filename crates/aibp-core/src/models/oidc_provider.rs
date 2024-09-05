@@ -172,3 +172,4 @@ pub struct OidcProvider {
     /// under `HS256`, `HS384` or `HS512`, no signing keys are fetched,
     /// and `issuer` / `audiences` become optional. Omit it for a
     /// standard OIDC provider whose tokens are verified against a JWKS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
