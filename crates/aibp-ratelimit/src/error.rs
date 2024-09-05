@@ -32,3 +32,4 @@ pub const CONCURRENCY_DIMENSION: &str = "concurrency";
 /// `rpd` share a scope but are different limits with different reset
 /// instants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LimitDetail {
