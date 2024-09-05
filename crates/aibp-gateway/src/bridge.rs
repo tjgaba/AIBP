@@ -364,3 +364,5 @@ pub enum BridgeError {
     /// failed over or counted toward cooldown: the upstream already served
     /// — and billed — the call.
     #[error("upstream returned an unparseable body: {0}")]
+    UpstreamDecode(String),
+    /// A 2xx from a credential token exchange (Azure AAD, Vertex service

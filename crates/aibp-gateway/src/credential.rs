@@ -28,3 +28,6 @@ pub fn credential_fingerprint(fields: &[&str]) -> String {
     // hash alike, so one credential could adopt another's token slot.
     for field in fields {
         hasher.update((field.len() as u64).to_le_bytes());
+        hasher.update(field.as_bytes());
+    }
+    format!("{:x}", hasher.finalize())

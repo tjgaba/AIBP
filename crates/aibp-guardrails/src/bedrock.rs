@@ -653,3 +653,4 @@ fn batch_by_chars(texts: &[String], budget: usize) -> Vec<Vec<String>> {
         current.push(text.clone());
     }
     if !current.is_empty() {
+        batches.push(current);
