@@ -1395,3 +1395,7 @@ impl ObservabilityConfig {
 
 /// Metric families the gateway no longer emits whose name an
 /// `observability.metrics.labels` entry may still carry: accepted and
+/// ignored, and warned about at boot
+/// ([`ObservabilityConfig::retired_settings`]), so a config written for an
+/// older gateway still loads. Any other unknown family name fails boot.
+pub const RETIRED_METRIC_FAMILIES: &[&str] = &["aibp_llm_spend_micro_usd_total"];

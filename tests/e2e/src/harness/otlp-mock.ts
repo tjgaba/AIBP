@@ -66,3 +66,6 @@ export interface MockOtlp {
    * matching span arrived".
    */
   parseFailures: string[];
+  close(): Promise<void>;
+}
+
