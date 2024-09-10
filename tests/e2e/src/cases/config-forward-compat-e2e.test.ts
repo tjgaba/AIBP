@@ -114,3 +114,5 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
     yellowKeyId = randomUUID();
     await etcd.put(
       `${app.etcdPrefix}/api_keys/${yellowKeyId}`,
+      JSON.stringify({
+        key_hash: CALLER_KEY_HASH,
