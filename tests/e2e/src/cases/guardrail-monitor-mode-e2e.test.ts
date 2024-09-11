@@ -39,3 +39,6 @@ function guardrailBody(enforcementMode: "block" | "monitor") {
 }
 
 describe("guardrail e2e: enforcement_mode monitor observes without blocking", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

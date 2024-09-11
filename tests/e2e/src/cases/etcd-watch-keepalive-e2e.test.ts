@@ -32,3 +32,6 @@ describe("etcd watch over a silently dead connection", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+    relay = await startEtcdRelay();
+    await relay.release();
+    const prefix = `/aibp-e2e-watch-keepalive-${randomUUID()}`;

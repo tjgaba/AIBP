@@ -478,3 +478,6 @@ pub(crate) async fn authenticate_jwt(
     // nothing else, whichever mode that provider is in: falling through
     // to another provider after a mode or algorithm mismatch is exactly
     // the confusion this path exists to prevent.
+    let (provider, claims) = match iss
+        .as_deref()
+        .map_or(ProviderMatch::None, |i| provider_for_issuer(snapshot, i))
