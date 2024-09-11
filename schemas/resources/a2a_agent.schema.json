@@ -73,3 +73,5 @@
             "none"
           ],
           "title": "No authentication",
+          "type": "string"
+        },

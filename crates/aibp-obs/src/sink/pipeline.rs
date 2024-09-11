@@ -254,3 +254,6 @@ impl SinkPipeline {
     ) -> (SinkHandle, SinkPipeline) {
         Self::with_metrics(sink, cfg, None)
     }
+
+    /// As [`Self::new`], with the Prometheus handle the fan-out counters
+    /// are emitted on. `None` keeps the pipeline usable from tests and

@@ -47,3 +47,6 @@ const TRANSCRIPT_SSE = [
   `data: ${JSON.stringify({
     type: "transcript.text.done",
     text: "hello world",
+    usage: {
+      type: "tokens",
+      input_tokens: INPUT_TOKENS,
