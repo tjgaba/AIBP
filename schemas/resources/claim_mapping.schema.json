@@ -37,3 +37,4 @@
     },
     "ClaimMatchOp": {
       "description": "How one [`ClaimMatch`] compares the claim's value against `values`.",
+      "oneOf": [
