@@ -184,3 +184,4 @@ pub struct McpServer {
     /// `"x-*"` is a statement about the operator's own headers, not
     /// consent to hand a third party the caller's credential or to graft
     /// the caller's trace onto that party's telemetry.
+    ///

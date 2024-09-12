@@ -190,3 +190,5 @@ impl OutputCollector {
         true
     }
 
+    fn append(&mut self, key: SlotKey, fresh: impl FnOnce() -> Part, text: &str) {
+        if text.is_empty() || !self.admit(text.len()) {

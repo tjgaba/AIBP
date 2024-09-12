@@ -62,3 +62,7 @@ async function call(
   const text = await res.text();
   return { status: res.status, requestId, text };
 }
+
+describe("provider_request_id reaches the access log and the plain log", () => {
+  let app: SpawnedApp | undefined;
+  let nonStreamUpstream: OpenAiUpstream | undefined;
