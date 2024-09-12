@@ -31,3 +31,6 @@ pub fn credential_fingerprint(fields: &[&str]) -> String {
         hasher.update(field.as_bytes());
     }
     format!("{:x}", hasher.finalize())
+}
+
+#[cfg(test)]

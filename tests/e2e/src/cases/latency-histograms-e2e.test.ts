@@ -115,3 +115,5 @@ describe("latency histograms e2e: bucketed TTFT + e2e latency (#1011)", () => {
           id: "chatcmpl-histo-bridge",
           object: "chat.completion.chunk",
           model: "deepseek-chat",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 11, completion_tokens: 5, total_tokens: 16 },

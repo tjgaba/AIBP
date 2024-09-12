@@ -50,3 +50,5 @@ const VALID_KEY_HASH = createHash("sha256")
   .digest("hex");
 const UNKNOWN_PLAINTEXT = "sk-server-header-e2e-unregistered";
 
+// Anchored to the two shapes the build stamps produce: a release version
+// (`<major>.<minor>.<patch>` with optional pre-release / build metadata) or
