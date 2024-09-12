@@ -37,3 +37,5 @@ pub(crate) fn token_lifetime(expires_in: Option<u64>) -> Duration {
 /// has no `Debug` impl.
 struct CachedToken {
     access_token: String,
+    expires_at: Instant,
+}

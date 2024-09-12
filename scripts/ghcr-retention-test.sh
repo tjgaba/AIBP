@@ -56,3 +56,7 @@ case "$answer" in
   *)
     $headers || cat "$FIXTURE/$pkg.leak"
     $headers && printf 'HTTP/2.0 %s Error\r\nContent-Type: application/json\r\n\r\n{"message":"Error"}' "$answer"
+    echo "gh: Error (HTTP $answer)" >&2; exit 1 ;;
+esac
+STUB
+
