@@ -396,3 +396,6 @@ impl CustomGuardrail {
             .await;
 
         let context = rquickjs::AsyncContext::full(&runtime).await.map_err(|e| {
+            tracing::error!(guardrail_name = %self.row_name, error = %e, "custom guardrail context start failed");
+            ScriptFailure::Engine
+        })?;

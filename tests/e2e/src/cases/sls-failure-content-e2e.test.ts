@@ -151,3 +151,5 @@ describe("sls e2e: failed requests record the request body (#1013)", () => {
       api_base: `${failUpstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "failure-content-fail",
+      provider: "openai",
