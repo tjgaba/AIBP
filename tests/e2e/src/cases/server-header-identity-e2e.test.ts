@@ -52,3 +52,7 @@ const UNKNOWN_PLAINTEXT = "sk-server-header-e2e-unregistered";
 
 // Anchored to the two shapes the build stamps produce: a release version
 // (`<major>.<minor>.<patch>` with optional pre-release / build metadata) or
+// `dev` / `dev+sha-<sha>` for non-release builds — a regression that swaps
+// in e.g. `CARGO_PKG_NAME` (yielding `AIBP/aibp-proxy`) would slip past a
+// looser `.+` pattern.
+const SERVER_HEADER_PATTERN = /^AIBP\/(\d+\.\d+\.\d+([-+][\w.-]+)?|dev(\+sha-[0-9a-f]+)?)$/;

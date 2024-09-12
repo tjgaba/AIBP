@@ -169,3 +169,5 @@ describe("passthrough-route usage event: token dimensions and the caller's wait"
       extraEnv: {
         [`DD_CRED_${CREDENTIAL_REF.toUpperCase()}_API_KEY`]: DD_API_KEY,
       },
+    });
+    seed = new SeedClient(etcd, app.etcdPrefix);

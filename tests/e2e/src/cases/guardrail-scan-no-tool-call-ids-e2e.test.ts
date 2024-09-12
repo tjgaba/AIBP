@@ -75,3 +75,6 @@ function chatReply(stream: boolean): string {
     object: "chat.completion.chunk",
     created: 1,
     model: "gpt-4o",
+    choices: [{ index: 0, delta, finish_reason }],
+  });
+  return sse([

@@ -1828,3 +1828,7 @@ async fn dispatch(
             /// `model_id` (AIBP-Cloud#790). Equals the requested
             /// entry's id for direct (non-routing) requests.
             target_id: String,
+            provider_lc: String,
+            pk_id: String,
+            upstream: aibp_gateway::ChatChunkStream,
+            idx: u32,
