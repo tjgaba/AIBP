@@ -72,3 +72,7 @@ function tcpAccepts(port: number, timeoutMs = 1_000): Promise<boolean> {
 }
 
 describe("etcd credentials: unreachable is waited out, refused is not", () => {
+  let etcdReachable = false;
+  const apps: SpawnedApp[] = [];
+  const relays: EtcdRelay[] = [];
+

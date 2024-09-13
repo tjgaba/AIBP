@@ -57,3 +57,5 @@ const STREAM_EVENTS = [
     output_index: 0,
     delta: ARGS.slice(SPLIT),
   }),
+  JSON.stringify({
+    type: "response.mcp_call_arguments.done",

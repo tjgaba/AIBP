@@ -96,3 +96,5 @@ impl Phase {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Phase::BeforeHead => CANCELLED_BEFORE_HEAD,
+            Phase::BeforeBody => CANCELLED_BEFORE_BODY,
+        }
