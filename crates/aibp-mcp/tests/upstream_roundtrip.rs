@@ -122,3 +122,5 @@ async fn require_exact_header(
             (axum::http::StatusCode::UNAUTHORIZED, "credential rejected").into_response();
         if required.www_authenticate {
             response.headers_mut().insert(
+                axum::http::header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Bearer realm=\"mcp\""),

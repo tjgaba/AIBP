@@ -35,3 +35,5 @@ impl AdminError {
         }
     }
 }
+
+impl From<StoreError> for AdminError {

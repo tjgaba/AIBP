@@ -332,3 +332,4 @@ impl ProviderKey {
             return None;
         }
         Some(UpstreamConnection { tls, resolve })
+    }
