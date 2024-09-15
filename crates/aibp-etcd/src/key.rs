@@ -114,3 +114,5 @@ impl WatchedPrefix {
 /// The prefixes one supervisor resolves keys against.
 ///
 /// Ordered longest-first, so a key is attributed to the most specific
+/// prefix that contains it. That matters when the environment prefix is
+/// the bare base — the pre-`env_id` shape a self-managed deployment still

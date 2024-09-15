@@ -23,3 +23,6 @@ runs:
         esac
         url="https://github.com/protocolbuffers/protobuf/releases/download/v${{ inputs.version }}/protoc-${{ inputs.version }}-${asset}.zip"
         # curl's own --retry plus an outer loop: the release CDN 504s are
+        # intermittent, so retry hard (up to 5 outer x 5 inner) before failing.
+        for attempt in 1 2 3 4 5; do
+          echo "::group::protoc download attempt ${attempt}/5"
