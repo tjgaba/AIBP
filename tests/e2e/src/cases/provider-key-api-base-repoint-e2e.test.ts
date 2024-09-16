@@ -59,3 +59,7 @@ describe("provider_key api_base re-point reaches the new host", () => {
     etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    hostA = await startOpenAiUpstream({
+      nonStreamBody: chatBody("cmpl-host-a", "from-a"),
+    });
