@@ -34,3 +34,5 @@ describe("completions output guardrail (#911 [23])", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

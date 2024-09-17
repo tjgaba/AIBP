@@ -74,3 +74,5 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
         type: "session.created",
         event_id: "ev_created",
         session: sessionObject,
+      }),
+    );

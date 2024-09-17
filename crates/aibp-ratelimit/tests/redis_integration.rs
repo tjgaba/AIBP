@@ -439,3 +439,4 @@ async fn legacy_integer_member_survives_the_upgrade_prune_boundary() {
         eprintln!("skipping: RATELIMIT_TEST_REDIS_URL not set");
         return;
     };
+    let b = store(&url).await.with_conc_ttl(1);
