@@ -85,3 +85,6 @@ pub struct ClaimMapping {
     pub priority: u32,
 
     /// Claim conditions, all of which must hold for the mapping to
+    /// match.
+    #[serde(rename = "match")]
+    #[schemars(length(min = 1))]
