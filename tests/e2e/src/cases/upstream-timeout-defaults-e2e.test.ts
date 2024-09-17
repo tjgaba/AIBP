@@ -120,3 +120,5 @@ describe("deployment-wide upstream timeout default", () => {
     app = await spawnApp({ extra: { upstream: { timeout_ms: DEFAULT_MS } } });
     grouped = await spawnApp({ extra: { upstream: { timeout_ms: 60_000 } } });
 
+    {
+      const seed = new SeedClient(etcd, app.etcdPrefix);

@@ -93,3 +93,6 @@ impl InMemoryStore {
         Arc::new(Self::default())
     }
 }
+
+#[async_trait::async_trait]
+impl ConfigStore for InMemoryStore {

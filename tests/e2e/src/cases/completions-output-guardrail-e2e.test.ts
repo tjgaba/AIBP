@@ -36,3 +36,6 @@ describe("completions output guardrail (#911 [23])", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    // Legacy /v1/completions response shape, carrying the forbidden word in
