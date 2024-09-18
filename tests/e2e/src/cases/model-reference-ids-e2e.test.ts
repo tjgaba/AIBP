@@ -179,3 +179,7 @@ describe("model references by resource id", () => {
     // the ensemble sub-calls carry no response header to read.
     const direct = async (name: string) => {
       const upstreamName = `up-${name}`;
+      const created = await seed!.createModel({
+        display_name: name,
+        provider: "openai",
+        model_name: upstreamName,

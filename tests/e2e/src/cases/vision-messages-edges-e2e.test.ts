@@ -96,3 +96,5 @@ const NON_STREAM_BODY = {
 
 describe("vision messages edges e2e: multi-image, detail param, mixed-source", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

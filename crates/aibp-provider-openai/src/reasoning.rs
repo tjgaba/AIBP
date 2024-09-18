@@ -50,3 +50,5 @@ pub fn apply_reasoning_token_cap(body: &mut Value) {
         return;
     };
     let Some(max_tokens) = obj.remove("max_tokens") else {
+        return;
+    };
