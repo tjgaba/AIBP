@@ -36,3 +36,6 @@ const CALLER_KEY_HASH = createHash("sha256")
 
 describe("cache scenarios e2e: different prompt → miss", () => {
   let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  // Each test owns its own upstream + Model so request-count assertions

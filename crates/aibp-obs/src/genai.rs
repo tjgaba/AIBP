@@ -338,3 +338,7 @@ impl GenAiRequestParams {
             seed: int(body.get("seed")),
             choice_count: int(body.get("n")).filter(|n| *n != 1),
             stream: body.get("stream").and_then(Value::as_bool) == Some(true),
+            openai_service_tier: service_tier(body),
+            ..Self::default()
+        }
+    }

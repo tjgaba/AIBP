@@ -164,3 +164,6 @@ describe("videos e2e: zhipu + ark + runway provider adapters", () => {
         // poll → RUNNING (in_progress)
         { nonStreamBody: { id: "rw-e2e-task-1", status: "RUNNING" } },
         // fetch poll → SUCCEEDED with an array of signed output URLs
+        {
+          nonStreamBody: {
+            id: "rw-e2e-task-1",
