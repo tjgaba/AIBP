@@ -41,3 +41,6 @@ models:
     provider: openai
     model_name: gpt-4o-mini
     provider_key: smoke-openai
+api_keys:
+  - display_name: smoke-caller
+    key_hash: ${CALLER_KEY_HASH}

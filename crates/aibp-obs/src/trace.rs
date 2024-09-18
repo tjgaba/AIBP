@@ -212,3 +212,5 @@ impl TraceClock {
 
 /// One upstream attempt's span identity and real dispatch boundaries.
 #[derive(Debug, Clone, Copy)]
+struct AttemptSpan {
+    span_id: SpanId,
