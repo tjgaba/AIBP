@@ -110,3 +110,7 @@ fn best_wildcard_row(
 /// it. Used where a name arrives from somewhere other than a live request
 /// body (a client-supplied video id) and must not be echoed back as though
 /// the gateway had attested it.
+pub(crate) fn row_serves_name(model: &Model, requested: &str) -> bool {
+    // The same kind gate `best_wildcard_row` applies: only a direct row can
+    // serve a caller-minted alias. Unreachable today on the one surface that
+    // calls this — `dispatch::require_provider` rejects those kinds first —

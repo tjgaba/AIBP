@@ -146,3 +146,4 @@ function callGateway(
   });
 }
 
+describe("provider_keys[].apis — native surfaces and their entry points", () => {
