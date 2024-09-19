@@ -90,3 +90,4 @@ describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub
       nonStreamBody: nonStreamNoUsage("Final synthesized answer"),
     });
     judgeStUp = await startOpenAiUpstream({
+      streamEvents: JUDGE_STREAM_NO_USAGE,

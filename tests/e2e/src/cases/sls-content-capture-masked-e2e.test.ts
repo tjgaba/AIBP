@@ -69,3 +69,6 @@ function chatStreamEvents(marker: string): string[] {
 }
 
 async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<Response> {
+  return fetch(`${app.proxyUrl}${path}`, {
+    method: "POST",
+    headers: {
