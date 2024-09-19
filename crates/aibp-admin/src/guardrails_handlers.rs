@@ -13,3 +13,6 @@ use crate::state::AdminState;
 pub async fn list_guardrails(
     _auth: AdminAuth,
     State(state): State<AdminState>,
+) -> Result<Json<Vec<ResourceEntry<Guardrail>>>, AdminError> {
+    let entries = state.store.list_guardrails().await?;
+    Ok(Json(entries))

@@ -133,3 +133,7 @@ const CHAT_NON_STREAM_REASONING = {
 
 /**
  * Chat SSE from a relay that ignores `stream_options.include_usage`: content,
+ * a finish chunk, and no usage frame ever.
+ *
+ * The expected counts are ground truth from the de-facto OpenAI counting
+ * scheme (https://github.com/openai/openai-cookbook — "How to count tokens"),

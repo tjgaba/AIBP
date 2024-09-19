@@ -38,3 +38,6 @@ describe("upstream error with no message → caller sees the upstream status (#9
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+    await modelFailingWith("empty-err-chat-404", { status: 404, rawErrorBody: "" });
+    await modelFailingWith("empty-err-chat-blank", {
