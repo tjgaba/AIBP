@@ -91,3 +91,6 @@ describe("passthrough guardrail (#911 [6])", () => {
       enabled: true,
       hook_point: "input",
       kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN_INPUT }],
+    });
+    await seed.createGuardrail({
