@@ -304,3 +304,7 @@ describe("function calling on Vertex's native Gemini wire", () => {
       tools: [WEATHER_TOOL],
       stream: true,
     });
+    expect(res.status).toBe(200);
+    const frames = sseData(await res.text());
+    expect(lastUpstreamBody().tools[0].functionDeclarations[0].name).toBe("get_weather");
+

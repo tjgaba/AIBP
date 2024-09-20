@@ -79,3 +79,4 @@ describe("cross-provider matrix: OpenAI-compat upstreams", () => {
     if (!etcdReachable) return;
 
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
