@@ -65,3 +65,4 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
         prompt: "a paper boat in the rain",
         ...extra,
       }),
+    });

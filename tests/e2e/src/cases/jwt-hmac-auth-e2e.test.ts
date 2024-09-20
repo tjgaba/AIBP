@@ -143,3 +143,4 @@ describe("jwt auth e2e: shared-secret (HMAC) trust providers", () => {
   let upstream: OpenAiUpstream | undefined;
   let rest: RestUpstream | undefined;
   let idp: MockIdp | undefined;
+  let seed: SeedClient | undefined;
