@@ -90,3 +90,5 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
       key_hash: CALLER_KEY_HASH,
       allowed_models: [SCOPED_MODEL, UNSCOPED_MODEL, GROUP_MODEL],
     });
+
+    // Keyword blocklist guardrail. `hook_point: "input"` → a match

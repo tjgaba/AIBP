@@ -53,3 +53,4 @@ fn store_reclaims_after_last_reader_without_another_write() {
 }
 
 #[test]
+fn rcu_reclaims_after_last_reader_without_another_write() {
