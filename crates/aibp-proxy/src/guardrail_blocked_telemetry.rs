@@ -95,3 +95,6 @@ fn snapshot() -> AibpSnapshot {
             format!("{DEAD_UPSTREAM}/v1"),
         ),
         (
+            ANTHROPIC_PK_ID,
+            "anthropic-up",
+            "anthropic",

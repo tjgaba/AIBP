@@ -293,3 +293,5 @@ where
 /// forwarded client header displaces only the credential slot it was
 /// explicitly pointed at. Building a map rather than chaining
 /// `RequestBuilder::header` — which APPENDS — is what keeps a slot both
+/// sides name single-valued on the wire.
+fn build_request_headers(

@@ -110,3 +110,5 @@ pub fn strip_thought_signatures_in_body(body: &mut Value) {
 pub struct LegacyFunctionCalling {
     /// The caller declared `functions` (and no `tools`), so it reads the
     /// answer's call from `message.function_call`.
+    legacy_reply: bool,
+}

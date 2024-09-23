@@ -32,3 +32,5 @@
     "rpm": {
       "description": "Requests per 60-second window.",
       "format": "uint64",
+      "minimum": 0.0,
+      "type": [
