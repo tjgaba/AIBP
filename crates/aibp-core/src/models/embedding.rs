@@ -17,3 +17,6 @@ use serde::{Deserialize, Serialize};
 fn default_normalize() -> bool {
     true
 }
+
+/// Embedding-modality metadata for a direct Model.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]

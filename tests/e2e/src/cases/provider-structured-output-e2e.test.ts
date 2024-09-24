@@ -155,3 +155,7 @@ describe("chat response_format → Gemini and Bedrock", () => {
             id: "msg_bedrock_json",
             type: "message",
             role: "assistant",
+            model: "claude-sonnet-4-5-20250929",
+            content: [{ type: "text", text: ANSWER }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 7, output_tokens: 11 },
