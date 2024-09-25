@@ -53,3 +53,4 @@ describe("OpenAI cache-write usage survives every supported entry point", () => 
         choices: [{ index: 0, text: "ok", message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage,
       };
       if (!request.stream) {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(response));

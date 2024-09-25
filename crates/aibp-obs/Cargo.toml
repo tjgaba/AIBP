@@ -34,3 +34,6 @@ parking_lot.workspace = true
 # renders the date-partitioned object key; `flate2` gzips NDJSON before upload.
 object_store.workspace = true
 chrono.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+hex.workspace = true
