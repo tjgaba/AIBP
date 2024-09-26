@@ -37,3 +37,7 @@
 //! non-Anthropic dispatch (stream or non-stream), flow through
 //! Converse.
 //!
+//! # Multi-publisher single-entry model
+//!
+//! AWS Bedrock hosts seven publishers (Anthropic, Meta, Mistral,
+//! Amazon Titan, Amazon Nova, Cohere, AI21) under a single Bedrock

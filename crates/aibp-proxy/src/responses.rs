@@ -1562,3 +1562,7 @@ async fn responses_to_target(
                             model.cooldown.as_ref(),
                             aibp_gateway::BridgeError::UpstreamDecode(e.to_string()),
                         )
+                    })
+                    .map_err(ProxyError::Bridge)?;
+                buf.extend_from_slice(&chunk);
+                buf_held.set(buf.len());

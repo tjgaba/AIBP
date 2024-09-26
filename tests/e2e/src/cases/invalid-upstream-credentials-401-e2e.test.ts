@@ -53,3 +53,4 @@ describe("invalid upstream credentials maps to 401 e2e", () => {
       display_name: "invalid-cred-pk",
       secret: "sk-live\n-injected",
       api_base: `${upstream.baseUrl}/v1`,
+    });
