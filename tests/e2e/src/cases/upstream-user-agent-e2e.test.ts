@@ -28,3 +28,5 @@ const routes = [
   {
     provider: "openai",
     path: "/v1/responses",
+    body: { input: "hi" },
+  },

@@ -98,3 +98,6 @@ async function startMockDatadog(): Promise<MockDatadog> {
           const parsed: unknown = JSON.parse(bodyText);
           if (Array.isArray(parsed)) logs = parsed;
         } catch {
+          // leave logs empty / bodyText as-is — the assertion side will fail
+          // visibly rather than silently pass.
+        }
