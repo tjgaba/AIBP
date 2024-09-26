@@ -116,3 +116,7 @@
           ]
         },
         "properties": {
+          "routes": {
+            "items": {
+              "not": {
+                "anyOf": [

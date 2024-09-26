@@ -58,3 +58,4 @@ const LOGGED: readonly Probe[] = [
   { label: "wrong method on realtime", method: "POST", path: "/v1/realtime", auth: false, status: 405 },
 ];
 
+const PROBES: readonly Probe[] = [

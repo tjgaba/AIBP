@@ -116,3 +116,5 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
       `${app.etcdPrefix}/api_keys/${yellowKeyId}`,
       JSON.stringify({
         key_hash: CALLER_KEY_HASH,
+        allowed_models: ["fc-model"],
+        quota_profile: "gold",

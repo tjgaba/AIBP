@@ -277,3 +277,6 @@ export async function checkInput(ctx) {
 
     const log = await waitForSlsLog(
       sls,
+      LOGSTORE,
+      (l) => l.get("requested_model") === "split-frame-usage",
+      "usage row for the split terminal frame",
