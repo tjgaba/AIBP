@@ -79,3 +79,6 @@ describe("upstream responses without `model` (#533)", () => {
   });
 
   afterAll(async () => {
+    await app?.exit();
+    await Promise.all(closers.map((c) => c()));
+  });

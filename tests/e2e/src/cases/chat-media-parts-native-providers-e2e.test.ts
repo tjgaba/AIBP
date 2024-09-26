@@ -375,3 +375,6 @@ describe("chat media content parts → native provider media shapes", () => {
         {
           role: "user",
           content: [
+            { type: "text", text: "What color?" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: PNG_B64 } },
+          ],
