@@ -29,3 +29,6 @@ export class AdminClient {
     );
     return entries.map((entry) => entry.value);
   }
+
+  async listModelStatuses(): Promise<Array<Record<string, unknown>>> {
+    // Per-model runtime health is an operational read served by the

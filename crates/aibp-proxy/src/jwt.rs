@@ -481,3 +481,6 @@ pub(crate) async fn authenticate_jwt(
     let (provider, claims) = match iss
         .as_deref()
         .map_or(ProviderMatch::None, |i| provider_for_issuer(snapshot, i))
+    {
+        ProviderMatch::One(provider) => {
+            match verify_against_provider(&provider.value, token, &header).await {
