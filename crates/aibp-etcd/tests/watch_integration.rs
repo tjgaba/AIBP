@@ -76,3 +76,5 @@ async fn watch_stream_delivers_events_after_put() {
         .await
         .expect("timed out — watch stream likely dead (watcher dropped?)")
         .expect("stream ended unexpectedly");
+
+    match event.expect("watch error") {
