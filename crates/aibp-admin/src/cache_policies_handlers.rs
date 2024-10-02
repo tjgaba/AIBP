@@ -14,3 +14,5 @@ pub async fn list_cache_policies(
     _auth: AdminAuth,
     State(state): State<AdminState>,
 ) -> Result<Json<Vec<ResourceEntry<CachePolicy>>>, AdminError> {
+    let entries = state.store.list_cache_policies().await?;
+    Ok(Json(entries))

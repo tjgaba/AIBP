@@ -67,3 +67,7 @@ export interface OpenAiUpstreamOptions {
    */
   rawBodyChunks?: Array<string | Buffer>;
   /** Content-Type for `rawBody` (default `application/octet-stream`). */
+  rawContentType?: string;
+  /** Per-request response script; used in order before static opts. */
+  scriptedResponses?: OpenAiUpstreamStep[];
+  /**

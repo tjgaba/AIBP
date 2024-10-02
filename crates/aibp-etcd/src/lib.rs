@@ -25,3 +25,6 @@ pub mod client;
 pub mod etcd_provider;
 pub mod key;
 pub mod loader;
+pub mod provider;
+pub mod snapshot_cache;
+pub mod supervisor;
