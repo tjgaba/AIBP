@@ -104,3 +104,6 @@ describe("budgets pushed as documents decide requests locally", () => {
     const pkOut1 = await pk("bd-pk-out-1", upA);
     const pkOut2 = await pk("bd-pk-out-2", upA);
     const model = (display_name: string, provider_key_id: string) =>
+      seed!.createModel({ display_name, provider: "openai", model_name: "gpt-4o-mini", provider_key_id });
+    await model("bd-direct", pkA.id);
+    await model("bd-on-a", pkA.id);

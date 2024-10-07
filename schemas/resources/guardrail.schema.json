@@ -523,3 +523,7 @@
         },
         "output_fail_open": {
           "default": false,
+          "description": "Fail-open policy for the output hook. When disabled (the default), a Bedrock outage blocks model output instead of releasing unscanned content. The input hook continues to use the top-level `fail_open` policy.",
+          "type": "boolean"
+        },
+        "region": {
