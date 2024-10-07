@@ -56,3 +56,7 @@ if ! command -v "$HOME/.cargo/bin/cargo" >/dev/null 2>&1; then
         { echo "setup: rustup-init does not match its pinned sha256"; exit 1; }
     chmod +x "$tmp/rustup-init"
     "$tmp/rustup-init" -y --default-toolchain none
+    rm -rf "$tmp"
+fi
+# shellcheck disable=SC1091
+source "$HOME/.cargo/env"
