@@ -56,3 +56,4 @@ const UNKNOWN_PLAINTEXT = "sk-server-header-e2e-unregistered";
 // in e.g. `CARGO_PKG_NAME` (yielding `AIBP/aibp-proxy`) would slip past a
 // looser `.+` pattern.
 const SERVER_HEADER_PATTERN = /^AIBP\/(\d+\.\d+\.\d+([-+][\w.-]+)?|dev(\+sha-[0-9a-f]+)?)$/;
+

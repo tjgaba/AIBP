@@ -40,3 +40,4 @@ describe("runtime status e2e", () => {
           errorBody: { error: { message: "temporary upstream failure", type: "server_error" } },
         },
         {
+          nonStreamBody: {

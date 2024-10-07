@@ -15,3 +15,5 @@ use crate::state::AdminState;
 
 pub async fn list_mcp_servers(
     _auth: AdminAuth,
+    State(state): State<AdminState>,
+) -> Result<Json<Vec<ResourceEntry<McpServer>>>, AdminError> {
