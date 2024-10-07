@@ -76,3 +76,6 @@ describe("guardrail_blocked e2e: a /v1/responses refusal reaches the Blocked vie
   async function responses(
     model: string,
     input: string,
+    stream: boolean,
+  ): Promise<Response> {
+    const res = await fetch(`${app!.proxyUrl}/v1/responses`, {

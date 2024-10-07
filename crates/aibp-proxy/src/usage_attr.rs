@@ -475,3 +475,7 @@ pub(crate) fn metric_model_label_pair<'a>(
     snap: &AibpSnapshot,
     model_name: &'a str,
     upstream_model: &'a str,
+) -> (Cow<'a, str>, Cow<'a, str>) {
+    if FIXED_SURFACE_MODEL_LABELS.contains(&model_name)
+        || snap.models.get_by_name(model_name).is_some()
+    {

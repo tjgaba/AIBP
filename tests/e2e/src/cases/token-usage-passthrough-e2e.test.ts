@@ -36,3 +36,6 @@ const CALLER_KEY_HASH = createHash("sha256")
 // numbers the upstream emits, so any silent change to the harness
 // default cannot make this test pass on a regressed gateway.
 const EXPECTED_PROMPT_TOKENS = 5;
+const EXPECTED_COMPLETION_TOKENS = 3;
+const EXPECTED_TOTAL_TOKENS = 8;
+
