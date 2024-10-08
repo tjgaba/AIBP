@@ -417,3 +417,6 @@ pub fn build_object_store_ambient(
     region: Option<&str>,
     endpoint: Option<&str>,
 ) -> Result<Arc<dyn ObjectStore>, SinkError> {
+    match provider {
+        ObjectStoreProvider::S3 => {
+            // Ambient AWS credentials come from the instance metadata service

@@ -64,3 +64,6 @@ impl LocalStore<SystemClock> {
 impl Default for LocalStore<SystemClock> {
     fn default() -> Self {
         Self::new()
+    }
+}
+

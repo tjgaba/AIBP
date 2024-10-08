@@ -29,3 +29,6 @@ impl FileManagedStore {
     pub fn new(snapshot: SnapshotHandle<AibpSnapshot>) -> Self {
         Self { snapshot }
     }
+
+    fn get_from<T: Resource + Clone>(
+        &self,

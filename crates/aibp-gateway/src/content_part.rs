@@ -125,3 +125,6 @@ fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
         source: source_from_url(url, explicit)?,
     })
 }
+
+fn parse_input_audio(block: &Value) -> Result<Media<'_>, String> {
+    let audio = block.get("input_audio");
