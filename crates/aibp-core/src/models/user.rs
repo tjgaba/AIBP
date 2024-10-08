@@ -21,3 +21,6 @@ use crate::resource::Resource;
 pub struct User {
     /// Display name of the member. An empty name is reported as `unknown`.
     pub name: String,
+
+    /// Cost-attribution tags of this member, as tag key to tag value. Each
+    /// request made with an API key whose `user_id` names this member is

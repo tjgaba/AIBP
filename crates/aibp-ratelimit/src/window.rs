@@ -58,3 +58,7 @@ impl FixedWindowCounter {
                 retry_after_secs: remainder.max(1),
             };
         }
+        self.count = would_be;
+        WindowCheck::Ok
+    }
+
