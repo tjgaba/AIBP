@@ -69,3 +69,4 @@ export interface MockOtlp {
   close(): Promise<void>;
 }
 
+/** Read an OTLP `AnyValue` back to the scalar it wraps. */

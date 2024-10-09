@@ -176,3 +176,5 @@ async function startUpstream(): Promise<RecordingUpstream> {
     received,
     close: () =>
       new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  };
+}

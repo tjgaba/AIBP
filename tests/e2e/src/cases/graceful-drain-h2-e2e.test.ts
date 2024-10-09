@@ -86,3 +86,4 @@ function getOverH2(session: http2.ClientHttp2Session, path: string): Promise<H2R
 
 /** Resolves with the GOAWAY's last-stream-id, or rejects on timeout. */
 function goaway(session: http2.ClientHttp2Session, timeoutMs: number): Promise<number> {
+  return new Promise((resolve, reject) => {
