@@ -170,3 +170,6 @@ pub(crate) const POSTURE: &[(&str, Posture)] = &[
         FALLBACK_SURFACE,
         Posture::EnforcedNotDrivableInCrate(
             "`passthrough_route::entry`; a passthrough route matches on a configured path prefix \
+             or Host, so there is no fixed path to drive here. Covered by \
+             passthrough-guardrail-e2e.",
+        ),

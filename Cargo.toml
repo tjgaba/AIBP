@@ -61,3 +61,7 @@ http = "1.2"
 # axum/hyper; this adds an edge, not a crate.
 http-body = "1"
 http-body-util = "0.1"
+# Trusted-proxy CIDR matching for real-ip resolution (#492)
+ipnet = "2"
+
+# Audio properties (duration) for the transcription cost basis. Reads
