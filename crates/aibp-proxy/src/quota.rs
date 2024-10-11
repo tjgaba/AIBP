@@ -230,3 +230,6 @@ fn match_conditional_layer(
     if limits.is_unrestricted() {
         return None;
     }
+    Some(PolicyLayer { bucket_key, limits })
+}
+
