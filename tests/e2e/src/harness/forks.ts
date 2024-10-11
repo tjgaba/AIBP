@@ -27,3 +27,7 @@ export function configuredEtcdEndpoints(): string[] {
  *
  * The core cap is why adding a fifth etcd service to a 4-core runner
  * would buy nothing: the endpoint list is a ceiling on concurrency, not
+ * a target.
+ *
+ * AIBP_E2E_MAX_FORKS can only LOWER the result. Letting it raise past
+ * the endpoint count would put two gateways' watch sets on one cluster

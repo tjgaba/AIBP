@@ -61,3 +61,4 @@ const PARAMETERS = {
     context: { type: "integer" },
     ignore_case: { type: "boolean" },
     max_results: { type: "integer" },
+  },

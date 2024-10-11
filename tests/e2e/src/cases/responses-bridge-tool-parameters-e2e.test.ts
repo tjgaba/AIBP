@@ -53,3 +53,5 @@ const CHAT_REPLY = {
   created: 1_700_000_000,
   model: "relay-mini",
   choices: [
+    {
+      index: 0,

@@ -212,3 +212,5 @@ observability:
     #     - endpoint
     #     - model
     #     - provider
+    #     - status_class
+    #     - streaming
