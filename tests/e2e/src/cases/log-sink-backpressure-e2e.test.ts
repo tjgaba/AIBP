@@ -36,3 +36,5 @@ import {
 const PLAINTEXT = "sk-log-backpressure";
 const KEY_HASH = createHash("sha256").update(PLAINTEXT).digest("hex");
 const REQUESTS = 600;
+/** Generous against CI scheduling, tiny against a blocked pipe (forever). */
+const BUDGET_MS = 60_000;

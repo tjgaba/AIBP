@@ -85,3 +85,6 @@ pub struct AibpSnapshot {
     /// The environment's own pricing documents:
     /// `/aibp/<env>/pricing/<uuid>`. Indexed by `key`, and consulted
     /// before [`AibpSnapshot::global_pricing`] so an organization can
+    /// override a catalog price.
+    pub pricing: ResourceTable<Pricing>,
+    /// The shared pricing catalog: `/aibp/global/pricing/<uuid>` — the
