@@ -39,3 +39,7 @@ export class SeedClient {
   }
 
   async createProviderKey(
+    pk: Record<string, unknown>,
+  ): Promise<{ id: string; value: Record<string, unknown> }> {
+    // Same defaulting as AdminClient.createProviderKey: cp-api always
+    // writes `provider` + `adapter`, so the seeded document carries the

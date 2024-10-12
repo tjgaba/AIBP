@@ -87,3 +87,6 @@ function anthropicStream(): string {
         stop_reason: null,
         stop_sequence: null,
         usage: { input_tokens: 21, output_tokens: 1 },
+      },
+    },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
