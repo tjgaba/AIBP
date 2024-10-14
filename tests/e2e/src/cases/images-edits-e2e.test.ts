@@ -73,3 +73,4 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
       display_name: "img-edits-pk",
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
+    });

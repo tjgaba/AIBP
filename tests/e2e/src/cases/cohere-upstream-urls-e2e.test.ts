@@ -56,3 +56,7 @@ const routes = [
     route: "embeddings",
     path: "/v1/embeddings",
     upstreamPath: "/compatibility/v1/embeddings",
+    model: "embed-v4.0",
+    body: (model: string) => ({ model, input: "hi" }),
+  },
+  {
