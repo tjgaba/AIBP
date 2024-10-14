@@ -30,3 +30,7 @@ if not hit:
     sys.exit("no linux/%s manifest in the index for this tag" % want)
 print(hit[0])')
 if [ -n "$SUB" ]; then
+  MANIFEST=$(manifest "$SUB")
+fi
+DIGESTS=$(printf '%s' "$MANIFEST" | python -c 'import sys,json;[print(l["digest"]) for l in reversed(json.load(sys.stdin)["layers"])]')
+for D in $DIGESTS; do

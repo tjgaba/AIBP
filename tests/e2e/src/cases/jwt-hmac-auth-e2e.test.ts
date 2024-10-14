@@ -144,3 +144,7 @@ describe("jwt auth e2e: shared-secret (HMAC) trust providers", () => {
   let rest: RestUpstream | undefined;
   let idp: MockIdp | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  let jwksPublicKeyPem = "";
+
+  beforeAll(async () => {

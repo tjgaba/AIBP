@@ -67,3 +67,7 @@ describe("cache fingerprint collision e2e: extras change → distinct cache key"
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
