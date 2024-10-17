@@ -39,3 +39,5 @@ export interface HarnessRequestOptions {
   method?: HttpMethod | string;
   headers?: Record<string, string>;
   body?: string | Buffer;
+  signal?: AbortSignal;
+}

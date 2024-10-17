@@ -214,3 +214,4 @@ const TOOL_CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 describe("anthropic upstream e2e: tool_use-only response surfaces content:null (#395)", () => {
+  let app: SpawnedApp | undefined;

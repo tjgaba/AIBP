@@ -113,3 +113,7 @@ async function startPresidioMock(): Promise<PresidioMock> {
           { type?: string }
         >;
         const operatorType = anonymizers.DEFAULT?.type;
+        anonymizeRequests.push({ text, operatorType });
+        const results = (body.analyzer_results ?? []) as Array<{
+          entity_type: string;
+          start: number;
