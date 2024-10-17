@@ -93,3 +93,7 @@ function chunk(json: Record<string, unknown>): string {
     ...json,
   });
 }
+
+// OpenAI's real `include_usage` shape: the usage-only frame lands AFTER
+// the stop chunk, so the cache hit is only knowable at stream close.
+const STREAM_EVENTS = [

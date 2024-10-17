@@ -404,3 +404,6 @@ async fn screen_input(
             reason = %reason,
             "guardrail blocked /v1/messages/count_tokens request",
         );
+        return Err(crate::error::guardrail_block_error(
+            "request",
+            guardrail_name.as_deref(),
