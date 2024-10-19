@@ -107,3 +107,4 @@ describe("responses streaming with monitor-mode output guardrail (AIBP-Cloud#101
   let etcdReachable = false;
   let guardrailId: string | undefined;
 
+  beforeAll(async () => {
