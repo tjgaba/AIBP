@@ -363,3 +363,4 @@ impl SemanticGuardrail {
     ) -> GuardrailVerdict {
         let tag = failure.failure.as_str();
         tracing::warn!(
+            guardrail_name = %self.cfg.row_name,

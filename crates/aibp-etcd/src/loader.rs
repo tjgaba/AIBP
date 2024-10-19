@@ -394,3 +394,4 @@ pub fn build_snapshot(prefixes: &PrefixSet, entries: &[RawEntry]) -> (AibpSnapsh
                 // `validate_and_parse`, BEFORE any accept accounting, so a
                 // failing row is indistinguishable from a schema failure
                 // everywhere downstream (`apply_put` gates success on
+                // `stats.accepted`, partial-compat state is never

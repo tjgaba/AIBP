@@ -53,3 +53,4 @@ describe("passthrough e2e: body-model rate limiting on the raw tunnel", () => {
   let etcdReachable = false;
   const upstreams: OpenAiUpstream[] = [];
 
+  const headers = {
