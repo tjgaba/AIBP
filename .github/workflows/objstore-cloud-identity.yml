@@ -29,3 +29,6 @@ on:
   workflow_dispatch:
   schedule:
     # 00:45 UTC (08:45 Asia/Shanghai) on days 3, 6, ..., 30 of each month.
+    # Month boundaries can lengthen the interval to four or five days.
+    - cron: "45 0 3-30/3 * *"
+  pull_request:

@@ -55,3 +55,6 @@ describe("mcp request logging e2e: JSON-RPC method, tool counts, ACL warning", (
   const post = async (token: string, body: unknown): Promise<RpcReply> => {
     const res = await fetch(`${app!.proxyUrl}/mcp`, {
       method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",

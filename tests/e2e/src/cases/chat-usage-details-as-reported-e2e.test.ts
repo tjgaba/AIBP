@@ -54,3 +54,7 @@ function upstreamReporting(usage: Record<string, unknown>, stream: boolean) {
   const chunk = (body: Record<string, unknown>) =>
     JSON.stringify({ id: "chatcmpl-details", object: "chat.completion.chunk", model: "gpt-4o-mini", ...body });
   return startOpenAiUpstream({
+    nonStreamBody: completion(usage),
+    streamEvents: [
+      chunk({ choices: [{ index: 0, delta: { role: "assistant", content: "hi" }, finish_reason: null }] }),
+      chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
