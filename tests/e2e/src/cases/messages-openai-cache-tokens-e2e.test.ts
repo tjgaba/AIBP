@@ -97,3 +97,7 @@ function chunk(json: Record<string, unknown>): string {
 // OpenAI's real `include_usage` shape: the usage-only frame lands AFTER
 // the stop chunk, so the cache hit is only knowable at stream close.
 const STREAM_EVENTS = [
+  chunk({ choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }] }),
+  chunk({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }] }),
+  chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+  chunk({ choices: [], usage: USAGE }),
