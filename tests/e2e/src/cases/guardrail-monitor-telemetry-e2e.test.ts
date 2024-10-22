@@ -56,3 +56,5 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
         id: "cmpl-monitor",
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [

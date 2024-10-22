@@ -200,3 +200,4 @@ async fn handle(
             let pk = crate::usage_attr::ResolvedPk::resolve(&snapshot, &success.provider_key_id);
             crate::request_metrics::record(
                 &state,
+                endpoint.path,

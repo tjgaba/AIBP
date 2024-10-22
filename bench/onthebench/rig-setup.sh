@@ -60,3 +60,4 @@ if ! command -v "$HOME/.cargo/bin/cargo" >/dev/null 2>&1; then
 fi
 # shellcheck disable=SC1091
 source "$HOME/.cargo/env"
+# No default toolchain is configured; every cargo invocation below runs inside

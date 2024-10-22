@@ -108,3 +108,5 @@ impl BedrockBridge {
             }
             loop {
                 match resp.body.recv().await {
+                    Ok(Some(event)) => {
+                        if let Some(frame) = event_bytes(event) {
