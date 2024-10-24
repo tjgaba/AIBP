@@ -114,3 +114,5 @@ describe("model group member rate limit e2e (AIBP-Cloud#1087)", () => {
   const upstreams: OpenAiUpstream[] = [];
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
