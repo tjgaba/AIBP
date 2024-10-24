@@ -479,3 +479,4 @@ pub(crate) fn metric_model_label_pair<'a>(
     if FIXED_SURFACE_MODEL_LABELS.contains(&model_name)
         || snap.models.get_by_name(model_name).is_some()
     {
+        return (Cow::Borrowed(model_name), Cow::Borrowed(upstream_model));

@@ -85,3 +85,6 @@ async function startMockSls(): Promise<MockSls> {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
+    },
+  };
+}

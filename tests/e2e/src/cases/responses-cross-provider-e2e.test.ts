@@ -123,3 +123,5 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
   };
 }
 
+async function collectUsageSpans(
+  recv: OtlpReceiver,
