@@ -97,3 +97,6 @@ impl BudgetScope {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BudgetTag {
+    /// Tag key.
+    pub key: String,
+    /// Tag value.

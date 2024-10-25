@@ -32,3 +32,7 @@ export class AdminClient {
 
   async listModelStatuses(): Promise<Array<Record<string, unknown>>> {
     // Per-model runtime health is an operational read served by the
+    // metrics/status listener (`GET /status/models`, unauthenticated —
+    // same trust domain as `/status/config`). Same JSON as the admin
+    // listener's `GET /admin/v1/models/status`; consumers keep their
+    // assertions while exercising the status-listener endpoint.
