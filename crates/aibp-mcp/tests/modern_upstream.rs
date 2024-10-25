@@ -110,3 +110,5 @@ async fn stub_mcp(
             stub.recorder.initialize.fetch_add(1, Ordering::SeqCst);
             match stub.generation {
                 StubGeneration::ModernOnly => method_not_found("initialize"),
+                StubGeneration::Legacy { stateful } => {
+                    let result = serde_json::json!({

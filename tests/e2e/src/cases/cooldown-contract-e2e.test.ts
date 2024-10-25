@@ -266,3 +266,7 @@ describe("cooldown contract (M1) — 429 cools down even when retry_on_429=false
     });
     // Note: retry_on_429 defaults to false here. The pre-#268-fix
     // behavior would NOT cooldown a 429 in this configuration; the
+    // M1 fix decouples cooldown from retry so the 429 must still
+    // mark the target for backoff.
+    await seed.createModel({
+      display_name: "m1-router",

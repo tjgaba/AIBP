@@ -175,3 +175,5 @@ function decisionsBody(model: string, extra: Record<string, unknown> = {}) {
     ...extra,
   };
 }
+
+interface Posted {

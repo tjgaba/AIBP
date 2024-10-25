@@ -76,3 +76,7 @@ function resources(port: number): string {
 _format_version: "1"
 provider_keys:
   - display_name: tpc-shared-pool-pk
+    provider: openai
+    api_key: sk-mock
+    api_base: http://${VENDOR_HOST}:${port}/v1
+    resolve_addresses: ["127.0.0.1"]
