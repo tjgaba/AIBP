@@ -214,3 +214,6 @@ impl TraceClock {
 #[derive(Debug, Clone, Copy)]
 struct AttemptSpan {
     span_id: SpanId,
+    start_unix_nano: u64,
+    /// Stamped when the attempt settles ([`RequestTraceBundle::end_attempt`]);
+    /// `None` for an attempt still in flight at emission time.

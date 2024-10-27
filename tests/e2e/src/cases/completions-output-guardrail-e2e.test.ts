@@ -39,3 +39,7 @@ describe("completions output guardrail (#911 [23])", () => {
     if (!etcdReachable) return;
 
     // Legacy /v1/completions response shape, carrying the forbidden word in
+    // the choice `text` — the caller's prompt is innocent, the forbidden
+    // content originates from the model.
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {

@@ -231,3 +231,7 @@ pub fn forwarded_client_headers(
     client_headers: Option<&http::HeaderMap>,
 ) -> Vec<(HeaderName, HeaderValue)> {
     let Some(client) = client_headers else {
+        return Vec::new();
+    };
+    aibp_core::resolve_forwarded_client_headers(
+        &agent.forward_client_headers,

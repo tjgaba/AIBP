@@ -58,3 +58,4 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
         created: Math.floor(Date.now() / 1000),
         model: "gpt-4o-mini",
         choices: [
+          {
