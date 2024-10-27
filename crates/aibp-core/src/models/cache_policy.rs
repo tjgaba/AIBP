@@ -130,3 +130,7 @@ pub struct CachePolicy {
     pub enabled: bool,
 
     /// Cache backend used for matching requests.
+    #[serde(default)]
+    pub backend: CacheBackend,
+
+    /// Cache entry TTL in seconds.

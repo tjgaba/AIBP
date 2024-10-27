@@ -89,3 +89,6 @@ const anthropicStream = (blocks: Array<{ kind: "thinking" | "text"; deltas: stri
     message: {
       id: "msg_cap",
       type: "message",
+      role: "assistant",
+      content: [],
+      model: "claude-3-5-haiku-20241022",
