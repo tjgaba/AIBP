@@ -33,3 +33,6 @@ export {
 export {
   startMockSls,
   decodedTextFor,
+  waitForLogstore,
+  waitForToken,
+  lz4DecompressBlock,

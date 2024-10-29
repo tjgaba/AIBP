@@ -60,3 +60,5 @@ async function startModerationSink(): Promise<ModerationSink> {
     baseUrl: `http://127.0.0.1:${port}`,
     inputs,
     async close() {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));

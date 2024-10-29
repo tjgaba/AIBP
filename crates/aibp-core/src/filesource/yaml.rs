@@ -70,3 +70,4 @@ pub(crate) fn interpolate_str(input: &str, env: EnvLookup<'_>) -> Result<String,
     Ok(out)
 }
 
+/// Convert a parsed YAML node into a `serde_json::Value`, interpolating
