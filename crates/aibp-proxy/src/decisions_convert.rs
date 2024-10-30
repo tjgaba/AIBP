@@ -358,3 +358,7 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
                     .collect(),
             ),
             _ => {
+                return Err(format!(
+                    "question `{name}`: choice criteria must be a non-empty object of options"
+                ))
+            }

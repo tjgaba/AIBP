@@ -41,3 +41,7 @@ describe("passthrough route ACL (allowed_routes)", () => {
     });
     await seed.createPassthroughRoute({
       name: "ptr-acl-tunnel",
+      path_prefix: "/passthrough/openai",
+      target_url: upstream.baseUrl,
+      provider_key_id: pk.id,
+    });
