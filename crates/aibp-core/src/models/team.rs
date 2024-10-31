@@ -33,3 +33,6 @@ pub struct Team {
         skip_serializing_if = "crate::models::Tags::is_empty"
     )]
     #[schemars(schema_with = "crate::models::tags::tags_schema")]
+    pub tags: crate::models::Tags,
+
+    /// Set by the loader from the key's id segment. Not part of the wire

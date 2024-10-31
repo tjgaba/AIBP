@@ -267,3 +267,4 @@ pub fn data_ranges(frame: &[u8]) -> Vec<Range<usize>> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SseFields<'a> {
     /// The `data` values joined with `\n`. `None` when the frame has no
+    /// `data` field — the spec dispatches no event then — and `Some` of an

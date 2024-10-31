@@ -96,3 +96,7 @@ pub fn unwrap(message: &mut Value) {
     let as_text = |b: &Value| {
         let input = b.get("input").cloned().unwrap_or_else(|| json!({}));
         json!({"type": "text", "text": input.to_string()})
+    };
+    if real_calls_remain {
+        for block in content.iter_mut() {
+            if is_json_tool(block) {

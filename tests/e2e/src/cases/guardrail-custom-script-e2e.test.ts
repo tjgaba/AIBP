@@ -92,3 +92,5 @@ async function startScreeningMock(): Promise<ScreeningMock> {
     async close() {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+      });
+    },
