@@ -71,3 +71,6 @@ async function startJsonUpstream(
         server.close((e) => (e ? reject(e) : resolve())),
       ),
   };
+}
+
+describe("native-provider embeddings e2e (#723)", () => {

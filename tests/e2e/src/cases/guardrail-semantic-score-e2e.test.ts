@@ -95,3 +95,5 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
       if (!req.url?.includes("/embeddings")) {
         res.statusCode = 404;
         res.end("{}");
+        return;
+      }
