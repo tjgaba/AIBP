@@ -207,3 +207,5 @@ async function seed(etcdRoot: string, embedBase: string, upstreamBase: string) {
     display_name: "cache-outage-embed-pk",
     secret: "sk-mock",
     api_base: `${embedBase}/v1`,
+  });
+  await seed.createModel({

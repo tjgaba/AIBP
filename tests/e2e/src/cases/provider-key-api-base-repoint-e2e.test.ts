@@ -63,3 +63,6 @@ describe("provider_key api_base re-point reaches the new host", () => {
     hostA = await startOpenAiUpstream({
       nonStreamBody: chatBody("cmpl-host-a", "from-a"),
     });
+    hostB = await startOpenAiUpstream({
+      nonStreamBody: chatBody("cmpl-host-b", "from-b"),
+    });

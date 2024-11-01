@@ -175,3 +175,6 @@ describe("file resource source: smoke + read-only admin surface", () => {
     expect(body.choices[0]?.message.role).toBe("assistant");
   });
 
+  test("admin surface is read-only: reads serve the file contents, writes answer 405, rotate 404", async () => {
+    if (!app) throw new Error("setup failed");
+    const auth = { authorization: `Bearer ${app.adminKey}` };

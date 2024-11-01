@@ -58,3 +58,4 @@ describe("mcp request logging e2e: JSON-RPC method, tool counts, ACL warning", (
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
+        accept: "application/json, text/event-stream",
