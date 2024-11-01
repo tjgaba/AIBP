@@ -501,3 +501,5 @@ async fn readyz(
     let config_block = state
         .watch_status
         .as_ref()
+        .and_then(|ws| aibp_proxy::health::config_readiness_block(ws.snapshot().last_apply_age));
+    aibp_proxy::health::readyz_response(

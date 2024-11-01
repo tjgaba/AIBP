@@ -118,3 +118,6 @@ const TOOL_CALLS_NONSTREAM_BODY = {
 // Streaming tool_calls — issue #202's contract. OpenAI's documented
 // fragmenting: chunk 1 carries id/type/function.name + first
 // arguments fragment; subsequent chunks carry arguments fragments
+// only (same index, same id, no name re-sent). Terminal chunk
+// carries the finish_reason.
+const TOOL_CALLS_STREAM_EVENTS = [

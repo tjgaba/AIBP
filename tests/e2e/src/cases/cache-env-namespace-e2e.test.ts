@@ -72,3 +72,4 @@ function envEtcd(prefix: string, envId: string) {
     prefix,
     env_id: envId,
   };
+}

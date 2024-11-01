@@ -54,3 +54,4 @@ describe("invalid upstream credentials maps to 401 e2e", () => {
       secret: "sk-live\n-injected",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({
