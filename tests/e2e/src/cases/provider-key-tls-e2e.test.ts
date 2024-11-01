@@ -75,3 +75,7 @@ function makeCa(name: string): Ca {
 }
 
 /** A leaf for 127.0.0.1 signed by `ca`. */
+function makeLeaf(name: string, ca: Ca): { key: string; cert: string } {
+  const keyPath = join(dir, `${name}.key`);
+  const csrPath = join(dir, `${name}.csr`);
+  const certPath = join(dir, `${name}.crt`);

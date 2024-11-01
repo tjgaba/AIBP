@@ -31,3 +31,4 @@ use std::borrow::Cow;
 /// DANGLING NAME does at the same site. So an unresolvable id degrades the
 /// way the site already degrades (a routing target that does not exist, an
 /// embedder that cannot be resolved, a cache policy that matches nothing)
+/// rather than introducing a failure mode of its own, and in particular

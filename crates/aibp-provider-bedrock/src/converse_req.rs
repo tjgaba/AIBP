@@ -171,3 +171,6 @@ fn additional_response_field_paths(req: &ChatFormat) -> Result<Option<Vec<String
     }
 }
 
+/// `promptVariables`: the values for a Prompt management prompt's
+/// variables, each `{"text": "..."}`.
+fn prompt_variables(req: &ChatFormat) -> Result<Vec<(String, PromptVariableValues)>, BridgeError> {
