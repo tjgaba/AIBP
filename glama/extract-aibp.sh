@@ -34,3 +34,5 @@ if [ -n "$SUB" ]; then
 fi
 DIGESTS=$(printf '%s' "$MANIFEST" | python -c 'import sys,json;[print(l["digest"]) for l in reversed(json.load(sys.stdin)["layers"])]')
 for D in $DIGESTS; do
+  curl -fsSL -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/api7/aibp/blobs/$D" -o /tmp/layer.tgz
+  ENTRY=$(tar -tzf /tmp/layer.tgz 2>/dev/null | grep -E '(^|/)usr/local/bin/aibp$' | head -1 || true)

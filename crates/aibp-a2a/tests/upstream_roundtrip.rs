@@ -234,3 +234,7 @@ async fn spawn_path_hosted_agent() -> SocketAddr {
         Json(json!({
             "jsonrpc": "2.0",
             "id": body["id"].clone(),
+            "result": {"kind": "task", "id": "task-path", "status": {"state": "completed"}}
+        }))
+    }
+
