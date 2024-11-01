@@ -101,3 +101,6 @@ const STREAM_EVENTS = [
   chunk({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: null }] }),
   chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
   chunk({ choices: [], usage: USAGE }),
+  "[DONE]",
+];
+

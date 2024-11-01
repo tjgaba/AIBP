@@ -68,3 +68,7 @@ pub async fn persist_dp_id_for_provisioning(
 async fn persist_dp_id(path: &str, id: &str) -> anyhow::Result<()> {
     let path = PathBuf::from(path);
     if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .with_context(|| format!("create {}", parent.display()))?;
+    }
