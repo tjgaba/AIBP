@@ -119,3 +119,5 @@ describe("Amazon Bedrock: request fields by the target's contract", () => {
     const addr = upstream.address();
     if (addr === null || typeof addr === "string") throw new Error("no port");
 
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);

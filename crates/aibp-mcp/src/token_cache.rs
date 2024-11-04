@@ -39,3 +39,6 @@ struct CachedToken {
     access_token: String,
     expires_at: Instant,
 }
+
+/// Tokens by an opaque key the owning grant derives. Guards are held only
+/// for map lookups and writes, never across an await.

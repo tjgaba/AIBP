@@ -97,3 +97,5 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
         res.end("{}");
         return;
       }
+      let body: { input?: string | string[] };
+      try {
