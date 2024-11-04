@@ -46,3 +46,4 @@ describe("strict budget mode follows usage delivery", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+

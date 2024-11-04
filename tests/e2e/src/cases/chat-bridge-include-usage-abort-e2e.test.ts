@@ -81,3 +81,7 @@ function startUpstream(): Server {
           res.end("data: {not json\r\n\r\n");
         } else {
           stalled.push(res);
+        }
+        return;
+      }
+      res.write(anthropicFrames());
