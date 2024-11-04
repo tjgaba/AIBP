@@ -538,3 +538,5 @@ const LATENCY_EWMA_ALPHA: f64 = 0.3;
 /// target stays out of rotation — on a busy gateway that is a flood, and a
 /// flood is what gets a diagnostic turned off before the incident that
 /// needs it.
+const EXCLUSION_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
