@@ -88,3 +88,4 @@ pub struct ClaimMapping {
     /// match.
     #[serde(rename = "match")]
     #[schemars(length(min = 1))]
+    pub match_: Vec<ClaimMatch>,

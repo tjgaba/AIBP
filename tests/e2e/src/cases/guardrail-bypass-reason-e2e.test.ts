@@ -56,3 +56,7 @@ const UNSCANNABLE_TAG = "unscannable_body";
  * outage shape: the chain runs, decides nothing, and the request goes
  * upstream with nothing screening it.
  *
+ * Input hook only, deliberately. `kind: custom` reads its OUTPUT policy
+ * from `output_fail_open`, which defaults to fail-CLOSED, so a row that
+ * also faulted on the response would refuse every one of these requests
+ * and the cases below would be measuring a refusal instead of a bypass.
