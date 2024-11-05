@@ -269,3 +269,4 @@ impl Drop for Reservation {
         if self.committed {
             return;
         }
+        self.store.release(&self.key, &self.member);

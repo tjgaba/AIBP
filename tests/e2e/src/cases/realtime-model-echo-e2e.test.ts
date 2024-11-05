@@ -76,3 +76,7 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
         session: sessionObject,
       }),
     );
+    socket.on("message", (data) => {
+      const text = data.toString();
+      frames.push(text);
+      const type = (JSON.parse(text) as { type?: string }).type;
