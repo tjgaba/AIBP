@@ -410,3 +410,5 @@ provider_keys:
     let errs = errors_of(load(contents, &env_of(&[])));
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
+        errs[0].contains("duplicate provider_keys entry"),
+        "{errs:?}"
