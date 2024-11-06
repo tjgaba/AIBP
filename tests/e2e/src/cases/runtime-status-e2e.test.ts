@@ -41,3 +41,6 @@ describe("runtime status e2e", () => {
         },
         {
           nonStreamBody: {
+            id: "cmpl-flaky-recovered",
+            object: "chat.completion",
+            created: Math.floor(Date.now() / 1000),
