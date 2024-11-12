@@ -7,3 +7,4 @@ MCP server and cannot run Docker):
 - `setup.sh` — Glama build step: extracts the latest release `aibp` binary
   from the published GHCR image layers (`extract-aibp.sh`) and installs
   `mcp-remote`.
+- `start.sh` — Glama start command: launches a tiny embedded MCP upstream

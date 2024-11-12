@@ -1769,3 +1769,5 @@ impl BedrockBridge {
             ctx,
         )?;
 
+        let started = Instant::now();
+        let deadline = ctx.deadline;

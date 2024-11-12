@@ -79,3 +79,7 @@ describe("guardrail_blocked e2e: a /v1/responses refusal reaches the Blocked vie
     stream: boolean,
   ): Promise<Response> {
     const res = await fetch(`${app!.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
