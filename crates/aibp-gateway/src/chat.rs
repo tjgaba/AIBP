@@ -625,3 +625,4 @@ pub struct UsageStats {
     /// all providers; this Option carries the raw provider-native field
     /// so a DeepSeek-aware client reading the native name still works.
     /// `None` for providers that don't emit it — distinct from a real
+    /// `Some(0)` so the renderer only emits the field when the upstream

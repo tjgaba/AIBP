@@ -198,3 +198,5 @@ describe("a window-mode output guardrail holds a streamed response it cannot rel
   let sls: MockSls | undefined;
   let azure: { url: string; close: () => Promise<void> } | undefined;
   const upstreams: OpenAiUpstream[] = [];
+  const passthroughUpstreams = new Map<string, OpenAiUpstream>();
+  let etcdReachable = false;
