@@ -58,3 +58,5 @@ impl PolicyIndex {
             }
         }
         // Preserve the snapshot's policy order and reserve a row only once
+        // when both model identities (or repeated set values) select it.
+        positions.sort_unstable();
