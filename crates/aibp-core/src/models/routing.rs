@@ -177,3 +177,7 @@ pub struct RoutingTarget {
     /// name it resolves to is the target, so renaming that model keeps
     /// this target pointing at it with no edit to this document. An id
     /// resolving to no model is a target that does not exist, exactly as
+    /// a `model` naming no model is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub model_id: Option<String>,

@@ -17,3 +17,7 @@ pub mod json_tool;
 pub mod platform;
 pub mod wire;
 
+pub use bridge::{AnthropicBridge, ANTHROPIC_DEFAULT_BASE, ANTHROPIC_VERSION};
+
+/// Inbound Anthropic-protocol translation surface — used by the
+/// proxy's `/v1/messages` handler when the targeted Model points at
