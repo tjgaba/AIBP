@@ -266,3 +266,4 @@ pub fn shape_request(
     obj.insert(
         "anthropic_version".to_string(),
         Value::String(platform.anthropic_version().to_string()),
+    );
