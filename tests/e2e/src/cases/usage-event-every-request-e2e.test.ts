@@ -108,3 +108,5 @@ describe("a usage event for every request", () => {
       display_name: "every-request-cohere",
       secret: "cohere-mock-key",
       provider: "cohere",
+      adapter: "openai",
+      api_base: cohere.baseUrl,

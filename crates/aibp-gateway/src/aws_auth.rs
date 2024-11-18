@@ -143,3 +143,5 @@ pub fn resolve(spec: &AwsAuthSpec) -> AwsAuth {
             static PROVIDERS: OnceLock<Mutex<HashMap<AwsAuthSpec, SharedCredentialsProvider>>> =
                 OnceLock::new();
             let mut providers = PROVIDERS
+                .get_or_init(Default::default)
+                .lock()

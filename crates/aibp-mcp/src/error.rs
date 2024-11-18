@@ -33,3 +33,4 @@ impl From<TokenExchangeFailure> for McpError {
             reached_upstream: false,
         })
     }
+}
