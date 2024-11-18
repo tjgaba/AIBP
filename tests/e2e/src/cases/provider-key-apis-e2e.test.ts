@@ -147,3 +147,5 @@ function callGateway(
 }
 
 describe("provider_keys[].apis — native surfaces and their entry points", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: DualProtocolUpstream | undefined;

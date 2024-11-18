@@ -56,3 +56,6 @@ pub enum BatchUnit {
     Records,
     /// Bound by encoded byte size.
     Bytes,
+    /// Bound by whichever limit is hit first.
+    Both,
+}
