@@ -513,3 +513,7 @@ pub(crate) fn require_utf8_prompt_fields(
     for (name, _, _, data) in fields {
         if name == "prompt" && std::str::from_utf8(data).is_err() {
             return Err(ProxyError::InvalidRequest(
+                "`prompt` field is not valid UTF-8".into(),
+            ));
+        }
+    }

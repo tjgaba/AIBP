@@ -41,3 +41,7 @@ describe("graceful shutdown drains in-flight requests", () => {
 
     // A deliberately slow upstream: answers every POST with a valid
     // chat completion after UPSTREAM_DELAY_MS, so one request is
+    // reliably in flight when SIGTERM lands.
+    upstream = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
