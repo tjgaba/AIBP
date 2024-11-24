@@ -322,3 +322,4 @@ impl ToolAcl {
         // tie-break.
         let mut env_policy: Option<Arc<ResourceEntry<McpPolicy>>> = None;
         let mut team_policy: Option<Arc<ResourceEntry<McpPolicy>>> = None;
+        let mut deny: Vec<DenyRule> = Vec::new();

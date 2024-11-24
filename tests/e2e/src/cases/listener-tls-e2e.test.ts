@@ -41,3 +41,7 @@ async function waitForHttpsReady(url: string, timeoutMs: number): Promise<void> 
 }
 
 describe("listener TLS (#473)", () => {
+  let child: ChildProcess | undefined;
+  let dir: string | undefined;
+  let proxyPort = 0;
+  let adminPort = 0;
