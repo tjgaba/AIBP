@@ -319,3 +319,6 @@ fn default_export_emits_no_live_provider_secret() {
     let pks = find(&doc, "provider_keys");
     assert_eq!(
         pks[0]["api_key"],
+        json!("${AIBPSECRET_PROVIDER_KEY_OPENAI_PROD_API_KEY}")
+    );
+    // Secret must appear nowhere in the assembled collections.

@@ -20,3 +20,5 @@ fn default_normalize() -> bool {
 
 /// Embedding-modality metadata for a direct Model.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+pub struct EmbeddingConfig {
+    /// Output vector dimensionality. Used to validate vectors, key the
