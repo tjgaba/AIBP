@@ -134,3 +134,4 @@ pub struct CachePolicy {
     pub backend: CacheBackend,
 
     /// Cache entry TTL in seconds.
+    #[serde(default = "default_ttl_seconds")]

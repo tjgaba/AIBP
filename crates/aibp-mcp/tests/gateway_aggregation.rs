@@ -216,3 +216,5 @@ async fn skips_failing_upstream_keeping_the_rest() {
             Arc::new(FailingBridge) as Arc<dyn McpBridge>,
         ),
     ]);
+    let gw_addr = spawn_gateway(gateway).await;
+    let client = ()

@@ -88,3 +88,7 @@ async function startGcsReceiver(status = 200): Promise<GcsReceiver> {
   };
 }
 
+describe("object_store exporter for gcs honours endpoint (#585)", () => {
+  let etcdReachable = false;
+  let upstream: OpenAiUpstream | undefined;
+  let gcs: GcsReceiver | undefined;
