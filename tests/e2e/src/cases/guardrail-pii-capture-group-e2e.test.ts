@@ -56,3 +56,6 @@ describe("pii capture-group + replacement e2e", () => {
     if (!etcdReachable) return;
 
     upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-capture",
+        object: "chat.completion",

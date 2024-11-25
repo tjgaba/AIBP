@@ -137,3 +137,4 @@
       "then": {
         "properties": {
           "target_url": {
+            "pattern": "^https?://",
