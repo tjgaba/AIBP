@@ -25,3 +25,7 @@ pub fn in_flight_request_bodies() -> (usize, usize) {
 
 /// One request's share of [`in_flight_request_bodies`], returned when the
 /// last holder — the middleware or the body stream — lets go.
+#[derive(Default)]
+pub(crate) struct BodyAccount {
+    bytes: AtomicUsize,
+}

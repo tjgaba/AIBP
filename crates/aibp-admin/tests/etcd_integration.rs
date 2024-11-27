@@ -175,3 +175,5 @@ async fn direct_write_read_round_trip(
         .expect("direct etcd delete");
     let app = build_router(state.clone());
     let resp = app.oneshot(auth_get(list_uri)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "GET {list_uri} after delete");
+    let listed = body_json(resp).await;
