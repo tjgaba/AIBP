@@ -77,3 +77,6 @@ export interface A2aUpstreamOptions {
    * parses line by line cannot handle.
    */
   multiLineData?: boolean;
+}
+
+const PATH_PREFIX = "/v3/agents/serve/tenant-42";
