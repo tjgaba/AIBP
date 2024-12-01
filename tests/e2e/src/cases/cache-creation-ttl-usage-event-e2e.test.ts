@@ -97,3 +97,6 @@ function anthropicReply(split: Split): Record<string, unknown> {
     usage: anthropicUsage(split, 2),
   };
 }
+
+function anthropicStream(split: Split): Array<Record<string, unknown>> {
+  return [

@@ -35,3 +35,5 @@ describe("etcd watch over a silently dead connection", () => {
     relay = await startEtcdRelay();
     await relay.release();
     const prefix = `/aibp-e2e-watch-keepalive-${randomUUID()}`;
+    seed = new SeedClient(etcd, prefix);
+    await seed.createApiKey({ key_hash: hash("sk-wk-e2e-first"), allowed_models: ["*"] });

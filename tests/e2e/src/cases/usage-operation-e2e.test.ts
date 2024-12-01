@@ -75,3 +75,7 @@ function responsesBody(text: string) {
     output: [
       {
         type: "message",
+        id: "msg_op1461",
+        role: "assistant",
+        content: [{ type: "output_text", text }],
+      },
