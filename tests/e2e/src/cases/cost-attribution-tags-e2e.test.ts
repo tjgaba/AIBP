@@ -107,3 +107,6 @@ describe("cost-attribution tags e2e", () => {
     const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
       method: "POST",
       headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      body: JSON.stringify({ model, messages: [{ role: "user", content }] }),
+    });
+    await res.text();

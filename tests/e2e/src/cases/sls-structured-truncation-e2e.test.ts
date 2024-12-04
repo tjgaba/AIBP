@@ -84,3 +84,7 @@ function parseContentPair(buf: Buffer): [string, string] {
     if (wireType === 2) {
       const [len, q] = readVarint(buf, pos);
       const bytes = buf.subarray(q, q + len);
+      pos = q + len;
+      if (field === 1) key = bytes.toString("utf8");
+      else if (field === 2) value = bytes.toString("utf8");
+    } else {
