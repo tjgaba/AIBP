@@ -87,3 +87,7 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
               }
               spans.push(attrs);
             }
+          }
+        }
+      } catch {
+        // ignore malformed bodies — assertions fail on missing spans

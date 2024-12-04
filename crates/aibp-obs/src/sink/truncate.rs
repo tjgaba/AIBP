@@ -103,3 +103,7 @@ fn measure(v: &Value, max_str: &mut usize, max_arr: &mut usize) {
 /// Truncate `s` to at most `max_bytes`, backing up to the previous UTF-8 char
 /// boundary so the slice stays valid. Returns the slice and whether it was cut.
 pub(crate) fn truncate_on_char_boundary(s: &str, max_bytes: usize) -> (&str, bool) {
+    if s.len() <= max_bytes {
+        return (s, false);
+    }
+    let mut end = max_bytes;
