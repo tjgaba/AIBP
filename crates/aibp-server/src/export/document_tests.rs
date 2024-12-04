@@ -322,3 +322,4 @@ fn default_export_emits_no_live_provider_secret() {
         json!("${AIBPSECRET_PROVIDER_KEY_OPENAI_PROD_API_KEY}")
     );
     // Secret must appear nowhere in the assembled collections.
+    let rendered =

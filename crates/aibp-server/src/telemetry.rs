@@ -742,3 +742,5 @@ async fn send(
         retryable: is_retryable(status),
         error: anyhow!(
             "telemetry {} returned {} — {}",
+            cfg.url,
+            status,
