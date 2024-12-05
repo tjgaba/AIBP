@@ -70,3 +70,7 @@ async function startMockBedrock(): Promise<MockBedrock> {
       const pm = pathRe.exec(req.url ?? "");
       const am = credRe.exec(req.headers.authorization ?? "");
       if (pm && am) {
+        calls.push({
+          guardrailId: decodeURIComponent(pm[1]),
+          accessKey: am[1],
+          region: am[2],

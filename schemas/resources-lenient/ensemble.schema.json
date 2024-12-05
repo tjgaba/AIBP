@@ -58,3 +58,7 @@
       "allOf": [
         {
           "anyOf": [
+            {
+              "properties": {
+                "model": {
+                  "type": "string"
