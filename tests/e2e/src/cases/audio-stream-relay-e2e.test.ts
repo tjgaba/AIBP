@@ -99,3 +99,6 @@ describe("the audio endpoints relay their response as it arrives (#998)", () => 
       eventDelayMs: CHUNK_DELAY_MS,
     });
     speechUpstream = await startOpenAiUpstream({
+      rawBodyChunks: SPEECH_CHUNKS,
+      rawContentType: "audio/mpeg",
+      eventDelayMs: CHUNK_DELAY_MS,

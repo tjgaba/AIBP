@@ -98,3 +98,7 @@ impl Phase {
             Phase::BeforeHead => CANCELLED_BEFORE_HEAD,
             Phase::BeforeBody => CANCELLED_BEFORE_BODY,
         }
+    }
+}
+
+/// Emit a cancelled request's usage events. Called once, from

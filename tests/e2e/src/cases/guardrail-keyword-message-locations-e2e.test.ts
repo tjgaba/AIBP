@@ -147,3 +147,5 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
         });
       } catch (e) {
         caught = e;
+      }
+      expect(caught).toBeInstanceOf(APIError);

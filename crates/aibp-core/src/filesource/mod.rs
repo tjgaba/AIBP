@@ -305,3 +305,4 @@ pub fn for_each_model_ref_node(
     kind: &str,
     doc: &mut Value,
     f: &mut dyn FnMut(&mut serde_json::Map<String, Value>),
+) {
