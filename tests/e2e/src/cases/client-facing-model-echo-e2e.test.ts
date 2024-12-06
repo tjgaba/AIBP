@@ -347,3 +347,7 @@ describe("client-facing model echo e2e: the response names what the caller asked
 
     const res = await fetch(`${app.proxyUrl}/v1/responses`, {
       method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-eof-tail",
+        input: "say ok",
