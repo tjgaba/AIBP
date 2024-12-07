@@ -323,3 +323,4 @@ fn default_export_emits_no_live_provider_secret() {
     );
     // Secret must appear nowhere in the assembled collections.
     let rendered =
+        serde_json::to_string(&doc.collections.iter().map(|(_, v)| v).collect::<Vec<_>>()).unwrap();

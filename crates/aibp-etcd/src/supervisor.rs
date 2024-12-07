@@ -1068,3 +1068,7 @@ impl<P: ConfigProvider> Supervisor<P> {
         let mut refused: Vec<&PrefixSource<P>> = Vec::new();
         for source in &self.sources {
             match source.provider.load_all().await {
+                Ok((entries, rev)) => {
+                    source.clear_refusal();
+                    read_ok.push(&source.prefix.prefix);
+                    for entry in entries {
