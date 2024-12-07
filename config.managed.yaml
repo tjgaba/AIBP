@@ -106,3 +106,5 @@ etcd:
   # dial_timeout_ms: 5000   # this is the default; 0 = unbounded
   # request_timeout_ms: 5000
 
+proxy:
+  addr: "0.0.0.0:3000"

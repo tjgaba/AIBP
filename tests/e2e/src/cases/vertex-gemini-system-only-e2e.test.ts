@@ -40,3 +40,4 @@ describe("Vertex Gemini: a system-only chat request", () => {
     if (!etcdReachable) return;
 
     upstream = createServer((req, res) => {
+      let raw = "";
