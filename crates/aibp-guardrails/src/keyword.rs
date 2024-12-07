@@ -110,3 +110,4 @@ impl KeywordBlocklist {
 
 #[async_trait]
 impl Guardrail for KeywordBlocklist {
+    fn name(&self) -> &'static str {
