@@ -208,3 +208,5 @@ impl PromptShieldGuardrail {
         fail_open: bool,
     ) -> GuardrailVerdict {
         let tag = failure.failure.bypass_tag();
+        // ConfigError is already logged at error level in call_api(); skip
+        // the generic warn here so operators see exactly one log line per
