@@ -280,3 +280,6 @@ export async function checkInput(ctx) {
       LOGSTORE,
       (l) => l.get("requested_model") === "split-frame-usage",
       "usage row for the split terminal frame",
+      15_000,
+    );
+    // The trap: on the broken read the counters are NOT absent — the local

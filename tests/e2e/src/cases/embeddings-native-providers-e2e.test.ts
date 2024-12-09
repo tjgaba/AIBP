@@ -74,3 +74,6 @@ async function startJsonUpstream(
 }
 
 describe("native-provider embeddings e2e (#723)", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
