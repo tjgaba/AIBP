@@ -52,3 +52,6 @@ describe("api_base tolerance e2e: endpoint suffix is stripped before dispatch", 
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
