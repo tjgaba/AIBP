@@ -75,3 +75,7 @@ async function startLakeraMock(): Promise<LakeraMock> {
         return;
       }
 
+      const breakdown: Array<{ detector_type: string; detected: boolean }> = [];
+      const payload: Array<{
+        message_id: number;
+        start: number;

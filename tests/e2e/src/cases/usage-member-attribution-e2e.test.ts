@@ -112,3 +112,4 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
 
     sls = await startMockSls();
     idp = await startMockIdp();
+    upstream = await startOpenAiUpstream();
