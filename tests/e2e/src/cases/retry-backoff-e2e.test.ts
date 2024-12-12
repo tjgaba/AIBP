@@ -43,3 +43,6 @@ describe("retry backoff e2e: same-target retries wait before re-hitting upstream
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+

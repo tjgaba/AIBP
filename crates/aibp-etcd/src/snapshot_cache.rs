@@ -174,3 +174,4 @@ impl SnapshotCache {
             tracing::warn!(
                 got = cached.version,
                 want = FORMAT_VERSION,
+                "snapshot cache format mismatch; ignoring",

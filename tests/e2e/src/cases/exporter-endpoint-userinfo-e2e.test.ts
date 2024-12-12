@@ -57,3 +57,5 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
       const r: Recorded = {
         method: req.method ?? "",
         path: decodeURIComponent((req.url ?? "").split("?")[0]),
+        authorization: authorizationLines(req),
+        body: Buffer.concat(chunks).toString("utf8"),
