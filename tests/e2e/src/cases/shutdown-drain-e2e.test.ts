@@ -45,3 +45,4 @@ describe("graceful shutdown drains in-flight requests", () => {
     upstream = createServer((req, res) => {
       req.resume();
       req.on("end", () => {
+        sawRequest();

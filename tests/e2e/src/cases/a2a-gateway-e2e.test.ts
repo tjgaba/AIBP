@@ -130,3 +130,5 @@ describe("a2a gateway e2e: /a2a/{agent}", () => {
     });
     await seed.update("a2a_agents", randomUUID(), {
       name: "multiline",
+      url: multiLine.url,
+      protocol_version: "1.0",
