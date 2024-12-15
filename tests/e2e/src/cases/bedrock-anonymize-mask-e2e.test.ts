@@ -131,3 +131,7 @@ async function startMockBedrock(): Promise<MockBedrock> {
           outputs: [{ text: texts.join(" ").replace(EMAIL_RE, "{EMAIL}") }],
           assessments: [anonymizedAssessment],
         };
+      } else if (texts.some((t) => t.includes("@"))) {
+        payload = {
+          action: "GUARDRAIL_INTERVENED",
+          outputs: texts.map((t) => ({ text: t.replace(EMAIL_RE, "{EMAIL}") })),

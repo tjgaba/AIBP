@@ -37,3 +37,6 @@ impl AdminError {
 }
 
 impl From<StoreError> for AdminError {
+    fn from(e: StoreError) -> Self {
+        AdminError::Store(e.to_string())
+    }
