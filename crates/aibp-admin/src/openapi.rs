@@ -1033,3 +1033,7 @@ const OPENAPI_JSON_BASE: &str = r##"{
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },

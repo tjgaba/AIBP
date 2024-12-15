@@ -16,3 +16,4 @@ pub async fn list_guardrails(
 ) -> Result<Json<Vec<ResourceEntry<Guardrail>>>, AdminError> {
     let entries = state.store.list_guardrails().await?;
     Ok(Json(entries))
+}
