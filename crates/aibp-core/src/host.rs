@@ -11,3 +11,4 @@ pub fn matches(hosts: &[String], host: &str) -> bool {
             match host.strip_suffix(suffix) {
                 Some(head) => {
                     head.ends_with('.')
+                        && !head[..head.len() - 1].is_empty()
