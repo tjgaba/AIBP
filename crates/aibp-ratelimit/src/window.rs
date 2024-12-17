@@ -62,3 +62,6 @@ impl FixedWindowCounter {
         WindowCheck::Ok
     }
 
+    /// Add to the counter without a check. Used on the post-deduct side
+    /// for TPM/TPD — the token count isn't known until the upstream
+    /// response has completed, so we record after the fact.

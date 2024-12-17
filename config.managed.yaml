@@ -108,3 +108,5 @@ etcd:
 
 proxy:
   addr: "0.0.0.0:3000"
+  # 0 = no request-body cap (the default); set a value to bound
+  # per-request memory. Media downloaded for a request (upstream.media_fetch)
