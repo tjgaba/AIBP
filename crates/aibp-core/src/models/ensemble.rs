@@ -61,3 +61,6 @@ impl PanelMember {
             seed: None,
             weight: None,
         }
+    }
+}
+

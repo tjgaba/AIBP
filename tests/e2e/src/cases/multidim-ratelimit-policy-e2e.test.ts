@@ -81,3 +81,7 @@ function chatBody(content: string, totalTokens = 8) {
     usage: {
       prompt_tokens: totalTokens - 3,
       completion_tokens: 3,
+      total_tokens: totalTokens,
+    },
+  };
+}
