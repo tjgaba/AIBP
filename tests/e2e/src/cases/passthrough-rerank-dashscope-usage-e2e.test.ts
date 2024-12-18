@@ -110,3 +110,6 @@ const CASES: Case[] = [
           output: { embeddings: [{ index: 0, embedding: [0.3], type: "image" }] },
           usage: {
             input_tokens: 903,
+            input_tokens_details: { image_tokens: 896, text_tokens: 7 },
+            output_tokens: 3,
+            total_tokens: 906,
