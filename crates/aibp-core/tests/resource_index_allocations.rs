@@ -44,3 +44,6 @@ impl Resource for Item {
     }
     fn kind() -> &'static str {
         "items"
+    }
+}
+

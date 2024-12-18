@@ -178,3 +178,5 @@ describe("gateway-side failures name themselves on the usage event", () => {
     });
     leakyAnthropic = await startOpenAiUpstream({ rawStreamFrames: LEAKY_ANTHROPIC_STREAM });
     agent = await startA2aUpstream({ cardMount: "origin" });
+    mcp = await startMcpUpstream("gemmcp");
+    realtime = await startRealtimeUpstream();
