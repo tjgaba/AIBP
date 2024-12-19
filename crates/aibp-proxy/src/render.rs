@@ -142,3 +142,7 @@ pub struct PromptTokensDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_tokens: Option<u32>,
+    /// Raw OpenAI cache-write counter, kept separate from additive cache creation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u32>,

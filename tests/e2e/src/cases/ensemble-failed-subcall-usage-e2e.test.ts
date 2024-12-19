@@ -83,3 +83,4 @@ const SCENARIOS: Scenario[] = [
     status: 200,
     rows: [
       ["0", "panel", "200", "efs-ok-a"],
+      ["1", "panel", "502", "efs-fail-a"],

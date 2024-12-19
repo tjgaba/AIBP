@@ -116,3 +116,7 @@ impl WatchedPrefix {
 /// Ordered longest-first, so a key is attributed to the most specific
 /// prefix that contains it. That matters when the environment prefix is
 /// the bare base — the pre-`env_id` shape a self-managed deployment still
+/// uses — because `<base>/global/` then nests inside it, and a global
+/// document resolved against the outer prefix would parse as kind
+/// `global` and be rejected.
+#[derive(Debug, Clone)]
