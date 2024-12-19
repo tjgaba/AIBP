@@ -701,3 +701,4 @@ impl ChoiceToolCallIndexer {
 /// neither text nor reasoning keeps relaying an empty `content`.
 fn delta_runs(
     reasoning_field: Option<String>,
+    content: Option<OpenAiResponseContent>,

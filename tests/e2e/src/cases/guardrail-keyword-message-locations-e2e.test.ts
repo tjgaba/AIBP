@@ -149,3 +149,7 @@ describe("guardrail keyword e2e: blocks forbidden literal in any message role", 
         caught = e;
       }
       expect(caught).toBeInstanceOf(APIError);
+      if (!(caught instanceof APIError)) {
+        throw new Error("unreachable: caught is not APIError");
+      }
+      expect(caught.status).toBe(422);
