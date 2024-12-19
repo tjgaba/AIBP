@@ -284,3 +284,4 @@ function expectUnchangedParentUsage(row: Map<string, string>): void {
   expect(row.get("prompt_tokens")).toBe("11");
   expect(row.get("completion_tokens")).toBe("7");
   expect(row.get("total_tokens")).toBe("18");
+  expect(Number(row.get("cost_usd"))).toBe(0);

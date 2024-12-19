@@ -52,3 +52,7 @@ const STREAM_EVENTS = [
   { type: "response.content_part.done", item_id: "rs_1", output_index: 0, content_index: 0, part: { type: "reasoning_text", text: REASONING } },
   { type: "response.output_item.done", output_index: 0, item: REASONING_ITEM },
   { type: "response.output_item.added", output_index: 1, item: { ...MESSAGE_ITEM, content: [] } },
+  { type: "response.content_part.added", item_id: "msg_1", output_index: 1, content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
+  { type: "response.output_text.delta", item_id: "msg_1", output_index: 1, content_index: 0, delta: ANSWER },
+  { type: "response.output_text.done", item_id: "msg_1", output_index: 1, content_index: 0, text: ANSWER },
+  { type: "response.content_part.done", item_id: "msg_1", output_index: 1, content_index: 0, part: { type: "output_text", text: ANSWER, annotations: [] } },

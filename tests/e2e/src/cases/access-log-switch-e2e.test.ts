@@ -61,3 +61,4 @@ async function chat(app: SpawnedApp, body: string): Promise<{ status: number; re
     body,
   });
   await res.text();
+  return { status: res.status, requestId: res.headers.get("x-aibp-request-id") ?? "" };

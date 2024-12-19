@@ -384,3 +384,6 @@
             {
               "anyOf": [
                 {
+                  "properties": {
+                    "target": {
+                      "type": "string"
