@@ -45,3 +45,7 @@ async function fixture(ctx: { onTestFinished: (fn: () => Promise<void>) => void 
     if (server.listening) {
       await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
     }
+  });
+  const listening = once(server, "listening");
+  server.listen(port, "127.0.0.1");
+  await listening;
