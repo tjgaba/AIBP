@@ -41,3 +41,7 @@ describe("concurrent and cancelled metric scrapes preserve request observations"
       nonStreamBody: {
         id: "metrics-response",
         object: "chat.completion",
+        model: "mock-model",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+      },

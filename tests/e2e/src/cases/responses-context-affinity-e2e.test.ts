@@ -139,3 +139,4 @@ class AccountsUpstream {
       id: `rs_${account}_${n}`,
       summary: [{ type: "summary_text", text: `thought ${n}` }],
       encrypted_content: `enc:${account}:${n}`,
+    };

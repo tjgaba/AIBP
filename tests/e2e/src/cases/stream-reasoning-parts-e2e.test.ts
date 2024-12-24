@@ -101,3 +101,6 @@ async function stream(app: SpawnedApp, path: string, body: Record<string, unknow
     method: "POST",
     headers: HEADERS,
     body: JSON.stringify({ ...body, stream: true }),
+  });
+  const text = await res.text();
+  expect(res.status, text).toBe(200);
