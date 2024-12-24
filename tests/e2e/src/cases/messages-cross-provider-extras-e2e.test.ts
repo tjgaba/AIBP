@@ -99,3 +99,7 @@ describe("Anthropic Messages → OpenAI upstream: Anthropic-only extras are not 
   });
 
   afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+

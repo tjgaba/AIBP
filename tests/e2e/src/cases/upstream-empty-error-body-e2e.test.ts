@@ -41,3 +41,7 @@ describe("upstream error with no message → caller sees the upstream status (#9
     seed = new SeedClient(etcd, app.etcdPrefix);
     await modelFailingWith("empty-err-chat-404", { status: 404, rawErrorBody: "" });
     await modelFailingWith("empty-err-chat-blank", {
+      status: 400,
+      errorBody: { error: { message: "", type: "invalid_request_error" } },
+    });
+    // No Location header: a redirect the HTTP client cannot follow comes
