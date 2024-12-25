@@ -22,3 +22,6 @@ DIRTY=$(git -C "$SRC_LOCAL" status --porcelain | wc -l)
 # The pid suffix keeps two same-commit runs started in the same second from
 # sharing a remote output directory and merging their results.
 RUNID="$(date -u +%Y%m%d-%H%M%S)-${COMMIT:0:7}-$$"
+[ "$DIRTY" = 0 ] || echo "WARNING: measuring a dirty tree ($DIRTY changed files); recorded in metadata" >&2
+
+echo "== rsync source -> $RIG (commit ${COMMIT:0:12}) =="

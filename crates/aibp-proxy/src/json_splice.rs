@@ -211,3 +211,6 @@ pub fn rewrite_string_values(
     let decode_str = |range: Range<usize>| -> Result<String, SpliceError> {
         let at = range.start;
         serde_json::from_slice::<String>(&input[range]).map_err(|_| SpliceError {
+            at,
+            kind: SpliceErrorKind::Invalid,
+        })
