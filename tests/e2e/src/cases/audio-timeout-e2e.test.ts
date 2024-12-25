@@ -49,3 +49,5 @@ describe("audio request timeout (#911 [22])", () => {
   let slow: OpenAiUpstream | undefined;
   let fast: OpenAiUpstream | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {

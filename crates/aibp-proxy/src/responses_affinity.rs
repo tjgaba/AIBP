@@ -119,3 +119,5 @@ pub(crate) struct ContextAffinity {
     /// `(original, as the client sent it)` for a tagged `previous_response_id`,
     /// so the Response object can echo back the value the client sent.
     previous_echo: Option<(String, String)>,
+    /// Index into `input[]` of each item whose ciphertext was tagged, with
+    /// its origin. Items whose tag did not decode were already stripped.

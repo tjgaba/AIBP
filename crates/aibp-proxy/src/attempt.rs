@@ -211,3 +211,7 @@ impl RoutingTelemetry {
             target_model: target.target_model.to_string(),
             model_id: target.model_id.to_string(),
         });
+        (index, kind)
+    }
+
+    pub fn attempt_count(&self) -> u32 {
