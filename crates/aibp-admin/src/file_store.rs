@@ -32,3 +32,6 @@ impl FileManagedStore {
 
     fn get_from<T: Resource + Clone>(
         &self,
+        table: fn(&AibpSnapshot) -> &ResourceTable<T>,
+        id: &str,
+    ) -> Option<ResourceEntry<T>> {

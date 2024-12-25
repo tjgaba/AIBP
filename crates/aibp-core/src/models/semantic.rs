@@ -137,3 +137,5 @@ pub enum EmbeddingFailureMode {
     #[default]
     Default,
     /// Reject the request with `503`.
+    Fail,
+}
