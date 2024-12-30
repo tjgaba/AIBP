@@ -133,3 +133,7 @@ describe("sls content capture e2e (AIBP-Cloud#947): /v1/responses + /v1/completi
   let completionsUpstream: OpenAiUpstream | undefined;
   let sls: MockSls | undefined;
   const apps: SpawnedApp[] = [];
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

@@ -137,3 +137,4 @@ const CHAT_NON_STREAM_REASONING = {
  *
  * The expected counts are ground truth from the de-facto OpenAI counting
  * scheme (https://github.com/openai/openai-cookbook — "How to count tokens"),
+ * NOT read off the gateway: per message 3 tokens + its text, +3 reply
