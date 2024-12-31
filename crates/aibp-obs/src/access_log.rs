@@ -230,3 +230,7 @@ pub struct AccessLog<'a> {
 /// same `request_id` read the same way.
 #[derive(Debug, Clone, Default)]
 pub struct CacheAccessLog<'a> {
+    /// `disabled` / `miss` / `hit` / `bypass`, as the usage event spells
+    /// it.
+    pub status: &'a str,
+    /// Which matching layer served a hit — `exact` or `semantic`. `None`

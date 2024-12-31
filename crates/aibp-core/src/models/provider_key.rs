@@ -333,3 +333,7 @@ impl ProviderKey {
         }
         Some(UpstreamConnection { tls, resolve })
     }
+
+    /// The hostname `api_base` dials, if it names one.
+    ///
+    /// Deliberately narrow. Resolving only what `api_base` names keeps the

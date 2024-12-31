@@ -53,3 +53,6 @@ _format_version: "1"
 provider_keys:
   - display_name: mock-openai
     provider: openai
+    adapter: openai
+    api_base: "http://127.0.0.1:$MOCK_PORT/v1"
+    api_key: "sk-mock"

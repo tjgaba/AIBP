@@ -18,3 +18,5 @@ mod error;
 mod limiter;
 pub mod store;
 mod window;
+
+pub use clock::{Clock, SystemClock, TestClock};
