@@ -107,3 +107,6 @@ pub(crate) fn truncate_on_char_boundary(s: &str, max_bytes: usize) -> (&str, boo
         return (s, false);
     }
     let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }

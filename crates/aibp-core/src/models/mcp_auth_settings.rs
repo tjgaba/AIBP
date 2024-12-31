@@ -165,3 +165,5 @@ pub struct McpAnonymousAccess {
     /// Off by default: it is the entry a standard MCP client uses for
     /// OAuth discovery, and the namespaced names are not what a client
     /// migrating from a single-server endpoint uses. Turning it on
+    /// suppresses the `WWW-Authenticate` discovery hint there, since a
+    /// no-credential request succeeds instead of producing the 401 that
