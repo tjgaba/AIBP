@@ -43,3 +43,7 @@ pub fn client_for(conn: Option<&UpstreamConnection>) -> Client {
 pub fn raw_relay_client_for(conn: Option<&UpstreamConnection>) -> Client {
     aibp_gateway::upstream_tls::raw_client_for_provider_key(conn)
 }
+
+#[cfg(test)]
+mod tests {
+    /// The passthrough surfaces are a family — `/v1/messages`,

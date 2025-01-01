@@ -59,3 +59,7 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
         path: decodeURIComponent((req.url ?? "").split("?")[0]),
         authorization: authorizationLines(req),
         body: Buffer.concat(chunks).toString("utf8"),
+      };
+      seen.push(r);
+      res.statusCode = answer(r);
+      if (res.statusCode === 200) res.setHeader("etag", '"e2e-etag"');

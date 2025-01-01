@@ -66,3 +66,7 @@ impl ExporterPipelines {
     pub fn len(&self) -> usize {
         self.running.lock().len()
     }
+
+    /// True when no pipeline is running.
+    pub fn is_empty(&self) -> bool {
+        self.running.lock().is_empty()
