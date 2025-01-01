@@ -78,3 +78,7 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
       { attach: false },
     );
     for (const alias of [BLOCKED, ALLOWED]) {
+      const model = await seed.createModel({
+        display_name: alias,
+        provider: "openai",
+        model_name: "gpt-4o-mini",
