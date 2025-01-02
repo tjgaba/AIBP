@@ -50,3 +50,6 @@ describe("tag/metadata conditional routing e2e", () => {
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["*"],
     });
+  });
+
+  afterAll(async () => {

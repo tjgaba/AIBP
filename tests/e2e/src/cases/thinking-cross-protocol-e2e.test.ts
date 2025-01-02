@@ -164,3 +164,7 @@ const ANTHROPIC_STREAM = [
 
 interface SseEvent {
   event: string;
+  data: Record<string, any>;
+}
+
+function parseAnthropicSse(raw: string): SseEvent[] {

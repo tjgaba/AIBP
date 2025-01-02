@@ -46,3 +46,4 @@ pub mod team;
 pub mod user;
 
 pub use a2a_agent::{A2aAgent, A2aAuthType, A2aProtocolVersion};
+pub use apikey::{ApiKey, McpServerLimit};
