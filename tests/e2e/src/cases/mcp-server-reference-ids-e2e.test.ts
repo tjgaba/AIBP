@@ -105,3 +105,4 @@ describe("mcp server reference ids: grants follow the server id, not its name", 
     return init.status;
   };
 
+  const listToolNames = async (token: string): Promise<string[]> => {

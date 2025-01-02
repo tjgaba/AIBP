@@ -59,3 +59,7 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
         chunks.push(chars[start..end].iter().collect());
         start = end;
     }
+    chunks
+}
+
+#[cfg(test)]
