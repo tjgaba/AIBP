@@ -13,3 +13,4 @@ use crate::error::AdminError;
 use crate::state::AdminState;
 
 pub async fn list_passthrough_routes(
+    _auth: AdminAuth,
