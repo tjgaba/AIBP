@@ -66,3 +66,5 @@ pub enum StreamLeaseRefresh {
 /// `(name, window_secs, limit)`. Shared by both stores so the Redis key
 /// layout and the local counter set never drift.
 pub(crate) struct Dim {
+    pub name: &'static str,
+    pub window_secs: u64,
