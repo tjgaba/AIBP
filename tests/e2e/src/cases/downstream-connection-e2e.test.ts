@@ -127,3 +127,7 @@ function idleUntilClose(port: number, waitMs: number): Promise<number | null> {
 async function readStream(res: Response): Promise<string> {
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;

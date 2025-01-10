@@ -87,3 +87,5 @@ pub async fn rewrite_request_uri(
         }
         let path = request.uri().path();
         rule.apply(path).map(|to| (rule, path.to_owned(), to))
+    });
+    if let Some((rule, from, to)) = fired {
