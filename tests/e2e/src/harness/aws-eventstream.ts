@@ -43,3 +43,6 @@ export function eventStreamFrame(eventType: string, payload: unknown): Buffer {
     stringHeader(":message-type", "event"),
   ]);
   const body = Buffer.from(JSON.stringify(payload), "utf8");
+  const total = 12 + headers.length + body.length + 4;
+  const prelude = Buffer.alloc(8);
+  prelude.writeUInt32BE(total, 0);
