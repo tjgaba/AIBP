@@ -107,3 +107,7 @@ describe("budgets pushed as documents decide requests locally", () => {
       seed!.createModel({ display_name, provider: "openai", model_name: "gpt-4o-mini", provider_key_id });
     await model("bd-direct", pkA.id);
     await model("bd-on-a", pkA.id);
+    await model("bd-on-b", pkB.id);
+    await model("bd-out-1", pkOut1.id);
+    await model("bd-out-2", pkOut2.id);
+    // max_fallbacks 0: one attempt only, so the exhausted first target must

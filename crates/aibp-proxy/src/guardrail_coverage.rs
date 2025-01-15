@@ -173,3 +173,6 @@ pub(crate) const POSTURE: &[(&str, Posture)] = &[
              or Host, so there is no fixed path to drive here. Covered by \
              passthrough-guardrail-e2e.",
         ),
+    ),
+];
+

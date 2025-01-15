@@ -139,3 +139,6 @@ const NESTED_ERROR_MESSAGE = "The deployment hit an internal error while generat
 const NESTED_ERROR_FRAME = sseFrame("error", {
   type: "error",
   sequence_number: 2,
+  error: { type: "server_error", code: null, message: NESTED_ERROR_MESSAGE, param: null },
+});
+const RESPONSES_NESTED_ERROR_FRAMES = [
