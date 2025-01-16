@@ -13,3 +13,4 @@ pub(crate) fn inbound_host(req: &Request) -> Option<String> {
             .and_then(|v| v.to_str().ok())
     })?;
     let no_port = raw.rsplit_once(':').map_or(raw, |(head, port)| {
+        // Only treat the suffix as a port when it is all digits — an

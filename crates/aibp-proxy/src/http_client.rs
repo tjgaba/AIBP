@@ -47,3 +47,4 @@ pub fn raw_relay_client_for(conn: Option<&UpstreamConnection>) -> Client {
 #[cfg(test)]
 mod tests {
     /// The passthrough surfaces are a family — `/v1/messages`,
+    /// `/v1/responses`, `count_tokens`, rerank, audio, videos, the jobs
