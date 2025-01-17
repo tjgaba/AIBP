@@ -25,3 +25,4 @@ pub struct UsageDeliveryHealth {
 fn mono_ms(at: Instant) -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
     let origin = *ORIGIN.get_or_init(|| {
+        let now = Instant::now();

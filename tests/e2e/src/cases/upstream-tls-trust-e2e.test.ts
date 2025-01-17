@@ -70,3 +70,6 @@ interface Pki {
  */
 function makePki(): Pki {
   const dir = mkdtempSync(join(tmpdir(), "aibp-upstream-tls-"));
+  const p = (name: string) => join(dir, name);
+  const openssl = (args: string[]) =>
+    execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] });

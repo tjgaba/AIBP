@@ -407,3 +407,4 @@ async fn screen_input(
         return Err(crate::error::guardrail_block_error(
             "request",
             guardrail_name.as_deref(),
+            unavailable.as_deref(),
