@@ -94,3 +94,4 @@ function makeCaAndLeaf(): { caPem: string; key: string; cert: string } {
   openssl(["genrsa", "-out", leafKey, "2048"]);
   openssl(["req", "-new", "-key", leafKey, "-out", leafCsr, "-subj", `/CN=${VENDOR_HOST}`]);
   // DNS, deliberately: no `IP:127.0.0.1`. The certificate is valid for the
+  // vendor's NAME and for nothing else, so a gateway that verified against
