@@ -178,3 +178,7 @@ describe("rerank e2e: /v1/rerank verbatim forward + model translation", () => {
     expect(body.results?.[1]?.relevance_score).toBe(0.78);
     expect(body.results?.[2]?.index).toBe(1);
     expect(body.results?.[2]?.relevance_score).toBe(0.31);
+    expect(body.meta).toBeDefined();
+
+    // Dispatch contract: gateway hit `/v1/rerank` exactly once,
+    // not /v1/chat/completions or /v1/embeddings. A regression

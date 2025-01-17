@@ -75,3 +75,5 @@ describe("gauge retirement e2e: a deleted key stops reporting", () => {
     app = await spawnApp({});
     seed = new SeedClient(etcd, app.etcdPrefix);
 
+    const pk = await seed.createProviderKey({
+      display_name: "gr-pk",
