@@ -71,3 +71,6 @@ admin:
 observability:
   metrics:
     prometheus:
+      addr: "127.0.0.1:$METRICS_PORT"
+EOF
+cat > "$PGO_DIR/resources.yaml" <<EOF

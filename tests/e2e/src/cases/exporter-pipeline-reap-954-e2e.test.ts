@@ -37,3 +37,6 @@ describe("a deleted or disabled exporter's pipeline is stopped (#954)", () => {
   const receivers: MockOtlp[] = [];
 
   beforeAll(async () => {
+    etcdReachable = await new EtcdClient().ping();
+    if (!etcdReachable) return;
+    upstream = await startOpenAiUpstream();
