@@ -65,3 +65,6 @@ impl FixedWindowCounter {
     /// Add to the counter without a check. Used on the post-deduct side
     /// for TPM/TPD — the token count isn't known until the upstream
     /// response has completed, so we record after the fact.
+    pub fn add(&mut self, now_secs: u64, delta: u64) {
+        self.roll_if_stale(now_secs);
+        self.count = self.count.saturating_add(delta);

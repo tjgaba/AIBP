@@ -33,3 +33,6 @@ pub const CONCURRENCY_DIMENSION: &str = "concurrency";
 /// instants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LimitDetail {
+    /// `rps` | `rpm` | `rph` | `rpd` | `tpm` | `tpd` | `concurrency`.
+    pub dimension: &'static str,
+    /// The configured cap for that dimension. Requests for `rp*`,
