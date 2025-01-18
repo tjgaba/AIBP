@@ -693,3 +693,7 @@ where
                 let hint = last_err.as_ref().and_then(|e| match e {
                     ProxyError::Bridge(be) => retry_after_hint(be),
                     _ => None,
+                });
+                tokio::time::sleep(retry_backoff(attempt_idx as u32, hint)).await;
+            }
+            let (index, kind) = begin(telemetry);
