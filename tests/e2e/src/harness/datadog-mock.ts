@@ -26,3 +26,6 @@ export async function startMockDatadog(): Promise<MockDatadog> {
           // An undecodable body leaves nothing captured; the caller's wait fails.
         }
       }
+      res.statusCode = 202;
+      res.end();
+    });

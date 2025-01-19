@@ -71,3 +71,5 @@ describe("provider_key_name pairs with provider_key_id on every series (#941)", 
       },
     });
 
+    streamUpstream = await startOpenAiUpstream({
+      // A small inter-event delay keeps the stream genuinely incremental so

@@ -153,3 +153,7 @@ describe("sls e2e: failed requests record the request body (#1013)", () => {
     await seed.createModel({
       display_name: "failure-content-fail",
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: failPk.id,
+      // Keep the failing target in rotation across tests — a cooldown
+      // would silently shrink the routing groups below to one target.
