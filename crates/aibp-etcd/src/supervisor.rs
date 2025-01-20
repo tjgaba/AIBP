@@ -1072,3 +1072,5 @@ impl<P: ConfigProvider> Supervisor<P> {
                     source.clear_refusal();
                     read_ok.push(&source.prefix.prefix);
                     for entry in entries {
+                        match all.entry(entry.key.clone()) {
+                            std::collections::btree_map::Entry::Occupied(mut slot) => {
