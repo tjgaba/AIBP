@@ -63,3 +63,7 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
       seen.push(r);
       res.statusCode = answer(r);
       if (res.statusCode === 200) res.setHeader("etag", '"e2e-etag"');
+      res.end();
+    });
+  });
+  const port = await pickFreePort();

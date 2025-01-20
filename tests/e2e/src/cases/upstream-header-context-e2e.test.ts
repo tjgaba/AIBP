@@ -130,3 +130,6 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
 
     const anthropicPk = await seed.createProviderKey({
       display_name: "hdrctx-anthropic-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: PROVIDER_SECRET,
