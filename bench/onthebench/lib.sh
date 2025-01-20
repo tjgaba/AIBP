@@ -179,3 +179,6 @@ assert_listener() { # assert_listener <port> <pid> <label>
     local port="$1" want="$2" label="$3" listing owners p anc hops mine
     [ -d "/proc/$want" ] ||
         { echo "FATAL: $label (pid $want) is not running after readiness - it likely lost the bind race on :$port; something else answered the readiness probe" >&2
+          exit 1; }
+    # `|| true` on both stages: under set -euo pipefail an ss that prints
+    # nothing, or a grep that matches nothing, fails the pipeline and the

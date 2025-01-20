@@ -80,3 +80,7 @@ provider_keys:
     api_key: sk-mock
     api_base: http://${VENDOR_HOST}:${port}/v1
     resolve_addresses: ["127.0.0.1"]
+models:
+  - display_name: ${MODEL}
+    provider: openai
+    model_name: gpt-4o-mini
