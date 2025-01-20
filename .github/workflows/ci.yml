@@ -158,3 +158,6 @@ jobs:
       # below: `requirepass` is server-wide, so putting it on the shared
       # service would lock every other Redis test out of it. The URL
       # carries NO credential — the tests supply it, in each of the ways
+      # an operator can. Same skip-if-unset / no-AIBP_-prefix rules.
+      REDIS_AUTH_TEST_URL: redis://127.0.0.1:6390
+      REDIS_AUTH_TEST_PASSWORD: aibp-ci-redis
