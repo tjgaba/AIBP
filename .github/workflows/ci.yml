@@ -161,3 +161,6 @@ jobs:
       # an operator can. Same skip-if-unset / no-AIBP_-prefix rules.
       REDIS_AUTH_TEST_URL: redis://127.0.0.1:6390
       REDIS_AUTH_TEST_PASSWORD: aibp-ci-redis
+      # The cluster and sentinel halves of the same file, pointed at the
+      # topologies below. They need NO password, which is what makes them
+      # usable here: a credential they refuse proves the field reached

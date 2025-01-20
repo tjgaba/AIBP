@@ -162,3 +162,5 @@ interface Called {
 }
 
 /** A `key=value` field of a log line. */
+function field(line: string, name: string): string | undefined {
+  const m = line.match(new RegExp(`\\b${name}=(?:"([^"]*)"|([^\\s]+))`));
