@@ -79,3 +79,5 @@ describe("streaming usage accumulation e2e: stream final usage == non-stream usa
   let nonStreamUpstream: OpenAiUpstream | undefined;
   let streamUpstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+

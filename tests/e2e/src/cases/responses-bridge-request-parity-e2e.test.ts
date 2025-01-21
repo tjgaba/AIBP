@@ -118,3 +118,6 @@ function sseData(raw: string): Record<string, any>[] {
 
 describe("bridged request direction: multimodal input, text.format, /v1/messages usage", () => {
   let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  let chatUpstream: OpenAiUpstream | undefined;
+  let msgUpstream: OpenAiUpstream | undefined;

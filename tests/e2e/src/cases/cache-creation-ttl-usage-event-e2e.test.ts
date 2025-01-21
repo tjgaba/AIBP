@@ -100,3 +100,4 @@ function anthropicReply(split: Split): Record<string, unknown> {
 
 function anthropicStream(split: Split): Array<Record<string, unknown>> {
   return [
+    {

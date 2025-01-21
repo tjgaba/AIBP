@@ -77,3 +77,4 @@ async function startAudioUpstream(): Promise<AudioUpstream> {
     url: `http://127.0.0.1:${port}/v1`,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
+}
