@@ -47,3 +47,7 @@ pub struct ResourceEntry<T> {
     pub revision: i64,
 }
 
+impl<T> ResourceEntry<T> {
+    pub fn new(id: impl Into<String>, value: T, revision: i64) -> Self {
+        Self {
+            id: id.into(),

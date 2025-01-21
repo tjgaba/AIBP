@@ -53,3 +53,7 @@ const CALLER_KEY_HASH = createHash("sha256")
 // substring match could pass off as a full-payload preserve.
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const DATA_URL = `data:image/png;base64,${PNG_BASE64}`;
+const TEXT_PROMPT = "What's in this image?";
+
+const NON_STREAM_BODY = {

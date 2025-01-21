@@ -102,3 +102,5 @@ describe("the audio endpoints relay their response as it arrives (#998)", () => 
       rawBodyChunks: SPEECH_CHUNKS,
       rawContentType: "audio/mpeg",
       eventDelayMs: CHUNK_DELAY_MS,
+    });
+
