@@ -454,3 +454,7 @@ async fn dispatch(
             call.facts.observe_result(&response_value);
             if meters_content(call.operation) {
                 call.text
+                    .response
+                    .observe(&response_value, crate::token_estimate::push_capped);
+            }
+            emit_a2a_usage(

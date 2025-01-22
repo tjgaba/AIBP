@@ -128,3 +128,5 @@ fn parse_image_url(block: &Value) -> Result<Media<'_>, String> {
 
 fn parse_input_audio(block: &Value) -> Result<Media<'_>, String> {
     let audio = block.get("input_audio");
+    let data = audio.and_then(|a| a.get("data")).and_then(Value::as_str);
+    let format = audio.and_then(|a| a.get("format")).and_then(Value::as_str);
