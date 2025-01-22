@@ -67,3 +67,7 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
     });
   });
   const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    port,
+    seen,

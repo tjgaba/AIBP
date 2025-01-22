@@ -110,3 +110,5 @@ pub(crate) fn truncate_on_char_boundary(s: &str, max_bytes: usize) -> (&str, boo
     while end > 0 && !s.is_char_boundary(end) {
         end -= 1;
     }
+    (&s[..end], true)
+}

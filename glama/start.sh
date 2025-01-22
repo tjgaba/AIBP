@@ -6,3 +6,4 @@ export ANON_PRINCIPAL_KEY="${ANON_PRINCIPAL_KEY:-glama-anon-principal-not-a-secr
 for i in $(seq 1 50); do
   curl -fsS -o /dev/null http://127.0.0.1:3000/livez 2>/dev/null && break
   sleep 0.2
+done
