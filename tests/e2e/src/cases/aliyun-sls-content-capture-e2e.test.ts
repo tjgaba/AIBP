@@ -93,3 +93,6 @@ async function seedRouting(
       "content-capture-model",
       "content-capture-stream-model",
       "content-capture-messages-model",
+    ],
+  });
+}

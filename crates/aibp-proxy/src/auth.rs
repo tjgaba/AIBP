@@ -225,3 +225,6 @@ fn record_denial_metrics(
         // The raw path is caller-controlled; only the route template may
         // become a label (#451).
         crate::normalize_endpoint_label(parts.uri.path()),
+        crate::request_metrics::Caller::unattributed(None),
+        crate::request_metrics::Upstream {
+            provider: crate::request_metrics::UNKNOWN,
