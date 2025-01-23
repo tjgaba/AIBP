@@ -135,3 +135,5 @@ async function startMockBedrock(): Promise<MockBedrock> {
         payload = {
           action: "GUARDRAIL_INTERVENED",
           outputs: texts.map((t) => ({ text: t.replace(EMAIL_RE, "{EMAIL}") })),
+          assessments: [anonymizedAssessment],
+        };
