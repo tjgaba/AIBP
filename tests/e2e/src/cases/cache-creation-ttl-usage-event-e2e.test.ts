@@ -101,3 +101,6 @@ function anthropicReply(split: Split): Record<string, unknown> {
 function anthropicStream(split: Split): Array<Record<string, unknown>> {
   return [
     {
+      type: "message_start",
+      message: {
+        id: "msg_ttl_stream",

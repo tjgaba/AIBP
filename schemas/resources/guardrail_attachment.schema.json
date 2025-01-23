@@ -21,3 +21,7 @@
       "description": "When `false`, AIBP ignores this attachment.",
       "type": "boolean"
     },
+    "env_id": {
+      "description": "Environment the attachment belongs to. Written by the managed control plane for its own scoping; the gateway does not read it.",
+      "type": [
+        "string",
