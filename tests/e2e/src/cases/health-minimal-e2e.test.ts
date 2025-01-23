@@ -41,3 +41,5 @@ describe("livez e2e: public liveness route is /livez and /health is gone", () =>
     const proxyHealth = await harnessRequest(`${app.proxyUrl}/health`, { method: "GET" });
     expect(proxyHealth.statusCode).toBe(404);
     await proxyHealth.body.dump();
+
+    const adminHealth = await harnessRequest(`${app.adminUrl}/health`, { method: "GET" });

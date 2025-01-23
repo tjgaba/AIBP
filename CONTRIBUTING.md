@@ -36,3 +36,5 @@ and committed when the resource structs change — CI fails on drift — and the
 Admin API OpenAPI document (generated at build time, not committed) must
 still build and pass its structural checks
 (`cargo run -p aibp-admin --bin dump-openapi`).
+
+## Making changes

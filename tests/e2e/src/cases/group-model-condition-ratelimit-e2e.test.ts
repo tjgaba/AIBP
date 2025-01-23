@@ -148,3 +148,5 @@ describe("group-referencing model conditions e2e (AIBP-Cloud#1267)", () => {
     groupMainId = (
       await seed.createModel({
         display_name: "grp-1267-main",
+        routing: {
+          strategy: "failover",

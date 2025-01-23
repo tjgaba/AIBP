@@ -112,3 +112,7 @@ async fn stub_mcp(
                 StubGeneration::ModernOnly => method_not_found("initialize"),
                 StubGeneration::Legacy { stateful } => {
                     let result = serde_json::json!({
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": { "tools": {} },
+                        "serverInfo": { "name": "stub", "version": "0.0.0" },
+                    });
