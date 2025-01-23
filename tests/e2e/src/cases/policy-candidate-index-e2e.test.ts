@@ -36,3 +36,5 @@ test("policy candidates follow creation, identity edits, fallback conditions and
     }));
     await etcd.put(`${prefix}/models/${model}`, JSON.stringify({
       display_name: "candidate-model", provider: "openai", model_name: "gpt-4o-mini",
+      provider_key_id: provider,
+    }));

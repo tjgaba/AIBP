@@ -148,3 +148,7 @@ impl<'a> UpstreamHeaderContext<'a> {
     /// Names this surface refuses on top of the shared lists — see
     /// [`UpstreamHeaderContext::surface_blocked`].
     pub fn with_surface_blocked(mut self, blocked: &'a [&'a str]) -> Self {
+        self.surface_blocked = blocked;
+        self
+    }
+}
