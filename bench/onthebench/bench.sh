@@ -25,3 +25,7 @@ RUNID="$(date -u +%Y%m%d-%H%M%S)-${COMMIT:0:7}-$$"
 [ "$DIRTY" = 0 ] || echo "WARNING: measuring a dirty tree ($DIRTY changed files); recorded in metadata" >&2
 
 echo "== rsync source -> $RIG (commit ${COMMIT:0:12}) =="
+# The gitignore filter keeps every ignored file off the rig — .env files and
+# other gitignored local material may hold credentials, and none of it belongs
+# in the measured tree. Untracked-but-not-ignored files still sync, preserving
+# "the tree you run it from is the tree that gets measured".

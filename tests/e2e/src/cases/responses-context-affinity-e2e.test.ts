@@ -140,3 +140,5 @@ class AccountsUpstream {
       summary: [{ type: "summary_text", text: `thought ${n}` }],
       encrypted_content: `enc:${account}:${n}`,
     };
+    const message = {
+      type: "message",
