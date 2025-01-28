@@ -744,3 +744,6 @@ async fn send(
             "telemetry {} returned {} — {}",
             cfg.url,
             status,
+            body.trim().chars().take(200).collect::<String>()
+        ),
+    })
