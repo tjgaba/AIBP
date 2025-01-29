@@ -458,3 +458,6 @@ async fn dispatch(
                     .observe(&response_value, crate::token_estimate::push_capped);
             }
             emit_a2a_usage(
+                state,
+                &snapshot,
+                &auth,

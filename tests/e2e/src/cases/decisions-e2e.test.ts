@@ -177,3 +177,7 @@ function decisionsBody(model: string, extra: Record<string, unknown> = {}) {
 }
 
 interface Posted {
+  status: number;
+  body: any;
+  requestId: string;
+}
