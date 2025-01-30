@@ -71,3 +71,4 @@ const RESPONSE = {
 };
 const RESPONSES_EVENTS = [
   JSON.stringify({ type: "response.created", response: { ...RESPONSE, status: "in_progress", output: [] } }),
+  JSON.stringify({ type: "response.output_text.delta", delta: "hi" }),

@@ -303,3 +303,4 @@ fn raw_client() -> &'static reqwest::Client {
     // to a bare client here: that could make a raw relay silently trust less
     // than the deployment configured.
     RAW_CLIENT.get_or_init(|| {
+        raw_client_builder()
