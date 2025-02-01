@@ -63,3 +63,4 @@ async fn serve(bind: IpAddr, respond: Responder) -> (SocketAddr, Arc<AtomicUsize
 const CREDS: &str = r#"{"Code":"Success","AccessKeyId":"AKIDDIRECTCREDS00001","SecretAccessKey":"secret","Token":"token","Expiration":"2099-01-01T00:00:00Z"}"#;
 
 fn credential_agent(_: &str) -> (&'static str, Vec<(&'static str, &'static str)>, String) {
+    (
