@@ -355,3 +355,7 @@ impl McpUpstream {
 
     /// Select the protocol revision the session is opened with.
     pub fn with_protocol(mut self, protocol: McpProtocol) -> Self {
+        self.protocol = protocol;
+        self
+    }
+

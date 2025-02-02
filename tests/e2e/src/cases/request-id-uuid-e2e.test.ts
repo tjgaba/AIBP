@@ -66,3 +66,6 @@ describe("request id e2e: gateway-generated request IDs are UUIDs", () => {
       provider: "openai",
       model_name: "gpt-4o-mini",
       provider_key_id: chatPk.id,
+    });
+
+    const embeddingsPk = await seed.createProviderKey({

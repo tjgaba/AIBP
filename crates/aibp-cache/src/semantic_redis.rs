@@ -174,3 +174,7 @@ impl RedisSemanticCache {
 
     /// One-shot capability probe: succeeds iff the server speaks the
     /// vector-search command family AND the connection talks RESP2.
+    /// A plain Redis 6/7 — or a `?protocol=resp3` connection, whose
+    /// `FT.SEARCH` replies use a nested map shape this parser does not
+    /// speak — degrades semantic matching visibly, never silently at
+    /// request time.
