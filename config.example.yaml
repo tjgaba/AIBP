@@ -214,3 +214,6 @@ observability:
     #     - provider
     #     - status_class
     #     - streaming
+    #     - provider_key_name
+    labels: {}
+    prometheus:

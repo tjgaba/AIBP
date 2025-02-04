@@ -244,3 +244,6 @@ async function startUpstream(): Promise<{ baseUrl: string; close(): Promise<void
         return json(200, { id: "file-par-in", object: "file", purpose: "batch", filename: "in.jsonl", bytes: 1 });
       }
       if (method === "GET" && path === "/files") return json(200, { object: "list", data: [] });
+      if (method === "GET" && path === "/files/file-par-out/content") {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/jsonl");

@@ -42,3 +42,6 @@
 //! AWS Bedrock hosts seven publishers (Anthropic, Meta, Mistral,
 //! Amazon Titan, Amazon Nova, Cohere, AI21) under a single Bedrock
 //! Runtime API surface. The publisher is encoded in the model id with
+//! a `.` separator:
+//!
+//! - `anthropic.claude-3-5-sonnet-20241022-v2:0`
