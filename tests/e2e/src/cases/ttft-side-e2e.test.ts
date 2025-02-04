@@ -89,3 +89,6 @@ const MESSAGES_EVENTS = [
   JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } }),
   JSON.stringify({ type: "message_stop" }),
 ];
+
+const RESPONSES_EVENTS = [
+  JSON.stringify({ type: "response.created", response: { id: "resp-side", model: "gpt-4o-mini" } }),
