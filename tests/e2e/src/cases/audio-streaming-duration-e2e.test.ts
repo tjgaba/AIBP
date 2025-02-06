@@ -110,3 +110,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
         for (const rs of body.resourceSpans ?? []) {
           for (const ss of rs.scopeSpans ?? []) {
             for (const span of ss.spans ?? []) {
+              const attrs: Record<string, string> = {};

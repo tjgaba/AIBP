@@ -84,3 +84,7 @@ const startEnv = async (
   const mcp = await startMcpUpstream("textless");
   const app = await spawnApp();
   const seed = new SeedClient(etcd, app.etcdPrefix);
+
+  const anthropicPk = await seed.createProviderKey({
+    display_name: "textless-anthropic",
+    secret: "sk-ant-mock",
