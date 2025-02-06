@@ -98,3 +98,7 @@ describe("usage cache-counter passthrough on /v1/chat/completions (#542)", () =>
         created: Math.floor(Date.now() / 1000),
         model: "deepseek-chat",
         choices: [
+          { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+        ],
+        usage: {
+          prompt_tokens: 1000,

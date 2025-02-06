@@ -73,3 +73,7 @@ describe("provider_key_name pairs with provider_key_id on every series (#941)", 
 
     streamUpstream = await startOpenAiUpstream({
       // A small inter-event delay keeps the stream genuinely incremental so
+      // TTFT is recorded (> 0) and its series exists to assert on.
+      eventDelayMs: 2,
+      streamEvents: [
+        JSON.stringify({

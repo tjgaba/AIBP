@@ -160,3 +160,6 @@ describe("body edges e2e: multi-turn, oversize body, empty messages", () => {
       .filter((r) => r.path === "/v1/chat/completions");
     expect(testCalls).toHaveLength(1);
     const sentBody = JSON.parse(testCalls[0]!.body) as {
+      model?: string;
+      messages?: Array<{ role?: string; content?: string }>;
+    };

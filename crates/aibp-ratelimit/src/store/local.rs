@@ -69,3 +69,5 @@ impl Default for LocalStore<SystemClock> {
 
 impl<C: Clock> LocalStore<C> {
     pub fn with_clock(clock: C) -> Self {
+        Self {
+            states: DashMap::new(),
