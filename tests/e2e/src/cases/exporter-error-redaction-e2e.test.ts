@@ -43,3 +43,5 @@ describe("exporter delivery errors carry no configured credential", () => {
   let echoing: Server | undefined;
   let unreachablePort = 0;
   let etcdReachable = false;
+
+  beforeAll(async () => {

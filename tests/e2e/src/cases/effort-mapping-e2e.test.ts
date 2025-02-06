@@ -443,3 +443,7 @@ describe("direct-model effort mapping", () => {
     await tokensAnthropic?.close();
     await tokensCount?.close();
   });
+
+  async function post(
+    path: string,
+    body: Record<string, unknown>,
