@@ -111,3 +111,6 @@ fn erp_spec() -> Value {
                         "required": true,
                         "content": { "application/json": { "schema": {
                             "type": "object",
+                            "properties": { "note": { "type": "string" } },
+                            "required": ["note"]
+                        } } }

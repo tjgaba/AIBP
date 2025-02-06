@@ -306,3 +306,5 @@ pub fn for_each_model_ref_node(
     doc: &mut Value,
     f: &mut dyn FnMut(&mut serde_json::Map<String, Value>),
 ) {
+    let Some(root) = doc.as_object_mut() else {
+        return;
