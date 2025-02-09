@@ -38,3 +38,6 @@ test("policy candidates follow creation, identity edits, fallback conditions and
       display_name: "candidate-model", provider: "openai", model_name: "gpt-4o-mini",
       provider_key_id: provider,
     }));
+    const conditional = (conditions: unknown[]) => JSON.stringify({
+      name: "candidate-policy", conditions, limits: { rpd: 1 },
+    });

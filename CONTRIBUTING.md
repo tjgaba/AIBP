@@ -38,3 +38,7 @@ still build and pass its structural checks
 (`cargo run -p aibp-admin --bin dump-openapi`).
 
 ## Making changes
+
+1. Fork and create a topic branch from `main`.
+2. Keep PRs small and focused — one logical change per PR.
+3. Add or update tests for what you change. E2E tests live in `tests/` and
