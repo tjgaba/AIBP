@@ -140,3 +140,7 @@ describe("reasoning effort → Claude families without effort support: thinking 
         await res.text();
         return false;
       }
+      const body = (await res.json()) as { data?: Array<{ id?: string }> };
+      return (body.data ?? []).some((m) => m.id === "budget-vertex");
+    });
+  });

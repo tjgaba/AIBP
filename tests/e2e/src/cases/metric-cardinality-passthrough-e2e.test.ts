@@ -32,3 +32,6 @@ describe("metric label cardinality for passthrough (#451)", () => {
     if (!etcdReachable || !app) {
       ctx.skip();
       return;
+    }
+
+    // No Authorization header — these are unauthenticated requests.
