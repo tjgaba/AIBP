@@ -49,3 +49,7 @@ describe("passthrough redirect boundary e2e", () => {
     if (!etcdReachable) return;
 
     sameOriginUpstream = await startOpenAiUpstream({
+      status: 307,
+      responseHeaders: { location: SAME_ORIGIN_LOCATION },
+    });
+    crossOriginDestination = await startOpenAiUpstream();

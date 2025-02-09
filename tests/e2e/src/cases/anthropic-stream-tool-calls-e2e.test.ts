@@ -123,3 +123,5 @@ interface AssembledCall {
   arguments: string;
   firstFragment: Record<string, any>;
 }
+
+function parseChatSse(raw: string): Array<Record<string, any>> {
