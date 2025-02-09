@@ -209,3 +209,7 @@ async function seed(etcdRoot: string, embedBase: string, upstreamBase: string) {
     api_base: `${embedBase}/v1`,
   });
   await seed.createModel({
+    display_name: "cache-outage-embed",
+    provider: "openai",
+    model_name: "embed-mock",
+    provider_key_id: embedPk.id,
