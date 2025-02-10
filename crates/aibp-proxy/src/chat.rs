@@ -1832,3 +1832,6 @@ async fn dispatch(
             pk_id: String,
             upstream: aibp_gateway::ChatChunkStream,
             idx: u32,
+            kind: &'static str,
+            /// When this attempt began. The end-of-stream UsageEvent
+            /// reports `attempt_started.elapsed()` so `latency_ms` covers

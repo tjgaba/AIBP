@@ -25,3 +25,7 @@ describe("configured upstream URL with userinfo is used as configured", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+

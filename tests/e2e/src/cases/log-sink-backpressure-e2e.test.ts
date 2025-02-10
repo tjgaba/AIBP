@@ -38,3 +38,6 @@ const KEY_HASH = createHash("sha256").update(PLAINTEXT).digest("hex");
 const REQUESTS = 600;
 /** Generous against CI scheduling, tiny against a blocked pipe (forever). */
 const BUDGET_MS = 60_000;
+
+describe("log sink backpressure e2e: an unread log pipe does not stall requests", () => {
+  let app: SpawnedApp | undefined;

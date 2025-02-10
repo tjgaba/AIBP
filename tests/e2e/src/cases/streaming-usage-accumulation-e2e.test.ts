@@ -81,3 +81,4 @@ describe("streaming usage accumulation e2e: stream final usage == non-stream usa
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
