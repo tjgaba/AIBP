@@ -46,3 +46,7 @@ export function eventStreamFrame(eventType: string, payload: unknown): Buffer {
   const total = 12 + headers.length + body.length + 4;
   const prelude = Buffer.alloc(8);
   prelude.writeUInt32BE(total, 0);
+  prelude.writeUInt32BE(headers.length, 4);
+  const preludeCrc = Buffer.alloc(4);
+  preludeCrc.writeUInt32BE(crc32(prelude), 0);
+  const withoutCrc = Buffer.concat([prelude, preludeCrc, headers, body]);

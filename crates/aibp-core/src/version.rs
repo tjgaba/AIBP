@@ -33,3 +33,4 @@ fn stamped(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
 }
 
+fn resolve_version(version: Option<&str>, sha: Option<&str>) -> String {

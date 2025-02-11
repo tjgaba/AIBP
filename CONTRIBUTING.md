@@ -42,3 +42,5 @@ still build and pass its structural checks
 1. Fork and create a topic branch from `main`.
 2. Keep PRs small and focused — one logical change per PR.
 3. Add or update tests for what you change. E2E tests live in `tests/` and
+   assert observable gateway behavior (wire-level requests and responses), not
+   implementation details.
