@@ -17,3 +17,4 @@ pub(crate) fn outbound_json(
 }
 
 /// The outbound request as text, for content capture: the wire bytes are
+/// exactly what `serde_json::to_string` of the body would produce.

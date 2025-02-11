@@ -747,3 +747,6 @@ async fn send(
             body.trim().chars().take(200).collect::<String>()
         ),
     })
+}
+
+/// Build the mTLS reqwest client. Identical shape to heartbeat's

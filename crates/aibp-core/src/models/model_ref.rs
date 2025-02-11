@@ -32,3 +32,7 @@ use std::borrow::Cow;
 /// way the site already degrades (a routing target that does not exist, an
 /// embedder that cannot be resolved, a cache policy that matches nothing)
 /// rather than introducing a failure mode of its own, and in particular
+/// never fails the row.
+pub fn resolve_model_ref<'a>(
+    snapshot: &AibpSnapshot,
+    name: &'a str,

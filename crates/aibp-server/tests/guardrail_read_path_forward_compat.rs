@@ -21,3 +21,4 @@ use aibp_guardrails::{build_chain_from_snapshot, Guardrail, GuardrailEmbedderSlo
 const GUARDRAIL_FROM_A_NEWER_CP: &[u8] = br#"{
     "name": "redact-versions",
     "kind": "pii",
+    "custom_patterns": [{
