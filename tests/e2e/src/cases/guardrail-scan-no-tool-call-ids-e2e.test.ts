@@ -78,3 +78,4 @@ function chatReply(stream: boolean): string {
     choices: [{ index: 0, delta, finish_reason }],
   });
   return sse([
+    chunk({ role: "assistant", content: null }),

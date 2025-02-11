@@ -388,3 +388,4 @@ async fn dispatch(
                 guardrail_hook = "input",
                 model = %model_name,
                 reason = %reason,
+                "guardrail blocked /v1/images/generations request",
