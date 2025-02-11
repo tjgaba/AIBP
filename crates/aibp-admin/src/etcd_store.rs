@@ -108,3 +108,4 @@ impl EtcdConfigStore {
     /// connect (`aibp-server` builds the two deliberately). Each
     /// recovers on its own, and this is where that happens for the admin
     /// side.
+    ///

@@ -36,3 +36,6 @@ pub struct Team {
     pub tags: crate::models::Tags,
 
     /// Set by the loader from the key's id segment. Not part of the wire
+    /// shape.
+    #[serde(skip)]
+    pub(crate) runtime_id: String,

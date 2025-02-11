@@ -96,3 +96,5 @@ async function seedRouting(
     ],
   });
 }
+
+/** Streaming Anthropic /v1/messages request (cross-provider off an OpenAI upstream). */

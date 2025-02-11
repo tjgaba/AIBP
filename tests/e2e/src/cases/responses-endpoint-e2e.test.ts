@@ -74,3 +74,4 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
   test("OpenAI provider: caller receives upstream Responses body byte-for-byte", async (ctx) => {
     if (!etcdReachable || !app || !seed) {
       ctx.skip();
+      return;
