@@ -40,3 +40,4 @@ describe("metric label configuration is applied to real request observations", (
   const scenarios: Array<{ endpoint: string; model: string; name: string }> = [];
   let reachable = false;
 
+  beforeAll(async () => {

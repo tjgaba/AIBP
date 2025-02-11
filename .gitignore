@@ -16,3 +16,7 @@ node_modules
 dist
 .pnpm-store
 *.tsbuildinfo
+coverage/
+.nyc_output
+
+# Editor / OS
