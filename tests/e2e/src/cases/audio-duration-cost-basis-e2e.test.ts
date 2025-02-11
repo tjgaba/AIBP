@@ -57,3 +57,5 @@ function wavBytes(seconds: number): Uint8Array {
 interface OtlpReceiver {
   url: string;
   spanAttrs: Array<Record<string, string>>;
+  close(): Promise<void>;
+}

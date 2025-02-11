@@ -337,3 +337,7 @@ impl ProviderKey {
     /// The hostname `api_base` dials, if it names one.
     ///
     /// Deliberately narrow. Resolving only what `api_base` names keeps the
+    /// override to the endpoint the operator pointed at: a second protocol
+    /// declared in `apis` on the SAME host is covered because it is the
+    /// same name, and one on a different host keeps resolving normally
+    /// rather than being silently redirected onto the private link.
