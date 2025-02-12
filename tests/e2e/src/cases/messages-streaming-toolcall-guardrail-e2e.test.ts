@@ -52,3 +52,7 @@ describe("streaming /v1/messages tool_use output guardrail (#448)", () => {
     });
     await seed.createModel({
       display_name: "msgtool-gr",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
