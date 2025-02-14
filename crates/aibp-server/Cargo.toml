@@ -43,3 +43,4 @@ config.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # `aibp export` emits the resources file with the same YAML library the
+# file source parses with, so the output is guaranteed to re-parse.

@@ -138,3 +138,7 @@ pub(crate) fn needs_converse(req: &ChatFormat, model_id: &str) -> bool {
 pub(crate) fn serves(req: &ChatFormat, model_id: &str) -> bool {
     is_default_route(model_id) && !needs_converse(req, model_id)
 }
+
+/// Shape the OpenAI body for this endpoint. Every parameter goes out as
+/// the caller sent it, including ones AWS refuses for the model, so the
+/// caller gets AWS's own error; only `max_tokens` is sent as
