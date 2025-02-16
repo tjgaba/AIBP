@@ -102,3 +102,7 @@ impl Hub {
     /// entry for the same vendor key.
     pub fn register_specialized(&self, provider: impl Into<String>, bridge: Arc<dyn Bridge>) {
         self.specialized_bridges.insert(provider.into(), bridge);
+    }
+
+    /// Look up a specialized vendor bridge by its `ProviderKey.provider`
+    /// vendor string. Used by handlers (chat preflight, background

@@ -52,3 +52,6 @@ const modelName = (kind: Kind, stream: boolean) => `usage-${kind}${stream ? "-st
 function upstreamReporting(usage: Record<string, unknown>, stream: boolean) {
   if (!stream) {
     return startOpenAiUpstream({
+      nonStreamBody: {
+        id: "chatcmpl-audio",
+        object: "chat.completion",
