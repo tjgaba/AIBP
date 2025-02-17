@@ -34,3 +34,5 @@ impl From<TokenExchangeFailure> for McpError {
         })
     }
 }
+
+impl McpError {

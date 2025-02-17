@@ -124,3 +124,5 @@ async fn require_exact_header(
             response.headers_mut().insert(
                 axum::http::header::WWW_AUTHENTICATE,
                 axum::http::HeaderValue::from_static("Bearer realm=\"mcp\""),
+            );
+        }

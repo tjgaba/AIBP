@@ -72,3 +72,6 @@ describe("request metrics endpoint coverage e2e", () => {
 
   afterAll(async () => {
     await app?.exit();
+    await upstream?.close();
+  });
+
