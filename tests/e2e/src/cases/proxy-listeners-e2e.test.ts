@@ -53,3 +53,5 @@ describe("proxy.listeners e2e: HTTPS and plaintext HTTP side by side", () => {
       },
       body: JSON.stringify({
         model: MODEL,
+        messages: [{ role: "user", content: marker }],
+      }),

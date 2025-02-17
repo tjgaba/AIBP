@@ -32,3 +32,4 @@ pub struct AdminState {
     /// Watch supervisor's freshness state. When wired, the
     /// `/admin/v1/health` endpoint includes etcd revision +
     /// snapshot age so operators can detect a frozen / wedged config
+    /// stream that would otherwise let the gateway serve a stale
