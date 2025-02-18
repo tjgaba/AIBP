@@ -98,3 +98,4 @@ fn snapshot() -> AibpSnapshot {
             ANTHROPIC_PK_ID,
             "anthropic-up",
             "anthropic",
+            "anthropic",

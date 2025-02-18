@@ -1037,3 +1037,7 @@ const OPENAPI_JSON_BASE: &str = r##"{
               }
             }
           },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
