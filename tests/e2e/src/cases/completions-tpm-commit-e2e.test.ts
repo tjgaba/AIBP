@@ -66,3 +66,5 @@ describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
     upstream = await startOpenAiUpstream({ nonStreamBody: EXACT_BODY });
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
+      display_name: "tpm-exact-pk",

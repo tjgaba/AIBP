@@ -165,3 +165,7 @@ async function startBatchUpstream() {
       }
       res.statusCode = 404;
       res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();

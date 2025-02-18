@@ -233,3 +233,6 @@ fn match_conditional_layer(
     Some(PolicyLayer { bucket_key, limits })
 }
 
+/// Escape a `group_by` segment value for the bucket key. CP-written
+/// values are UUIDs/catalog ids and pass through untouched; the file
+/// source lets operators pick arbitrary team/member id strings, where
