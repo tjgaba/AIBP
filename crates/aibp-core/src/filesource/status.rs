@@ -63,3 +63,5 @@ pub fn load_resources_file_tracked(
                     revision: None,
                     resource_counts: resource_counts(snapshot),
                 }),
+                rejected: vec![],
+                partially_compatible: Vec::new(),

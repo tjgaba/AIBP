@@ -64,3 +64,6 @@ describe("openai SDK compat: drive gateway through real client", () => {
       display_name: "sdk-compat-sync-pk",
       secret: "sk-mock",
       api_base: `${nonStreamUpstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "sdk-compat-sync",

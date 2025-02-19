@@ -89,3 +89,6 @@ pub async fn rewrite_request_uri(
         rule.apply(path).map(|to| (rule, path.to_owned(), to))
     });
     if let Some((rule, from, to)) = fired {
+        match with_path(request.uri(), &to) {
+            Ok(uri) => {
+                tracing::debug!(rule = rule.label(), %from, %to, "url rewrite applied");

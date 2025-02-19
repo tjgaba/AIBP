@@ -27,3 +27,4 @@ pub async fn get_observability_exporter(
         .store
         .get_observability_exporter(&id)
         .await?
+        .ok_or(AdminError::NotFound)?;
