@@ -27,3 +27,6 @@
         "type": "string"
       },
       "type": "array"
+    },
+    "bound_claims": {
+      "additionalProperties": {

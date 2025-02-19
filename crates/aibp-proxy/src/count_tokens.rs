@@ -408,3 +408,7 @@ async fn screen_input(
             "request",
             guardrail_name.as_deref(),
             unavailable.as_deref(),
+        ));
+    }
+    // Mask-action rules rewrite the body that is about to be forwarded.
+    // Merged, not discarded: `/v1/messages` merges the same pass into the
