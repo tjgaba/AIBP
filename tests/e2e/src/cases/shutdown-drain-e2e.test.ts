@@ -46,3 +46,4 @@ describe("graceful shutdown drains in-flight requests", () => {
       req.resume();
       req.on("end", () => {
         sawRequest();
+        setTimeout(() => {

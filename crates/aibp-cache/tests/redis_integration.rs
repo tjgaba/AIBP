@@ -113,3 +113,7 @@ async fn put_then_get_preserves_null_content_through_cache() {
     let got = cache.get(key).await.unwrap().expect("hit");
     assert!(
         got.message.content.is_none(),
+        "null content must round-trip as None, not Some(\"\")"
+    );
+}
+

@@ -139,3 +139,7 @@ describe("applied_guardrails on every guardrail-governed surface", () => {
       display_name: "gas-alibaba-pk",
       secret: "sk-mock",
       api_base: upstream.baseUrl,
+      provider: "alibaba",
+    });
+    const realtimePk = await seed.createProviderKey({
+      display_name: "gas-realtime-pk",
