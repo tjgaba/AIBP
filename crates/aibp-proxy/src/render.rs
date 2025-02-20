@@ -146,3 +146,6 @@ pub struct PromptTokensDetails {
     /// Raw OpenAI cache-write counter, kept separate from additive cache creation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_write_tokens: Option<u32>,
+    /// Cache creation reported by an Anthropic-shape upstream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_creation_tokens: Option<u32>,

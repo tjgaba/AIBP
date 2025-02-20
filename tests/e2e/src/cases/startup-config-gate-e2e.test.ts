@@ -73,3 +73,7 @@ function sleep(ms: number): Promise<void> {
 describe("the proxy listener waits for the first configuration", () => {
   let etcd: EtcdClient | undefined;
   let etcdReachable = false;
+  let upstream: OpenAiUpstream | undefined;
+  const apps: SpawnedApp[] = [];
+  const relays: EtcdRelay[] = [];
+
