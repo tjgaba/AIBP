@@ -109,3 +109,6 @@ describe("a2a protocol telemetry e2e (AIBP-Cloud#1215)", () => {
       endpoint: otlpFull.url,
       content_mode: "full",
     });
+    // One agent per wire version, each against the stub that speaks it. Both
+    // run the same operations, so what has to come out the same (the canonical
+    // operation) and what has to differ (the announced version) are both
