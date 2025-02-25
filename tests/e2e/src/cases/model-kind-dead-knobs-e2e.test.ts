@@ -39,3 +39,4 @@ function chatBody(content: string) {
     ],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
+}

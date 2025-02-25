@@ -90,3 +90,7 @@ async fn stub_mcp(State(stub): State<Stub>, body: axum::body::Bytes) -> axum::re
                     serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
                 )
                     .into_response();
+            }
+            respond(result)
+        }
+        "notifications/initialized" => axum::http::StatusCode::ACCEPTED.into_response(),
