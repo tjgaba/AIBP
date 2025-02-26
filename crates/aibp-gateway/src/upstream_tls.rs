@@ -304,3 +304,7 @@ fn raw_client() -> &'static reqwest::Client {
     // than the deployment configured.
     RAW_CLIENT.get_or_init(|| {
         raw_client_builder()
+            .build()
+            .expect("configured raw passthrough HTTP client builds")
+    })
+}

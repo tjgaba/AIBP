@@ -129,3 +129,7 @@ fn hand_over(
     piece: Bytes,
 ) -> bool {
     // The timeout is built INSIDE the block, where the runtime context
+    // exists: a timer registers when it is created, not when it is
+    // awaited.
+    match runtime
+        .block_on(async { tokio::time::timeout(PIECE_TIMEOUT, sender.send(Ok(piece))).await })
