@@ -99,3 +99,6 @@ fn snapshot() -> AibpSnapshot {
             "anthropic-up",
             "anthropic",
             "anthropic",
+            DEAD_UPSTREAM.to_string(),
+        ),
+    ] {

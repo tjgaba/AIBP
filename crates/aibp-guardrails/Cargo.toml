@@ -22,3 +22,4 @@ regex.workspace = true
 # kind=bedrock guardrail (PRD-09c §6 Phase 2). Behind a default
 # feature so a build that never touches Bedrock can opt out via
 # `--no-default-features` on this crate to avoid the AWS SDK
+# transitive cost (~30s cold build + ~150 transitive crates).

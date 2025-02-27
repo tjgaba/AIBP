@@ -170,3 +170,7 @@ describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt"
     seed = new SeedClient(etcd, app.etcdPrefix);
     otlp = await startOtlpReceiver();
     await seed.createObservabilityExporter({
+      name: "per-attempt-otlp",
+      enabled: true,
+      kind: "otlp_http",
+      endpoint: otlp.url,
