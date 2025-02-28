@@ -180,3 +180,7 @@ describe("gateway-side failures name themselves on the usage event", () => {
     agent = await startA2aUpstream({ cardMount: "origin" });
     mcp = await startMcpUpstream("gemmcp");
     realtime = await startRealtimeUpstream();
+
+    app = await spawnApp({
+      logLevel: "info",
+      extraEnv: {

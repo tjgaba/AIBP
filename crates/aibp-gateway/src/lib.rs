@@ -38,3 +38,4 @@ pub mod hub;
 pub mod media_fetch;
 pub mod response_tap;
 pub mod sse;
+pub mod ssrf;
