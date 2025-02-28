@@ -626,3 +626,6 @@ pub struct UsageStats {
     /// so a DeepSeek-aware client reading the native name still works.
     /// `None` for providers that don't emit it — distinct from a real
     /// `Some(0)` so the renderer only emits the field when the upstream
+    /// actually sent it. Bounded allowlist, not arbitrary passthrough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_hit_tokens: Option<u32>,
