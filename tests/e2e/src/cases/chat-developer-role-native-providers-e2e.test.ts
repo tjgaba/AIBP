@@ -78,3 +78,6 @@ describe("chat developer role → native provider instruction slots", () => {
       id: "msg_dev",
       type: "message",
       role: "assistant",
+      model: "claude-3-5-haiku-20241022",
+      content: [{ type: "text", text: "ok" }],
+      stop_reason: "end_turn",
