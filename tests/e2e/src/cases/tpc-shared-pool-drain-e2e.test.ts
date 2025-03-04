@@ -84,3 +84,4 @@ models:
   - display_name: ${MODEL}
     provider: openai
     model_name: gpt-4o-mini
+    provider_key: tpc-shared-pool-pk

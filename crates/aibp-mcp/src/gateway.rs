@@ -323,3 +323,5 @@ impl ToolAcl {
         let mut env_policy: Option<Arc<ResourceEntry<McpPolicy>>> = None;
         let mut team_policy: Option<Arc<ResourceEntry<McpPolicy>>> = None;
         let mut deny: Vec<DenyRule> = Vec::new();
+        for entry in snapshot.mcp_policies.entries() {
+            if !entry.value.enabled {
