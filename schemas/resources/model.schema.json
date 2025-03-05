@@ -255,3 +255,5 @@
         "name": {
           "description": "The header or cookie name to read. Required for `header` and `cookie` sources; not accepted for `api_key` or `client_ip`.",
           "minLength": 1,
+          "type": "string"
+        },

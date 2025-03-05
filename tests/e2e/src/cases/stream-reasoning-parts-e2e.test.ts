@@ -104,3 +104,7 @@ async function stream(app: SpawnedApp, path: string, body: Record<string, unknow
   });
   const text = await res.text();
   expect(res.status, text).toBe(200);
+  return text;
+}
+
+const chatBody = (model: string, prompt = "What is the capital of France?") => ({

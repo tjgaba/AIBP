@@ -32,3 +32,4 @@ impl CacheOutcome {
             CacheOutcome::Miss => "miss",
         }
     }
+}
