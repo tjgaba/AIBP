@@ -42,3 +42,7 @@ export async function scrapeMetrics(
  * satisfies `want` when it is a predicate.
  *
  * Summing rather than requiring a single matching series is deliberate:
+ * these families carry label dimensions an individual test says nothing
+ * about, and pinning the whole tuple would break the test the next time one
+ * is added.
+ */
