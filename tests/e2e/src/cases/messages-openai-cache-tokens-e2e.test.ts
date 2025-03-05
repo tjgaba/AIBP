@@ -108,3 +108,7 @@ interface CapturedLog {
   path: string;
   logs: Record<string, unknown>[];
   /** Set when the intake body did not decode as gzipped JSON. */
+  decodeError?: string;
+}
+
+interface MockDatadog {
