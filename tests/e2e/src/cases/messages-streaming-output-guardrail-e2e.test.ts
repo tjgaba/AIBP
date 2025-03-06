@@ -50,3 +50,6 @@ describe("streaming /v1/messages output guardrail (#448)", () => {
       secret: "sk-anth-mock",
       api_base: upstream.baseUrl,
     });
+    await seed.createModel({
+      display_name: "msgstream-gr",
+      provider: "anthropic",

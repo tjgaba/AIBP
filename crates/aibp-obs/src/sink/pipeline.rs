@@ -257,3 +257,6 @@ impl SinkPipeline {
 
     /// As [`Self::new`], with the Prometheus handle the fan-out counters
     /// are emitted on. `None` keeps the pipeline usable from tests and
+    /// from any caller that has no recorder.
+    pub fn with_metrics(
+        sink: Arc<dyn ObservabilitySink>,

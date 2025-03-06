@@ -43,3 +43,7 @@ models:
     model_name: gpt-realtime-mock
     provider_key: drain-ws-upgrade-pk
 api_keys:
+  - display_name: drain-ws-upgrade-caller
+    key_env: ${CALLER_KEY_ENV}
+    allowed_models: ["${MODEL}"]
+`;
