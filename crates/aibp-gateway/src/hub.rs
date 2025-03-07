@@ -106,3 +106,7 @@ impl Hub {
 
     /// Look up a specialized vendor bridge by its `ProviderKey.provider`
     /// vendor string. Used by handlers (chat preflight, background
+    /// model checks) that need to confirm a vendor has a registered
+    /// bridge without committing to a full dispatch. Returns `None`
+    /// when no specialized override is registered — callers should
+    /// then fall through to `family_bridge_for` for the catalog

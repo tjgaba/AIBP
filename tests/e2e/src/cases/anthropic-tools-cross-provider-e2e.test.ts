@@ -142,3 +142,6 @@ describe("Anthropic Messages client → OpenAI upstream: tools translation (#236
         max_tokens: 200,
         tools: [
           {
+            name: "get_time",
+            description: "Get the current time",
+            input_schema: {
