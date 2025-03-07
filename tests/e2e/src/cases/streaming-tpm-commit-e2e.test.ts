@@ -50,3 +50,6 @@ const MSG_STREAM = [
   chunk({ choices: [{ index: 0, delta: { content: "hi from 688" }, finish_reason: null }] }),
   chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
   chunk({
+    choices: [],
+    usage: {
+      prompt_tokens: PROMPT_TOKENS,

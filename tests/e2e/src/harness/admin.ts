@@ -36,3 +36,5 @@ export class AdminClient {
     // same trust domain as `/status/config`). Same JSON as the admin
     // listener's `GET /admin/v1/models/status`; consumers keep their
     // assertions while exercising the status-listener endpoint.
+    if (!this.metricsBaseUrl) {
+      throw new Error(
