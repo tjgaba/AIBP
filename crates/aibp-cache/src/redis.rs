@@ -72,3 +72,5 @@ impl RedisCache {
         // before it binds a listener, and the driver's own retry schedule
         // for the initial connect runs for minutes against an unreachable
         // Redis — see `aibp_redis::connect_bounded`.
+        let conn = aibp_redis::connect_bounded(cfg, policy)
+            .await

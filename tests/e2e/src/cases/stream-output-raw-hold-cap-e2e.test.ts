@@ -149,3 +149,7 @@ const RESPONSES_PARTIAL_IMAGES = [
     output_index: 1,
     content_index: 0,
     delta: TAIL,
+  }),
+  JSON.stringify({
+    type: "response.completed",
+    response: {
