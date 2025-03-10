@@ -118,3 +118,6 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
         key_hash: CALLER_KEY_HASH,
         allowed_models: ["fc-model"],
         quota_profile: "gold",
+      }),
+    );
+

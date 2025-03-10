@@ -284,3 +284,5 @@ impl A2aCallFacts {
         }
     }
 }
+
+/// The text a caller sent an agent: every text part of the request's message,

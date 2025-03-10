@@ -42,3 +42,7 @@ test("a line already in the output is returned on the first read", async () => {
   expect(app.reads).toBe(1);
 });
 
+/**
+ * `output()` is a raw concatenation of pipe chunks, so its tail is
+ * routinely half a line. Matching that prefix hands the spec a line whose
+ * later fields are missing — which reads as "the field is absent", the
