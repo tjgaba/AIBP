@@ -60,3 +60,7 @@
         "embedding_model": {
           "description": "Name of the `embedding` model used to embed requests. The model must exist in the same environment and carry an `embedding` block; its `dimensions` value fixes the vector size for this policy's entries. Read only when `embedding_model_id` is absent.",
           "minLength": 1,
+          "type": "string"
+        },
+        "embedding_model_id": {
+          "description": "Resource id of the `embedding` model used to embed requests. Present, it is authoritative and `embedding_model` is ignored: the id is resolved against the models in the current configuration, so renaming that model keeps this policy pointing at it with no edit to this document. An id resolving to no model leaves similarity matching off for the policy, exactly as an `embedding_model` naming no model does.",

@@ -98,3 +98,5 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
           },
         }),
       );
+    });
+  });

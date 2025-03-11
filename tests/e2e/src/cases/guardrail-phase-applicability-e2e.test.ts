@@ -86,3 +86,5 @@ describe("guardrail phase applicability e2e: samples only on attached hooks", ()
   let upstream: OpenAiUpstream | undefined;
   let streamUpstream: OpenAiUpstream | undefined;
   let moderation: Awaited<ReturnType<typeof startModerationMock>> | undefined;
+  let etcdReachable = false;
+
