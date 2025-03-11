@@ -67,3 +67,6 @@ describe("URL rewrite precedes every route and respects host scope", () => {
     for (const [prefix, mount] of [["/pjt", "/path"], ["/rewritten", "/path"], ["/chat", "/unchanged"]]) {
       await seed.createPassthroughRoute({
         name: `path-${prefix.slice(1)}`, path_prefix: prefix,
+        target_url: `${agent.baseUrl}${mount}`, credential_mode: "forward_client",
+      });
+    }

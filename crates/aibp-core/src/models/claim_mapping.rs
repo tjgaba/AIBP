@@ -90,3 +90,6 @@ pub struct ClaimMapping {
     #[schemars(length(min = 1))]
     pub match_: Vec<ClaimMatch>,
 
+    /// The API key a matching token resolves to.
+    pub resolve: ClaimResolve,
+

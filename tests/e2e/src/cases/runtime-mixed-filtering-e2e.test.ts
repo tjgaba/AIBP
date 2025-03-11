@@ -46,3 +46,6 @@ describe("runtime mixed filtering e2e", () => {
             id: "cmpl-cooldown-recovered",
             object: "chat.completion",
             created: Math.floor(Date.now() / 1000),
+            model: "gpt-4o-mini",
+            choices: [
+              {

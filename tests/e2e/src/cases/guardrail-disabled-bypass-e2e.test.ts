@@ -60,3 +60,6 @@ describe("guardrail disabled-bypass e2e: enabled:false → no block", () => {
     // No admin listener: resources are seeded to etcd and load-state is
     // read from the metrics/status listener.
     app = await spawnApp({ admin: false });
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
