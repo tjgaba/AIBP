@@ -73,3 +73,5 @@ function makePki(): Pki {
   const p = (name: string) => join(dir, name);
   const openssl = (args: string[]) =>
     execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] });
+
+  openssl(["genrsa", "-out", p("ca.key"), "2048"]);
