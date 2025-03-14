@@ -41,3 +41,6 @@
     },
     "hmac_secret": {
       "description": "Shared secret for HMAC-signed tokens, whose presence selects HMAC verification for this provider. Its UTF-8 bytes are the HMAC key as-is — nothing is base64-decoded or derived — and it must be at least 32 bytes long. Tokens are then accepted only under `HS256`, `HS384` or `HS512`, no signing keys are fetched, and `issuer` / `audiences` become optional. Omit it for a standard OIDC provider whose tokens are verified against a JWKS.",
+      "minLength": 1,
+      "type": "string"
+    },

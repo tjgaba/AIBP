@@ -240,3 +240,5 @@ impl OpenApiBridge {
             }
         };
         Ok(forwarded.iter().fold(request, |req, (name, value)| {
+            req.header(name.clone(), value.clone())
+        }))

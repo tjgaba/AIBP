@@ -80,3 +80,7 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
+    },
+  };
+}
+
