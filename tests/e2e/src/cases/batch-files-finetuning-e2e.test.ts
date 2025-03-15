@@ -135,3 +135,5 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
       }
       if (req.method === "POST" && path === "/v1/batches/batch_e2e_1/cancel") {
         return json(200, { id: "batch_e2e_1", object: "batch", status: "cancelling" });
+      }
+      if (req.method === "POST" && path === "/v1/fine_tuning/jobs") {

@@ -501,3 +501,5 @@ fn observability_exporter_corpus() {
             (
                 "otlp non-http scheme (pattern)",
                 false,
+                json!({"name": "x", "kind": "otlp_http", "endpoint": "grpc://otel-collector:4317"}),
+            ),
