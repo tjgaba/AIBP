@@ -25,3 +25,6 @@ pub async fn get_a2a_agent(
     _auth: AdminAuth,
     Path(id): Path<String>,
     State(state): State<AdminState>,
+) -> Result<Json<ResourceEntry<A2aAgent>>, AdminError> {
+    let entry = state
+        .store

@@ -138,3 +138,6 @@
         "param_constraints": {
           "anyOf": [
             {
+              "$ref": "#/definitions/ParamConstraints"
+            },
+            {

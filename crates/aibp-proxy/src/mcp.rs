@@ -805,3 +805,5 @@ async fn dispatch(
     };
     // The single-server endpoint answers a token-exchange failure with an
     // HTTP status, which is where an MCP client looks for a sign-in
+    // challenge. The opening request — `initialize`, or `server/discover`
+    // for a handshake-free client — reaches no upstream on its own, so the
