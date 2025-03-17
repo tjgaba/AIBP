@@ -62,3 +62,4 @@ async function startModerationSink(): Promise<ModerationSink> {
     async close() {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+      });

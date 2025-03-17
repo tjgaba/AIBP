@@ -457,3 +457,4 @@
         },
         "hook_point": {
           "allOf": [
+            {
