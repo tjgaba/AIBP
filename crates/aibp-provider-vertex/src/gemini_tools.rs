@@ -204,3 +204,4 @@ pub(crate) fn gemini_tools(
                     "parametersJsonSchema"
                 } else {
                     "parameters"
+                };

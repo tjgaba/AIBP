@@ -283,3 +283,4 @@ export async function checkInput(ctx) {
       15_000,
     );
     // The trap: on the broken read the counters are NOT absent — the local
+    // estimator fills them — so "usage exists" passes either way. Only the
