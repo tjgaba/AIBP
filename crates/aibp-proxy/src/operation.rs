@@ -153,3 +153,4 @@ pub(crate) fn surface_for_endpoint(endpoint: &str) -> Option<Surface> {
         // host-matched route, or a claimed prefix anywhere else, is not a
         // path this gateway knows before routing and lands in `other` — and
         // `other` IS the passthrough family, because every path no typed
+        // route claims reaches `passthrough_route::entry` through the

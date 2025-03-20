@@ -52,3 +52,4 @@ describe("Gemini OpenAI-compatible /v1/embeddings", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
