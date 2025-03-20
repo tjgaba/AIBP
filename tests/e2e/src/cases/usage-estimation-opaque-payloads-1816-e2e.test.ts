@@ -77,3 +77,4 @@ describe("usage estimation (AIBP-Cloud#1816): images and opaque payloads are not
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
