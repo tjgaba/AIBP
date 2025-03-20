@@ -99,3 +99,4 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
       }
       let body: { input?: string | string[] };
       try {
+        body = JSON.parse(raw || "{}") as { input?: string | string[] };

@@ -64,3 +64,6 @@ const CREDS: &str = r#"{"Code":"Success","AccessKeyId":"AKIDDIRECTCREDS00001","S
 
 fn credential_agent(_: &str) -> (&'static str, Vec<(&'static str, &'static str)>, String) {
     (
+        "200 OK",
+        vec![("content-type", "application/json")],
+        CREDS.into(),

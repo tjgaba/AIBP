@@ -88,3 +88,7 @@ export class EtcdClient {
    * The SLEEP between attempts is the part that does the work. A
    * container that is restarting REFUSES the connection in about a
    * millisecond rather than hanging, so escalating only the abort
+   * timeout spans nothing at all: three attempts against a closed port
+   * complete in ~8ms and prove only that it was closed 8ms ago.
+   */
+  async ping(timeoutMs = 1000): Promise<boolean> {
