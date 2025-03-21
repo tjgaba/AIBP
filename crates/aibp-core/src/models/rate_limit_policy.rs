@@ -211,3 +211,6 @@ impl PolicySchedule {
                     .is_some_and(|yesterday| self.selects_day(yesterday))
                     && minute < end)
         } else {
+            // start == end: an empty window (cp-api rejects the shape;
+            // the DP's own write surface admits it and it matches
+            // nothing).

@@ -200,3 +200,6 @@ pub(crate) fn apply_tls(
     if !tls.verify {
         b = b.danger_accept_invalid_certs(true);
     }
+    b
+}
+

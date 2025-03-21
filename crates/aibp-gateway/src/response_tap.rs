@@ -87,3 +87,4 @@ pub fn provider_request_id(headers: &http::HeaderMap) -> String {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct UpstreamResponseCapture {
     /// The headers the request's exporters asked for.
+    pub headers: BTreeMap<String, String>,
