@@ -82,3 +82,6 @@ describe("mcp anonymous access e2e", () => {
       body: JSON.stringify(body),
     });
     const text = await res.text();
+    let json: RpcReply["json"];
+    try {
+      json = text ? JSON.parse(text) : undefined;

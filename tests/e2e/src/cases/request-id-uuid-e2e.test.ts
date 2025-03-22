@@ -69,3 +69,4 @@ describe("request id e2e: gateway-generated request IDs are UUIDs", () => {
     });
 
     const embeddingsPk = await seed.createProviderKey({
+      display_name: "request-id-embeddings-pk",
