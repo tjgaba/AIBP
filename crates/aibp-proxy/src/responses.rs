@@ -1566,3 +1566,4 @@ async fn responses_to_target(
                     .map_err(ProxyError::Bridge)?;
                 buf.extend_from_slice(&chunk);
                 buf_held.set(buf.len());
+                if upstream_ttft_ms == 0 && has_complete_responses_sse_event(&buf) {

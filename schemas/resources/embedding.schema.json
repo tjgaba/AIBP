@@ -8,3 +8,5 @@
       "format": "uint32",
       "minimum": 1.0,
       "type": "integer"
+    },
+    "normalize": {
