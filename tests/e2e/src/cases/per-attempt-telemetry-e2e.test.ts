@@ -174,3 +174,7 @@ describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt"
       enabled: true,
       kind: "otlp_http",
       endpoint: otlp.url,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
