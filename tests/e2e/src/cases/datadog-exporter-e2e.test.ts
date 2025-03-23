@@ -101,3 +101,7 @@ async function startMockDatadog(): Promise<MockDatadog> {
           // leave logs empty / bodyText as-is — the assertion side will fail
           // visibly rather than silently pass.
         }
+        requests.push({
+          method: req.method ?? "",
+          path,
+          headers: req.headers,

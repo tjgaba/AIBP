@@ -39,3 +39,4 @@ impl TestClock {
         }
     }
 
+    pub fn advance(&self, secs: u64) {
