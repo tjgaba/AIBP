@@ -215,3 +215,6 @@ impl RoutingTelemetry {
     }
 
     pub fn attempt_count(&self) -> u32 {
+        self.attempts.len() as u32
+    }
+

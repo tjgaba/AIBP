@@ -56,3 +56,6 @@ pub async fn run(args: ExportArgs) -> anyhow::Result<()> {
     if args.endpoints.iter().all(|e| e.trim().is_empty()) {
         anyhow::bail!("--etcd requires at least one endpoint");
     }
+
+    let provider = EtcdConfigProvider::connect_with_policy(
+        &args.endpoints,

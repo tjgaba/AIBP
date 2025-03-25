@@ -142,3 +142,6 @@ mod tests {
     use aibp_provider_openai::OpenAiBridge;
     use axum::body::to_bytes;
     use axum::http::{Request, StatusCode};
+    use axum::Router;
+    use std::sync::Arc;
+

@@ -48,3 +48,4 @@ describe("rate limit e2e: team_member per-member default buckets", () => {
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
 
+    // Seed the policy FIRST (lower etcd revision) so that once the
