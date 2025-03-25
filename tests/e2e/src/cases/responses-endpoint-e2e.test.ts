@@ -75,3 +75,6 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
     if (!etcdReachable || !app || !seed) {
       ctx.skip();
       return;
+    }
+
+    // Mock upstream returns an OpenAI Responses-shape body. Note

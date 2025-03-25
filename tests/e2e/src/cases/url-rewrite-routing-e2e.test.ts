@@ -70,3 +70,5 @@ describe("URL rewrite precedes every route and respects host scope", () => {
         target_url: `${agent.baseUrl}${mount}`, credential_mode: "forward_client",
       });
     }
+    await seed.createPassthroughRoute({
+      name: "host-route",

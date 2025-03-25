@@ -83,3 +83,5 @@ async function startGuardMock(): Promise<GuardMock> {
           breakdown: flagged
             ? [{ detector_type: "prompt_attack", detected: true }]
             : [],
+        }),
+      );
