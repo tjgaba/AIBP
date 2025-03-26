@@ -45,3 +45,6 @@ const OPENAI_401_BODY = {
     param: null,
   },
 };
+
+describe("upstream 401 error.code preserved across Content-Type (#543)", () => {
+  let app: SpawnedApp | undefined;

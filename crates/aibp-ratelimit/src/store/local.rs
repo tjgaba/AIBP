@@ -74,3 +74,4 @@ impl<C: Clock> LocalStore<C> {
             clock,
         }
     }
+

@@ -121,3 +121,7 @@ pub(crate) struct ContextAffinity {
     previous_echo: Option<(String, String)>,
     /// Index into `input[]` of each item whose ciphertext was tagged, with
     /// its origin. Items whose tag did not decode were already stripped.
+    encrypted: Vec<(usize, String)>,
+}
+
+impl ContextAffinity {
