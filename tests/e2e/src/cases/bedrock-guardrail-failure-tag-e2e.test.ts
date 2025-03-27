@@ -67,3 +67,6 @@ async function startFailingBedrock(): Promise<{ url: string; server: Server }> {
       res.writeHead(failure.status, {
         "content-type": "application/json",
         "x-amzn-errortype": failure.type,
+      });
+      res.end(JSON.stringify({ message: `refused by the mock (${failure.type})` }));
+    });

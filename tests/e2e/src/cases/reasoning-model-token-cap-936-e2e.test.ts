@@ -54,3 +54,5 @@ type Key =
 type Inbound = "chat" | "chat-stream" | "messages" | "responses";
 
 interface Case {
+  label: string;
+  key: Key;

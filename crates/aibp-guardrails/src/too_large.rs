@@ -48,3 +48,5 @@ const TOO_LARGE_MARKERS: &[&str] = &[
     "content size",
     "too long",
     "too large",
+    "exceeds the maximum",
+    "exceeds maximum of",
