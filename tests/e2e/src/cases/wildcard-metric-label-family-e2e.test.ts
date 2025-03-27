@@ -45,3 +45,4 @@ const OK_BODY = {
       id: "msg_1",
       role: "assistant",
       status: "completed",
+      content: [{ type: "output_text", text: "served", annotations: [] }],
