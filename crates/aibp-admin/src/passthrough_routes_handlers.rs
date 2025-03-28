@@ -14,3 +14,6 @@ use crate::state::AdminState;
 
 pub async fn list_passthrough_routes(
     _auth: AdminAuth,
+    State(state): State<AdminState>,
+) -> Result<Json<Vec<ResourceEntry<PassthroughRoute>>>, AdminError> {
+    let entries = state.store.list_passthrough_routes().await?;

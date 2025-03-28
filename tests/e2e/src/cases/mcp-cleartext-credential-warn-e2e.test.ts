@@ -47,3 +47,5 @@ describe("mcp cleartext credential warning e2e", () => {
     return res.status;
   };
 
+  const warnCount = (): number =>
+    app!.output().split(WARN_MARK).length - 1;

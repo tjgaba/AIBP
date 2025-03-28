@@ -185,3 +185,4 @@ impl ObservabilitySink for AliyunSlsSink {
                     "sls: POST {}: {}",
                     self.endpoint_url,
                     super::error_chain(&e)
+                )))
