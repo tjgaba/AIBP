@@ -36,3 +36,7 @@ impl From<TokenExchangeFailure> for McpError {
 }
 
 impl McpError {
+    /// Mark a token-exchange failure as one that followed upstream contact:
+    /// the upstream rejected the previous token with a `401` and it was the
+    /// re-exchange that failed.
+    pub(crate) fn after_upstream_contact(self) -> Self {

@@ -163,3 +163,6 @@ describe("body edges e2e: multi-turn, oversize body, empty messages", () => {
       model?: string;
       messages?: Array<{ role?: string; content?: string }>;
     };
+    // Gateway must translate the caller's display name into the
+    // upstream-supplied model_name. A regression that forwarded the
+    // caller's name to the upstream would 4xx in production
