@@ -82,3 +82,5 @@ pub enum ObsError {
 
 /// Third-party log targets pinned below WARN. Applied after the
 /// configured level and after `RUST_LOG`, so they hold for these targets
+/// either way — a `log`-crate record's level is fixed at its callsite and
+/// a subscriber can only filter it, never re-level it, so keeping these
