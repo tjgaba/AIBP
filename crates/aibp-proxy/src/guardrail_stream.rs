@@ -58,3 +58,5 @@ impl EosOutputScan {
         }
     }
 
+    /// `local_segments` are the slots the buffered branch's mask walker
+    /// would rewrite, when the caller can rebuild them; the local kinds

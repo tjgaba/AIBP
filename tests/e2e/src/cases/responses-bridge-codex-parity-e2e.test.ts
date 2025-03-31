@@ -171,3 +171,6 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
       object: "chat.completion",
       created: 1_700_000_000,
       model: "relay-mini",
+      choices: [
+        { index: 0, message: { role: "assistant", content: null, tool_calls: [SPAWN_CALL] }, finish_reason: "tool_calls" },
+      ],

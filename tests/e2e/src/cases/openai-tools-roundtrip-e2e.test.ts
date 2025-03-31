@@ -121,3 +121,7 @@ const TOOL_CALLS_NONSTREAM_BODY = {
 // only (same index, same id, no name re-sent). Terminal chunk
 // carries the finish_reason.
 const TOOL_CALLS_STREAM_EVENTS = [
+  // Chunk 1 — role + first tool_calls element with id/type/name +
+  // start of arguments.
+  JSON.stringify({
+    id: "chatcmpl-tool-stream-01",
