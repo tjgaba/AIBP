@@ -121,3 +121,7 @@ impl CacheBackends {
     /// Entries held by the in-process exact-match response cache.
     pub fn response_cache_entries(&self) -> u64 {
         self.memory.local_entry_count().unwrap_or(0)
+    }
+
+    /// Entries held by the in-process semantic cache.
+    pub fn semantic_cache_entries(&self) -> u64 {

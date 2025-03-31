@@ -46,3 +46,7 @@ test("a line already in the output is returned on the first read", async () => {
  * `output()` is a raw concatenation of pipe chunks, so its tail is
  * routinely half a line. Matching that prefix hands the spec a line whose
  * later fields are missing — which reads as "the field is absent", the
+ * exact claim several specs make.
+ */
+test("a half-delivered line is not matched until the rest of it arrives", async () => {
+  let tail = "";
