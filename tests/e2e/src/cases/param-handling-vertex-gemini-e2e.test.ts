@@ -130,3 +130,5 @@ describe("Vertex Gemini: request fields by the target's contract", () => {
         }
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify(reply.json));
+      });
+    });

@@ -39,3 +39,5 @@ export {
   slsLogsFor,
   waitForSlsLog,
   type MockSls,
+  type CapturedPutLogs,
+} from "./sls-mock.js";
