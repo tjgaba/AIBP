@@ -147,3 +147,7 @@ describe("client cancel before the response head (AIBP-Cloud#1571)", () => {
       display_name: TARGET,
       provider: "openai",
       model_name: UPSTREAM_MODEL,
+      provider_key_id: pk.id,
+    });
+    targetModelId = target.id;
+    const fastPk = await seed.createProviderKey({

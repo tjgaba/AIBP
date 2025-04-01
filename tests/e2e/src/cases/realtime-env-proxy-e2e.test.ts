@@ -97,3 +97,6 @@ function selfSigned(): KeyPair | undefined {
     ],
     { stdio: "ignore" },
   );
+  return { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) };
+}
+
