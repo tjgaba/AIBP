@@ -16,3 +16,5 @@
 #         -e AIBP_MANAGED__CP_KEY_PEM \
 #         -e AIBP_MANAGED__CP_CA_PEM \
 #         -v aibp-mtls:/var/lib/aibp \
+#         ghcr.io/api7/aibp:dev
+# The volume preserves the materialized mTLS bundle and gateway identity across
