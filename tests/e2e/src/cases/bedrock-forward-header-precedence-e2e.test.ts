@@ -62,3 +62,4 @@ async function startMockBedrock(): Promise<MockBedrock> {
             k,
             Array.isArray(v) ? v.join(",") : (v ?? ""),
           ]),
+        ),

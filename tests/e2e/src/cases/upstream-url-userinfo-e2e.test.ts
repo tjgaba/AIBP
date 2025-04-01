@@ -29,3 +29,7 @@ describe("configured upstream URL with userinfo is used as configured", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
