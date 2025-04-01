@@ -54,3 +54,4 @@ describe("passthrough e2e: body-model rate limiting on the raw tunnel", () => {
   const upstreams: OpenAiUpstream[] = [];
 
   const headers = {
+    authorization: `Bearer ${CALLER_PLAINTEXT}`,

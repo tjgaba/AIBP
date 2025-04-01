@@ -86,3 +86,5 @@ describe("fallback edge cases e2e", () => {
           code: "invalid_model",
         },
       },
+    });
+    const goodUpstream = await startOpenAiUpstream({
