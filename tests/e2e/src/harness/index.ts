@@ -36,3 +36,6 @@ export {
   waitForLogstore,
   waitForToken,
   lz4DecompressBlock,
+  slsLogsFor,
+  waitForSlsLog,
+  type MockSls,

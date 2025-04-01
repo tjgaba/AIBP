@@ -75,3 +75,4 @@ pub async fn run_background_model_check_once(
             let _permit = match permits.acquire_owned().await {
                 Ok(p) => p,
                 Err(_) => return,
+            };
