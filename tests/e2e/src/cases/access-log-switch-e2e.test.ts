@@ -65,3 +65,7 @@ async function chat(app: SpawnedApp, body: string): Promise<{ status: number; re
 }
 
 /** Drive one request of each kind and return their request ids. */
+async function drive(app: SpawnedApp): Promise<Sent> {
+  const messages = [{ role: "user", content: "hello" }];
+  const buffered = await chat(app, JSON.stringify({ model: MODEL, messages }));
+  expect(buffered.status).toBe(200);

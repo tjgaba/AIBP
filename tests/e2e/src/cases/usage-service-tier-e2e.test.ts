@@ -85,3 +85,6 @@ function chatStream(tier: string): string[] {
     chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
     chunk({ choices: [], usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 } }),
     "[DONE]",
+  ];
+}
+
