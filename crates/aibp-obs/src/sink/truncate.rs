@@ -112,3 +112,5 @@ pub(crate) fn truncate_on_char_boundary(s: &str, max_bytes: usize) -> (&str, boo
     }
     (&s[..end], true)
 }
+
+/// Build a reduced copy of `v`: strings capped at `string_cap` bytes,
