@@ -85,3 +85,6 @@ async function startGuardMock(): Promise<GuardMock> {
             : [],
         }),
       );
+    });
+  });
+  const port = await pickFreePort();

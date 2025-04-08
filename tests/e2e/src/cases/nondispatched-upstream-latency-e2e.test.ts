@@ -52,3 +52,5 @@ describe("rows that reached no upstream carry no upstream latency", () => {
     if (!etcdReachable) return;
 
     okUpstream = await startOpenAiUpstream({ responseDelayMs: 20 });
+    failingUpstream = await startOpenAiUpstream({ status: 500, responseDelayMs: 20 });
+    sls = await startMockSls();
