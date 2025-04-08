@@ -112,3 +112,7 @@ describe("budgets pushed as documents decide requests locally", () => {
     await model("bd-out-2", pkOut2.id);
     // max_fallbacks 0: one attempt only, so the exhausted first target must
     // be dropped before the cut for the request to reach the second.
+    await seed.createModel({
+      display_name: "bd-group",
+      routing: {
+        strategy: "failover",

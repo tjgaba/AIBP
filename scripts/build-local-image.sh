@@ -8,3 +8,4 @@
 #
 # Usage: scripts/build-local-image.sh [image-tag]
 set -euo pipefail
+

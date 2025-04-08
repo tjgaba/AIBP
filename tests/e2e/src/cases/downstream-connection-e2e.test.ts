@@ -131,3 +131,6 @@ async function readStream(res: Response): Promise<string> {
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    text += decoder.decode(value, { stream: true });
+  }
+  return text;
