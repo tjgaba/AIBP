@@ -412,3 +412,6 @@ provider_keys:
     assert!(
         errs[0].contains("duplicate provider_keys entry"),
         "{errs:?}"
+    );
+    assert!(
+        errs[0].contains("provider_keys[0]"),

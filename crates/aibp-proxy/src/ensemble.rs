@@ -256,3 +256,7 @@ impl ModelCaller for ProxyModelCaller<'_> {
         })
         .await?;
         let effective = crate::chat::effective_subcall_usage(
+            req,
+            model.upstream_model().unwrap_or(target),
+            &response.usage,
+            &crate::chat::estimation_output_text(&response),

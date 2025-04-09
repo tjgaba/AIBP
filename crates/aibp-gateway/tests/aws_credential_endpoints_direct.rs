@@ -67,3 +67,7 @@ fn credential_agent(_: &str) -> (&'static str, Vec<(&'static str, &'static str)>
         "200 OK",
         vec![("content-type", "application/json")],
         CREDS.into(),
+    )
+}
+
+fn imds(line: &str) -> (&'static str, Vec<(&'static str, &'static str)>, String) {

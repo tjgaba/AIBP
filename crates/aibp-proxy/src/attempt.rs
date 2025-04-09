@@ -218,3 +218,7 @@ impl RoutingTelemetry {
         self.attempts.len() as u32
     }
 
+    /// Number of attempts that moved to a different target than the
+    /// previous one. Drives the access log's `routing_fallback_count`.
+    pub fn fallback_count(&self) -> u32 {
+        self.attempts
