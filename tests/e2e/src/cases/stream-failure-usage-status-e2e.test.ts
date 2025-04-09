@@ -142,3 +142,5 @@ const NESTED_ERROR_FRAME = sseFrame("error", {
   error: { type: "server_error", code: null, message: NESTED_ERROR_MESSAGE, param: null },
 });
 const RESPONSES_NESTED_ERROR_FRAMES = [
+  RESPONSES_FAILED_FRAMES[0]!,
+  RESPONSES_FAILED_FRAMES[1]!,
