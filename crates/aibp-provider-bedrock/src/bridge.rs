@@ -1771,3 +1771,6 @@ impl BedrockBridge {
 
         let started = Instant::now();
         let deadline = ctx.deadline;
+        let interceptor = StableJsonBodyInterceptor {
+            sampling: parts.sampling,
+        };

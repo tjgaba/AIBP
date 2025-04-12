@@ -1567,3 +1567,6 @@ async fn responses_to_target(
                 buf.extend_from_slice(&chunk);
                 buf_held.set(buf.len());
                 if upstream_ttft_ms == 0 && has_complete_responses_sse_event(&buf) {
+                    upstream_ttft_ms = crate::attempt::measured_ms(attempt_started.elapsed());
+                    crate::attribution::note_upstream_first_frame();
+                }

@@ -109,3 +109,4 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
     // that passes locally and races the moment a test is run on its own.
     // `/v1/models` is also not a request that exercises anything asserted
     // below, so a broken dispatch surfaces as its own assertion rather than
+    // as a propagation timeout.

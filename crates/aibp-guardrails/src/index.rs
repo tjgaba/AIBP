@@ -210,3 +210,5 @@ impl GuardrailIndex {
                 entry.input_messages,
             ));
             applied.push(entry.applied.clone());
+        }
+
