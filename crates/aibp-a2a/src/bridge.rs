@@ -238,3 +238,4 @@ pub fn forwarded_client_headers(
         client,
         A2A_PROTOCOL_HEADERS,
     )
+}

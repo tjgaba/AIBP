@@ -57,3 +57,6 @@ const UNKNOWN_PLAINTEXT = "sk-server-header-e2e-unregistered";
 // looser `.+` pattern.
 const SERVER_HEADER_PATTERN = /^AIBP\/(\d+\.\d+\.\d+([-+][\w.-]+)?|dev(\+sha-[0-9a-f]+)?)$/;
 
+describe("data plane identifies itself via Server header on every response", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
