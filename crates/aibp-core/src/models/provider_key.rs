@@ -341,3 +341,6 @@ impl ProviderKey {
     /// declared in `apis` on the SAME host is covered because it is the
     /// same name, and one on a different host keeps resolving normally
     /// rather than being silently redirected onto the private link.
+    ///
+    /// `None` for a base the gateway cannot parse as a URL, for one whose
+    /// authority is an address literal, and for a key with no base at all:

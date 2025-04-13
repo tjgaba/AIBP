@@ -95,3 +95,6 @@ function makeCaAndLeaf(): { caPem: string; key: string; cert: string } {
   openssl(["req", "-new", "-key", leafKey, "-out", leafCsr, "-subj", `/CN=${VENDOR_HOST}`]);
   // DNS, deliberately: no `IP:127.0.0.1`. The certificate is valid for the
   // vendor's NAME and for nothing else, so a gateway that verified against
+  // the address it dialled would fail this.
+  writeFileSync(leafExt, `subjectAltName=DNS:${VENDOR_HOST}\n`, "utf8");
+  openssl([

@@ -124,3 +124,5 @@ describe("routing strategies and retry behavior e2e", () => {
             message: { role: "assistant", content: "after retries" },
             finish_reason: "stop",
           },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },

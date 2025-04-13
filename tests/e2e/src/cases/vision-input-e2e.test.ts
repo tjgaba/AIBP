@@ -80,3 +80,7 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
               role: "assistant",
               content: "I see a 1x1 transparent pixel.",
             },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 },
