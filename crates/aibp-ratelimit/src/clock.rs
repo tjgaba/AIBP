@@ -40,3 +40,7 @@ impl TestClock {
     }
 
     pub fn advance(&self, secs: u64) {
+        self.now.fetch_add(secs, Ordering::SeqCst);
+    }
+
+    pub fn set(&self, secs: u64) {

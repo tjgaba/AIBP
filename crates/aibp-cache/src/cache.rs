@@ -34,3 +34,5 @@ impl CacheOutcome {
     }
 }
 
+#[async_trait]
+pub trait Cache: Send + Sync + 'static {

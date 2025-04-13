@@ -42,3 +42,4 @@ describe("anthropic /v1/messages with system role in messages[] (#597)", () => {
         choices: [
           {
             index: 0,
+            message: { role: "assistant", content: "Bonjour!" },
