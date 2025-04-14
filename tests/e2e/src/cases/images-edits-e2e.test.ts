@@ -74,3 +74,5 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: "img-edits-e2e",

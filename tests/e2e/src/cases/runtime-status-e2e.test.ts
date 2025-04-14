@@ -47,3 +47,5 @@ describe("runtime status e2e", () => {
             model: "gpt-4o-mini",
             choices: [
               {
+                index: 0,
+                message: { role: "assistant", content: "flaky recovered" },
