@@ -80,3 +80,5 @@ async function startRealtimeUpstream(): Promise<RealtimeUpstream> {
       const text = data.toString();
       frames.push(text);
       const type = (JSON.parse(text) as { type?: string }).type;
+      if (type === "session.update") {
+        socket.send(

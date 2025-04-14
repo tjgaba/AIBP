@@ -100,3 +100,6 @@ pub fn unwrap(message: &mut Value) {
     if real_calls_remain {
         for block in content.iter_mut() {
             if is_json_tool(block) {
+                *block = as_text(block);
+            }
+        }
