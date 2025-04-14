@@ -71,3 +71,5 @@ pub(crate) fn interpolate_str(input: &str, env: EnvLookup<'_>) -> Result<String,
 }
 
 /// Convert a parsed YAML node into a `serde_json::Value`, interpolating
+/// `${VAR}` in every string scalar along the way. Errors carry the
+/// field path relative to the entry root (e.g. `routing.targets[0].model`).

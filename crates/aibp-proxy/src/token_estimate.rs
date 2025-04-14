@@ -390,3 +390,6 @@ fn count_responses_prompt(bpe: &CoreBPE, body: &Value) -> u32 {
             n = n.saturating_add(enc(bpe, text));
         }
         Some(Value::Array(items)) => {
+            for item in items {
+                n = n.saturating_add(TOKENS_PER_MESSAGE);
+                match item.get("role").and_then(|r| r.as_str()) {

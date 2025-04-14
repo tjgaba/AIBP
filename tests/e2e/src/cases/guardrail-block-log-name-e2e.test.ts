@@ -53,3 +53,6 @@ describe("guardrail block log lines name the guardrail", () => {
       display_name: "block-log-pk",
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
+    });
+    const model = await seed.createModel({
+      display_name: "block-log-chat",
