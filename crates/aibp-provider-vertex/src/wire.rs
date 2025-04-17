@@ -28,3 +28,5 @@ mod tests {
         // and `?access_token=<bearer>` (OAuth path) on top of the
         // Authorization header. An override block must not be able
         // to inject either of these.
+        let reserved = reserved_query_params();
+        assert!(reserved.contains(&"alt"));
