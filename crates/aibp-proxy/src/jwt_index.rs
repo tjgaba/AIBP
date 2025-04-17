@@ -70,3 +70,5 @@ impl LiveJwtBindings {
     }
 }
 
+#[cfg(test)]
+mod tests {

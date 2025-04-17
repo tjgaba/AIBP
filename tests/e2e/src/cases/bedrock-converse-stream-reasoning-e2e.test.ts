@@ -97,3 +97,7 @@ const INVOKE_STREAM = Buffer.concat(
     { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 119 } },
     { type: "message_stop" },
   ].map(invokeChunk),
+);
+
+// The same reply as Bedrock `/invoke` returns it when not streamed.
+const INVOKE_REPLY = {
