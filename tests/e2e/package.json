@@ -17,3 +17,5 @@
     "vitest": "4.1.12",
     "ws": "8.21.0"
   },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",

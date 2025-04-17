@@ -503,3 +503,7 @@ fn observability_exporter_corpus() {
                 false,
                 json!({"name": "x", "kind": "otlp_http", "endpoint": "grpc://otel-collector:4317"}),
             ),
+            (
+                "otlp sample_rate > 1",
+                false,
+                json!({"name": "x", "kind": "otlp_http", "endpoint": "https://x", "sample_rate": 1.1}),

@@ -57,3 +57,4 @@ describe("models listing e2e: a Model Group is a discoverable entry point", () =
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
