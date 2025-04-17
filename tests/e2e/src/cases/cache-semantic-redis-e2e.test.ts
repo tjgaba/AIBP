@@ -99,3 +99,6 @@ async function startEmbeddingMock(): Promise<EmbeddingMock> {
             embedding: keywordVector(text),
           })),
           usage: { prompt_tokens: inputs.length, total_tokens: inputs.length },
+        }),
+      );
+    });

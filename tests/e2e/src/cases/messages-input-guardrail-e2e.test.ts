@@ -35,3 +35,4 @@ describe("/v1/messages input guardrail (#448)", () => {
     seed = new SeedClient(etcd, app.etcdPrefix);
     const pk = await seed.createProviderKey({
       display_name: "msg-gr-pk",
+      secret: "sk-anth-mock",

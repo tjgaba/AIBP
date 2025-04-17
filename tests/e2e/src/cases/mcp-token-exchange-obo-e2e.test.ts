@@ -204,3 +204,4 @@ describe("oauth2_token_exchange (entra_obo) e2e", () => {
   let items: RestUpstream | undefined;
   let sls: MockSls | undefined;
   let etcdReachable = false;
+  let jwt1 = "";
