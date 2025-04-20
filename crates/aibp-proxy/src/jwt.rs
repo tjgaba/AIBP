@@ -484,3 +484,6 @@ pub(crate) async fn authenticate_jwt(
     {
         ProviderMatch::One(provider) => {
             match verify_against_provider(&provider.value, token, &header).await {
+                Ok(claims) => (provider, claims),
+                Err((reason, err)) => {
+                    return Err(deny(

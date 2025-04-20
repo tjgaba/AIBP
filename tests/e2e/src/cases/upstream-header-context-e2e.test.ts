@@ -133,3 +133,5 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
       provider: "anthropic",
       adapter: "anthropic",
       secret: PROVIDER_SECRET,
+      api_base: anthropicUpstream.baseUrl,
+      request,
