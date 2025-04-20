@@ -62,3 +62,5 @@
               "properties": {
                 "model": {
                   "type": "string"
+                }
+              },

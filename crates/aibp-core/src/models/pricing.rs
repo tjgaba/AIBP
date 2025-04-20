@@ -113,3 +113,7 @@ impl PricingIndex {
     }
 
     pub fn is_empty(&self) -> bool {
+        self.by_key.is_empty()
+    }
+}
+
