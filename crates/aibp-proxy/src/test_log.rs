@@ -74,3 +74,6 @@ impl Capture {
     /// there is not exactly one — which is the failure this whole module
     /// exists to catch.
     pub(crate) fn only(&self, what: &str) -> AccessLine {
+        let text = self.text();
+        let lines: Vec<&str> = text
+            .lines()
