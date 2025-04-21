@@ -527,3 +527,7 @@ struct ConfigStatusInner {
     build_rejected_identity_hash: Option<String>,
 
     // Partially compatible observations for the served snapshot (#871).
+    // Replaced wholesale on every load; the load paths own the retention.
+    partially_compatible: Vec<PartialCompatResource>,
+    partially_compatible_rows_by_kind: BTreeMap<String, usize>,
+

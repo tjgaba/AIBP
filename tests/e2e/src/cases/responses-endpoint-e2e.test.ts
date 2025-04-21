@@ -78,3 +78,7 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
     }
 
     // Mock upstream returns an OpenAI Responses-shape body. Note
+    // this is a different envelope from /v1/chat/completions:
+    // top-level `output` array of content-block messages, not
+    // `choices[].message`. Per OpenAI Responses API spec.
+    const upstream = await startOpenAiUpstream({

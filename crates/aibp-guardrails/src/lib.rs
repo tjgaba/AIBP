@@ -335,3 +335,7 @@ pub struct EmbedError {
     /// alias as configured. For the log line only. `None` when the
     /// embedder never got as far as resolving it.
     pub model: Option<String>,
+}
+
+impl From<EmbedFailure> for EmbedError {
+    fn from(failure: EmbedFailure) -> Self {
