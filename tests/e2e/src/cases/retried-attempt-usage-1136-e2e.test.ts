@@ -61,3 +61,4 @@ const ANTHROPIC_BODY = {
   id: "msg_1136",
   type: "message",
   role: "assistant",
+  model: "claude-3-5-haiku-20241022",
