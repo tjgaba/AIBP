@@ -39,3 +39,6 @@
       "type": "integer"
     },
     "scope_id": {
+      "description": "The UUID of the specific resource (model / mcp_server / api_key / team / passthrough_route). `None` when `scope_type` is `Env` (applies to all requests).",
+      "type": [
+        "string",

@@ -44,3 +44,4 @@ still build and pass its structural checks
 3. Add or update tests for what you change. E2E tests live in `tests/` and
    assert observable gateway behavior (wire-level requests and responses), not
    implementation details.
+4. Make sure the checks above pass locally before pushing.
