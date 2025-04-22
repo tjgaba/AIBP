@@ -36,3 +36,4 @@ describe("awaitWindowHeadroom", () => {
     // 55s into the minute → only 5s left, less than the 10s asked for.
     vi.setSystemTime(new Date("2026-01-01T00:00:55.000Z"));
 
+    let settled = false;
