@@ -339,3 +339,6 @@ fn narrow_schema_node(schema: &mut serde_json::Value, limits: &SchemaLimits) {
         }
     }
 
+    // Every position that holds a schema, from the one list both walkers
+    // read. A blind walk over the members would read the keys of
+    // `properties` as keywords, so a caller whose document has a field

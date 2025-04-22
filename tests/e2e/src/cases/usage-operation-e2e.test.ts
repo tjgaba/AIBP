@@ -79,3 +79,7 @@ function responsesBody(text: string) {
         role: "assistant",
         content: [{ type: "output_text", text }],
       },
+    ],
+    usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
+  };
+}
