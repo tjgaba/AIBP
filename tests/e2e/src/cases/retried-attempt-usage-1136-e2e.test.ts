@@ -60,3 +60,4 @@ const CHAT_STREAM = [
 const ANTHROPIC_BODY = {
   id: "msg_1136",
   type: "message",
+  role: "assistant",

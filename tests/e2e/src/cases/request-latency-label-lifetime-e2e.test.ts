@@ -63,3 +63,7 @@ describe("request latency labels survive buffering and configuration reloads", (
         ...(endpoint === "responses" ? { input: "hello" } : { messages: [{ role: "user", content: "hello" }] }),
       }),
     });
+  }
+
+  test("buffered Responses keep streaming=true for both allowed and blocked output", async (ctx) => {
+    if (!reachable) return ctx.skip();
