@@ -52,3 +52,5 @@ impl RateLimit {
             && self.rpm.is_none()
             && self.rph.is_none()
             && self.rpd.is_none()
+            && self.concurrency.is_none()
+    }

@@ -92,3 +92,7 @@ const MESSAGES_EVENTS = [
 
 const RESPONSES_EVENTS = [
   JSON.stringify({ type: "response.created", response: { id: "resp-side", model: "gpt-4o-mini" } }),
+  JSON.stringify({ type: "response.output_text.delta", delta: "hi" }),
+  JSON.stringify({
+    type: "response.completed",
+    response: {

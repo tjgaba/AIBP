@@ -178,3 +178,5 @@ async function startUpstream(): Promise<RecordingUpstream> {
       new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
   };
 }
+
+const EPHEMERAL = { type: "ephemeral" };
