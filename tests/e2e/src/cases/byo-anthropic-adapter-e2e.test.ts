@@ -98,3 +98,5 @@ describe("byo + anthropic adapter e2e: the Anthropic-native routes key on the ad
     });
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
+      allowed_models: [MODEL_ALIAS, FIRST_PARTY_ALIAS],
+    });

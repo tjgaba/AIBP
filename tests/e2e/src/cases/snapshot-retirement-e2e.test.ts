@@ -36,3 +36,7 @@ test("configuration replacement preserves held requests and accepts cancellation
     const prefix = app.etcdPrefix;
     const provider = randomUUID();
     const modelId = randomUUID();
+    await etcd.put(`${prefix}/provider_keys/${provider}`, JSON.stringify({
+      provider: "openai", adapter: "openai", display_name: "held-provider",
+      secret: "sk-mock", api_base: `http://127.0.0.1:${address.port}/v1`,
+    }));

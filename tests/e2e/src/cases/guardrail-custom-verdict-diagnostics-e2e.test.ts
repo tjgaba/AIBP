@@ -98,3 +98,5 @@ describe("custom guardrail e2e: a broken script is distinguishable from an enfor
 
     upstream = await startOpenAiUpstream({
       nonStreamBody: {
+        id: "cmpl-clean",
+        object: "chat.completion",

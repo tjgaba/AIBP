@@ -44,3 +44,6 @@ import {
 // Reference: OpenAI Chat Completions shape the caller sees
 // (https://platform.openai.com/docs/api-reference/chat). The rotation is
 // an in-place update of the provider_key document (same id, new secret).
+
+const CALLER_PLAINTEXT = "sk-pkrot-e2e-caller";
+const CALLER_KEY_HASH = createHash("sha256")
