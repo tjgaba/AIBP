@@ -110,3 +110,7 @@
           "$ref": "#/definitions/PolicyDimension"
         },
         "negate": {
+          "type": "boolean"
+        },
+        "operator": {
+          "$ref": "#/definitions/ConditionOperator"

@@ -40,3 +40,6 @@ jobs:
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             echo "release for $TAG already exists — nothing to do"
             exit 0
+          fi
+
+          VERSION="${TAG#v}"            # v0.4.0 -> 0.4.0 (image tags carry no leading v)

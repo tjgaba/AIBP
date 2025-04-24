@@ -241,3 +241,5 @@ impl Chunks<'_> {
     fn hand_over_if_full(&mut self) {
         if self.buffer.len() >= CHUNK_BYTES {
             self.hand_over();
+        }
+    }
