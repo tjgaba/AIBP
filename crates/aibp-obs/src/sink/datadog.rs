@@ -273,3 +273,5 @@ impl DatadogSink {
                 if let Some(parsed) = value.as_deref().and_then(|v| serde_json::from_str(v).ok()) {
                     obj.insert(key.into(), parsed);
                 }
+            }
+            for (key, value) in [

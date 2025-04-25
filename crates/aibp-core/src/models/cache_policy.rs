@@ -135,3 +135,7 @@ pub struct CachePolicy {
 
     /// Cache entry TTL in seconds.
     #[serde(default = "default_ttl_seconds")]
+    #[schemars(range(min = 1, max = 604800))]
+    pub ttl_seconds: u32,
+
+    /// Free-form scope. Supports `"all"`, `"model:<name>"`, and
