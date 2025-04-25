@@ -22,3 +22,6 @@ fn default_normalize() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct EmbeddingConfig {
     /// Output vector dimensionality. Used to validate vectors, key the
+    /// example-vector cache, and (for endpoints that support it) request a
+    /// reduced output size.
+    #[schemars(range(min = 1))]

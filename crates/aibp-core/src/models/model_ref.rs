@@ -36,3 +36,4 @@ use std::borrow::Cow;
 pub fn resolve_model_ref<'a>(
     snapshot: &AibpSnapshot,
     name: &'a str,
+    id: Option<&'a str>,

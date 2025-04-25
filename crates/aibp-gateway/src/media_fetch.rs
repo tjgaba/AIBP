@@ -335,3 +335,5 @@ pub fn enabled() -> bool {
 }
 
 fn dedupe(urls: Vec<MediaUrl>, uses: impl Fn(&str) -> usize) -> Vec<Wanted> {
+    let mut wanted: Vec<Wanted> = Vec::new();
+    let mut seen: HashMap<String, ()> = HashMap::new();
