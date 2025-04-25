@@ -66,3 +66,5 @@ bench_init
 cat > "$OUT/config.yaml" <<EOF
 resources_file: "$OUT/resources.yaml"
 proxy:
+  addr: "0.0.0.0:$GW_PORT"
+admin:
