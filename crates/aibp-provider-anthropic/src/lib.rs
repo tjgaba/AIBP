@@ -21,3 +21,6 @@ pub use bridge::{AnthropicBridge, ANTHROPIC_DEFAULT_BASE, ANTHROPIC_VERSION};
 
 /// Inbound Anthropic-protocol translation surface — used by the
 /// proxy's `/v1/messages` handler when the targeted Model points at
+/// a non-Anthropic upstream. The flow is symmetric to the existing
+/// outbound path:
+///

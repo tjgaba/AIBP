@@ -42,3 +42,5 @@ struct CachedToken {
 
 /// Tokens by an opaque key the owning grant derives. Guards are held only
 /// for map lookups and writes, never across an await.
+pub(crate) struct TokenCache {
+    entries: RwLock<HashMap<String, CachedToken>>,
