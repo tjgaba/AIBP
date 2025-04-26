@@ -135,3 +135,5 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
       secret: PROVIDER_SECRET,
       api_base: anthropicUpstream.baseUrl,
       request,
+    });
+    const anthropicModel = await seed.createModel({
