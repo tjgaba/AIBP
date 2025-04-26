@@ -44,3 +44,6 @@ struct CachedToken {
 /// for map lookups and writes, never across an await.
 pub(crate) struct TokenCache {
     entries: RwLock<HashMap<String, CachedToken>>,
+    /// `None` leaves the map unbounded. Past `Some(n)` entries, an insert
+    /// first purges the expired ones and then the ones closest to expiry.
+    capacity: Option<usize>,

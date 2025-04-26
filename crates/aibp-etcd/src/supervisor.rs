@@ -1074,3 +1074,4 @@ impl<P: ConfigProvider> Supervisor<P> {
                     for entry in entries {
                         match all.entry(entry.key.clone()) {
                             std::collections::btree_map::Entry::Occupied(mut slot) => {
+                                // Two reads of one key are two points in

@@ -1399,3 +1399,6 @@ impl ObservabilityConfig {
 /// ([`ObservabilityConfig::retired_settings`]), so a config written for an
 /// older gateway still loads. Any other unknown family name fails boot.
 pub const RETIRED_METRIC_FAMILIES: &[&str] = &["aibp_llm_spend_micro_usd_total"];
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
