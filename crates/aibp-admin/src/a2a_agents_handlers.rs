@@ -28,3 +28,4 @@ pub async fn get_a2a_agent(
 ) -> Result<Json<ResourceEntry<A2aAgent>>, AdminError> {
     let entry = state
         .store
+        .get_a2a_agent(&id)

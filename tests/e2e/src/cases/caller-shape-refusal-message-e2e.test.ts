@@ -88,3 +88,6 @@ describe("a refused request shape is described as a request error", () => {
         project: "proj-e2e",
         region: "us-central1",
       }),
+      api_base: baseUrl,
+    });
+    await seed.createModel({
