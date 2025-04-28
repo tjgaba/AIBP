@@ -16,3 +16,4 @@
       "description": "How long usage delivery may fail before `closed` starts rejecting budgeted traffic, in seconds.",
       "format": "uint64",
       "minimum": 1.0,
+      "type": "integer"

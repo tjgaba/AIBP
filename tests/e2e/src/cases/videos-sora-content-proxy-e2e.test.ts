@@ -66,3 +66,6 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
         ...extra,
       }),
     });
+
+  const getVideo = async (id: string, suffix = "") =>
+    fetch(`${app!.proxyUrl}/v1/videos/${id}${suffix}`, {

@@ -68,3 +68,4 @@ const AUDIO_BODY = {
   id: "chatcmpl-audio",
   object: "chat.completion",
   model: "gpt-4o-audio-preview",
+  choices: [{ index: 0, message: { role: "assistant", content: "heard you" }, finish_reason: "stop" }],

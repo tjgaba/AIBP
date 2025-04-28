@@ -84,3 +84,5 @@ pub enum ObsError {
 /// configured level and after `RUST_LOG`, so they hold for these targets
 /// either way — a `log`-crate record's level is fixed at its callsite and
 /// a subscriber can only filter it, never re-level it, so keeping these
+/// out of the log is the available form of "not a warning".
+///
