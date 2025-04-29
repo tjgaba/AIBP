@@ -143,3 +143,7 @@ async function startDroppingUpstream(): Promise<{
   await new Promise<void>((resolve) => wss.on("listening", resolve));
   const addr = wss.address();
   if (addr === null || typeof addr === "string") throw new Error("no port");
+  return {
+    port: addr.port,
+    received,
+    close: () =>

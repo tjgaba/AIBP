@@ -44,3 +44,5 @@ impl VertexBridge {
                 &creds.region,
             ],
             || {
+                let base =
+                    self.resolve_api_base(&creds.region, ctx.provider_key.api_base.as_deref())?;
