@@ -79,3 +79,4 @@ async function startLakeraMock(): Promise<LakeraMock> {
       const payload: Array<{
         message_id: number;
         start: number;
+        end: number;

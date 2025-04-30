@@ -13,3 +13,6 @@
       "maxLength": 255,
       "minLength": 1,
       "type": "string"
+    },
+    "output_per_1k": {
+      "description": "Completion token price in USD per 1,000 tokens.",
