@@ -72,3 +72,7 @@ describe("sse line terminators e2e: a CR-framed upstream is read like any other"
     await waitConfigPropagation(async () => {
       const r = await fetch(`${app!.proxyUrl}/v1/models`, {
         headers: { authorization: HEADERS.authorization },
+      });
+      const ok = r.status === 200;
+      const body = ok ? ((await r.json()) as { data?: Array<{ id?: string }> }) : undefined;
+      if (!ok) await r.text();

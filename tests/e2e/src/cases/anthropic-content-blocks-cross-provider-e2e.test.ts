@@ -108,3 +108,7 @@ describe("anthropic content blocks → OpenAI upstream (#722)", () => {
     const resp = await fetch(`${app.proxyUrl}/v1/messages`, {
       method: "POST",
       headers: {
+        "content-type": "application/json",
+        "x-api-key": CALLER_PLAINTEXT,
+        "anthropic-version": "2023-06-01",
+      },
