@@ -697,3 +697,4 @@ where
                 tokio::time::sleep(retry_backoff(attempt_idx as u32, hint)).await;
             }
             let (index, kind) = begin(telemetry);
+            let attempt_started = std::time::Instant::now();

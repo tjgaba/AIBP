@@ -991,3 +991,7 @@ pub fn redact_responses_request(chain: &dyn Guardrail, body: &mut Value) -> Reda
 /// API spells a model turn as a typed item with no role at all — see
 /// [`responses_item_is_assistant`].
 fn responses_latest_turn_start(items: &[Value]) -> usize {
+    let answered = items
+        .iter()
+        .rposition(|i| !responses_item_is_system(i))
+        .unwrap_or(0);

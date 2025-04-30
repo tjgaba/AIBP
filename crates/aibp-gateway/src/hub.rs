@@ -110,3 +110,7 @@ impl Hub {
     /// bridge without committing to a full dispatch. Returns `None`
     /// when no specialized override is registered — callers should
     /// then fall through to `family_bridge_for` for the catalog
+    /// default path.
+    pub fn get_specialized(&self, provider: &str) -> Option<Arc<dyn Bridge>> {
+        self.specialized_bridges.get(provider).map(|r| r.clone())
+    }

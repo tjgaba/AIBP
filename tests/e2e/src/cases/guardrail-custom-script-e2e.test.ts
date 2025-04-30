@@ -94,3 +94,4 @@ async function startScreeningMock(): Promise<ScreeningMock> {
         server.close((err) => (err ? reject(err) : resolve()));
       });
     },
+  };
