@@ -100,3 +100,6 @@ describe("semantic embedding usage with a real OpenAI provider (#1747)", () => {
         max_tokens: 8,
       }),
     });
+    await response.arrayBuffer();
+    return {
+      status: response.status,

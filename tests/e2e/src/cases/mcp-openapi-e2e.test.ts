@@ -68,3 +68,7 @@ describe("mcp openapi e2e: REST API exposed as MCP tools", () => {
         accept: "application/json, text/event-stream",
       },
       body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    let json: RpcReply["json"];
+    try {
