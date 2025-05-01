@@ -308,3 +308,6 @@ describe("function calling on Vertex's native Gemini wire", () => {
     const frames = sseData(await res.text());
     expect(lastUpstreamBody().tools[0].functionDeclarations[0].name).toBe("get_weather");
 
+    const deltas = frames.flatMap((f) => f.choices?.[0]?.delta?.tool_calls ?? []);
+    const byIndex = new Map<number, { name: string; args: string; ids: string[] }>();
+    for (const d of deltas) {

@@ -181,3 +181,4 @@ pub struct RoutingTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub model_id: Option<String>,
+    /// Target weight, default `1`. Used by `round_robin` (rotation share),
