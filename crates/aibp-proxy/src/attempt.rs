@@ -222,3 +222,4 @@ impl RoutingTelemetry {
     /// previous one. Drives the access log's `routing_fallback_count`.
     pub fn fallback_count(&self) -> u32 {
         self.attempts
+            .iter()
