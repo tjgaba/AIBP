@@ -79,3 +79,7 @@ function chatReply(stream: boolean): string {
   });
   return sse([
     chunk({ role: "assistant", content: null }),
+    chunk({ tool_calls: [{ index: 0, id: OUT_CHAT_ID, type: "function", function: { name: TOOL, arguments: "" } }] }),
+    chunk({ tool_calls: [{ index: 0, function: { arguments: OUT_ARGS } }] }),
+    chunk({}, "tool_calls"),
+    "[DONE]",
