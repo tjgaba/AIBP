@@ -41,3 +41,6 @@ describe("etcdEndpoint", () => {
         file.endsWith(join("harness", "etcd.ts")) ||
         file.endsWith(join("harness", "etcd-endpoint.test.ts"))
       ) {
+        return false;
+      }
+      const src = readFileSync(file, "utf8");

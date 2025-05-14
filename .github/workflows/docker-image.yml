@@ -138,3 +138,7 @@ jobs:
           case "$GITHUB_REF:${PROFILE_INPUT:-auto}" in
             refs/tags/*) ;;
             *:thin | *:release) profile="$PROFILE_INPUT" ;;
+          esac
+          if [ "${PGO_INPUT:-}" = "true" ]; then
+            mode=on
+          fi

@@ -68,3 +68,6 @@ describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
     const seed = new SeedClient(etcd, app.etcdPrefix);
     const pk = await seed.createProviderKey({
       display_name: "tpm-exact-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
