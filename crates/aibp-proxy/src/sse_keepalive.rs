@@ -37,3 +37,7 @@ pub(crate) fn interval() -> Option<Duration> {
     *INTERVAL.get_or_init(|| Some(Duration::from_secs(15)))
 }
 
+/// Wrap an SSE byte stream so a silence longer than `interval` emits a
+/// heartbeat comment instead of nothing. `None` returns a pass-through.
+///
+/// Only for streams the client parses as `text/event-stream`; injecting a

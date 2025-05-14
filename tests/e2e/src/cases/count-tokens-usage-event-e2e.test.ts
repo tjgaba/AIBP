@@ -72,3 +72,4 @@ describe("count_tokens usage e2e: served and refused requests both leave a row (
       method: "POST",
       headers: {
         "x-api-key": CALLER_PLAINTEXT,
+        "anthropic-version": "2023-06-01",
