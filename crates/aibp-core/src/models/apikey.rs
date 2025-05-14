@@ -176,3 +176,6 @@ pub struct ApiKey {
     pub allowed_routes: Option<Vec<String>>,
 
     /// RFC 3339 timestamp after which the key stops authenticating.
+    /// Requests presenting an expired key are rejected with `401`.
+    /// When omitted or set to `null`, the key never expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]

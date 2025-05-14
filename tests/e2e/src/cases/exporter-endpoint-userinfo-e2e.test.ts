@@ -71,3 +71,6 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
   return {
     port,
     seen,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
