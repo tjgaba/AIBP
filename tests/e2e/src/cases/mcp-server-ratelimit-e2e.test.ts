@@ -59,3 +59,6 @@ describe("mcp server rate limit e2e: per api key × mcp server", () => {
     const res = await fetch(`${app!.proxyUrl}/mcp`, {
       method: "POST",
       headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",

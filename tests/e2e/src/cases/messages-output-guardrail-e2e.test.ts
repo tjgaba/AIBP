@@ -33,3 +33,5 @@ describe("/v1/messages output guardrail (#448)", () => {
     upstream = await startOpenAiUpstream();
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
+      display_name: "msgout-gr-pk",

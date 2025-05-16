@@ -76,3 +76,6 @@ pub async fn run_background_model_check_once(
                 Ok(p) => p,
                 Err(_) => return,
             };
+            run_one(snapshot, hub, tracker, &id, &model, &cfg, &request_id).await;
+        }));
+    }
