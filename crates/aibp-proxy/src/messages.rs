@@ -1814,3 +1814,5 @@ async fn anthropic_passthrough_dispatch(
     } else {
         // Non-streaming: deserialise and re-serialise as JSON. Decode
         // failures cool down the target — a body the bridge can't
+        // parse is a real upstream problem worth taking out of
+        // rotation, not a caller bug.

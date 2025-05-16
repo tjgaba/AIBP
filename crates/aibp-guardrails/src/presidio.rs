@@ -261,3 +261,7 @@ impl PresidioGuardrail {
                 url = %url,
                 response_body = %response_body,
                 "presidio returned 4xx — check analyzer_url/anonymizer_url, language, and entities configuration",
+            );
+            if crate::too_large::body_says_too_large(&response_body) {
+                return Err(clock.fail(PresidioFailure::TooLarge));
+            }

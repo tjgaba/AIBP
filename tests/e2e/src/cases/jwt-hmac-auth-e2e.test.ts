@@ -148,3 +148,6 @@ describe("jwt auth e2e: shared-secret (HMAC) trust providers", () => {
   let jwksPublicKeyPem = "";
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

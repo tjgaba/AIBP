@@ -22,3 +22,5 @@ futures.workspace = true
 async-stream = "0.3"
 bytes.workspace = true
 http.workspace = true
+
+[dev-dependencies]
