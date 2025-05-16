@@ -44,3 +44,4 @@ describe("etcdEndpoint", () => {
         return false;
       }
       const src = readFileSync(file, "utf8");
+      return (

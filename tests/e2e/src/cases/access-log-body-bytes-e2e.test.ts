@@ -107,3 +107,6 @@ describe("the access log reports request and response body sizes", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    const chatUp = await up({ nonStreamBody: CHAT_COMPLETION });
+    // Silent long enough for at least two heartbeats before the first frame.

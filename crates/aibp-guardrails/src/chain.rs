@@ -831,3 +831,7 @@ impl Guardrail for GuardrailChain {
         let narrowed = latest_turn_view_if_needed(&self.members, req);
         for m in self.members.iter().filter(|m| m.applies(true)) {
             let started = Instant::now();
+            let verdict = m
+                .guardrail
+                .check_input(member_input(m, req, &narrowed))
+                .await;
