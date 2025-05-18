@@ -267,3 +267,7 @@ pub fn shape_request(
         "anthropic_version".to_string(),
         Value::String(platform.anthropic_version().to_string()),
     );
+    if let Some(metadata) = obj.remove("metadata") {
+        let mut kept = Map::new();
+        if let Some(user_id) = metadata.get("user_id").filter(|v| v.is_string()) {
+            kept.insert("user_id".to_string(), user_id.clone());
