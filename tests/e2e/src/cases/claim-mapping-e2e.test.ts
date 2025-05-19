@@ -118,3 +118,5 @@ async function waitForSpan(
   throw new Error(`no usage span for request_id=${requestId}`);
 }
 
+function chatBody(model = MODEL): string {
+  return JSON.stringify({

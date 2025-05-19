@@ -139,3 +139,7 @@ pub struct CachePolicy {
     pub ttl_seconds: u32,
 
     /// Free-form scope. Supports `"all"`, `"model:<name>"`, and
+    /// `"api_key:<id>"`. Read only when `applies_to_model_id` is absent.
+    /// See `parsed_applies_to`.
+    #[serde(default = "default_applies_to")]
+    #[schemars(length(min = 1, max = 255))]

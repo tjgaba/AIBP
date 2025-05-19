@@ -81,3 +81,6 @@ async function chat(app: SpawnedApp): Promise<string> {
     method: "POST",
     headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }] }),
+  });
+  await res.arrayBuffer();
+  expect(res.status).toBe(200);
