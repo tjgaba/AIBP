@@ -88,3 +88,6 @@ describe("videos e2e: unified submit/poll/content surface", () => {
 
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+
+    happyUpstream = await startOpenAiUpstream({
+      scriptedResponses: [

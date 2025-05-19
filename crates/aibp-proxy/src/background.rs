@@ -79,3 +79,6 @@ pub async fn run_background_model_check_once(
             run_one(snapshot, hub, tracker, &id, &model, &cfg, &request_id).await;
         }));
     }
+    for task in tasks {
+        let _ = task.await;
+    }

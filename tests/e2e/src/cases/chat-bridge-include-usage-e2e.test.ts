@@ -93,3 +93,4 @@ function anthropicStream(): string {
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Paris." } },
     { type: "content_block_stop", index: 0 },
     { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } },
+    { type: "message_stop" },
