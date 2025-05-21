@@ -100,3 +100,6 @@ async function seedRouting(
 /** Streaming Anthropic /v1/messages request (cross-provider off an OpenAI upstream). */
 async function messagesStream(app: SpawnedApp): Promise<string> {
   const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,

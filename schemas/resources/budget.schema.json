@@ -87,3 +87,6 @@
           ],
           "description": "What a rejected request is told."
         }
+      },
+      "required": [
+        "period_start",

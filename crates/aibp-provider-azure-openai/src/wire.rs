@@ -17,3 +17,4 @@ pub(crate) fn reserved_query_params() -> &'static [&'static str] {
 
 /// Header names reserved by Azure OpenAI authentication that
 /// `default_headers` must never inject. Azure supports two auth
+/// modes:
