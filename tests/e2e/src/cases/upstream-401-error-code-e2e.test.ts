@@ -48,3 +48,6 @@ const OPENAI_401_BODY = {
 
 describe("upstream 401 error.code preserved across Content-Type (#543)", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;

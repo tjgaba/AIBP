@@ -82,3 +82,7 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
         display_name: alias,
         provider: "openai",
         model_name: "gpt-4o-mini",
+        provider_key_id: pk.id,
+      });
+      await seed.attachGuardrailToModel(gr.id, model.id);
+    }

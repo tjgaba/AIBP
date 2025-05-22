@@ -306,3 +306,6 @@ impl schemars::JsonSchema for GroupByDimension {
     fn schema_name() -> String {
         "GroupByDimension".into()
     }
+
+    fn json_schema(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        serde_json::from_value(serde_json::json!({

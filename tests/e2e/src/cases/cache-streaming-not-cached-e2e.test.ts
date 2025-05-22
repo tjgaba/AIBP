@@ -91,3 +91,5 @@ describe("cache streaming bypass e2e: streaming responses are never cached", () 
       api_base: `${streamMock.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "stream-nocache-stream-model",
+      provider: "openai",
