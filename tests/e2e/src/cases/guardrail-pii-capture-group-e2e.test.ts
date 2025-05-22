@@ -59,3 +59,6 @@ describe("pii capture-group + replacement e2e", () => {
       nonStreamBody: {
         id: "cmpl-capture",
         object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [

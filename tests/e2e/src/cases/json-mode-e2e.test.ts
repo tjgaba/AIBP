@@ -51,3 +51,7 @@ import {
 const CALLER_PLAINTEXT = "sk-jsonmode-e2e-caller";
 const CALLER_KEY_HASH = createHash("sha256")
   .update(CALLER_PLAINTEXT)
+  .digest("hex");
+
+// JSON the upstream emits — pinned exactly so a regression that
+// re-serialised or normalised the body would surface here.
