@@ -368,3 +368,7 @@ const EXPORTER_LAST_ERROR_MAX_CHARS: usize = 256;
 const CONFIG_HASH_MAX_CHARS: usize = 128;
 
 /// On-the-wire shape of one exporter's delivery health (#519 D.2). Kept
+/// separate from `aibp_obs::SinkStatsSnapshot` so the obs crate's
+/// internal counters can evolve without forcing a wire bump.
+#[derive(Debug, Serialize)]
+struct ExporterHealthWire {

@@ -56,3 +56,5 @@ describe("streaming /v1/messages tool_use output guardrail (#448)", () => {
       model_name: "claude-3-5-haiku-20241022",
       provider_key_id: pk.id,
     });
+    await seed.createApiKey({ key_hash: HASH, allowed_models: ["msgtool-gr"] });
+    await seed.createGuardrail({
