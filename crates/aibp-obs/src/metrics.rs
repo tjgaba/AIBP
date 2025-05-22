@@ -1750,3 +1750,6 @@ impl Metrics {
             rejected,
             |_| {},
             || metrics::counter!(M_USAGE_EVENTS_REJECTED_TOTAL),
+        );
+    }
+

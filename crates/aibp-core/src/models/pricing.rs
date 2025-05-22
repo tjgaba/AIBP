@@ -117,3 +117,5 @@ impl PricingIndex {
     }
 }
 
+/// One table's prices by `key`, carrying the revision and id that won.
+///
