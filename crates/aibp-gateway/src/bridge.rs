@@ -366,3 +366,7 @@ pub enum BridgeError {
     #[error("upstream returned an unparseable body: {0}")]
     UpstreamDecode(String),
     /// A 2xx from a credential token exchange (Azure AAD, Vertex service
+    /// account) the gateway could not read. Nothing was served or billed,
+    /// so unlike [`UpstreamDecode`](Self::UpstreamDecode) it is retried and
+    /// counts toward cooldown like a transport fault.
+    #[error("upstream returned an unparseable body: {0}")]

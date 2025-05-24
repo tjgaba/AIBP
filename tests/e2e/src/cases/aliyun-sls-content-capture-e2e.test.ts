@@ -103,3 +103,4 @@ async function messagesStream(app: SpawnedApp): Promise<string> {
     method: "POST",
     headers: {
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
