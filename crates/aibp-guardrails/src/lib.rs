@@ -339,3 +339,7 @@ pub struct EmbedError {
 
 impl From<EmbedFailure> for EmbedError {
     fn from(failure: EmbedFailure) -> Self {
+        Self {
+            failure,
+            error: None,
+            model: None,

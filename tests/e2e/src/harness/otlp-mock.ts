@@ -70,3 +70,5 @@ export interface MockOtlp {
 }
 
 /** Read an OTLP `AnyValue` back to the scalar it wraps. */
+function anyValue(value: Record<string, unknown>): string | number | boolean {
+  if (typeof value.stringValue === "string") return value.stringValue;

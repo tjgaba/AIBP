@@ -30,3 +30,7 @@ const routes = [
     path: "/v1/responses",
     body: { input: "hi" },
   },
+  {
+    provider: "anthropic",
+    path: "/v1/chat/completions",
+    body: { messages: [{ role: "user", content: "hi" }] },

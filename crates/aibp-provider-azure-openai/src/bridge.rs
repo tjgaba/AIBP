@@ -575,3 +575,6 @@ fn parse_azure_error_code(body: &[u8]) -> Option<String> {
     // generic code.
     if inner_code.as_deref() == Some("ResponsibleAIPolicyViolation") {
         return inner_code;
+    }
+    outer.error.code
+}
