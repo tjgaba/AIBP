@@ -112,3 +112,6 @@ interface CapturedLog {
 }
 
 interface MockDatadog {
+  site: string;
+  requests: CapturedLog[];
+  close(): Promise<void>;

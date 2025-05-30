@@ -74,3 +74,6 @@ async function startModerationMock(): Promise<ModerationMock> {
             {
               flagged: risky,
               categories: { violence: risky, harassment: false },
+              category_scores: {
+                violence: risky ? 0.97 : mild ? 0.4 : 0.01,
+                harassment: 0.01,
