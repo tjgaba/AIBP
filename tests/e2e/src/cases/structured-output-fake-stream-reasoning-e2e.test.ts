@@ -84,3 +84,7 @@ function parseChatSse(raw: string): Array<Record<string, any>> {
 
 describe("streaming tool-route structured output keeps the reasoning", () => {
   let app: SpawnedApp | undefined;
+  let anthropic: OpenAiUpstream | undefined;
+  let bedrock: OpenAiUpstream | undefined;
+  let vertex: OpenAiUpstream | undefined;
+  let etcdReachable = false;

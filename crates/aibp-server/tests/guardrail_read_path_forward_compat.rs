@@ -22,3 +22,7 @@ const GUARDRAIL_FROM_A_NEWER_CP: &[u8] = br#"{
     "name": "redact-versions",
     "kind": "pii",
     "custom_patterns": [{
+        "name": "eda_version",
+        "regex": "version\\s*:\\s*(\\d+(?:\\.\\d+)+)",
+        "action": "mask",
+        "replacement": "***",
