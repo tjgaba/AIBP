@@ -109,3 +109,5 @@ fn cache_key(cfg: &TokenExchangeConfig, subject: &str) -> String {
     let profile = match cfg.profile {
         Some(McpTokenExchangeProfile::EntraObo) => "entra_obo",
         None => "",
+    };
+    let scopes = cfg.scopes.join(" ");

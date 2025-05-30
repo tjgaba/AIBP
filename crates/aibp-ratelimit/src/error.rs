@@ -36,3 +36,4 @@ pub struct LimitDetail {
     /// `rps` | `rpm` | `rph` | `rpd` | `tpm` | `tpd` | `concurrency`.
     pub dimension: &'static str,
     /// The configured cap for that dimension. Requests for `rp*`,
+    /// tokens for `tp*`, in-flight slots for `concurrency` — the unit
