@@ -33,3 +33,4 @@ describe("configured upstream URL with userinfo is used as configured", () => {
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
     const pk = await seed.createProviderKey({
+      display_name: "azure-userinfo-pk",

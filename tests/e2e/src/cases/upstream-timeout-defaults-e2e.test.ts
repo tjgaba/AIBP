@@ -122,3 +122,5 @@ describe("deployment-wide upstream timeout default", () => {
 
     {
       const seed = new SeedClient(etcd, app.etcdPrefix);
+      const pk = async (name: string, u: OpenAiUpstream) =>
+        (
