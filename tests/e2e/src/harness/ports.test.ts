@@ -44,3 +44,5 @@ describe("harness port allocator", () => {
   });
 });
 
+describe("isAddrInUseStartupFailure", () => {
+  const tail = "  binary state: aibp exited early with code=1 signal=null\n  stderr:\n";

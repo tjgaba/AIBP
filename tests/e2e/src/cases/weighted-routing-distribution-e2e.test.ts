@@ -55,3 +55,7 @@ describe("weighted round-robin distribution e2e: 70/30 split is exact over one W
       nonStreamBody: {
         id: "cmpl-wr-a",
         object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {
