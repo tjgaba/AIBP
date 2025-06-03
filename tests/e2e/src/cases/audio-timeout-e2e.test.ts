@@ -51,3 +51,4 @@ describe("audio request timeout (#911 [22])", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();

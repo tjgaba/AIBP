@@ -84,3 +84,7 @@ describe("timeout fallback e2e (#554)", () => {
   let nsBackup: OpenAiUpstream | undefined;
   // Streaming upstreams.
   let stSlow: OpenAiUpstream | undefined;
+  let stFast: OpenAiUpstream | undefined;
+  let stStall: OpenAiUpstream | undefined;
+  let stBackup: OpenAiUpstream | undefined;
+
