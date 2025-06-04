@@ -28,3 +28,6 @@ fn a_log_consumer_that_stops_reading_costs_lines_not_progress() {
     let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .env(CHILD_ENV, "1")
         // The child is this same binary, so point libtest at this test.
+        .args(["--exact", "a_log_consumer_that_stops_reading_costs_lines_not_progress"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())

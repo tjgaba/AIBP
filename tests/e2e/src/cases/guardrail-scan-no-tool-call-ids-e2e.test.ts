@@ -83,3 +83,7 @@ function chatReply(stream: boolean): string {
     chunk({ tool_calls: [{ index: 0, function: { arguments: OUT_ARGS } }] }),
     chunk({}, "tool_calls"),
     "[DONE]",
+  ]);
+}
+
+function messagesReply(stream: boolean): string {

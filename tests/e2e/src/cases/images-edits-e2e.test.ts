@@ -76,3 +76,7 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
     });
     await seed.createModel({
       display_name: "img-edits-e2e",
+      provider: "openai",
+      model_name: "gpt-image-2",
+      provider_key_id: pk.id,
+    });
