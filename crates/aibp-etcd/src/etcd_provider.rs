@@ -268,3 +268,6 @@ impl ConfigProvider for EtcdConfigProvider {
         // but with them the `Authenticate` round trip happens on the way
         // in, and an endpoint that accepts TCP and answers nothing would
         // otherwise hold this read open forever: no backoff, no failure
+        // recorded, and `/status/config` still reporting connected.
+        let prefix = self.prefix.as_bytes().to_vec();
+        let resp = self

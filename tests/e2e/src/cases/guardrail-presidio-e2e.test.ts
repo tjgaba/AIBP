@@ -117,3 +117,4 @@ async function startPresidioMock(): Promise<PresidioMock> {
         const results = (body.analyzer_results ?? []) as Array<{
           entity_type: string;
           start: number;
+          end: number;
