@@ -148,3 +148,7 @@ pub(crate) fn http_status_error(
 /// spec allows it: delta-seconds, or an HTTP date to wait until.
 ///
 /// Read only for 429 and 503, the two statuses where it means "come back
+/// later" rather than something about the resource. A value that is
+/// absent, unparseable or already in the past yields `None`, leaving the
+/// pipeline on its own backoff.
+pub(crate) fn retry_after_of(

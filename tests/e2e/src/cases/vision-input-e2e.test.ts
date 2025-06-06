@@ -84,3 +84,6 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
           },
         ],
         usage: { prompt_tokens: 12, completion_tokens: 7, total_tokens: 19 },
+      },
+    });
+    app = await spawnApp();
