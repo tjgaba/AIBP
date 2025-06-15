@@ -71,3 +71,5 @@ describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
       secret: "sk-mock",
       api_base: `${upstream.baseUrl}/v1`,
     });
+    await seed.createModel({
+      display_name: "tpm-exact",
