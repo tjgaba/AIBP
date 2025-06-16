@@ -228,3 +228,7 @@ fn is_ensemble(snap: &AibpSnapshot, requested_model: &str) -> bool {
 /// [`Upstream::default()`] — `provider="unknown"`, no ProviderKey — even
 /// when it had reached a real provider and been answered 5xx. That split
 /// one ProviderKey's successes and failures across two label sets, so a
+/// failure rate grouped by `provider` reported 0% for every real provider
+/// and 100% for `unknown` (AIBP-Cloud#1325).
+///
+/// Names the LAST target the request selected. Under retry / fallback that

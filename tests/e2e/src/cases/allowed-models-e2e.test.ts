@@ -51,3 +51,6 @@ describe("allowed_models e2e: 403 on disallowed model, upstream untouched", () =
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "am-allowed",
+      provider: "openai",
+      model_name: "gpt-4o-mini",

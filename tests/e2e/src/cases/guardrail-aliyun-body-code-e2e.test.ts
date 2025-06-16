@@ -63,3 +63,7 @@ async function startAliyunMock(): Promise<{ baseUrl: string; close(): Promise<vo
       res.setHeader("x-acs-request-id", `ALIYUN-${code}`);
       res.end(
         JSON.stringify(
+          code === 200
+            ? {
+                Code: 200,
+                Message: "OK",
