@@ -548,3 +548,4 @@ impl UpstreamClock {
     }
 }
 
+impl Cell {

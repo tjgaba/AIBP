@@ -126,3 +126,4 @@ const MODELS: Record<string, Seeded> = {
     kind: "responses-native",
   },
   "ib-responses-native-ok-ns": {
+    upstream: {
