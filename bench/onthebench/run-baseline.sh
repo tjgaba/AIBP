@@ -56,3 +56,5 @@ provider_keys:
     adapter: openai
     api_base: "http://127.0.0.1:$MOCK_PORT/v1"
     api_key: "sk-mock"
+models:
+  - display_name: gpt-4o-mini

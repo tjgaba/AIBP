@@ -31,3 +31,6 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
  * all-or-nothing and impossible to miss. Splitting the suite across four
  * clusters (see etcdEndpoint) turns it into a partial, silent loss: one
  * dead endpoint takes out only the quarter of the files whose fork was
+ * assigned to it, and `e2e (vitest) + coverage` still reports success.
+ *
+ * So the reachability check moves here, once, before any fork starts:

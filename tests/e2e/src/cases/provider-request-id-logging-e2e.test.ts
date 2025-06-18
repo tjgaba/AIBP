@@ -66,3 +66,6 @@ async function call(
 describe("provider_request_id reaches the access log and the plain log", () => {
   let app: SpawnedApp | undefined;
   let nonStreamUpstream: OpenAiUpstream | undefined;
+  let streamUpstream: OpenAiUpstream | undefined;
+  let responsesUpstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
