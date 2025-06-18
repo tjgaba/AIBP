@@ -28,3 +28,6 @@ const SERVING_MODEL = "large-config-model";
 
 /**
  * Bulk models seeded beside the serving one. Sized so the raw key+value
+ * bytes alone exceed 4 MiB; `seededBytes` below asserts that rather than
+ * trusting the arithmetic here.
+ */

@@ -86,3 +86,6 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
                   v.stringValue ?? String(v.intValue ?? v.boolValue ?? "");
               }
               spanAttrs.push(attrs);
+            }
+          }
+        }
