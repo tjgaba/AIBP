@@ -55,3 +55,5 @@ const CHAT_REPLY = {
   choices: [
     {
       index: 0,
+      message: { role: "assistant", content: "done" },
+      finish_reason: "stop",

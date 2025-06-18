@@ -15,3 +15,5 @@ pub enum A2aError {
     #[error("failed to reach upstream A2A agent: {0}")]
     Connect(String),
 
+    /// The upstream was reached but the request failed — a non-success HTTP
+    /// status on the JSON-RPC call, or a malformed response body.
