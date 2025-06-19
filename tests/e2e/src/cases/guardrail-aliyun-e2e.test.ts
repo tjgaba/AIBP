@@ -84,3 +84,7 @@ async function startAliyunMock(): Promise<AliyunMock> {
             Result: [{ Label: risky ? "violent_content" : "nonLabel" }],
           },
           RequestId: "mock-req-1",
+        }),
+      );
+    });
+  });

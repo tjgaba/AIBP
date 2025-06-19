@@ -308,3 +308,6 @@ fn raw_client() -> &'static reqwest::Client {
             .expect("configured raw passthrough HTTP client builds")
     })
 }
+
+fn raw_worker_client() -> Option<reqwest::Client> {
+    if !IS_WORKER_THREAD.get() {

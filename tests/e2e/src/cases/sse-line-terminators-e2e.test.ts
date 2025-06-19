@@ -76,3 +76,7 @@ describe("sse line terminators e2e: a CR-framed upstream is read like any other"
       const ok = r.status === 200;
       const body = ok ? ((await r.json()) as { data?: Array<{ id?: string }> }) : undefined;
       if (!ok) await r.text();
+      return !!body?.data?.some((m) => m.id === alias);
+    });
+  }
+
