@@ -37,3 +37,5 @@ test("warmed JWT bindings follow key edits, revocation, ambiguity and claim fall
       const proxy = new ProxyClient(app!.proxyUrl, secret);
       await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
     };
+    const marker = randomUUID();
+    const token = (subject = "subject") => idp!.sign(agentClaims(idp!.url, { sub: subject, department: "test" }));

@@ -71,3 +71,6 @@ const STREAM_EVENTS = [
     type: "content_block_delta",
     index: 0,
     delta: { type: "text_delta", text: "hello there" },
+  }),
+  JSON.stringify({ type: "content_block_stop", index: 0 }),
+  JSON.stringify({
