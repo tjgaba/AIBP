@@ -120,3 +120,4 @@ impl WatchedPrefix {
 /// document resolved against the outer prefix would parse as kind
 /// `global` and be rejected.
 #[derive(Debug, Clone)]
+pub struct PrefixSet {

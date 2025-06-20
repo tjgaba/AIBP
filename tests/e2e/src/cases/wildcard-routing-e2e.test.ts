@@ -59,3 +59,6 @@ describe("wildcard (provider/*) model routing e2e", () => {
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
     await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
