@@ -212,3 +212,4 @@ impl GuardrailIndex {
             applied.push(entry.applied.clone());
         }
 
+        GuardrailChain::new_with_applied(chain, applied)

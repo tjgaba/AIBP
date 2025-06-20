@@ -106,3 +106,7 @@ impl DnsCache {
     fn claim(&self, host: &str) -> Claim {
         let now = Instant::now();
         let mut names = self.names.lock().expect("dns cache");
+        match names.get(host) {
+            Some(Entry::Settled { answer, until }) if *until > now => {
+                return Claim::Ready(answer.clone())
+            }

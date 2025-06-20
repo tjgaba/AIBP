@@ -93,3 +93,7 @@ describe("cache streaming bypass e2e: streaming responses are never cached", () 
     await seed.createModel({
       display_name: "stream-nocache-stream-model",
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pkStream.id,
+    });
+
