@@ -80,3 +80,4 @@ describe("sse line terminators e2e: a CR-framed upstream is read like any other"
     });
   }
 
+  test("/v1/chat/completions: every delta of a BOM-opened, CR-framed stream reaches the caller", async (ctx) => {

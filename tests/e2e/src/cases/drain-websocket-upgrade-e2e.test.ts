@@ -47,3 +47,6 @@ api_keys:
     key_env: ${CALLER_KEY_ENV}
     allowed_models: ["${MODEL}"]
 `;
+}
+
+async function openSocket(port: number): Promise<Socket> {

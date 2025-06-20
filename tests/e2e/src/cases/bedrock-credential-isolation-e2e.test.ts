@@ -74,3 +74,7 @@ async function startMockBedrock(): Promise<MockBedrock> {
           guardrailId: decodeURIComponent(pm[1]),
           accessKey: am[1],
           region: am[2],
+        });
+      }
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");

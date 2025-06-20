@@ -55,3 +55,7 @@ describe("anthropic count_tokens e2e: /v1/messages/count_tokens through the DP (
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      // Anthropic's documented count_tokens response shape.
