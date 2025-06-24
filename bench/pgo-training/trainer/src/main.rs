@@ -132,3 +132,5 @@ const SHAPES: &[Shape] = &[
         body: Some(
             r#"{"model":"claude-pgo","max_tokens":32,"messages":[{"role":"user","content":"hello"}]}"#,
         ),
+        anthropic_headers: true,
+    },

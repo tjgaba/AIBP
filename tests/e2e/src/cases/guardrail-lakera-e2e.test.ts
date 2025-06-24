@@ -80,3 +80,5 @@ async function startLakeraMock(): Promise<LakeraMock> {
         message_id: number;
         start: number;
         end: number;
+        detector_type: string;
+      }> = [];
