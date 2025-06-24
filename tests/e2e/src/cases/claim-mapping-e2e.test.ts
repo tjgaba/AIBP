@@ -122,3 +122,4 @@ function chatBody(model = MODEL): string {
   return JSON.stringify({
     model,
     messages: [{ role: "user", content: "claim mapping probe" }],
+  });

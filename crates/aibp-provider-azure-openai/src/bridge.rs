@@ -578,3 +578,5 @@ fn parse_azure_error_code(body: &[u8]) -> Option<String> {
     }
     outer.error.code
 }
+
+/// Wrap a future in the optional deadline. `None` → no timeout.

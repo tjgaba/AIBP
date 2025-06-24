@@ -57,3 +57,6 @@ const CHAT_REPLY = {
       index: 0,
       message: { role: "assistant", content: "done" },
       finish_reason: "stop",
+    },
+  ],
+  usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
