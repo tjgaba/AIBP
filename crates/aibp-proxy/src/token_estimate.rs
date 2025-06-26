@@ -393,3 +393,6 @@ fn count_responses_prompt(bpe: &CoreBPE, body: &Value) -> u32 {
             for item in items {
                 n = n.saturating_add(TOKENS_PER_MESSAGE);
                 match item.get("role").and_then(|r| r.as_str()) {
+                    Some(role) => {
+                        // Message-shaped item.
+                        if role == "system" || role == "developer" {

@@ -78,3 +78,5 @@ async function waitUntil(
 
 /** Poll until `/readyz` reports the expected status, or time out. */
 async function waitReadyz(
+  proxyUrl: string,
+  want: number | "refused",

@@ -71,3 +71,4 @@ fn credential_agent(_: &str) -> (&'static str, Vec<(&'static str, &'static str)>
 }
 
 fn imds(line: &str) -> (&'static str, Vec<(&'static str, &'static str)>, String) {
+    if line.starts_with("PUT /latest/api/token") {
