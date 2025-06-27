@@ -59,3 +59,6 @@ describe("guardrail monitor-hit telemetry: would_block/would_mask on usage event
         model: "gpt-4o-mini",
         choices: [
           {
+            index: 0,
+            message: { role: "assistant", content: "a plain reply" },
+            finish_reason: "stop",
