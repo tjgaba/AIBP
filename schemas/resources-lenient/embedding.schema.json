@@ -12,3 +12,5 @@
       "default": true,
       "description": "Whether the endpoint already returns L2-normalized vectors. When `false`, the gateway normalizes before computing cosine similarity. Defaults to `true`.",
       "type": "boolean"
+    }
+  },
