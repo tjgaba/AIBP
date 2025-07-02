@@ -85,3 +85,5 @@ describe("mcp anonymous access e2e", () => {
     let json: RpcReply["json"];
     try {
       json = text ? JSON.parse(text) : undefined;
+    } catch {
+      json = undefined;

@@ -206,3 +206,4 @@ pub(crate) fn apply_tls(
 /// Render a `reqwest::Error` as a single diagnostic line: the top-level
 /// message followed by every distinct `source()` cause, with credentials
 /// stripped from any embedded URL.
+///

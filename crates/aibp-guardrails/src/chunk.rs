@@ -63,3 +63,5 @@ pub(crate) fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;

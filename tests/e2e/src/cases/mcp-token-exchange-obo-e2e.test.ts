@@ -205,3 +205,6 @@ describe("oauth2_token_exchange (entra_obo) e2e", () => {
   let sls: MockSls | undefined;
   let etcdReachable = false;
   let jwt1 = "";
+  let jwt2 = "";
+  let jwt3 = "";
+
