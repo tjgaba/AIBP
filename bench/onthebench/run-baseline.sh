@@ -58,3 +58,7 @@ provider_keys:
     api_key: "sk-mock"
 models:
   - display_name: gpt-4o-mini
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: mock-openai
+api_keys:
