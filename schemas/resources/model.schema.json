@@ -257,3 +257,5 @@
           "minLength": 1,
           "type": "string"
         },
+        "type": {
+          "allOf": [

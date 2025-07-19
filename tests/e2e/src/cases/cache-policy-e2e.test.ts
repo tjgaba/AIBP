@@ -68,3 +68,4 @@ describe("cache policy e2e: identical request hits cache", () => {
     });
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
+      allowed_models: ["cache-e2e"],
