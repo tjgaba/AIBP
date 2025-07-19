@@ -106,3 +106,7 @@ describe("mcp mask write-back e2e: /mcp", () => {
   };
 
   /** Per-operation handshake; both apps serve the stateless endpoint. */
+  const callTool = async (
+    app: SpawnedApp,
+    name: string,
+    args: Record<string, unknown>,

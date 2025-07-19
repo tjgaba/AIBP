@@ -61,3 +61,6 @@ fi
 # shellcheck disable=SC1091
 source "$HOME/.cargo/env"
 # No default toolchain is configured; every cargo invocation below runs inside
+# the source tree so the repo's rust-toolchain.toml pins the version. This also
+# front-loads the toolchain download out of the build step.
+SRC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

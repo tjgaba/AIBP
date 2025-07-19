@@ -70,3 +70,7 @@ pub(crate) fn upstream_facts(
             },
         );
     }
+    None
+}
+
+/// A passthrough route relays to its own `target_url`; the ProviderKey it

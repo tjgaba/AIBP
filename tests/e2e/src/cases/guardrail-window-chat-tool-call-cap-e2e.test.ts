@@ -64,3 +64,7 @@ async function startMockAzure(): Promise<{ url: string; close: () => Promise<voi
     req.on("end", () => {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ categoriesAnalysis: [{ category: "Violence", severity: 0 }], blocklistsMatch: [] }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
