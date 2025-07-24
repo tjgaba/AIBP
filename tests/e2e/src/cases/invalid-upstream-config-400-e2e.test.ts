@@ -32,3 +32,7 @@ describe("invalid upstream config maps to 400 e2e", () => {
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
