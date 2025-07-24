@@ -56,3 +56,6 @@ describe("latency-aware (least_latency) routing e2e", () => {
     await app?.exit();
     await Promise.all(upstreams.map((u) => u.close()));
   });
+
+  async function createOpenAiModel(
+    displayName: string,

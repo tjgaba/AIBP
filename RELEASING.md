@@ -58,3 +58,6 @@ follow, and both belong to the release flow:
 
 - **The QA'd candidate is not bit-identical to the shipped image.** PGO
   changes code layout, inlining and block ordering — never semantics; the
+  workspace contains no `unsafe`, so there is no undefined behaviour for a
+  different inlining decision to expose. The functional QA result therefore
+  still describes the shipped build. What it does *not* describe is the

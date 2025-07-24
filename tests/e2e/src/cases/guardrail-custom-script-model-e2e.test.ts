@@ -86,3 +86,6 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
       });
       await seed.attachGuardrailToModel(gr.id, model.id);
     }
+
+    const anthropicPk = await seed.createProviderKey({
+      display_name: "csm-anthropic-pk",
