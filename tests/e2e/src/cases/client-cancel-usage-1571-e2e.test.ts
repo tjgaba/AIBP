@@ -151,3 +151,5 @@ describe("client cancel before the response head (AIBP-Cloud#1571)", () => {
     });
     targetModelId = target.id;
     const fastPk = await seed.createProviderKey({
+      display_name: "c1571-fast-pk",
+      secret: PROVIDER_SECRET,

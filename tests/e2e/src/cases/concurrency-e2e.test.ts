@@ -72,3 +72,6 @@ describe("concurrency e2e: rate-limit isolation across callers", () => {
 
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+  });
+
+  afterAll(async () => {

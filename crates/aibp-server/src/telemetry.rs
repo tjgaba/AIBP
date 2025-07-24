@@ -750,3 +750,6 @@ async fn send(
 }
 
 /// Build the mTLS reqwest client. Identical shape to heartbeat's
+/// build_client — extracted out of heartbeat.rs would be nicer but
+/// pulling that into a shared module is post-MVP polish and would
+/// expand this PR's scope. The two clients are independently

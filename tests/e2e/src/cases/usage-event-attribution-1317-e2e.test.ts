@@ -131,3 +131,6 @@ describe("usage-event and cancel attribution #1317 e2e", () => {
     });
 
     await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [MODEL, SLOW_MODEL, EMBED_MODEL, MSG_MODEL, RESP_MODEL],
+    });
