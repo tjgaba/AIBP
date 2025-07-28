@@ -402,3 +402,6 @@ fn apply_outbound_overrides(
         let had_max_tokens = body.get("max_tokens").is_some();
         apply_default_body_fields(body, &r.default_body_fields);
         if reasoning_model && !had_max_tokens {
+            crate::reasoning::apply_reasoning_token_cap(body);
+        }
+    }
