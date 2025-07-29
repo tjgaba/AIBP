@@ -440,3 +440,7 @@ async fn legacy_integer_member_survives_the_upgrade_prune_boundary() {
         return;
     };
     let b = store(&url).await.with_conc_ttl(1);
+    let key = unique_key("conc-legacy-upgrade");
+    let limits = RateLimit {
+        concurrency: Some(1),
+        ..rl()

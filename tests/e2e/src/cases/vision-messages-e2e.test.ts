@@ -57,3 +57,7 @@ const DATA_URL = `data:image/png;base64,${PNG_BASE64}`;
 const TEXT_PROMPT = "What's in this image?";
 
 const NON_STREAM_BODY = {
+  id: "chatcmpl-vision-1",
+  object: "chat.completion",
+  created: Math.floor(Date.now() / 1000),
+  model: "gpt-4o-mini",
