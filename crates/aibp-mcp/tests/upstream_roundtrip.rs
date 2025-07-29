@@ -126,3 +126,5 @@ async fn require_exact_header(
                 axum::http::HeaderValue::from_static("Bearer realm=\"mcp\""),
             );
         }
+        return response;
+    }

@@ -33,3 +33,4 @@ Replicates the published onthebench setup (https://onthebench.ai/gateways/perfor
   `rig-setup.sh` fetches each by release asset id — a replaced asset gets a
   new id instead of new bytes under the old one — and verifies its sha256, so
   a re-provisioned rig either runs the byte-identical instrument or fails
+  loudly. The pinned build is upstream commit

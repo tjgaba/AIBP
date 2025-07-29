@@ -45,3 +45,6 @@ function chunk(delta: Record<string, unknown>, finish: string | null = null) {
 }
 
 describe("openrouter delta.reasoning normalization on streaming /v1/chat/completions (#502)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
