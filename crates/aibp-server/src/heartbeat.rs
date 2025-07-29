@@ -372,3 +372,7 @@ const CONFIG_HASH_MAX_CHARS: usize = 128;
 /// internal counters can evolve without forcing a wire bump.
 #[derive(Debug, Serialize)]
 struct ExporterHealthWire {
+    name: String,
+    delivered_batches: u64,
+    failed_batches: u64,
+    last_error: Option<String>,

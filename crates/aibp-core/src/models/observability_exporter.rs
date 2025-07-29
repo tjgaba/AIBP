@@ -186,3 +186,4 @@ pub struct ObjectStoreConfig {
     /// Bucket for S3 or GCS, or container for Azure Blob, that receives exported files.
     #[schemars(length(min = 1))]
     pub bucket: String,
+

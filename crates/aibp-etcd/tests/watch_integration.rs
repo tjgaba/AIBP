@@ -78,3 +78,5 @@ async fn watch_stream_delivers_events_after_put() {
         .expect("stream ended unexpectedly");
 
     match event.expect("watch error") {
+        aibp_etcd::WatchEvent::Put(entry) => {
+            assert_eq!(entry.key, test_key);
