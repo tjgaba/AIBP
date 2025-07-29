@@ -110,3 +110,5 @@ describe("mcp mask write-back e2e: /mcp", () => {
     app: SpawnedApp,
     name: string,
     args: Record<string, unknown>,
+  ): Promise<RpcReply> => {
+    await post(app, {

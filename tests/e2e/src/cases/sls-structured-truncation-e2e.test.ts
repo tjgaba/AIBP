@@ -88,3 +88,7 @@ function parseContentPair(buf: Buffer): [string, string] {
       if (field === 1) key = bytes.toString("utf8");
       else if (field === 2) value = bytes.toString("utf8");
     } else {
+      pos = skipField(buf, pos, wireType);
+    }
+  }
+  return [key, value];

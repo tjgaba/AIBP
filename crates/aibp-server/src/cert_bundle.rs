@@ -74,3 +74,6 @@ pub async fn provision(cfg: &ManagedConfig) -> anyhow::Result<Provisioned> {
         cfg.cp_cert_file.as_deref(),
     )
     .await?;
+    let key_pem = load_pem("key", cfg.cp_key_pem.as_deref(), cfg.cp_key_file.as_deref()).await?;
+    let ca_pem = load_pem("ca", cfg.cp_ca_pem.as_deref(), cfg.cp_ca_file.as_deref()).await?;
+
