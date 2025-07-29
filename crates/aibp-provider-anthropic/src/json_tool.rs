@@ -103,3 +103,6 @@ pub fn unwrap(message: &mut Value) {
                 *block = as_text(block);
             }
         }
+        return;
+    }
+    let json_blocks: Vec<Value> = content

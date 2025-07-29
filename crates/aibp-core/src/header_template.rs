@@ -78,3 +78,5 @@ impl<'a> HeaderVars<'a> {
             "request.api_key.team_id" => self.api_key_team_id,
             "request.api_key.user_id" => self.api_key_user_id,
             "model.id" => self.model_id,
+            "model.name" => self.model_name,
+            "provider_key.id" => self.provider_key_id,

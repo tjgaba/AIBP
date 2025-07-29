@@ -81,3 +81,7 @@ describe("guardrail unattached notice", () => {
   async function awaitInForce(probe: string): Promise<void> {
     await waitConfigPropagation(async () => (await chat(probe)) === 422);
   }
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
