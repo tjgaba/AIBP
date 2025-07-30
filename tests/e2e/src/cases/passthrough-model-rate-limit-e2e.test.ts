@@ -55,3 +55,7 @@ describe("passthrough e2e: body-model rate limiting on the raw tunnel", () => {
 
   const headers = {
     authorization: `Bearer ${CALLER_PLAINTEXT}`,
+    "content-type": "application/json",
+  };
+
+  const synthBody = (model: string) =>

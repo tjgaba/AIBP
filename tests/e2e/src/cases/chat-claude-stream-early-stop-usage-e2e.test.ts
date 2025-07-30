@@ -64,3 +64,6 @@ const UPSTREAM_ERROR = `event: error\ndata: ${JSON.stringify({
   error: { type: "overloaded_error", message: "Overloaded" },
 })}\n\n`;
 
+const stalled: ServerResponse[] = [];
+
+function startUpstream(): Server {
