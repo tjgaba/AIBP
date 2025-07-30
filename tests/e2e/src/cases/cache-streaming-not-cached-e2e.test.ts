@@ -97,3 +97,4 @@ describe("cache streaming bypass e2e: streaming responses are never cached", () 
       provider_key_id: pkStream.id,
     });
 
+    const pkNon = await seed.createProviderKey({

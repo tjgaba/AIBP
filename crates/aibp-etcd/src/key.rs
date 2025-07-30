@@ -121,3 +121,5 @@ impl WatchedPrefix {
 /// `global` and be rejected.
 #[derive(Debug, Clone)]
 pub struct PrefixSet {
+    prefixes: Vec<WatchedPrefix>,
+}
