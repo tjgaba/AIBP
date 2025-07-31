@@ -105,3 +105,4 @@ async function startMockDatadog(): Promise<MockDatadog> {
           method: req.method ?? "",
           path,
           headers: req.headers,
+          logs,
