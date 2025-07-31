@@ -70,3 +70,5 @@ impl GuardrailEmbedder for ProxyGuardrailEmbedder {
         timeout: Duration,
     ) -> Result<Embedded, EmbedError> {
         if texts.is_empty() {
+            // No call, so nothing resolved and nothing to name. Safe
+            // because a caller with no texts also produces no score: the

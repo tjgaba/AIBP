@@ -86,3 +86,6 @@ pub enum ObsError {
 /// a subscriber can only filter it, never re-level it, so keeping these
 /// out of the log is the available form of "not a warning".
 ///
+/// `lofty` is the audio-metadata reader behind the transcription duration
+/// probe (`aibp-proxy::audio`). Every real mp3 upload logs one or more
+/// parse observations at WARN — `Chunk exceeds reader size, stopping`,

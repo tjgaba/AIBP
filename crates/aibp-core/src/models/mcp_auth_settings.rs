@@ -167,3 +167,5 @@ pub struct McpAnonymousAccess {
     /// migrating from a single-server endpoint uses. Turning it on
     /// suppresses the `WWW-Authenticate` discovery hint there, since a
     /// no-credential request succeeds instead of producing the 401 that
+    /// carries it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]

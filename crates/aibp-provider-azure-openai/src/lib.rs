@@ -37,3 +37,5 @@
 //!    `Authorization: Bearer <key>`. The OpenAiBridge's header-builder
 //!    hard-codes Bearer; using it for Azure would either reject or
 //!    silently 401.
+//! 2. **URL pattern differs** — Azure embeds the deployment name in
+//!    the path AND requires `?api-version=YYYY-MM-DD` as a query
