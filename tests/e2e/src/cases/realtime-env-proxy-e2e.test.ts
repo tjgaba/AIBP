@@ -100,3 +100,7 @@ function selfSigned(): KeyPair | undefined {
   return { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "cert.pem")) };
 }
 
+/** A `wss://` Realtime upstream. */
+async function startTlsUpstream(tls: KeyPair): Promise<Upstream> {
+  const server = createHttpsServer(tls);
+  const wss = new WebSocketServer({ server });

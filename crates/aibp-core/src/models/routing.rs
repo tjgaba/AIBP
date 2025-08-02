@@ -182,3 +182,7 @@ pub struct RoutingTarget {
     #[schemars(length(min = 1))]
     pub model_id: Option<String>,
     /// Target weight, default `1`. Used by `round_robin` (rotation share),
+    /// `consistent_hash` (share of the hash ring), and `least_busy`
+    /// (in-flight divided by weight). `failover`, `least_cost`, and
+    /// `least_latency` accept the field but do not use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
