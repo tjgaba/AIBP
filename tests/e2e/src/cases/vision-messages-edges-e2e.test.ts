@@ -98,3 +98,7 @@ describe("vision messages edges e2e: multi-image, detail param, mixed-source", (
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();

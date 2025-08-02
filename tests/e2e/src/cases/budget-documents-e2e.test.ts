@@ -116,3 +116,7 @@ describe("budgets pushed as documents decide requests locally", () => {
       display_name: "bd-group",
       routing: {
         strategy: "failover",
+        targets: [
+          { model: "bd-out-1", priority: 2 },
+          { model: "bd-on-b", priority: 1 },
+        ],

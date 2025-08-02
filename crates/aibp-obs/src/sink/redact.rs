@@ -33,3 +33,5 @@ impl ErrorRedactor {
 
     fn push(&mut self, needle: String, replacement: &'static str) {
         if needle.is_empty() || self.rules.iter().any(|(n, _)| *n == needle) {
+            return;
+        }

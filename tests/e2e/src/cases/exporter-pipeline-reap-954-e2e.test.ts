@@ -40,3 +40,4 @@ describe("a deleted or disabled exporter's pipeline is stopped (#954)", () => {
     etcdReachable = await new EtcdClient().ping();
     if (!etcdReachable) return;
     upstream = await startOpenAiUpstream();
+  });
