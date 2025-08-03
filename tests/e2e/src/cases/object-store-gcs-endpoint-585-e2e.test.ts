@@ -94,3 +94,5 @@ describe("object_store exporter for gcs honours endpoint (#585)", () => {
   let gcs: GcsReceiver | undefined;
   let rejecting: GcsReceiver | undefined;
   let app: SpawnedApp | undefined;
+  let rejectingApp: SpawnedApp | undefined;
+

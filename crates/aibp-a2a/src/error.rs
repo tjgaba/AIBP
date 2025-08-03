@@ -17,3 +17,4 @@ pub enum A2aError {
 
     /// The upstream was reached but the request failed — a non-success HTTP
     /// status on the JSON-RPC call, or a malformed response body.
+    #[error("upstream A2A request failed: {0}")]
