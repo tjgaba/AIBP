@@ -91,3 +91,7 @@ pub fn sanitize(label: &str) -> String {
 
 /// `AIBPSECRET_<KIND>_<IDENTITY>_<FIELD>` — the derived variable name.
 pub fn secret_var(kind_token: &str, identity: &str, field: &str) -> String {
+    format!(
+        "{SECRET_ENV_PREFIX}_{kind_token}_{}_{}",
+        sanitize(identity),
+        sanitize(field),

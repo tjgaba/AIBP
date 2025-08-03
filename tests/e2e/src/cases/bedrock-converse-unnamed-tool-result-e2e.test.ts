@@ -61,3 +61,6 @@ describe("Bedrock Converse: a tool result without tool_call_id", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+

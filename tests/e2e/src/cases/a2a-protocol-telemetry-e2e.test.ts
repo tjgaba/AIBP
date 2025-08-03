@@ -112,3 +112,7 @@ describe("a2a protocol telemetry e2e (AIBP-Cloud#1215)", () => {
     // One agent per wire version, each against the stub that speaks it. Both
     // run the same operations, so what has to come out the same (the canonical
     // operation) and what has to differ (the announced version) are both
+    // visible.
+    for (const [name, version, agent] of [
+      ["invoices", "1.0", upstream10],
+      ["legacy", "0.3", upstream03],
