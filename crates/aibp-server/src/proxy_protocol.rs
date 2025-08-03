@@ -106,3 +106,6 @@ pub(crate) async fn read<S: AsyncRead + Unpin>(
     }
 
     loop {
+        let parsed = match version {
+            Detected::V1 => parse_v1(&buf),
+            _ => parse_v2(&buf),

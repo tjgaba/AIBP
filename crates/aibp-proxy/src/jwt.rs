@@ -487,3 +487,5 @@ pub(crate) async fn authenticate_jwt(
                 Ok(claims) => (provider, claims),
                 Err((reason, err)) => {
                     return Err(deny(
+                        d,
+                        reason,
