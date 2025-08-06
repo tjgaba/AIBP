@@ -179,3 +179,7 @@ fn upstream_response(path: &str) -> serde_json::Value {
             "role": "assistant",
             "model": "claude-sonnet-4-5",
             "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 2, "output_tokens": 1}
+        })
+    } else if path.ends_with("/responses") {

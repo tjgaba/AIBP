@@ -51,3 +51,5 @@ describe("url rewrite e2e: proxy.url_rewrites", () => {
     body: unknown,
   ): Promise<RpcReply> => {
     const res = await fetch(`${app!.proxyUrl}${path}`, {
+      method: "POST",
+      headers: {

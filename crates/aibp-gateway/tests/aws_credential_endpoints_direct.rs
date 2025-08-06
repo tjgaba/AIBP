@@ -72,3 +72,7 @@ fn credential_agent(_: &str) -> (&'static str, Vec<(&'static str, &'static str)>
 
 fn imds(line: &str) -> (&'static str, Vec<(&'static str, &'static str)>, String) {
     if line.starts_with("PUT /latest/api/token") {
+        return (
+            "200 OK",
+            vec![("x-aws-ec2-metadata-token-ttl-seconds", "21600")],
+            "imds-token".into(),
