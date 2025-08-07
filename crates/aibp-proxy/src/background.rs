@@ -82,3 +82,6 @@ pub async fn run_background_model_check_once(
     for task in tasks {
         let _ = task.await;
     }
+}
+
+async fn run_one(

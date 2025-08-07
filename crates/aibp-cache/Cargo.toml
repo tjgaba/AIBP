@@ -16,3 +16,6 @@ aibp-redis = { path = "../aibp-redis", optional = true }
 tokio.workspace = true
 async-trait.workspace = true
 dashmap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
