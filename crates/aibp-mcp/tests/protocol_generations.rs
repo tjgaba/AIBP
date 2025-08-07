@@ -175,3 +175,7 @@ async fn non_loopback_host_is_served() {
 /// `server/discover` advertises exactly the supported list — the same list
 /// `initialize` negotiates against and the proxy header gate enforces.
 #[tokio::test]
+async fn discover_advertises_the_supported_list() {
+    let addr = spawn_gateway().await;
+    let (status, headers, body) = post_raw(
+        addr,

@@ -87,3 +87,5 @@ describe("mcp anonymous access e2e", () => {
       json = text ? JSON.parse(text) : undefined;
     } catch {
       json = undefined;
+    }
+    return { status: res.status, json };
