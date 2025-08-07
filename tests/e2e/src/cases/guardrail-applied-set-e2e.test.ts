@@ -143,3 +143,7 @@ describe("applied_guardrails on every guardrail-governed surface", () => {
     });
     const realtimePk = await seed.createProviderKey({
       display_name: "gas-realtime-pk",
+      secret: "sk-mock",
+      api_base: `http://127.0.0.1:${realtime.port}/v1`,
+    });
+    const model = (

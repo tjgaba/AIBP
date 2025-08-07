@@ -91,3 +91,6 @@ describe("videos e2e: unified submit/poll/content surface", () => {
 
     happyUpstream = await startOpenAiUpstream({
       scriptedResponses: [
+        {
+          nonStreamBody: {
+            output: { task_id: "task-happy-01", task_status: "PENDING" },

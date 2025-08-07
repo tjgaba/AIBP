@@ -93,3 +93,5 @@ pub struct ClaimMapping {
     /// The API key a matching token resolves to.
     pub resolve: ClaimResolve,
 
+    /// Whether the mapping participates in evaluation. A disabled
+    /// mapping is kept but skipped. Treated as `true` when omitted.
