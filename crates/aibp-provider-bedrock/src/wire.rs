@@ -33,3 +33,7 @@ pub(crate) fn reserved_sigv4_headers() -> &'static [&'static str] {
     ]
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+

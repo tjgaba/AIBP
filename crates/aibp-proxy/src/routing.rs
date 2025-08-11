@@ -698,3 +698,7 @@ where
             }
             let (index, kind) = begin(telemetry);
             let attempt_started = std::time::Instant::now();
+            let in_flight = state.runtime_status.count_in_flight(&target.id);
+            match call(target.clone(), timeouts).await {
+                Ok(value) => {
+                    let refusal = unsupported(&value);
