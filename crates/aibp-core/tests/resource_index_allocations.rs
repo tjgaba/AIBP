@@ -48,3 +48,5 @@ impl Resource for Item {
 }
 
 #[test]
+fn copied_indices_share_storage_but_keep_mutations_isolated() {
+    let source = ResourceTable::new();

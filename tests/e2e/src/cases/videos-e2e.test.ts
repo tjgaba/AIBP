@@ -94,3 +94,6 @@ describe("videos e2e: unified submit/poll/content surface", () => {
         {
           nonStreamBody: {
             output: { task_id: "task-happy-01", task_status: "PENDING" },
+            request_id: "req-submit-01",
+          },
+        },
