@@ -63,3 +63,7 @@ async function startMockBedrock(): Promise<MockBedrock> {
             Array.isArray(v) ? v.join(",") : (v ?? ""),
           ]),
         ),
+      });
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ embedding: [0.1, 0.2], inputTextTokenCount: 4 }));

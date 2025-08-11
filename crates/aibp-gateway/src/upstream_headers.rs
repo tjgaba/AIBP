@@ -152,3 +152,6 @@ impl<'a> UpstreamHeaderContext<'a> {
         self
     }
 }
+
+/// Resolve the operator-configured headers for one upstream call: rendered
+/// `default_headers` first, then the client headers the allowlist admits.

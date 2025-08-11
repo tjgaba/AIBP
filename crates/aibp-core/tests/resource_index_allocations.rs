@@ -47,3 +47,4 @@ impl Resource for Item {
     }
 }
 
+#[test]
