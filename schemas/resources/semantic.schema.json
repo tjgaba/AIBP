@@ -122,3 +122,6 @@
                 "anyOf": [
                   {
                     "required": [
+                      "examples"
+                    ]
+                  },

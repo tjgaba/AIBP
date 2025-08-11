@@ -3640,3 +3640,5 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(
                 r#"{"model":"my-gpt4","messages":[{"role":"user","content":"hi"}]}"#,
+            ))
+            .unwrap();
