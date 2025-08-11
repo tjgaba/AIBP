@@ -60,3 +60,5 @@ const STREAM_EVENTS = [
   JSON.stringify({
     type: "response.mcp_call_arguments.done",
     item_id: MCP_ITEM.id,
+    output_index: 0,
+    arguments: ARGS,

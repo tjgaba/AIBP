@@ -139,3 +139,4 @@ const CHAT_NON_STREAM_REASONING = {
  * scheme (https://github.com/openai/openai-cookbook — "How to count tokens"),
  * NOT read off the gateway: per message 3 tokens + its text, +3 reply
  * priming, plain-text counting on the completion side. The upstream model
+ * name is deliberately non-OpenAI so the fallback `cl100k_base` encoding

@@ -60,3 +60,5 @@ describe("auth baseline e2e: missing/malformed/unknown bearer all fail closed", 
     // auth must happen even though a valid key exists; failing auth
     // must NOT degrade to "any-key-works".
     const pk = await seed.createProviderKey({
+      display_name: "auth-baseline-pk",
+      // Canonical credential spelling; most other cases still seed the
