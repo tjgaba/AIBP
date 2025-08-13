@@ -343,3 +343,6 @@ impl From<EmbedFailure> for EmbedError {
             failure,
             error: None,
             model: None,
+        }
+    }
+}

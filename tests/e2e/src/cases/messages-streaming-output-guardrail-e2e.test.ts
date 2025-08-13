@@ -53,3 +53,5 @@ describe("streaming /v1/messages output guardrail (#448)", () => {
     await seed.createModel({
       display_name: "msgstream-gr",
       provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
