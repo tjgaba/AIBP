@@ -67,3 +67,5 @@ function seriesValue(text: string, tokenType: string): number | undefined {
       line.includes(`client_type="${CLIENT_TYPE}"`) &&
       // AIBP-Cloud#1044: the series carries the requested logical model.
       line.includes(`model="${MODEL}"`) &&
+      line.includes(`token_type="${tokenType}"`)
+    ) {
