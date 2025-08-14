@@ -321,3 +321,7 @@ pub(crate) async fn resolve(
             // request: a winner displaced by its target's gates is a
             // fall-through to `default`, not a served route.
             let name = (!fell_back).then(|| semantic.routes[i].name.clone());
+            note_decision(
+                name.clone(),
+                pick.score,
+                fell_back.then_some(SemanticFallback::TargetUnavailable),

@@ -156,3 +156,5 @@ describe("guardrail input_messages: latest_turn (AIBP-Cloud#1558)", () => {
     await lane(maskLatest, {
       name: "lt-mask-latest-row",
       enabled: true,
+      hook_point: "input",
+      input_messages: "latest_turn",

@@ -142,3 +142,7 @@ class AccountsUpstream {
     };
     const message = {
       type: "message",
+      id: `msg_${account}_${n}`,
+      role: "assistant",
+      status: "completed",
+      content: [{ type: "output_text", text: `answer from ${account}`, annotations: [] }],
