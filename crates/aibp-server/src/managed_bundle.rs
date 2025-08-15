@@ -72,3 +72,6 @@ async fn persist_dp_id(path: &str, id: &str) -> anyhow::Result<()> {
             .await
             .with_context(|| format!("create {}", parent.display()))?;
     }
+    write_atomic(&path, id.as_bytes(), 0o600).await
+}
+

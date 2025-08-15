@@ -22,3 +22,5 @@ pub mod bridge;
 pub mod error;
 pub mod telemetry;
 
+pub use bridge::{
+    forwarded_client_headers, upstream_from_a2a_agent, A2aAuth, A2aBridge, A2aEvent,

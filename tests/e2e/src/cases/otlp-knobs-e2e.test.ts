@@ -103,3 +103,5 @@ async function chat(app: SpawnedApp, content: string) {
     headers: {
       authorization: `Bearer ${CALLER_PLAINTEXT}`,
       "content-type": "application/json",
+    },
+    body: JSON.stringify({
