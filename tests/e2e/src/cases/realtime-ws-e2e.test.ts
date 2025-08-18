@@ -147,3 +147,4 @@ async function startDroppingUpstream(): Promise<{
     port: addr.port,
     received,
     close: () =>
+      new Promise<void>((resolve, reject) =>

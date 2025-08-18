@@ -275,3 +275,7 @@ impl DatadogSink {
                 }
             }
             for (key, value) in [
+                ("gen_ai.prompt", enc.flat_prompt()),
+                ("gen_ai.completion", enc.flat_response()),
+            ] {
+                if let Some(value) = value {
