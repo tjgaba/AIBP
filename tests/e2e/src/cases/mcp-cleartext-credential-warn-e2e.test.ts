@@ -49,3 +49,7 @@ describe("mcp cleartext credential warning e2e", () => {
 
   const warnCount = (): number =>
     app!.output().split(WARN_MARK).length - 1;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

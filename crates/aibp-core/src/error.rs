@@ -101,3 +101,4 @@ impl ProxyError {
             Self::ProviderError(_) => "api_error",
             Self::ContentPolicyViolation => "invalid_request_error",
             Self::Internal(_) => "api_error",
+        }
