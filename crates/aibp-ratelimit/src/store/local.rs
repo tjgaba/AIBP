@@ -75,3 +75,4 @@ impl<C: Clock> LocalStore<C> {
         }
     }
 
+    fn state_for(&self, key: &str) -> Arc<Mutex<KeyState>> {
