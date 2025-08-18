@@ -72,3 +72,7 @@ describe("URL rewrite precedes every route and respects host scope", () => {
     }
     await seed.createPassthroughRoute({
       name: "host-route",
+      hosts: ["relay.example.com", "other.example.com", "*.tenant.example.com"],
+      target_url: `${agent.baseUrl}/host`, credential_mode: "forward_client",
+    });
+    await seed.createPassthroughRoute({

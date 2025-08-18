@@ -235,3 +235,5 @@ impl TextModerationGuardrail {
     ) -> GuardrailVerdict {
         let tag = failure.failure.bypass_tag();
         if !matches!(failure.failure, AcsFailure::ConfigError) {
+            tracing::warn!(
+                guardrail_name = %self.row_name,
