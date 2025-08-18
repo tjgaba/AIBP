@@ -89,3 +89,6 @@ const WEATHER_PARAMS = {
 };
 const CHAT_TOOLS = [{ type: "function", function: { name: "get_weather", parameters: WEATHER_PARAMS } }];
 const MESSAGES_TOOLS = [{ name: "get_weather", input_schema: WEATHER_PARAMS }];
+const RESPONSES_TOOLS = [{ type: "function", name: "get_weather", parameters: WEATHER_PARAMS }];
+
+// One Model per provider that reaches the upstream through the OpenAI bridge.
