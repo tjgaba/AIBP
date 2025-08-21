@@ -83,3 +83,7 @@ describe("dispatched provenance e2e: a pre-dispatch failure is not upstream heal
     // surfaces only when reqwest builds the request.
     const badUrlPk = await seed.createProviderKey({
       display_name: "dp-badurl-pk",
+      secret: "sk-mock",
+      api_base: "ht tp://not a url/v1",
+    });
+

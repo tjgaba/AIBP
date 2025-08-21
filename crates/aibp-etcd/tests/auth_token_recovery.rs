@@ -108,3 +108,7 @@ impl AuthEtcd {
             std::slice::from_ref(&self.url),
             prefix,
             Some(self.credentials()),
+            Some(Duration::from_secs(10)),
+            Some(Duration::from_secs(10)),
+        )
+        .await

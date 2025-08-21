@@ -60,3 +60,4 @@ case "$answer" in
 esac
 STUB
 
+# The stubbed curl serves registry tokens, manifests and cosign payloads.
