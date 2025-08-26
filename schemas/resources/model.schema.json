@@ -259,3 +259,5 @@
         },
         "type": {
           "allOf": [
+            {
+              "$ref": "#/definitions/HashOnType"

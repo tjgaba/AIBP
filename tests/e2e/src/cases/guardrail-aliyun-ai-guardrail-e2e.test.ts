@@ -156,3 +156,5 @@ describe("aliyun AI guardrail e2e: MultiModalGuard suggestion drives the verdict
   let aig: AigMock | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {

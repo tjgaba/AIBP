@@ -73,3 +73,7 @@ const STREAM_NO_USAGE = [
 ];
 
 async function postMessages(proxyUrl: string, model: string): Promise<Response> {
+  return fetch(`${proxyUrl}/v1/messages`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
