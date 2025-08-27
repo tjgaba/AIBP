@@ -241,3 +241,6 @@ async function startUpstream(): Promise<Upstream> {
     port: addr.port,
     received,
     close: () =>
+      new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  };
+}

@@ -80,3 +80,6 @@ async fn watch_stream_delivers_events_after_put() {
     match event.expect("watch error") {
         aibp_etcd::WatchEvent::Put(entry) => {
             assert_eq!(entry.key, test_key);
+            assert_eq!(entry.value, test_value);
+        }
+        other => panic!("expected Put, got {other:?}"),
