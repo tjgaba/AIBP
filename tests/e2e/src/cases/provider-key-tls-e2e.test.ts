@@ -79,3 +79,6 @@ function makeLeaf(name: string, ca: Ca): { key: string; cert: string } {
   const keyPath = join(dir, `${name}.key`);
   const csrPath = join(dir, `${name}.csr`);
   const certPath = join(dir, `${name}.crt`);
+  const extPath = join(dir, `${name}.ext`);
+  openssl(["genrsa", "-out", keyPath, "2048"]);
+  openssl(["req", "-new", "-key", keyPath, "-out", csrPath, "-subj", "/CN=127.0.0.1"]);

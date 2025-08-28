@@ -36,3 +36,7 @@ describe("invalid upstream config maps to 400 e2e", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+

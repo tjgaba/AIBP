@@ -41,3 +41,4 @@ const BUDGET_MS = 60_000;
 
 describe("log sink backpressure e2e: an unread log pipe does not stall requests", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
