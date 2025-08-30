@@ -179,3 +179,7 @@ pub struct ApiKey {
     /// Requests presenting an expired key are rejected with `401`.
     /// When omitted or set to `null`, the key never expires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+
+    /// Administratively disabled. A disabled key is rejected with `401`
+    /// until it is enabled again; the key itself is preserved. Treated
