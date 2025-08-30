@@ -42,3 +42,7 @@ function chunk(delta: Record<string, unknown>, finishReason?: string): string {
     model: "gemini-3.6-flash",
     object: "chat.completion.chunk",
   });
+}
+
+function toolCall(id: string, city: string) {
+  return {
