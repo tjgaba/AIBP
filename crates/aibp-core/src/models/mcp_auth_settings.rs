@@ -169,3 +169,6 @@ pub struct McpAnonymousAccess {
     /// no-credential request succeeds instead of producing the 401 that
     /// carries it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aggregate_entry: bool,
+}
+

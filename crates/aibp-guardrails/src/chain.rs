@@ -835,3 +835,5 @@ impl Guardrail for GuardrailChain {
                 .guardrail
                 .check_input(member_input(m, req, &narrowed))
                 .await;
+            record_execution(
+                self.recorders(),

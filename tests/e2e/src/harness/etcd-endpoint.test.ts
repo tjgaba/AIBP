@@ -45,3 +45,5 @@ describe("etcdEndpoint", () => {
       }
       const src = readFileSync(file, "utf8");
       return (
+        /process\.env\.AIBP_E2E_ETCD/.test(src) ||
+        /(?:127\.0\.0\.1|localhost|\[::1\]):(?:2379|238[0-2])\b/.test(src)
