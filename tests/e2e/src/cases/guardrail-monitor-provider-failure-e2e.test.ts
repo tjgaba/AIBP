@@ -66,3 +66,5 @@ async function startModerationMock(
       res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify({
+          Code: 200,
+          Data: {
