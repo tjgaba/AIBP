@@ -37,3 +37,4 @@ describe("awaitWindowHeadroom", () => {
     vi.setSystemTime(new Date("2026-01-01T00:00:55.000Z"));
 
     let settled = false;
+    const pending = awaitWindowHeadroom(10).then(() => {

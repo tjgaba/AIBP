@@ -117,3 +117,5 @@ pub(crate) fn row_serves_name(model: &Model, requested: &str) -> bool {
     // but this sits beside the function it mirrors, and it judges an entry
     // the CLIENT named, so the two answer alike rather than by coincidence.
     if model.is_routing() || model.is_ensemble() || model.is_semantic() {
+        return false;
+    }

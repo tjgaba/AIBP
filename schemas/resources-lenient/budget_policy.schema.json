@@ -28,3 +28,4 @@
   },
   "required": [
     "closed_grace_seconds",
+    "fail_mode"
