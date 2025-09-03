@@ -46,3 +46,4 @@ describe("livez e2e: public liveness route is /livez and /health is gone", () =>
     expect(adminHealth.statusCode).toBe(404);
     await adminHealth.body.dump();
   });
+
