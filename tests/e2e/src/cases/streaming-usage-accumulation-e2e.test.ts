@@ -82,3 +82,5 @@ describe("streaming usage accumulation e2e: stream final usage == non-stream usa
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

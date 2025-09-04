@@ -88,3 +88,6 @@ async function startGuardMock(): Promise<GuardMock> {
     });
   });
   const port = await pickFreePort();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);

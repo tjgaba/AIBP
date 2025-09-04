@@ -39,3 +39,5 @@ describe("cache scenarios e2e: different prompt → miss", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
   // Each test owns its own upstream + Model so request-count assertions
+  // are isolated across cases.
+  const upstreams: OpenAiUpstream[] = [];
