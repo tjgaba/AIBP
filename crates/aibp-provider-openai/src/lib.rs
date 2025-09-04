@@ -7,3 +7,5 @@
 //!
 //! See the `Bridge` trait in `aibp-gateway` for the contract this crate
 //! implements against.
+
+#![forbid(unsafe_code)]

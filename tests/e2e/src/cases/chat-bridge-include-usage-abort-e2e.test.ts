@@ -85,3 +85,7 @@ function startUpstream(): Server {
         return;
       }
       res.write(anthropicFrames());
+      if (target.includes("cut-error")) {
+        res.end(ANTHROPIC_ERROR);
+      } else {
+        stalled.push(res);
