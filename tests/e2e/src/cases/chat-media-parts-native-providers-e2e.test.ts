@@ -383,3 +383,5 @@ describe("chat media content parts → native provider media shapes", () => {
     });
     const viaResponses = await forwarded("/v1/responses", {
       model: "media-gemini",
+      input: [
+        {

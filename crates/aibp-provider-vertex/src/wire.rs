@@ -30,3 +30,6 @@ mod tests {
         // to inject either of these.
         let reserved = reserved_query_params();
         assert!(reserved.contains(&"alt"));
+        assert!(reserved.contains(&"key"));
+        assert!(reserved.contains(&"access_token"));
+    }
