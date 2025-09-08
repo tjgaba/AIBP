@@ -70,3 +70,7 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
   const getVideo = async (id: string, suffix = "") =>
     fetch(`${app!.proxyUrl}/v1/videos/${id}${suffix}`, {
       method: "GET",
+      headers: { authorization: headers.authorization },
+      redirect: "manual",
+    });
+
