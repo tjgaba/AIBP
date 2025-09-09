@@ -29,3 +29,7 @@ export async function startMockDatadog(): Promise<MockDatadog> {
       res.statusCode = 202;
       res.end();
     });
+  });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
