@@ -389,3 +389,5 @@ async fn dispatch(
                 model = %model_name,
                 reason = %reason,
                 "guardrail blocked /v1/images/generations request",
+            );
+            return Err(crate::error::guardrail_block_error(

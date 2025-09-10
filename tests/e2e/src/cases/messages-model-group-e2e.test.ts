@@ -132,3 +132,7 @@ describe("model group via passthrough endpoints e2e (#471)", () => {
     await seed.createModel({
       display_name: displayName,
       provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
+  }

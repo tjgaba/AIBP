@@ -175,3 +175,5 @@ impl SnapshotCache {
                 got = cached.version,
                 want = FORMAT_VERSION,
                 "snapshot cache format mismatch; ignoring",
+            );
+            return None;
