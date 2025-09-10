@@ -38,3 +38,5 @@ function startUpstream(received: Received[]): Server {
               code: null,
             },
           }),
+        );
+        return;
