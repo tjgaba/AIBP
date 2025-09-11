@@ -67,3 +67,7 @@ async function startCountingUpstream(): Promise<CountingUpstream> {
   const port = await pickFreePort();
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    connections: () => connections,
+    close: () =>
+      new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),

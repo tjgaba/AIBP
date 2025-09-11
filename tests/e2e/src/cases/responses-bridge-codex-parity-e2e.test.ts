@@ -174,3 +174,4 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
       choices: [
         { index: 0, message: { role: "assistant", content: null, tool_calls: [SPAWN_CALL] }, finish_reason: "tool_calls" },
       ],
+      usage: USAGE,
