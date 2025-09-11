@@ -73,3 +73,6 @@ const FLOAT_RESPONSE = {
     {
       index: 0,
       object: "embedding",
+      embedding: FLOAT_VECTOR,
+    },
+  ],

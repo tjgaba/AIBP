@@ -210,3 +210,4 @@ describe("trace hierarchy e2e (AIBP-Cloud#1279)", () => {
         strategy: "failover",
         targets: [
           { model: "trace-hier-primary" },
+          { model: "trace-hier-secondary" },
