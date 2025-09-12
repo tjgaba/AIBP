@@ -68,3 +68,6 @@ resources_file: "$OUT/resources.yaml"
 proxy:
   addr: "0.0.0.0:$GW_PORT"
 admin:
+  admin_keys:
+    - "aibp-admin-dummy"
+EOF

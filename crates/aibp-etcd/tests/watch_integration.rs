@@ -83,3 +83,7 @@ async fn watch_stream_delivers_events_after_put() {
             assert_eq!(entry.value, test_value);
         }
         other => panic!("expected Put, got {other:?}"),
+    }
+
+    // Cleanup
+    writer

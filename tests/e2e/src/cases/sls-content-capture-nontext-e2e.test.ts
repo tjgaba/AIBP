@@ -80,3 +80,4 @@ describe("sls content capture e2e (#700): embeddings / rerank / images / audio",
         usage: { total_tokens: 6 },
       },
     });
+    imagesUpstream = await startOpenAiUpstream({
