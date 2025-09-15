@@ -118,3 +118,5 @@
           "description": "Operator-facing label, surfaced in logs and dashboard lists. The etcd key UUID is the resource identity.",
           "maxLength": 120,
           "minLength": 1,
+          "type": "string"
+        },
