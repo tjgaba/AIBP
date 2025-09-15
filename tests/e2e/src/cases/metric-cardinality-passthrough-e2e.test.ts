@@ -35,3 +35,5 @@ describe("metric label cardinality for passthrough (#451)", () => {
     }
 
     // No Authorization header — these are unauthenticated requests.
+    for (let i = 0; i < 25; i++) {
+      await fetch(`${app.proxyUrl}/passthrough/openai/unique-path-${i}/sub-${i}`, {

@@ -346,3 +346,4 @@ impl From<EmbedFailure> for EmbedError {
         }
     }
 }
+

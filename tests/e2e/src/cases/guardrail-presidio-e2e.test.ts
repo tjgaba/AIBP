@@ -118,3 +118,6 @@ async function startPresidioMock(): Promise<PresidioMock> {
           entity_type: string;
           start: number;
           end: number;
+        }>;
+        // Apply spans end→start so earlier offsets stay valid.
+        let out = text;
