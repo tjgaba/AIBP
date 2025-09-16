@@ -112,3 +112,4 @@ describe("mcp mask write-back e2e: /mcp", () => {
     args: Record<string, unknown>,
   ): Promise<RpcReply> => {
     await post(app, {
+      jsonrpc: "2.0",

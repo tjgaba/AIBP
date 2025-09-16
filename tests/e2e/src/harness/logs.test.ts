@@ -50,3 +50,7 @@ test("a line already in the output is returned on the first read", async () => {
  */
 test("a half-delivered line is not matched until the rest of it arrives", async () => {
   let tail = "";
+  const app = fakeApp(() => `boot line\nproxy request completed request_id="r1"${tail}`);
+  await expect(
+    waitForLogLine(app, (l) => l.includes('request_id="r1"'), "the completion line", 150),
+  ).rejects.toThrow(/timed out/);

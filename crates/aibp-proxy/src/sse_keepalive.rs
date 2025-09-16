@@ -41,3 +41,7 @@ pub(crate) fn interval() -> Option<Duration> {
 /// heartbeat comment instead of nothing. `None` returns a pass-through.
 ///
 /// Only for streams the client parses as `text/event-stream`; injecting a
+/// comment into an opaque binary passthrough (audio, images) would corrupt
+/// it.
+///
+/// Unlike [`crate::stream_timeout::with_read_timeout_bytes`], which ends
