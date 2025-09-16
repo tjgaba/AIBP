@@ -207,3 +207,7 @@ pub(crate) fn apply_tls(
 /// message followed by every distinct `source()` cause, with credentials
 /// stripped from any embedded URL.
 ///
+/// reqwest's own `Display` stops at "error sending request for url (…)",
+/// which is identical for a DNS failure, a refused connection, a TLS
+/// handshake error, and a pooled connection the far end already closed.
+/// The causes below it are what name the actual fault, e.g.
