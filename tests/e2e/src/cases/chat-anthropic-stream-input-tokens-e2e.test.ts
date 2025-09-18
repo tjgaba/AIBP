@@ -59,3 +59,7 @@ describe("/v1/chat/completions anthropic streaming input tokens (#450)", () => {
     upstream = await startOpenAiUpstream({ streamEvents: STREAM_EVENTS, eventDelayMs: 2 });
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
+      display_name: "chat-anth-stream-pk",
+      provider: "anthropic",
+      adapter: "anthropic",

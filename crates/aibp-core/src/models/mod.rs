@@ -51,3 +51,6 @@ pub use budget::{
     Budget, BudgetExhausted, BudgetFailMode, BudgetMemberExhausted, BudgetPeriod, BudgetPolicy,
     BudgetReason, BudgetScope, BudgetTag,
 };
+pub use cache_policy::{AppliesTo, CacheBackend, CachePolicy, CacheScope, SemanticCacheConfig};
+pub use claim_mapping::{ClaimMapping, ClaimMatch, ClaimMatchOp, ClaimResolve};
+pub use embedding::EmbeddingConfig;

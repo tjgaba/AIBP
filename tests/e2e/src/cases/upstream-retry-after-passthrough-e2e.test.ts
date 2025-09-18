@@ -28,3 +28,5 @@ describe("upstream 429 Retry-After passthrough e2e", () => {
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
