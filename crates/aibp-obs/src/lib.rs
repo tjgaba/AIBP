@@ -89,3 +89,4 @@ pub enum ObsError {
 /// `lofty` is the audio-metadata reader behind the transcription duration
 /// probe (`aibp-proxy::audio`). Every real mp3 upload logs one or more
 /// parse observations at WARN — `Chunk exceeds reader size, stopping`,
+/// `MPEG: Using bitrate to estimate duration` — that describe the

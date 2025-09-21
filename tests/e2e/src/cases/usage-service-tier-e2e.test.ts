@@ -88,3 +88,7 @@ function chatStream(tier: string): string[] {
   ];
 }
 
+function responsesObject(tier: string, status: string, withUsage: boolean): Record<string, unknown> {
+  return {
+    id: "resp_tier",
+    object: "response",
