@@ -136,3 +136,5 @@ pub struct PassthroughRoute {
     /// A route forwards the caller's headers by default, so this field
     /// only matters for the ones it removes: the ProviderKey's
     /// `strip_headers` under `credential_mode: inject`, and the slot the
+    /// gateway consumed to authenticate the caller. Naming `authorization`
+    /// under `auth_mode: gateway_key` therefore puts the caller's own

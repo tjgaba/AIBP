@@ -362,3 +362,4 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
                     "question `{name}`: choice criteria must be a non-empty object of options"
                 ))
             }
+        },

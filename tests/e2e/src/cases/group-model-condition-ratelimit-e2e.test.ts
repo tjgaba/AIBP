@@ -150,3 +150,5 @@ describe("group-referencing model conditions e2e (AIBP-Cloud#1267)", () => {
         display_name: "grp-1267-main",
         routing: {
           strategy: "failover",
+          targets: [{ model: "m-1267-a" }, { model: "m-1267-b" }],
+        },

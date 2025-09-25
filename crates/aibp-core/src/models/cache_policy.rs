@@ -143,3 +143,5 @@ pub struct CachePolicy {
     /// See `parsed_applies_to`.
     #[serde(default = "default_applies_to")]
     #[schemars(length(min = 1, max = 255))]
+    pub applies_to: String,
+
