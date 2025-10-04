@@ -480,3 +480,6 @@ pub(crate) fn metric_model_label_pair<'a>(
         || snap.models.get_by_name(model_name).is_some()
     {
         return (Cow::Borrowed(model_name), Cow::Borrowed(upstream_model));
+    }
+    match crate::model_resolve::wildcard_row_identity(snap, model_name) {
+        Some((row, template)) => (Cow::Owned(row), Cow::Owned(template)),

@@ -85,3 +85,5 @@ pub async fn run_background_model_check_once(
 }
 
 async fn run_one(
+    snapshot: Arc<AibpSnapshot>,
+    hub: Arc<Hub>,

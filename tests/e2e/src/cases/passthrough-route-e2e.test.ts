@@ -317,3 +317,5 @@ describe("passthrough-route e2e: explicit routes, BYO credentials, unclaimed pat
   test("anthropic inject shape: x-api-key + anthropic-version, no Bearer", async (ctx) => {
     if (!etcdReachable || !app || !seed) {
       ctx.skip();
+      return;
+    }
