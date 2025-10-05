@@ -44,3 +44,7 @@ models:
 api_keys:
   - display_name: smoke-caller
     key_hash: ${CALLER_KEY_HASH}
+    allowed_models: ["smoke-gpt"]
+`;
+}
+

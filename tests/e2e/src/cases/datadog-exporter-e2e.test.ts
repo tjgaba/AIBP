@@ -106,3 +106,5 @@ async function startMockDatadog(): Promise<MockDatadog> {
           path,
           headers: req.headers,
           logs,
+          bodyText,
+        });
