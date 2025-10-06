@@ -1561,3 +1561,6 @@ pub fn a2a_agent_root_schema() -> Value {
 }
 
 fn title_single_value_enum_variants(
+    defs: &mut serde_json::Map<String, Value>,
+    schema_name: &str,
+    titles: &[(&str, &str)],

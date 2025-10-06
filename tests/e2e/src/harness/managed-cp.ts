@@ -38,3 +38,6 @@ export interface MockControlPlane {
   close(): Promise<void>;
 }
 
+function openssl(args: string[], cwd: string): void {
+  execFileSync("openssl", args, { cwd, stdio: "pipe" });
+}

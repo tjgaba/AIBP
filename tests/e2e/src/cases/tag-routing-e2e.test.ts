@@ -53,3 +53,7 @@ describe("tag/metadata conditional routing e2e", () => {
   });
 
   afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
+
