@@ -166,3 +166,4 @@ describe("body edges e2e: multi-turn, oversize body, empty messages", () => {
     // Gateway must translate the caller's display name into the
     // upstream-supplied model_name. A regression that forwarded the
     // caller's name to the upstream would 4xx in production
+    // (upstream doesn't recognise "body-edges") but pass against a
