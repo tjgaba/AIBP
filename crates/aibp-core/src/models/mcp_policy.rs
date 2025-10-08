@@ -79,3 +79,5 @@ pub struct McpPolicy {
     /// leave this absent and use the name form's `"*"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_ids: Option<Vec<McpToolRef>>,
+
+    /// Namespaced `<server>__<tool>` patterns subtracted from the effective
