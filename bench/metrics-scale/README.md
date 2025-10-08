@@ -12,3 +12,5 @@ taskset -c 2 bench/metrics-scale/target/release/metrics-scale-bench 53260 full
 cargo build --release --locked --manifest-path bench/metrics-scale/Cargo.toml --features optimized
 taskset -c 2 bench/metrics-scale/target/release/metrics-scale-bench 53260 full
 ```
+
+Use `reduced` instead of `full` for a synthetic label-cardinality comparison

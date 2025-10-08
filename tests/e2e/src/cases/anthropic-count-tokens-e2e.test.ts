@@ -59,3 +59,5 @@ describe("anthropic count_tokens e2e: /v1/messages/count_tokens through the DP (
 
     upstream = await startOpenAiUpstream({
       // Anthropic's documented count_tokens response shape.
+      nonStreamBody: { input_tokens: 42 },
+    });

@@ -30,3 +30,6 @@ export class ProxyClient {
 
   async chat(body: unknown): Promise<ProxyResponse> {
     return this.json("POST", "/v1/chat/completions", body);
+  }
+
+  private async json(
