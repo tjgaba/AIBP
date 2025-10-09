@@ -24,3 +24,5 @@ async function boot(
   extraEnv: Record<string, string> = {},
 ): Promise<{ code: number | null; logs: string }> {
   const dir = await mkdtemp(join(tmpdir(), "aibp-cfg-keypath-"));
+  try {
+    const cfgPath = join(dir, "config.yaml");

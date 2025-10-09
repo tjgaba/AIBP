@@ -95,3 +95,6 @@ pub struct ClaimMapping {
 
     /// Whether the mapping participates in evaluation. A disabled
     /// mapping is kept but skipped. Treated as `true` when omitted.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+
