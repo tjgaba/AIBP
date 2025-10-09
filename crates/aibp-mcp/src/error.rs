@@ -40,3 +40,6 @@ impl McpError {
     /// the upstream rejected the previous token with a `401` and it was the
     /// re-exchange that failed.
     pub(crate) fn after_upstream_contact(self) -> Self {
+        match self {
+            McpError::TokenExchange(error) => McpError::TokenExchange(TokenExchangeError {
+                reached_upstream: true,

@@ -154,3 +154,4 @@ fn strict_rejects_dead_knobs_per_kind_but_lenient_loads_them() {
     let cases = [
         (
             "routing + top-level retries",
+            json!({
