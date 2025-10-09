@@ -92,3 +92,7 @@ const anthropicStream = (blocks: Array<{ kind: "thinking" | "text"; deltas: stri
       role: "assistant",
       content: [],
       model: "claude-3-5-haiku-20241022",
+      stop_reason: null,
+      usage: { input_tokens: 5, output_tokens: 1 },
+    },
+  }),

@@ -79,3 +79,5 @@ const STREAM_EVENTS = [
     index: 0,
     delta: { type: "text_delta", text: "hello from cache" },
   }),
+  JSON.stringify({
+    type: "message_delta",
