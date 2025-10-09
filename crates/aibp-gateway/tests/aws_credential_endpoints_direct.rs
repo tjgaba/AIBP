@@ -76,3 +76,4 @@ fn imds(line: &str) -> (&'static str, Vec<(&'static str, &'static str)>, String)
             "200 OK",
             vec![("x-aws-ec2-metadata-token-ttl-seconds", "21600")],
             "imds-token".into(),
+        );
