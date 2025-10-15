@@ -145,3 +145,4 @@ pub struct CachePolicy {
     #[schemars(length(min = 1, max = 255))]
     pub applies_to: String,
 
+    /// Scopes the policy to one model, named by resource id. Present, it

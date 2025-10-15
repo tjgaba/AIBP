@@ -270,3 +270,6 @@ impl Drop for Reservation {
             return;
         }
         self.store.release(&self.key, &self.member);
+    }
+}
+
