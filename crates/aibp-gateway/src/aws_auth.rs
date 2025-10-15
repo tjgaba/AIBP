@@ -145,3 +145,7 @@ pub fn resolve(spec: &AwsAuthSpec) -> AwsAuth {
             let mut providers = PROVIDERS
                 .get_or_init(Default::default)
                 .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(provider) = providers.get(spec) {
+                return AwsAuth::SigV4(provider.clone());
+            }

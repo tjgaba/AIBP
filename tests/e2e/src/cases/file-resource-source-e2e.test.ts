@@ -178,3 +178,6 @@ describe("file resource source: smoke + read-only admin surface", () => {
   test("admin surface is read-only: reads serve the file contents, writes answer 405, rotate 404", async () => {
     if (!app) throw new Error("setup failed");
     const auth = { authorization: `Bearer ${app.adminKey}` };
+
+    // GET list works and reflects the file.
+    const listRes = await fetch(`${app.adminUrl}/admin/v1/models`, { headers: auth });

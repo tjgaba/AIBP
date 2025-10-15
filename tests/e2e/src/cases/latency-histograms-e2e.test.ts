@@ -119,3 +119,7 @@ describe("latency histograms e2e: bucketed TTFT + e2e latency (#1011)", () => {
           usage: { prompt_tokens: 11, completion_tokens: 5, total_tokens: 16 },
         }),
         "[DONE]",
+      ],
+      firstEventDelayMs: 25,
+    });
+    failUpstream = await startOpenAiUpstream({
