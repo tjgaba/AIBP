@@ -110,3 +110,5 @@ describe("a usage event for every request", () => {
       provider: "cohere",
       adapter: "openai",
       api_base: cohere.baseUrl,
+    });
+    await seed.createModel({

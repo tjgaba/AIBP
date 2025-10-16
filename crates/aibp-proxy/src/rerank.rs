@@ -459,3 +459,7 @@ async fn dispatch(
                 // this surface — routing a Model with one of those providers
                 // here would silently 404 upstream, so reject explicitly at
                 // the gateway boundary (parallel to `/v1/responses` §4.6).
+                //
+                // Voyage AI is intentionally NOT in this set despite also
+                // having `/v1/rerank` — Voyage uses `top_k` (not `top_n`) on
+                // request and `data` (not `results`) on response, so it
