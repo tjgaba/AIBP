@@ -807,3 +807,5 @@ async fn dispatch(
     // HTTP status, which is where an MCP client looks for a sign-in
     // challenge. The opening request — `initialize`, or `server/discover`
     // for a handshake-free client — reaches no upstream on its own, so the
+    // exchange is run for it here; every later operation records its
+    // failure for the check after the transport ran. The aggregated

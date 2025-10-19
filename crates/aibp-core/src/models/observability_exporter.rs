@@ -187,3 +187,4 @@ pub struct ObjectStoreConfig {
     #[schemars(length(min = 1))]
     pub bucket: String,
 
+    /// Key prefix the partition path is appended to, e.g. `ai-gateway`.

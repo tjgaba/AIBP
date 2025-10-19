@@ -175,3 +175,6 @@ const UPSTREAMS: Record<string, OpenAiUpstreamOptions> = {
         { index: 0, message: { role: "assistant", content: null, tool_calls: [SPAWN_CALL] }, finish_reason: "tool_calls" },
       ],
       usage: USAGE,
+    },
+  },
+  "parity-namespace-call-stream": {
