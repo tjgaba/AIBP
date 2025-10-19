@@ -70,3 +70,4 @@ async function send(
     headers: { ...headers, "content-type": "application/json" },
     body: method === "GET" ? undefined : "{}",
   });
+  await res.text();
