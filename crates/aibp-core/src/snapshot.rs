@@ -112,3 +112,6 @@ impl<T: Resource> ResourceTable<T> {
     /// that keys on it rebuilds when — and only when — the rows it reads
     /// actually changed.
     ///
+    /// **Key derived caches on this, never on
+    /// [`SnapshotHandle::version`].** The snapshot version moves on every
+    /// published write of any kind, so keying on it makes an API-key edit

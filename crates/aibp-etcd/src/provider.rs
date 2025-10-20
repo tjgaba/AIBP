@@ -42,3 +42,4 @@ pub enum WatchEvent {
 pub enum ProviderError {
     #[error("etcd connection failed: {0}")]
     Connect(String),
+    /// etcd answered and refused the connection — wrong credentials, a
