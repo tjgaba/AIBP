@@ -429,3 +429,5 @@ struct EmbedDispatchSuccess {
     /// provider that legitimately reports zero tokens on a 200 (empty
     /// input, special billing convention) still gets emitted — the
     /// "no upstream call" channel must not piggyback on a numeric
+    /// sentinel that real responses could also produce.
+    upstream_called: bool,

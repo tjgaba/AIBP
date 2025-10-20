@@ -311,3 +311,5 @@ describe("function calling on Vertex's native Gemini wire", () => {
     const deltas = frames.flatMap((f) => f.choices?.[0]?.delta?.tool_calls ?? []);
     const byIndex = new Map<number, { name: string; args: string; ids: string[] }>();
     for (const d of deltas) {
+      expect(typeof d.index).toBe("number");
+      const entry = byIndex.get(d.index) ?? { name: "", args: "", ids: [] };
