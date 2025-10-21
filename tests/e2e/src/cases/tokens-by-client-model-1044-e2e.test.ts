@@ -111,3 +111,5 @@ describe("aibp_llm_tokens_by_client_total model label (AIBP-Cloud#1044)", () => 
     const pkA = await seed.createProviderKey({
       display_name: "cm1044-pk-a",
       secret: "sk-mock",
+      api_base: `${nonStreamUpstream.baseUrl}/v1`,
+    });

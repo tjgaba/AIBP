@@ -214,3 +214,4 @@ pub fn rewrite_string_values(
             at,
             kind: SpliceErrorKind::Invalid,
         })
+    };
