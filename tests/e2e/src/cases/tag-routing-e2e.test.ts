@@ -57,3 +57,6 @@ describe("tag/metadata conditional routing e2e", () => {
     await Promise.all(upstreams.map((u) => u.close()));
   });
 
+  async function createOpenAiModel(
+    displayName: string,
+    upstream: OpenAiUpstream,

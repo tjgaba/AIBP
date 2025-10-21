@@ -208,3 +208,7 @@ describe("oauth2_token_exchange (entra_obo) e2e", () => {
   let jwt2 = "";
   let jwt3 = "";
 
+  const initialize = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",

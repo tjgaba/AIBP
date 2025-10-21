@@ -75,3 +75,6 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
   };
 }
 
+async function waitFor<T>(probe: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 20_000;
+  for (;;) {

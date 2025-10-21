@@ -237,3 +237,4 @@ impl TextModerationGuardrail {
         if !matches!(failure.failure, AcsFailure::ConfigError) {
             tracing::warn!(
                 guardrail_name = %self.row_name,
+                failure = ?failure.failure,
