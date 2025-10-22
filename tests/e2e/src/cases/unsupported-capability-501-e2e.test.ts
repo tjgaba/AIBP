@@ -64,3 +64,4 @@ describe("unsupported capability e2e: an adapter that lacks the operation answer
       adapter: "anthropic",
     });
     await seed.createModel({
+      display_name: CHAT_ONLY,

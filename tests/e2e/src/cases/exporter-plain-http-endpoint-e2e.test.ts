@@ -84,3 +84,7 @@ async function chat(app: SpawnedApp): Promise<string> {
   });
   await res.arrayBuffer();
   expect(res.status).toBe(200);
+  const requestId = res.headers.get("x-aibp-request-id") ?? "";
+  expect(requestId).not.toBe("");
+  return requestId;
+}
