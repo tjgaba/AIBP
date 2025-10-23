@@ -39,3 +39,5 @@ describe("/v1/messages output guardrail (#448)", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     // OpenAI-provider model → /v1/messages takes the cross-provider path
+    // (Anthropic protocol translated to the OpenAI bridge).
+    await seed.createModel({

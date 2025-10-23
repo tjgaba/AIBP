@@ -47,3 +47,6 @@ describe("livez e2e: public liveness route is /livez and /health is gone", () =>
     await adminHealth.body.dump();
   });
 
+  test("admin /admin/v1/health reports an aggregate status (#618)", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();

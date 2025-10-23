@@ -168,3 +168,6 @@ interface SseEvent {
 }
 
 function parseAnthropicSse(raw: string): SseEvent[] {
+  const events: SseEvent[] = [];
+  for (const frame of raw.split("\n\n")) {
+    const lines = frame.split("\n");

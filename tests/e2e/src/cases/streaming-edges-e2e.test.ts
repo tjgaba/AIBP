@@ -66,3 +66,5 @@ describe("streaming edges e2e: client abort mid-stream", () => {
 
   afterAll(async () => {
     await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
