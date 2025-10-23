@@ -76,3 +76,4 @@ describe("etcd credentials: unreachable is waited out, refused is not", () => {
   const apps: SpawnedApp[] = [];
   const relays: EtcdRelay[] = [];
 
+  beforeAll(async () => {

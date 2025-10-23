@@ -116,3 +116,6 @@ async fn stub_mcp(
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": "stub", "version": "0.0.0" },
                     });
+                    if stateful {
+                        (
+                            [

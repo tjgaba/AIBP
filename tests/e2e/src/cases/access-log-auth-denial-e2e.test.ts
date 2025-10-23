@@ -71,3 +71,4 @@ async function send(
     body: method === "GET" ? undefined : "{}",
   });
   await res.text();
+  return { status: res.status, id: res.headers.get("x-aibp-request-id") ?? "" };
