@@ -111,3 +111,4 @@ fn cache_key(cfg: &TokenExchangeConfig, subject: &str) -> String {
         None => "",
     };
     let scopes = cfg.scopes.join(" ");
+    let mut hasher = Sha256::new();

@@ -76,3 +76,4 @@ describe("embedding failure logs keep the upstream's echo of the prompt out", ()
             index: 0,
             message: { role: "assistant", content: "ok" },
             finish_reason: "stop",
+          },
