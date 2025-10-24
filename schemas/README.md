@@ -60,3 +60,6 @@ Four top-level resources intentionally **omit**
   field is rejected rather than dropped. On the read path they open like
   every other closure (see `resources-lenient/` below); the tolerance is
   not silent there because serde cannot report ignored fields inside a
+  tagged union, so the loader takes this resource's unknown-field report
+  from the strict schema instead (`unknown_field_paths`).
+

@@ -84,3 +84,6 @@ describe("Anthropic Messages → OpenAI upstream: effort tier reaches the upstre
     // whole seed set is in the snapshot. Gating on a `/v1/messages`
     // call instead would fail by timeout rather than by assertion when
     // the translation under test breaks.
+    const proxy = new ProxyClient(app.proxyUrl, ANTHROPIC_IN_PLAINTEXT);
+    await waitConfigPropagation(
+      async () => (await proxy.listModels()).status === 200,
