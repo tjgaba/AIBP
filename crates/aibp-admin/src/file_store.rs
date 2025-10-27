@@ -35,3 +35,4 @@ impl FileManagedStore {
         table: fn(&AibpSnapshot) -> &ResourceTable<T>,
         id: &str,
     ) -> Option<ResourceEntry<T>> {
+        table(&self.snapshot.load())

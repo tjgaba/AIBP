@@ -797,3 +797,4 @@ pub async fn speech(
                 &api_key_id,
                 &client,
                 &crate::usage_attr::applied_guardrails(&audit),
+                &routing.attempts,
