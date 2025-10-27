@@ -64,3 +64,4 @@
     "RoutingStrategy": {
       "oneOf": [
         {
+          "description": "Smooth weighted round-robin over target `weight`s. Equal (or absent) weights degrade to a plain declaration-order cycle.",

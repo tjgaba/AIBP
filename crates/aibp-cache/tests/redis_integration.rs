@@ -118,3 +118,6 @@ async fn put_then_get_preserves_null_content_through_cache() {
 }
 
 #[tokio::test]
+async fn ttl_eviction_drops_entry_after_window() {
+    let Some(url) = redis_url() else {
+        eprintln!("skipping: CACHE_TEST_REDIS_URL not set");

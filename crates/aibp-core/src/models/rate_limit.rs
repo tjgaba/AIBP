@@ -54,3 +54,6 @@ impl RateLimit {
             && self.rpd.is_none()
             && self.concurrency.is_none()
     }
+}
+
+/// Limits for one API key's calls to one MCP server
