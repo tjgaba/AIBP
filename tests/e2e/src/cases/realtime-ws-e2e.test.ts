@@ -148,3 +148,6 @@ async function startDroppingUpstream(): Promise<{
     received,
     close: () =>
       new Promise<void>((resolve, reject) =>
+        wss.close((e) => (e ? reject(e) : resolve())),
+      ),
+  };
