@@ -70,3 +70,6 @@ impl ExporterPipelines {
     /// True when no pipeline is running.
     pub fn is_empty(&self) -> bool {
         self.running.lock().is_empty()
+    }
+
+    /// Resolve the pipeline handle for exporter `key`, lazily starting it via
