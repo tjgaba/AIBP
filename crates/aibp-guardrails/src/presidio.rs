@@ -265,3 +265,6 @@ impl PresidioGuardrail {
             if crate::too_large::body_says_too_large(&response_body) {
                 return Err(clock.fail(PresidioFailure::TooLarge));
             }
+            return Err(clock.fail(PresidioFailure::ConfigError));
+        }
+        match clock.within(resp.json()).await {
