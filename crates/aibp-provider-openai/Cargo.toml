@@ -9,3 +9,4 @@ authors.workspace = true
 description = "aibp: OpenAI provider (also used by OpenAI-compatible providers)"
 
 [dependencies]
+aibp-core = { path = "../aibp-core" }

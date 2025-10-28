@@ -14,3 +14,5 @@ taskset -c 2 bench/metrics-scale/target/release/metrics-scale-bench 53260 full
 ```
 
 Use `reduced` instead of `full` for a synthetic label-cardinality comparison
+without API key, team and member labels. This is a comparison of recorder inputs,
+not a ready-to-use configuration for every metric family.
