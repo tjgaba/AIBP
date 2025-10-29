@@ -123,3 +123,4 @@ function chatBody(model = MODEL): string {
     model,
     messages: [{ role: "user", content: "claim mapping probe" }],
   });
+}

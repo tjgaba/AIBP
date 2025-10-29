@@ -102,3 +102,4 @@ impl Phase {
 }
 
 /// Emit a cancelled request's usage events. Called once, from
+/// `ClientCancelGuard::drop`.

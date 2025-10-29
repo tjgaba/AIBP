@@ -41,3 +41,6 @@ describe("a deleted or disabled exporter's pipeline is stopped (#954)", () => {
     if (!etcdReachable) return;
     upstream = await startOpenAiUpstream();
   });
+
+  afterAll(async () => {
+    await app?.exit();

@@ -53,3 +53,7 @@ impl<T> ResourceEntry<T> {
             id: id.into(),
             value,
             revision,
+        }
+    }
+}
+
