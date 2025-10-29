@@ -113,3 +113,4 @@ const CASES: Case[] = [
             input_tokens_details: { image_tokens: 896, text_tokens: 7 },
             output_tokens: 3,
             total_tokens: 906,
+          },

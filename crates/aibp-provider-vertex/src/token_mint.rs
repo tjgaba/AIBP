@@ -110,3 +110,6 @@ impl ServiceAccountKey {
             &self.typ,
             &self.private_key,
             &self.client_email,
+            &self.token_uri,
+        ])
+    }
