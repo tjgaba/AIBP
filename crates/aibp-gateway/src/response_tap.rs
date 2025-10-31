@@ -92,3 +92,7 @@ pub struct UpstreamResponseCapture {
     pub request_id: String,
 }
 
+impl UpstreamResponseCapture {
+    pub fn is_empty(&self) -> bool {
+        self.headers.is_empty() && self.request_id.is_empty()
+    }

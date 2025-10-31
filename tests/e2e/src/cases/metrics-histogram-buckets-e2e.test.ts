@@ -85,3 +85,6 @@ async function scrapeBothSeries(app: SpawnedApp): Promise<string> {
     expect(res.status).toBe(200);
     const body = await res.text();
     const ready = edgesOf(body, E2E_SERIES).length > 0 && edgesOf(body, TTFT_SERIES).length > 0;
+    if (ready || Date.now() > deadline) return body;
+    await new Promise((r) => setTimeout(r, 100));
+  }

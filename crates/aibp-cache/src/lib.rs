@@ -26,3 +26,5 @@
 #![deny(rust_2018_idioms)]
 
 mod cache;
+mod key;
+mod memory;
