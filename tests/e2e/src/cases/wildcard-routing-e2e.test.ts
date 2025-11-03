@@ -62,3 +62,6 @@ describe("wildcard (provider/*) model routing e2e", () => {
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["*"],
     });
+    await seed.createApiKey({
+      key_hash: SCOPED_KEY_HASH,
+      allowed_models: ["vendor-a/*"],

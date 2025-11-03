@@ -96,3 +96,6 @@ const RESPONSES_EVENTS = [
   JSON.stringify({
     type: "response.completed",
     response: {
+      id: "resp-side",
+      status: "completed",
+      model: "gpt-4o-mini",
