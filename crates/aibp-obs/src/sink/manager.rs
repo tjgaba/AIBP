@@ -73,3 +73,6 @@ impl ExporterPipelines {
     }
 
     /// Resolve the pipeline handle for exporter `key`, lazily starting it via
+    /// `build` on first sighting — or rebuilding it (stop old, start new) when
+    /// `fingerprint` changed (the exporter's config was updated). `build` runs
+    /// only when a (re)start is needed; an unchanged exporter just returns its

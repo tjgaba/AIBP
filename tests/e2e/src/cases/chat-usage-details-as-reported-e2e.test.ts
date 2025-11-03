@@ -61,3 +61,5 @@ function upstreamReporting(usage: Record<string, unknown>, stream: boolean) {
       chunk({ choices: [], usage }),
       "[DONE]",
     ],
+  });
+}

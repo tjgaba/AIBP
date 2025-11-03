@@ -36,3 +36,4 @@ impl CacheOutcome {
 
 #[async_trait]
 pub trait Cache: Send + Sync + 'static {
+    async fn get(&self, key: &str) -> Result<Option<ChatResponse>, CacheError>;
