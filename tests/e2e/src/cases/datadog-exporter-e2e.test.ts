@@ -108,3 +108,4 @@ async function startMockDatadog(): Promise<MockDatadog> {
           logs,
           bodyText,
         });
+      }

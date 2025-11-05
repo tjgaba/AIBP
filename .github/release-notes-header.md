@@ -19,3 +19,6 @@ __ROLLING_TAGS__
 
 <!-- ─────────────────────────────────────────────────────────────────────────
      RELEASE NOTES — polish this section before publishing, then delete this
+     comment. Full house style + examples: RELEASING.md §2.
+
+     1. Headline (optional, one line) — the story of the release, if it has one.

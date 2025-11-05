@@ -28,3 +28,5 @@
 mod cache;
 mod key;
 mod memory;
+#[cfg(feature = "redis")]
+mod redis;
