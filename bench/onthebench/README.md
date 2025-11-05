@@ -34,3 +34,5 @@ Replicates the published onthebench setup (https://onthebench.ai/gateways/perfor
   new id instead of new bytes under the old one — and verifies its sha256, so
   a re-provisioned rig either runs the byte-identical instrument or fails
   loudly. The pinned build is upstream commit
+  `2d209e76ba336c3478d3754e2bcd245b663459a3` (2026-09-21); the
+  api7/aibp#891 / #902 tables used the earlier `f3adbb13` build

@@ -215,3 +215,7 @@ pub fn rewrite_string_values(
             kind: SpliceErrorKind::Invalid,
         })
     };
+
+    // `true` → the loop continues at a VALUE position; `false` → the
+    // value just ended and the closer/comma logic below runs.
+    'value: loop {
