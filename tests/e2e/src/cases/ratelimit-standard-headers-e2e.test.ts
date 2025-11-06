@@ -87,3 +87,5 @@ async function rawChat(
  * the refusing dimension actually has.
  */
 function expectStandardHeaders(
+  res: RawResponse,
+  expected: { limit: number; scope: string },

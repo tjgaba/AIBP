@@ -36,3 +36,6 @@ Replicates the published onthebench setup (https://onthebench.ai/gateways/perfor
   loudly. The pinned build is upstream commit
   `2d209e76ba336c3478d3754e2bcd245b663459a3` (2026-09-21); the
   api7/aibp#891 / #902 tables used the earlier `f3adbb13` build
+  (`engine-v1`), so compare across the two pins with care.
+- **Default shipped config** — a setting may appear only if the process cannot
+  run the benchmark without it. The full claim set (in `run-baseline.sh`):
