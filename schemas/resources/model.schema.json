@@ -263,3 +263,4 @@
               "$ref": "#/definitions/HashOnType"
             }
           ],
+          "description": "Which request attribute supplies the hash key."

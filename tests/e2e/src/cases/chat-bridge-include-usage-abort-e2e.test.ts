@@ -89,3 +89,6 @@ function startUpstream(): Server {
         res.end(ANTHROPIC_ERROR);
       } else {
         stalled.push(res);
+      }
+    });
+  });

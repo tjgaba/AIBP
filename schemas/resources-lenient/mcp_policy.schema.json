@@ -58,3 +58,7 @@
       },
       "type": "object"
     }
+  },
+  "properties": {
+    "allow": {
+      "default": [],
