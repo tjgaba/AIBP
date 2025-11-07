@@ -88,3 +88,6 @@ gh_read() {
 
 gh_read rate_limit --jq '.resources.core | "API rate limit: \(.remaining)/\(.limit) remaining"'
 
+package_of() { echo "orgs/${1%%/*}/packages/container/${1#*/}"; }
+
+# id, digest, created_at, comma-joined tags

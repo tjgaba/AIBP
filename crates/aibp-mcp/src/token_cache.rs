@@ -47,3 +47,4 @@ pub(crate) struct TokenCache {
     /// `None` leaves the map unbounded. Past `Some(n)` entries, an insert
     /// first purges the expired ones and then the ones closest to expiry.
     capacity: Option<usize>,
+}

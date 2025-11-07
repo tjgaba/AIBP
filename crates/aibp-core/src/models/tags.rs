@@ -34,3 +34,4 @@ pub fn effective_tags<'a>(key: &'a Tags, team: Option<&'a Tags>, user: Option<&'
     let mut out = Tags::new();
     for layer in [user, team, Some(key)].into_iter().flatten() {
         for (k, v) in layer {
+            out.insert(k.clone(), v.clone());
