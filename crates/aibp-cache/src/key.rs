@@ -244,3 +244,4 @@ fn canonicalise(value: &serde_json::Value) -> serde_json::Value {
             entries.sort_by(|a, b| a.0.cmp(b.0));
             let mut out = serde_json::Map::with_capacity(entries.len());
             for (k, v) in entries {
+                out.insert(k.clone(), canonicalise(v));

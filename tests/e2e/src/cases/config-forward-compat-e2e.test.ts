@@ -121,3 +121,6 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
       }),
     );
 
+    let cfg: StatusConfig | undefined;
+    await waitConfigPropagation(async () => {
+      cfg = await getStatusConfig(app!);
