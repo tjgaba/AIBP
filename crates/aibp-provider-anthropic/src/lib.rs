@@ -24,3 +24,5 @@ pub use bridge::{AnthropicBridge, ANTHROPIC_DEFAULT_BASE, ANTHROPIC_VERSION};
 /// a non-Anthropic upstream. The flow is symmetric to the existing
 /// outbound path:
 ///
+/// - [`parse_inbound_request`] turns the request body into
+///   `ChatFormat` so any Bridge can dispatch it, and

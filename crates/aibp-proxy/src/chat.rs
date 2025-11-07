@@ -1835,3 +1835,5 @@ async fn dispatch(
             kind: &'static str,
             /// When this attempt began. The end-of-stream UsageEvent
             /// reports `attempt_started.elapsed()` so `latency_ms` covers
+            /// this attempt alone, matching the failed-attempt events and
+            /// the non-streaming winner (#655 contract in `usage.rs`).
