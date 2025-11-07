@@ -88,3 +88,4 @@ describe("streaming tool-route structured output keeps the reasoning", () => {
   let bedrock: OpenAiUpstream | undefined;
   let vertex: OpenAiUpstream | undefined;
   let etcdReachable = false;
+

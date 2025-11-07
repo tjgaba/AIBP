@@ -55,3 +55,5 @@ function upstreamReporting(usage: Record<string, unknown>, stream: boolean) {
       nonStreamBody: {
         id: "chatcmpl-audio",
         object: "chat.completion",
+        model: "gpt-4o-audio-preview",
+        choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }],
