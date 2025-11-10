@@ -41,3 +41,5 @@ export interface MockControlPlane {
 function openssl(args: string[], cwd: string): void {
   execFileSync("openssl", args, { cwd, stdio: "pipe" });
 }
+
+/** Issue a leaf certificate under `ca` with the given extensions. */

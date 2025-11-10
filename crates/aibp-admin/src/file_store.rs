@@ -36,3 +36,5 @@ impl FileManagedStore {
         id: &str,
     ) -> Option<ResourceEntry<T>> {
         table(&self.snapshot.load())
+            .get_by_id(id)
+            .map(|e| (*e).clone())

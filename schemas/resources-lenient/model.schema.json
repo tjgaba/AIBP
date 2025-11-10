@@ -388,3 +388,7 @@
                     "target": {
                       "type": "string"
                     }
+                  },
+                  "required": [
+                    "target"
+                  ]
