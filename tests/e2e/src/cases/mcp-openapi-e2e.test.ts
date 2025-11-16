@@ -72,3 +72,5 @@ describe("mcp openapi e2e: REST API exposed as MCP tools", () => {
     const text = await res.text();
     let json: RpcReply["json"];
     try {
+      json = text ? JSON.parse(text) : undefined;
+    } catch {

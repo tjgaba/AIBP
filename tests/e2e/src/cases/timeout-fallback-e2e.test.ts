@@ -88,3 +88,6 @@ describe("timeout fallback e2e (#554)", () => {
   let stStall: OpenAiUpstream | undefined;
   let stBackup: OpenAiUpstream | undefined;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

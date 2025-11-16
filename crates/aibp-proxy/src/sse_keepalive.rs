@@ -45,3 +45,4 @@ pub(crate) fn interval() -> Option<Duration> {
 /// it.
 ///
 /// Unlike [`crate::stream_timeout::with_read_timeout_bytes`], which ends
+/// the stream when the upstream goes quiet for too long, this keeps
