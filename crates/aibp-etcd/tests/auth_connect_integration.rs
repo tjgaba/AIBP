@@ -50,3 +50,6 @@ async fn start_forwarder(listen: std::net::SocketAddr, target: String) {
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .expect("relay bind");
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let target = target.clone();

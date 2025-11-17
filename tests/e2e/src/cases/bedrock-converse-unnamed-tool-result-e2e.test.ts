@@ -64,3 +64,4 @@ describe("Bedrock Converse: a tool result without tool_call_id", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    upstream = createServer((req, res) => {
