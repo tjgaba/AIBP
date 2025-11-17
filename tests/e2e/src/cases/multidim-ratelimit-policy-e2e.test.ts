@@ -86,3 +86,6 @@ function chatBody(content: string, totalTokens = 8) {
   };
 }
 
+type ChatResult = {
+  status: number;
+  body: {

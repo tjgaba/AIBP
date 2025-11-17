@@ -99,3 +99,6 @@ describe("pii guardrail e2e: mask + block on request and response", () => {
     });
     await seed.createApiKey({
       key_hash: hash(CALLER),
+      allowed_models: ["pii-e2e"],
+    });
+
