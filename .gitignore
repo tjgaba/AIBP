@@ -20,3 +20,7 @@ coverage/
 .nyc_output
 
 # Editor / OS
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json

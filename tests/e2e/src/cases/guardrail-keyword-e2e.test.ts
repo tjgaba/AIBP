@@ -66,3 +66,5 @@ describe("guardrail e2e: keyword block returns 422 and skips upstream", () => {
       name: "gr-e2e-keyword",
       enabled: true,
       hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
