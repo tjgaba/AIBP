@@ -44,3 +44,7 @@ describe("guardrail e2e: enforcement_mode monitor observes without blocking", ()
   let seed: SeedClient | undefined;
   let etcdReachable = false;
   let guardrailId: string | undefined;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();

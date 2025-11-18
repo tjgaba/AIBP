@@ -1041,3 +1041,4 @@ const OPENAPI_JSON_BASE: &str = r##"{
             "description": "Resource not found",
             "content": {
               "application/json": {
+                "schema": {

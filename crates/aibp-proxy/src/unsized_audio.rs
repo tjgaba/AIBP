@@ -81,3 +81,7 @@ pub(crate) fn flac_duration_seconds(audio: &[u8]) -> Option<f64> {
         };
         // A fixed-blocksize stream numbers frames, not samples, so its
         // position is only known when STREAMINFO names one valid block size.
+        let fixed_block =
+            (min_block == max_block && min_block >= 16).then_some(u64::from(min_block));
+        last_frame_end_sample(audio, fixed_block, max_frame)?
+    };

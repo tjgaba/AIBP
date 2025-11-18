@@ -11,3 +11,4 @@ api_keys:
     allowed_models: []
     mcp_access:
       allow: ["*"]
+
