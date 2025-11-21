@@ -125,3 +125,6 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
 
 async function collectUsageSpans(
   recv: OtlpReceiver,
+  requestId: string,
+  timeoutMs = 10_000,
+): Promise<Array<Record<string, string>>> {
