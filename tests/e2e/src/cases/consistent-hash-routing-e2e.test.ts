@@ -87,3 +87,4 @@ describe("consistent-hash routing + priority tiers e2e", () => {
     if (!seed) throw new Error("seed client not initialized");
     const providerKey = await seed.createProviderKey({
       display_name: `${displayName}-pk`,
+      api_key: "sk-mock",

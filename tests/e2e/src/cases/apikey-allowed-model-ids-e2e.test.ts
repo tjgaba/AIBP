@@ -78,3 +78,4 @@ describe("api key allowed_model_ids: grants follow the model id, not its name", 
     const alpha = await model("ami-alpha");
     const beta = await model("ami-beta");
     const wildcard = await model("ami-gpt-*");
+    const renamed = await model("ami-before");

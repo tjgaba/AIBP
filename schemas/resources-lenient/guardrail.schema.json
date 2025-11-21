@@ -458,3 +458,4 @@
         "hook_point": {
           "allOf": [
             {
+              "$ref": "#/definitions/GuardrailHookPoint"

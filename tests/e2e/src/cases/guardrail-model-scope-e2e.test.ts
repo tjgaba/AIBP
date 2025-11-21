@@ -95,3 +95,7 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
     // short-circuits with 422 before dispatch.
     const guardrail = await seed.createGuardrail({
       name: "gr-modelscope-keyword",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
