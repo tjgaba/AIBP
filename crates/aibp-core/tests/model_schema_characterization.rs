@@ -155,3 +155,7 @@ fn strict_rejects_dead_knobs_per_kind_but_lenient_loads_them() {
         (
             "routing + top-level retries",
             json!({
+                "display_name": "r",
+                "routing": {"targets": [{"model": "m"}]},
+                "retries": 2
+            }),

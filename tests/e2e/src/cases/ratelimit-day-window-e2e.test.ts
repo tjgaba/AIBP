@@ -58,3 +58,7 @@ describe("rate limit e2e: day window (#771)", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({ nonStreamBody: CHAT_BODY });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);

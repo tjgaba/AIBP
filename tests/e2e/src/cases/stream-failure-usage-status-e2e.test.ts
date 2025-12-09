@@ -144,3 +144,5 @@ const NESTED_ERROR_FRAME = sseFrame("error", {
 const RESPONSES_NESTED_ERROR_FRAMES = [
   RESPONSES_FAILED_FRAMES[0]!,
   RESPONSES_FAILED_FRAMES[1]!,
+  NESTED_ERROR_FRAME,
+  sseFrame("response.failed", {
