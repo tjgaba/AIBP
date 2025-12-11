@@ -1565,3 +1565,6 @@ fn title_single_value_enum_variants(
     schema_name: &str,
     titles: &[(&str, &str)],
 ) {
+    let Some(Value::Array(branches)) = defs.get_mut(schema_name).and_then(|d| d.get_mut("oneOf"))
+    else {
+        return;

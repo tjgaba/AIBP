@@ -106,3 +106,4 @@ fn generic(message: &str) -> ErrorBody {
         kind: UPSTREAM_ERROR_TYPE.to_string(),
         param: None,
         code: None,
+        budget: None,

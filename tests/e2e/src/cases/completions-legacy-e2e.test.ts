@@ -110,3 +110,7 @@ describe("legacy /v1/completions e2e: text-in / text-out passthrough", () => {
     // `/v1/models` is also not a request that exercises anything asserted
     // below, so a broken dispatch surfaces as its own assertion rather than
     // as a propagation timeout.
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });
