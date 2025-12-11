@@ -1753,3 +1753,6 @@ impl Metrics {
         );
     }
 
+    /// Count one request rejected by guardrail enforcement. The terminal
+    /// UsageEvent path calls this exactly once, including refusals that happen
+    /// before a guardrail member executes (for example a streamed-output

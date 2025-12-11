@@ -54,3 +54,4 @@ pub use budget::{
 pub use cache_policy::{AppliesTo, CacheBackend, CachePolicy, CacheScope, SemanticCacheConfig};
 pub use claim_mapping::{ClaimMapping, ClaimMatch, ClaimMatchOp, ClaimResolve};
 pub use embedding::EmbeddingConfig;
+pub use ensemble::{EnsembleConfig, Judge, PanelMember};
