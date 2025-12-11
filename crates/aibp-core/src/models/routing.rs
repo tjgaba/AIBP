@@ -186,3 +186,6 @@ pub struct RoutingTarget {
     /// (in-flight divided by weight). `failover`, `least_cost`, and
     /// `least_latency` accept the field but do not use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u32>,
+    /// Priority tier, default `0`; a higher value is preferred (the APISIX
+    /// node-priority convention — give backup targets `-1`). The strategy

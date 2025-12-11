@@ -31,3 +31,7 @@ const SERVING_MODEL = "large-config-model";
  * bytes alone exceed 4 MiB; `seededBytes` below asserts that rather than
  * trusting the arithmetic here.
  */
+const BULK_MODEL_COUNT = 20_000;
+
+interface StatusConfig {
+  state: string;

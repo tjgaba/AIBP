@@ -24,3 +24,5 @@ pub mod token_exchange;
 pub use bridge::{
     forwarded_client_headers, upstream_from_mcp_server, CallerCredentials, EphemeralBridge,
     McpAuth, McpBridge, McpProtocol, McpTool, McpToolResult, McpUpstream, OAuthClientConfig,
+    RmcpBridge,
+};

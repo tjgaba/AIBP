@@ -9,3 +9,4 @@ authors.workspace = true
 description = "aibp: shared Redis connection layer (single / cluster / sentinel) for cache + rate-limit stores"
 
 [dependencies]
+aibp-core = { path = "../aibp-core" }
