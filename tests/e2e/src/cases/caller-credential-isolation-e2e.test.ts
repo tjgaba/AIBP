@@ -56,3 +56,4 @@ const PROVIDER_SECRET = "sk-mock-provider-secret";
 describe("caller credential isolation e2e: caller key never reaches upstream", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;

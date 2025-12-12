@@ -47,3 +47,5 @@ guardrails:
     kind: custom
     hook_point: input
     script: |
+      export async function checkInput(ctx) { {{
+        return { action: "none" };

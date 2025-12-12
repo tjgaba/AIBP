@@ -26,3 +26,6 @@ async function boot(
   const dir = await mkdtemp(join(tmpdir(), "aibp-cfg-keypath-"));
   try {
     const cfgPath = join(dir, "config.yaml");
+    await writeFile(
+      cfgPath,
+      yamlStringify({
