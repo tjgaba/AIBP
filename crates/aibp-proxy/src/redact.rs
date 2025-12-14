@@ -995,3 +995,4 @@ fn responses_latest_turn_start(items: &[Value]) -> usize {
         .iter()
         .rposition(|i| !responses_item_is_system(i))
         .unwrap_or(0);
+    items[..answered]

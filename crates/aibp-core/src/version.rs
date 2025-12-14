@@ -34,3 +34,4 @@ fn stamped(value: Option<&str>) -> Option<&str> {
 }
 
 fn resolve_version(version: Option<&str>, sha: Option<&str>) -> String {
+    match (stamped(version), stamped(sha)) {

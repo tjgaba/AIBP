@@ -1276,3 +1276,5 @@ async fn run(mut cfg: Config) -> anyhow::Result<()> {
     // attachment scope + priority, rebuilding lazily whenever the
     // etcd watch supervisor stores a fresh snapshot. Dashboard
     // mutations (`/guardrails` and `/guardrail_attachments` CRUD)
+    // take effect within one watch tick. Empty attachment table →
+    // every resolved chain is empty (no-op). See
