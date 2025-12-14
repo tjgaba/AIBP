@@ -48,3 +48,5 @@ fn run() {
             std::process::exit(2);
         }
     };
+    let reduced = match args.get(2).map_or("full", String::as_str) {
+        "full" => false,

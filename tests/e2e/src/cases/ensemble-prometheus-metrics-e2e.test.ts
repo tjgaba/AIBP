@@ -181,3 +181,7 @@ describe("ensemble Prometheus token and TTFT coverage", () => {
     await seedDirect("prom-ensemble-judge-stream", judgeStream);
     await seedDirect("prom-ensemble-panel-est-a", panelNoUsageA);
     await seedDirect("prom-ensemble-panel-est-b", panelNoUsageB);
+    await seedDirect("prom-ensemble-judge-est", judgeNoUsage);
+    await seedDirect("prom-ensemble-judge-fail", judgeFailure);
+    await seedDirect("prom-ensemble-panel-fail", panelFailure);
+    await seedDirect("prom-ensemble-panel-quota", quotaPanel, {
