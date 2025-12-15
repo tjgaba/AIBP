@@ -33,3 +33,5 @@
 //! - `gemini-1.5-pro` → publisher `google`
 //! - `claude-3-5-sonnet@20241022` → publisher `anthropic`
 //!   (the `@20241022` is the model version tag Anthropic uses)
+//! - `llama-3-70b-instruct-maas` → publisher `meta`
+//!

@@ -62,3 +62,6 @@ describe("mcp server rate limit e2e: per api key × mcp server", () => {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify(body),
+    });

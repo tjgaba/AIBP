@@ -185,3 +185,5 @@ function bedrockReply(r: Received): { status?: number; headers?: Record<string, 
         choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }],
         usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
       },
+    };
+  }
