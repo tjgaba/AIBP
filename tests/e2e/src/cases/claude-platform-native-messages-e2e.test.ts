@@ -244,3 +244,5 @@ async function startUpstream(): Promise<Upstream> {
       new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
   };
 }
+
+/** A Claude Code shaped turn: earlier thinking replayed with its

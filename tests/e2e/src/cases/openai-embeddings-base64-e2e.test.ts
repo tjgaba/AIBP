@@ -76,3 +76,5 @@ const FLOAT_RESPONSE = {
       embedding: FLOAT_VECTOR,
     },
   ],
+  usage: { prompt_tokens: 2, total_tokens: 2 },
+};
