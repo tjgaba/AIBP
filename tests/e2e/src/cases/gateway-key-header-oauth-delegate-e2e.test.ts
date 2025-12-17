@@ -67,3 +67,6 @@ describe("x-aibp-api-key + oauth_delegate e2e", () => {
     fetch(`${app!.proxyUrl}/v1/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [{ role: "user", content: "probe" }],

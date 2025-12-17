@@ -68,3 +68,7 @@ describe("streaming edges e2e: client abort mid-stream", () => {
     await app?.exit();
     await Promise.all(upstreams.map((u) => u.close()));
   });
+
+  test("client aborts mid-stream: gateway stays healthy, subsequent request succeeds", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();

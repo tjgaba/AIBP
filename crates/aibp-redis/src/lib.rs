@@ -596,3 +596,5 @@ impl Breaker {
     fn close_from_prober(&self, claim: u64, seen: u64) -> bool {
         let mut st = self.lock();
         if st.prober != Some(claim) || st.generation != seen {
+            return false;
+        }

@@ -76,3 +76,6 @@ async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<R
       "content-type": "application/json",
     },
     body: JSON.stringify(body),
+  });
+}
+
