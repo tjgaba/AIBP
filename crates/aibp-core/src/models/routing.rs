@@ -189,3 +189,6 @@ pub struct RoutingTarget {
     pub weight: Option<u32>,
     /// Priority tier, default `0`; a higher value is preferred (the APISIX
     /// node-priority convention — give backup targets `-1`). The strategy
+    /// orders targets within each tier; a lower tier is only tried when
+    /// every higher-tier target failed or is unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
