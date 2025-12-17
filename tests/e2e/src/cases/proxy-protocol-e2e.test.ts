@@ -102,3 +102,7 @@ async function rawChat(
 ): Promise<RawResponse> {
   const body = JSON.stringify({
     model: opts.model,
+    messages: [{ role: "user", content: opts.marker }],
+  });
+  const extra = Object.entries(opts.headers ?? {})
+    .map(([k, v]) => `${k}: ${v}\r\n`)

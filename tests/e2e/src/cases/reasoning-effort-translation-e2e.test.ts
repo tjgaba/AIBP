@@ -87,3 +87,5 @@ describe("Anthropic Messages → OpenAI upstream: effort tier reaches the upstre
     const proxy = new ProxyClient(app.proxyUrl, ANTHROPIC_IN_PLAINTEXT);
     await waitConfigPropagation(
       async () => (await proxy.listModels()).status === 200,
+    );
+  });
