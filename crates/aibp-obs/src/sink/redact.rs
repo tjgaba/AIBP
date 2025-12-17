@@ -35,3 +35,7 @@ impl ErrorRedactor {
         if needle.is_empty() || self.rules.iter().any(|(n, _)| *n == needle) {
             return;
         }
+        let at = self
+            .rules
+            .iter()
+            .position(|(n, _)| n.len() < needle.len())

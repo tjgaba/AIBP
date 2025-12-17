@@ -78,3 +78,5 @@ describe("usage estimation (AIBP-Cloud#1816): images and opaque payloads are not
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    sls = await startMockSls();
