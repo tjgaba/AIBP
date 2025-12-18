@@ -431,3 +431,4 @@ struct EmbedDispatchSuccess {
     /// "no upstream call" channel must not piggyback on a numeric
     /// sentinel that real responses could also produce.
     upstream_called: bool,
+}

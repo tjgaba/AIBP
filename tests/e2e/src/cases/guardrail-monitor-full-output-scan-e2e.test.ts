@@ -90,3 +90,4 @@ const anthropicText = [
   JSON.stringify({
     type: "message_start",
     message: {
+      id: "msg_late",

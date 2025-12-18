@@ -49,3 +49,6 @@ describe("runtime status e2e", () => {
               {
                 index: 0,
                 message: { role: "assistant", content: "flaky recovered" },
+                finish_reason: "stop",
+              },
+            ],
