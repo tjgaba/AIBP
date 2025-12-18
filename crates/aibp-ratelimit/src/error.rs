@@ -37,3 +37,5 @@ pub struct LimitDetail {
     pub dimension: &'static str,
     /// The configured cap for that dimension. Requests for `rp*`,
     /// tokens for `tp*`, in-flight slots for `concurrency` — the unit
+    /// follows the dimension, which is why the wire reports both.
+    pub limit: u64,

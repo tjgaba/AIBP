@@ -51,3 +51,6 @@ describe("rate limit e2e: team_member per-member default buckets", () => {
     // Seed the policy FIRST (lower etcd revision) so that once the
     // probe sees the model (created below, higher revision) the policy
     // is guaranteed already applied — events arrive in revision order.
+    await etcd.put(
+      `${app.etcdPrefix}/rate_limit_policies/${POLICY_ID}`,
+      JSON.stringify({
