@@ -12,3 +12,4 @@ use crate::state::AdminState;
 
 pub async fn list_provider_keys(
     _auth: AdminAuth,
+    State(state): State<AdminState>,

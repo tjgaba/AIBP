@@ -159,3 +159,4 @@ fn strict_rejects_dead_knobs_per_kind_but_lenient_loads_them() {
                 "routing": {"targets": [{"model": "m"}]},
                 "retries": 2
             }),
+        ),

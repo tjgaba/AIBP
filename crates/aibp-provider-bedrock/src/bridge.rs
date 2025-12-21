@@ -1774,3 +1774,6 @@ impl BedrockBridge {
         let interceptor = StableJsonBodyInterceptor {
             sampling: parts.sampling,
         };
+        let mut call = client.converse_stream().model_id(upstream_id);
+        for sb in parts.systems {
+            call = call.system(sb);
