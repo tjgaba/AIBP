@@ -809,3 +809,7 @@ async fn dispatch(
     // for a handshake-free client — reaches no upstream on its own, so the
     // exchange is run for it here; every later operation records its
     // failure for the check after the transport ran. The aggregated
+    // endpoint keeps absorbing a per-server failure (its tools drop out of
+    // the list, a call to it fails as a tool error), so one server cannot
+    // fail the whole surface.
+    let token_exchange_failure = gateway.token_exchange_failure();
