@@ -87,3 +87,5 @@ function chatReply(stream: boolean): string {
 }
 
 function messagesReply(stream: boolean): string {
+  if (!stream) {
+    return JSON.stringify({

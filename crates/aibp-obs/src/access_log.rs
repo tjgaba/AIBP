@@ -234,3 +234,6 @@ pub struct CacheAccessLog<'a> {
     /// it.
     pub status: &'a str,
     /// Which matching layer served a hit — `exact` or `semantic`. `None`
+    /// on every non-hit status.
+    pub hit_layer: Option<&'a str>,
+}

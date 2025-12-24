@@ -44,3 +44,7 @@ describe("OpenAI /v1/embeddings tolerates missing usage.prompt_tokens (#474)", (
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

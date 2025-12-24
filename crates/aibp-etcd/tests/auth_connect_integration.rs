@@ -53,3 +53,7 @@ async fn start_forwarder(listen: std::net::SocketAddr, target: String) {
     tokio::spawn(async move {
         while let Ok((mut client, _)) = listener.accept().await {
             let target = target.clone();
+            tokio::spawn(async move {
+                let Ok(mut upstream) = tokio::net::TcpStream::connect(&target).await else {
+                    return;
+                };
