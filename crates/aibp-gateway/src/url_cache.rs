@@ -152,3 +152,6 @@ pub fn cached_model_endpoint_url<E>(
 thread_local! {
     /// Reused row-key buffer, so the model-keyed hit path allocates
     /// nothing; only a miss allocates the stored `Box<str>`.
+    static ROW_KEY: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}

@@ -23,3 +23,7 @@ on:
       max_deletes:
         description: "Most DELETEs this run makes; the rest wait for the next run"
         type: number
+        default: 300
+  pull_request:
+    paths:
+      - .github/workflows/ghcr-retention.yml
