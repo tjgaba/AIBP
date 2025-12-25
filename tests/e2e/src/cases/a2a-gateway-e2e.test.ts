@@ -139,3 +139,6 @@ describe("a2a gateway e2e: /a2a/{agent}", () => {
       name: "retired",
       url: rootHosted.url,
       protocol_version: "1.0",
+      auth_type: "none",
+      enabled: false,
+    });

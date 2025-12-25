@@ -61,3 +61,6 @@ follow, and both belong to the release flow:
   workspace contains no `unsafe`, so there is no undefined behaviour for a
   different inlining decision to expose. The functional QA result therefore
   still describes the shipped build. What it does *not* describe is the
+  released image's performance: any perf number must come from a `vX.Y.Z`
+  image or a local `scripts/build-image-binary.sh pgo` build, never from
+  `:dev` or an rc.

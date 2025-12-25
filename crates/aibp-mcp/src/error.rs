@@ -43,3 +43,7 @@ impl McpError {
         match self {
             McpError::TokenExchange(error) => McpError::TokenExchange(TokenExchangeError {
                 reached_upstream: true,
+                ..error
+            }),
+            other => other,
+        }
