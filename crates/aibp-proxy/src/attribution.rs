@@ -549,3 +549,5 @@ impl UpstreamClock {
 }
 
 impl Cell {
+    /// Complete the request's line from the terminal usage event with what
+    /// its writer did not have in hand: the failure, for the families that

@@ -50,3 +50,4 @@ const TRANSCRIPT_SSE = [
     usage: {
       type: "tokens",
       input_tokens: INPUT_TOKENS,
+      output_tokens: OUTPUT_TOKENS,

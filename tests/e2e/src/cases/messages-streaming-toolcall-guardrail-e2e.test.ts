@@ -58,3 +58,4 @@ describe("streaming /v1/messages tool_use output guardrail (#448)", () => {
     });
     await seed.createApiKey({ key_hash: HASH, allowed_models: ["msgtool-gr"] });
     await seed.createGuardrail({
+      name: "msgtool-gr-output-keyword",
