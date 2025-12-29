@@ -59,3 +59,4 @@ describe("background health e2e", () => {
       },
     });
 
+    // The admin listener is off; `admin` here is used only for
