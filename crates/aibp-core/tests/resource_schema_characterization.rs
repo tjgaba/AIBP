@@ -507,3 +507,6 @@ fn observability_exporter_corpus() {
                 "otlp sample_rate > 1",
                 false,
                 json!({"name": "x", "kind": "otlp_http", "endpoint": "https://x", "sample_rate": 1.1}),
+            ),
+            (
+                "otlp missing endpoint",
