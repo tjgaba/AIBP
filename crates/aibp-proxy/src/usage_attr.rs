@@ -485,3 +485,6 @@ pub(crate) fn metric_model_label_pair<'a>(
         Some((row, template)) => (Cow::Owned(row), Cow::Owned(template)),
         None => (Cow::Borrowed(model_name), Cow::Borrowed(upstream_model)),
     }
+}
+
+/// Stamp the five per-PK attribution fields onto an in-progress UsageEvent,

@@ -61,3 +61,5 @@ function responsesShapeBody(text: string) {
   };
 }
 
+describe("least-busy routing via passthrough endpoints e2e", () => {
+  let app: SpawnedApp | undefined;

@@ -171,3 +171,7 @@ impl SemanticCacheStore for MemorySemanticCache {
                 expires_at: entry.expires_at,
             })
         }))
+    }
+
+    async fn store(
+        &self,

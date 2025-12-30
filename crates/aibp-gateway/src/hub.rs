@@ -114,3 +114,4 @@ impl Hub {
     pub fn get_specialized(&self, provider: &str) -> Option<Arc<dyn Bridge>> {
         self.specialized_bridges.get(provider).map(|r| r.clone())
     }
+
