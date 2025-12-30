@@ -36,3 +36,7 @@ describe("/v1/messages input guardrail (#448)", () => {
     const pk = await seed.createProviderKey({
       display_name: "msg-gr-pk",
       secret: "sk-anth-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "msg-gr",

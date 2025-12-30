@@ -507,3 +507,4 @@ async fn readyz(
         config_block,
         params.contains_key("verbose"),
     )
+}
