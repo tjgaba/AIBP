@@ -68,3 +68,4 @@ pub enum StreamLeaseRefresh {
 pub(crate) struct Dim {
     pub name: &'static str,
     pub window_secs: u64,
+    pub limit: u64,

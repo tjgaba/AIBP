@@ -78,3 +78,4 @@ async function startAudioUpstream(): Promise<AudioUpstream> {
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
+
