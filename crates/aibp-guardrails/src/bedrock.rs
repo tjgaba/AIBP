@@ -657,3 +657,7 @@ fn batch_by_chars(texts: &[String], budget: usize) -> Vec<Vec<String>> {
     }
     batches
 }
+
+/// The masking-aware interpretation of an `ApplyGuardrail` response.
+///
+/// Bedrock reports `action = GUARDRAIL_INTERVENED` for BOTH a hard block

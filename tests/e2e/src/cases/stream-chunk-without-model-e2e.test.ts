@@ -82,3 +82,6 @@ describe("upstream responses without `model` (#533)", () => {
     await app?.exit();
     await Promise.all(closers.map((c) => c()));
   });
+
+  // `provider` other than "openai" keeps `/v1/responses` off the verbatim
+  // forward, so it is bridged onto the chat-completions stream.

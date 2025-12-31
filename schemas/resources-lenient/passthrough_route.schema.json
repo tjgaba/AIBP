@@ -138,3 +138,7 @@
         "properties": {
           "target_url": {
             "pattern": "^https?://",
+            "type": "string"
+          }
+        }
+      }
