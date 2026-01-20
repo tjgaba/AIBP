@@ -58,3 +58,127 @@ describe("models listing e2e: a Model Group is a discoverable entry point", () =
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "ml-e2e-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "ml-primary",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createModel({
+      display_name: "ml-secondary",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    // The public entry point. Its targets are the two direct models above.
+    await seed.createModel({
+      display_name: "ml-group",
+      routing: {
+        strategy: "failover",
+        targets: [{ model: "ml-primary" }, { model: "ml-secondary" }],
+      },
+    });
+
+    await seed.createApiKey({
+      key_hash: GROUP_ONLY_KEY_HASH,
+      allowed_models: ["ml-group"],
+    });
+    await seed.createApiKey({
+      key_hash: ALL_MODELS_KEY_HASH,
+      allowed_models: ["*"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("group-only key discovers the group, can call it, and never sees its targets", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    const probe = new ProxyClient(app.proxyUrl, GROUP_ONLY_PLAINTEXT);
+    const client = new OpenAI({
+      apiKey: GROUP_ONLY_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Both caller keys are seeded after every model and watch events apply in
+    // revision order, so this key authenticating at all means the provider
+    // key, both targets and the group are already in the snapshot. Gating on
+    // the key rather than on a model name keeps the gate independent of what
+    // the assertions check, and keeps a regression an assertion diff rather
+    // than a propagation timeout.
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      return res.status === 200;
+    });
+
+    const res = await probe.listModels();
+    expect(res.status).toBe(200);
+    expect((res.body as ModelListBody).object).toBe("list");
+    // Exactly the group: the targets exist in the snapshot but this key is
+    // not authorized for them, so discovery must not disclose them.
+    expect(idsOf(res.body)).toEqual(["ml-group"]);
+
+    // OpenAI Models spec shape for the group entry.
+    const entry = (res.body as ModelListBody).data?.[0];
+    expect(entry?.object).toBe("model");
+    expect(typeof entry?.created).toBe("number");
+    // A group has no provider of its own, so it is owned by the gateway.
+    // A target's provider surfacing here would be exactly the target
+    // detail this listing must not disclose.
+    expect(entry?.owned_by).toBe("aibp");
+
+    // The discovered name is usable as-is: a client that picked `ml-group`
+    // off the listing sends it straight back as `model`.
+    const completion = await client.chat.completions.create({
+      model: idsOf(res.body)[0],
+      messages: [{ role: "user", content: "hello from the listing" }],
+    });
+    expect(completion.choices[0]?.message.role).toBe("assistant");
+  });
+
+  test("unrestricted key discovers the group alongside the direct models", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    const probe = new ProxyClient(app.proxyUrl, ALL_MODELS_PLAINTEXT);
+
+    // Same gate as above, and this key is seeded last of all: authenticating
+    // proves every model landed. Waiting on one target's name would not —
+    // the other target and the group are written after it.
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      return res.status === 200;
+    });
+
+    const res = await probe.listModels();
+    expect(res.status).toBe(200);
+    // Every name this key may send, group and targets alike.
+    expect(idsOf(res.body).sort()).toEqual([
+      "ml-group",
+      "ml-primary",
+      "ml-secondary",
+    ]);
+  });
+});
