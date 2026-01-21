@@ -75,3 +75,120 @@ async fn persist_dp_id(path: &str, id: &str) -> anyhow::Result<()> {
     write_atomic(&path, id.as_bytes(), 0o600).await
 }
 
+async fn persist_env_id(mtls_dir: &str, env_id: &str) -> anyhow::Result<()> {
+    let dir = PathBuf::from(mtls_dir);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .with_context(|| format!("create {}", dir.display()))?;
+    write_atomic(&dir.join("env_id"), env_id.as_bytes(), 0o600).await
+}
+
+#[cfg(unix)]
+async fn write_atomic(path: &Path, data: &[u8], mode: u32) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        path.extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    {
+        let mut f = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(mode)
+            .open(&tmp)
+            .await
+            .with_context(|| format!("open {} for write", tmp.display()))?;
+        f.write_all(data)
+            .await
+            .with_context(|| format!("write {}", tmp.display()))?;
+        f.sync_all()
+            .await
+            .with_context(|| format!("fsync {}", tmp.display()))?;
+    }
+    tokio::fs::rename(&tmp, path)
+        .await
+        .with_context(|| format!("rename {} -> {}", tmp.display(), path.display()))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn write_atomic(_path: &Path, _data: &[u8], _mode: u32) -> anyhow::Result<()> {
+    anyhow::bail!("managed mode is only supported on Unix")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_optional_ca_pem_returns_none_for_unset_path() {
+        assert!(read_optional_ca_pem(None).unwrap().is_none());
+        assert!(read_optional_ca_pem(Some("")).unwrap().is_none());
+    }
+
+    #[test]
+    fn read_optional_ca_pem_reads_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ca.pem");
+        std::fs::write(
+            &path,
+            b"-----BEGIN CERTIFICATE-----\nXX\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        let bytes = read_optional_ca_pem(Some(path.to_str().unwrap()))
+            .unwrap()
+            .expect("Some when path is set");
+        assert!(bytes.starts_with(b"-----BEGIN CERTIFICATE-----"));
+    }
+
+    #[test]
+    fn read_optional_ca_pem_surfaces_path_on_read_error() {
+        let err = read_optional_ca_pem(Some("/no/such/path/ca.pem")).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("/no/such/path/ca.pem"),
+            "error must surface the configured path so operators can fix the mount: {msg}",
+        );
+    }
+
+    #[test]
+    fn read_env_id_rejects_empty_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("env_id"), "   \n").unwrap();
+        let err = read_env_id(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("empty"), "got: {err}");
+    }
+
+    #[test]
+    fn read_env_id_surfaces_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = read_env_id(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("read env_id"), "got: {err}");
+    }
+
+    #[test]
+    fn read_env_id_rejects_invalid_uuid() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("env_id"), "not/a/uuid").unwrap();
+        let err = read_env_id(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("invalid env_id"), "got: {err}");
+    }
+
+    #[test]
+    fn bundle_exists_detects_complete_set() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!bundle_exists(dir.path()));
+
+        for name in ["ca.crt", "client.crt"] {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        assert!(!bundle_exists(dir.path()), "missing client.key should fail");
+
+        std::fs::write(dir.path().join("client.key"), "x").unwrap();
+        assert!(bundle_exists(dir.path()));
+    }
+}

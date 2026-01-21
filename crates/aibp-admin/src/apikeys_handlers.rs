@@ -42,3 +42,55 @@ impl From<ApiKey> for PublicApiKey {
     fn from(value: ApiKey) -> Self {
         Self {
             key_hash: value.key_hash,
+            allowed_models: value.allowed_models,
+            allowed_model_ids: value.allowed_model_ids,
+            rate_limit: value.rate_limit,
+            mcp_access: value.mcp_access,
+            allowed_agents: value.allowed_agents,
+            expires_at: value.expires_at,
+            disabled: value.disabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PublicApiKeyEntry {
+    pub id: String,
+    pub value: PublicApiKey,
+    pub revision: i64,
+}
+
+impl From<ResourceEntry<ApiKey>> for PublicApiKeyEntry {
+    fn from(value: ResourceEntry<ApiKey>) -> Self {
+        Self {
+            id: value.id,
+            value: PublicApiKey::from(value.value),
+            revision: value.revision,
+        }
+    }
+}
+
+fn public_entry(entry: ResourceEntry<ApiKey>) -> PublicApiKeyEntry {
+    entry.into()
+}
+
+pub async fn list_apikeys(
+    _auth: AdminAuth,
+    State(state): State<AdminState>,
+) -> Result<Json<Vec<PublicApiKeyEntry>>, AdminError> {
+    let entries = state.store.list_apikeys().await?;
+    Ok(Json(entries.into_iter().map(public_entry).collect()))
+}
+
+pub async fn get_apikey(
+    _auth: AdminAuth,
+    Path(id): Path<String>,
+    State(state): State<AdminState>,
+) -> Result<Json<PublicApiKeyEntry>, AdminError> {
+    let entry = state
+        .store
+        .get_apikey(&id)
+        .await?
+        .ok_or(AdminError::NotFound)?;
+    Ok(Json(public_entry(entry)))
+}
