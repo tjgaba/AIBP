@@ -34,3 +34,40 @@ pub fn credential_fingerprint(fields: &[&str]) -> String {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotating_any_field_changes_the_fingerprint() {
+        let before = credential_fingerprint(&["sa@example.com", "-----BEGIN old-key"]);
+        let after = credential_fingerprint(&["sa@example.com", "-----BEGIN new-key"]);
+        assert_ne!(
+            before, after,
+            "a rotated secret under an unchanged identity must not reuse the cache slot"
+        );
+    }
+
+    #[test]
+    fn identical_credentials_share_one_slot() {
+        assert_eq!(
+            credential_fingerprint(&["tenant", "app", "secret"]),
+            credential_fingerprint(&["tenant", "app", "secret"]),
+        );
+    }
+
+    #[test]
+    fn field_boundaries_are_unambiguous() {
+        assert_ne!(
+            credential_fingerprint(&["ab", "c"]),
+            credential_fingerprint(&["a", "bc"]),
+        );
+    }
+
+    #[test]
+    fn empty_field_is_distinct_from_absent_field() {
+        assert_ne!(
+            credential_fingerprint(&["tenant", ""]),
+            credential_fingerprint(&["tenant"]),
+        );
+    }
+}

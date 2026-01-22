@@ -50,3 +50,74 @@ const TOO_LARGE_MARKERS: &[&str] = &[
     "too large",
     "exceeds the maximum",
     "exceeds maximum of",
+    "e088",
+];
+
+/// Whether a provider's error text says the payload was too big.
+///
+/// Status is handled at the call sites, which match `413` directly:
+/// that is the only status meaning this unambiguously. `400` and `429`
+/// are deliberately NOT treated as size failures by status — both have
+/// overwhelmingly more common causes (a malformed request, a real
+/// throttle), so they reach this function and are judged on their
+/// message instead.
+///
+/// Callers pass the response body or the SDK error's own rendering; both
+/// are bounded upstream before reaching here.
+pub(crate) fn body_says_too_large(body: &str) -> bool {
+    let lowered = body.to_ascii_lowercase();
+    TOO_LARGE_MARKERS.iter().any(|m| lowered.contains(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AWS's own wording, which is what makes the Bedrock reactive split
+    /// fire. Taken from the quota documentation's vocabulary.
+    #[test]
+    fn recognises_aws_size_wording() {
+        for body in [
+            "ValidationException: Input is too long for requested model",
+            "maximum input size in text units exceeded",
+            "The content size exceeds the maximum allowed",
+            "Guardrail input too large",
+            "input exceeds the maximum of 25 text units",
+        ] {
+            assert!(body_says_too_large(body), "missed: {body}");
+        }
+    }
+
+    /// spaCy's error, which is what a Presidio analyzer raises when the
+    /// text is longer than the deployed pipeline allows.
+    #[test]
+    fn recognises_spacy_max_length_error() {
+        let body = "ValueError: [E088] Text of length 2000000 exceeds maximum of 1000000. \
+                    The parser and NER models require roughly 1GB of temporary memory per \
+                    100,000 characters in the input.";
+        assert!(body_says_too_large(body));
+    }
+
+    #[test]
+    fn matching_is_case_insensitive() {
+        assert!(body_says_too_large("CONTENT SIZE EXCEEDS LIMIT"));
+        assert!(body_says_too_large("Text Unit quota exceeded"));
+    }
+
+    /// The failure texts that must keep their existing buckets — a
+    /// mis-hit here would relabel a real outage or misconfiguration as a
+    /// size problem and send the operator after the wrong fix.
+    #[test]
+    fn ordinary_failures_are_not_size_failures() {
+        for body in [
+            "AccessDeniedException: not authorized to perform bedrock:ApplyGuardrail",
+            "ThrottlingException: Rate exceeded",
+            "Rate limit reached for text-moderation-007 on tokens per min (TPM)",
+            "invalid_api_key: Incorrect API key provided",
+            "503 Service Unavailable",
+            "connection reset by peer",
+        ] {
+            assert!(!body_says_too_large(body), "false positive: {body}");
+        }
+    }
+}
