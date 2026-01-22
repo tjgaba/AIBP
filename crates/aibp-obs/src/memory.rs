@@ -126,3 +126,269 @@ pub(crate) fn for_each_runtime(mut visit: impl FnMut(&str, &tokio::runtime::Hand
 
 /// The allocator's own byte counts, after advancing its statistics epoch
 /// so they are current. `None` where jemalloc is not the allocator.
+pub fn allocator_stats() -> Option<[(&'static str, u64); 6]> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        use tikv_jemalloc_ctl::{epoch, stats};
+        epoch::advance().ok()?;
+        Some([
+            ("allocated", stats::allocated::read().ok()? as u64),
+            ("active", stats::active::read().ok()? as u64),
+            ("resident", stats::resident::read().ok()? as u64),
+            ("mapped", stats::mapped::read().ok()? as u64),
+            ("retained", stats::retained::read().ok()? as u64),
+            ("metadata", stats::metadata::read().ok()? as u64),
+        ])
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    {
+        None
+    }
+}
+
+/// The process as the kernel accounts it, in the units the standard
+/// Prometheus `process_*` families use.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProcessStats {
+    pub resident_bytes: u64,
+    pub virtual_bytes: u64,
+    pub threads: u64,
+    pub open_fds: u64,
+    pub max_fds: u64,
+    pub cpu_seconds: f64,
+    pub start_time_seconds: f64,
+}
+
+#[cfg(target_os = "linux")]
+pub fn process_stats() -> Option<ProcessStats> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // The command name is parenthesised and may itself contain spaces or
+    // parentheses, so fields are counted from the LAST `)`.
+    let rest = &stat[stat.rfind(')')? + 2..];
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    // `rest` starts at field 3 (state); field N sits at index N - 3.
+    let field = |n: usize| fields.get(n - 3).and_then(|v| v.parse::<u64>().ok());
+    let ticks = rustix::param::clock_ticks_per_second() as f64;
+    let page = rustix::param::page_size() as u64;
+    let boot_time = std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("btime "))
+        .and_then(|v| v.trim().parse::<u64>().ok())?;
+    let open_fds = std::fs::read_dir("/proc/self/fd").ok()?.count() as u64;
+    let max_fds = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .current
+        .unwrap_or(u64::MAX);
+    Some(ProcessStats {
+        resident_bytes: field(24)? * page,
+        virtual_bytes: field(23)?,
+        threads: field(20)?,
+        open_fds,
+        max_fds,
+        cpu_seconds: (field(14)? + field(15)?) as f64 / ticks,
+        start_time_seconds: boot_time as f64 + field(22)? as f64 / ticks,
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn process_stats() -> Option<ProcessStats> {
+    None
+}
+
+/// Resident set size alone — what the auto-dump check reads every second,
+/// so it avoids the directory walk and the second file `process_stats`
+/// needs.
+#[cfg(target_os = "linux")]
+pub fn resident_bytes() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    Some(pages * rustix::param::page_size() as u64)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn resident_bytes() -> Option<u64> {
+    None
+}
+
+/// The cgroup memory limit this process runs under: v2 `memory.max`, or
+/// v1 `memory.limit_in_bytes`. `None` when there is none — an unlimited
+/// cgroup, or no cgroup filesystem at all.
+///
+/// Read fresh each time rather than cached: a pod's limit can be resized
+/// in place.
+pub fn memory_limit_bytes() -> Option<u64> {
+    let cgroups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    memory_limit_from(&cgroups, |path| std::fs::read_to_string(path).ok())
+}
+
+/// A v1 cgroup reports "no limit" as the largest page-aligned `i64`, not
+/// as a word; anything this large is not a limit anyone set.
+const V1_UNLIMITED_FLOOR: u64 = 1 << 62;
+
+fn memory_limit_from(cgroups: &str, read: impl Fn(&str) -> Option<String>) -> Option<u64> {
+    for line in cgroups.lines() {
+        let mut parts = line.splitn(3, ':');
+        let (Some(id), Some(controllers), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (candidates, v1) = if id == "0" && controllers.is_empty() {
+            (
+                [
+                    format!("/sys/fs/cgroup{path}/memory.max"),
+                    "/sys/fs/cgroup/memory.max".to_string(),
+                ],
+                false,
+            )
+        } else if controllers.split(',').any(|c| c == "memory") {
+            (
+                [
+                    format!("/sys/fs/cgroup/memory{path}/memory.limit_in_bytes"),
+                    "/sys/fs/cgroup/memory/memory.limit_in_bytes".to_string(),
+                ],
+                true,
+            )
+        } else {
+            continue;
+        };
+        // Inside a container the cgroup namespace usually makes the
+        // listed path `/`, but without one the host path is listed and the
+        // container sees its own cgroup at the mount root instead.
+        for candidate in &candidates {
+            let Some(raw) = read(candidate) else {
+                continue;
+            };
+            let raw = raw.trim();
+            if raw == "max" {
+                return None;
+            }
+            return match raw.parse::<u64>() {
+                Ok(limit) if v1 && limit >= V1_UNLIMITED_FLOOR => None,
+                Ok(limit) => Some(limit),
+                Err(_) => None,
+            };
+        }
+    }
+    None
+}
+
+/// The host's total memory, the auto-dump fallback denominator when the
+/// process has no cgroup limit.
+pub fn host_memory_bytes() -> Option<u64> {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+    meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))
+        .and_then(|rest| {
+            rest.trim()
+                .trim_end_matches("kB")
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .map(|kib| kib * 1024)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files<'a>(entries: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |path| {
+            entries
+                .iter()
+                .find(|(p, _)| *p == path)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn cgroup_v2_limit_reads_the_process_cgroup_then_the_mount_root() {
+        let own = files(&[("/sys/fs/cgroup/kubepods/pod1/memory.max", "536870912\n")]);
+        assert_eq!(
+            memory_limit_from("0::/kubepods/pod1\n", own),
+            Some(536870912)
+        );
+        let root = files(&[("/sys/fs/cgroup/memory.max", "1073741824\n")]);
+        assert_eq!(
+            memory_limit_from("0::/kubepods/pod1\n", root),
+            Some(1073741824)
+        );
+        let unlimited = files(&[("/sys/fs/cgroup/memory.max", "max\n")]);
+        assert_eq!(memory_limit_from("0::/\n", unlimited), None);
+    }
+
+    #[test]
+    fn cgroup_v1_limit_treats_the_page_aligned_maximum_as_no_limit() {
+        let cgroups = "12:cpu,cpuacct:/docker/x\n9:memory:/docker/x\n";
+        let set = files(&[(
+            "/sys/fs/cgroup/memory/docker/x/memory.limit_in_bytes",
+            "268435456\n",
+        )]);
+        assert_eq!(memory_limit_from(cgroups, set), Some(268435456));
+        let unset = files(&[(
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+            "9223372036854771712\n",
+        )]);
+        assert_eq!(memory_limit_from(cgroups, unset), None);
+    }
+
+    #[test]
+    fn no_cgroup_filesystem_means_no_limit() {
+        assert_eq!(memory_limit_from("0::/\n", files(&[])), None);
+        assert_eq!(memory_limit_from("", files(&[])), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_stats_describe_this_process() {
+        let stats = process_stats().expect("linux exposes /proc/self");
+        assert!(stats.resident_bytes > 0);
+        assert!(stats.virtual_bytes >= stats.resident_bytes);
+        assert!(stats.threads >= 1);
+        assert!(stats.open_fds >= 1 && stats.open_fds <= stats.max_fds);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        assert!(stats.start_time_seconds > now - 86_400.0 && stats.start_time_seconds <= now + 1.0);
+        assert!(resident_bytes().unwrap() > 0);
+    }
+
+    #[test]
+    fn component_readings_sum_per_name() {
+        let probes = MemoryProbes::new();
+        probes.register_component("a", || ComponentReading {
+            entries: Some(2),
+            bytes: Some(10),
+        });
+        probes.register_component("a", || ComponentReading {
+            entries: Some(3),
+            bytes: Some(5),
+        });
+        probes.register_component("b", || ComponentReading {
+            entries: Some(1),
+            bytes: None,
+        });
+        let read = probes.read_components();
+        assert_eq!(
+            read,
+            vec![
+                (
+                    "a",
+                    ComponentReading {
+                        entries: Some(5),
+                        bytes: Some(15)
+                    }
+                ),
+                (
+                    "b",
+                    ComponentReading {
+                        entries: Some(1),
+                        bytes: None
+                    }
+                ),
+            ]
+        );
+    }
+}
