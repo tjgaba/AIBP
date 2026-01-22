@@ -111,3 +111,192 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
           for (const ss of rs.scopeSpans ?? []) {
             for (const span of ss.spans ?? []) {
               const attrs: Record<string, string> = {};
+              for (const a of span.attributes ?? []) {
+                const v = a.value ?? {};
+                attrs[a.key] =
+                  v.stringValue ??
+                  String(v.intValue ?? v.doubleValue ?? v.boolValue ?? "");
+              }
+              spanAttrs.push(attrs);
+            }
+          }
+        }
+      } catch (err) {
+        errors.push(String(err));
+        res.statusCode = 400;
+        res.end("{}");
+        return;
+      }
+      res.statusCode = 200;
+      res.end("{}");
+    });
+  });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${port}/v1/traces`,
+    spanAttrs,
+    errors,
+    async close() {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    },
+  };
+}
+
+async function waitSpan(
+  recv: OtlpReceiver,
+  requestId: string,
+  timeoutMs = 10_000,
+): Promise<Record<string, string>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (recv.errors.length > 0) {
+      throw new Error(`malformed OTLP export: ${recv.errors[0]}`);
+    }
+    const hit = recv.spanAttrs.find(
+      (a) =>
+        a["aibp.request_id"] === requestId &&
+        a["aibp.attempt_index"] !== undefined,
+    );
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`no usage span for request_id=${requestId}`);
+}
+
+describe("streamed transcription duration cost basis", () => {
+  let app: SpawnedApp | undefined;
+  let tokensUp: OpenAiUpstream | undefined;
+  let durationUp: OpenAiUpstream | undefined;
+  let absurdUp: OpenAiUpstream | undefined;
+  let otlp: OtlpReceiver | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    tokensUp = await startOpenAiUpstream({
+      rawBody: transcriptSse({
+        type: "tokens",
+        input_tokens: 20,
+        output_tokens: 2,
+        total_tokens: 22,
+      }),
+      rawContentType: "text/event-stream",
+    });
+    durationUp = await startOpenAiUpstream({
+      rawBody: transcriptSse({ type: "duration", seconds: REPORTED_SECONDS }),
+      rawContentType: "text/event-stream",
+    });
+    absurdUp = await startOpenAiUpstream({
+      nonStreamBody: { text: "hello", usage: { type: "duration", seconds: 4e9 } },
+    });
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    otlp = await startOtlpReceiver();
+    await seed.createObservabilityExporter({
+      name: "stream-duration-otlp",
+      enabled: true,
+      kind: "otlp_http",
+      endpoint: otlp.url,
+    });
+    const model = async (name: string, up: OpenAiUpstream, upstreamModel: string) => {
+      const pk = await seed.createProviderKey({
+        display_name: `${name}-pk`,
+        secret: "sk-openai-mock",
+        api_base: `${up.baseUrl}/v1`,
+      });
+      await seed.createModel({
+        display_name: name,
+        provider: "openai",
+        model_name: upstreamModel,
+        provider_key_id: pk.id,
+      });
+    };
+    await model("stream-tokens", tokensUp, "gpt-4o-transcribe");
+    await model("stream-duration", durationUp, "whisper-1");
+    await model("absurd-duration", absurdUp, "whisper-1");
+    await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  }, 90_000);
+
+  afterAll(async () => {
+    await app?.exit();
+    await tokensUp?.close();
+    await durationUp?.close();
+    await absurdUp?.close();
+    await otlp?.close();
+  });
+
+  const transcribe = async (
+    model: string,
+    audio: Uint8Array,
+    stream: boolean,
+    expectBody = "transcript.text.done",
+  ) => {
+    const form = new FormData();
+    form.set("model", model);
+    if (stream) form.set("stream", "true");
+    form.set("file", new Blob([audio], { type: "audio/wav" }), "a.wav");
+    const resp = await fetch(`${app!.proxyUrl}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      body: form,
+    });
+    expect(resp.status).toBe(200);
+    expect(await resp.text()).toContain(expectBody);
+    const span = await waitSpan(otlp!, resp.headers.get("x-aibp-request-id") ?? "");
+    return Number(span["aibp.audio.duration_seconds"] ?? 0);
+  };
+
+  test("a streaming-encoder WAV upload is measured to its end", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // The terminal event carries tokens only, so the upload is the basis.
+    expect(
+      await transcribe("stream-tokens", wavBytes(UPLOADED_SECONDS, false), true),
+      "a WAV whose sizes are the streaming placeholder still has a length",
+    ).toBeCloseTo(UPLOADED_SECONDS, 3);
+  });
+
+  test("the terminal event's reported duration is the cost basis", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const upload = wavBytes(UPLOADED_SECONDS, true);
+    expect(
+      await transcribe("stream-duration", upload, true),
+      "a relayed stream prices what the upstream reported, not the upload",
+    ).toBe(REPORTED_SECONDS);
+    // The same stream read whole (the caller did not ask to stream).
+    expect(
+      await transcribe("stream-duration", upload, false),
+      "a buffered stream prices what the upstream reported, not the upload",
+    ).toBe(REPORTED_SECONDS);
+  });
+
+  // The control plane stores the duration as numeric(12,3); one it cannot
+  // hold would fail the whole usage batch, so it is reported as unmeasured.
+  test("a duration the control plane cannot store is not measured", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    expect(
+      await transcribe("stream-tokens", absurdFlacBytes(), true),
+      "a header declaring an impossible length",
+    ).toBe(0);
+    expect(
+      await transcribe("absurd-duration", wavBytes(UPLOADED_SECONDS, true), false, "hello"),
+      "an upstream reporting an impossible length",
+    ).toBe(0);
+  });
+});
