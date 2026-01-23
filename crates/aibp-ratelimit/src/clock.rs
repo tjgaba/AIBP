@@ -44,3 +44,32 @@ impl TestClock {
     }
 
     pub fn set(&self, secs: u64) {
+        self.now.store(secs, Ordering::SeqCst);
+    }
+}
+
+impl Clock for TestClock {
+    fn unix_secs(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_clock_returns_positive_now() {
+        assert!(SystemClock.unix_secs() > 0);
+    }
+
+    #[test]
+    fn test_clock_advances_and_sets() {
+        let c = TestClock::new(100);
+        assert_eq!(c.unix_secs(), 100);
+        c.advance(30);
+        assert_eq!(c.unix_secs(), 130);
+        c.set(500);
+        assert_eq!(c.unix_secs(), 500);
+    }
+}
