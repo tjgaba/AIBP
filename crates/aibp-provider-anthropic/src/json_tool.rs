@@ -106,3 +106,5 @@ pub fn unwrap(message: &mut Value) {
         return;
     }
     let json_blocks: Vec<Value> = content
+        .iter()
+        .filter(|b| is_json_tool(b))

@@ -74,3 +74,7 @@ describe("videos e2e: openai Sora content-streaming proxy", () => {
       redirect: "manual",
     });
 
+  const syntheticId = (modelId: string, alias: string, task: string) =>
+    Buffer.from(
+      `${modelId}:${Buffer.from(alias).toString("base64url")}:${task}`,
+    ).toString("base64url");
