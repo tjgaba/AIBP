@@ -68,3 +68,5 @@ impl FixedWindowCounter {
     pub fn add(&mut self, now_secs: u64, delta: u64) {
         self.roll_if_stale(now_secs);
         self.count = self.count.saturating_add(delta);
+    }
+
