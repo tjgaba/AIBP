@@ -85,3 +85,4 @@ describe("gauge retirement e2e: a deleted key stops reporting", () => {
       provider: "openai",
       model_name: "gpt-4o-mini",
       provider_key_id: pk.id,
+    });

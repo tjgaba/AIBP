@@ -127,3 +127,4 @@ pub(crate) struct ContextAffinity {
 impl ContextAffinity {
     /// Restore every tagged value in a `/v1/responses` request body to the
     /// upstream's original bytes, and strip ciphertext whose tag does not
+    /// decode (its origin is unknowable, so no upstream can be trusted to

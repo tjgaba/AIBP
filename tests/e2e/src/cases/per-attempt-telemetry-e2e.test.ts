@@ -178,3 +178,6 @@ describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt"
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["*"],
+    });
+  });
+
