@@ -1200,3 +1200,5 @@ fn response_echo_fields(body: &Value) -> Map<String, Value> {
     m.insert(
         "top_logprobs".into(),
         get("top_logprobs")
+            .filter(|v| v.is_u64())
+            .cloned()
