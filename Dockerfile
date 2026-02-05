@@ -34,3 +34,5 @@
 # this image's fails the build instead of producing an image that cannot start.
 FROM debian:trixie-slim AS runtime
 
+# Ownership-verification label for the MCP Registry: when this image is
+# published as an MCP server entry, the registry requires this label to

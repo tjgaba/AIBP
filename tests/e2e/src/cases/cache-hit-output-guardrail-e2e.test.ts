@@ -53,3 +53,5 @@ describe("cache hit runs output guardrails (#448)", () => {
       name: "cache-gr-policy",
       enabled: true,
       applies_to: "all",
+    });
+    await seed.createApiKey({ key_hash: HASH, allowed_models: ["cache-gr"] });
