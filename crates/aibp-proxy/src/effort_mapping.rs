@@ -177,3 +177,5 @@ fn thinking_is_disabled(body: &Value) -> bool {
 /// Apply the final direct target's mapping to an OpenAI Responses request.
 pub(crate) fn responses_request<'a>(body: &'a Value, model: &Model) -> Cow<'a, Value> {
     let carrier = json_carrier(body, "reasoning", "effort");
+    json_request(body, model, "reasoning", "effort", carrier).0
+}

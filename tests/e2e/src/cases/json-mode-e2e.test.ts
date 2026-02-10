@@ -55,3 +55,4 @@ const CALLER_KEY_HASH = createHash("sha256")
 
 // JSON the upstream emits — pinned exactly so a regression that
 // re-serialised or normalised the body would surface here.
+const UPSTREAM_JSON_REPLY = JSON.stringify({
