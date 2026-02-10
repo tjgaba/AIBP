@@ -48,3 +48,4 @@ describe("openrouter delta.reasoning normalization on streaming /v1/chat/complet
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
+  let etcdReachable = false;

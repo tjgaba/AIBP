@@ -89,3 +89,5 @@ async function rawChat(
 function expectStandardHeaders(
   res: RawResponse,
   expected: { limit: number; scope: string },
+): number {
+  expect(res.status).toBe(429);
