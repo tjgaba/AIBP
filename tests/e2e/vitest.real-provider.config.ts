@@ -8,3 +8,4 @@ export default defineConfig({
     globalSetup: "./src/harness/global-setup.ts",
     include: ["src/real-provider/**/*.smoke.ts"],
     pool: "forks",
+    maxWorkers: 1,

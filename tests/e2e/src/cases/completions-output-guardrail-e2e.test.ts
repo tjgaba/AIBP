@@ -43,3 +43,4 @@ describe("completions output guardrail (#911 [23])", () => {
     // content originates from the model.
     upstream = await startOpenAiUpstream({
       nonStreamBody: {
+        id: "cmpl-leak",

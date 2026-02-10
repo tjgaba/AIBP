@@ -341,3 +341,6 @@ pub fn build_export_document(snapshot: &AibpSnapshot, reveal_secrets: bool) -> E
                 let mut ctx = RedactionCtx {
                     kind_token: "OIDC_PROVIDER",
                     kind: "oidc_providers",
+                    identity,
+                    reveal: reveal_secrets,
+                    out: &mut placeholders,
