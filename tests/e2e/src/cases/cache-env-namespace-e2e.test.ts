@@ -74,3 +74,4 @@ function envEtcd(prefix: string, envId: string) {
   };
 }
 
+/** An OpenAI chat.completion body with a distinguishable assistant content,

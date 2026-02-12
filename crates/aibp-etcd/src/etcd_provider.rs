@@ -271,3 +271,4 @@ impl ConfigProvider for EtcdConfigProvider {
         // recorded, and `/status/config` still reporting connected.
         let prefix = self.prefix.as_bytes().to_vec();
         let resp = self
+            .client

@@ -71,3 +71,7 @@ export interface OpenAiUpstreamOptions {
   /** Per-request response script; used in order before static opts. */
   scriptedResponses?: OpenAiUpstreamStep[];
   /**
+   * Extra response headers to set on every reply. Used by the cooldown
+   * contract tests to assert that the gateway honors `Retry-After`
+   * from the upstream when computing the cooldown TTL.
+   */
