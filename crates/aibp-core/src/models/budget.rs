@@ -100,3 +100,6 @@ pub struct BudgetTag {
     /// Tag key.
     pub key: String,
     /// Tag value.
+    pub value: String,
+}
+

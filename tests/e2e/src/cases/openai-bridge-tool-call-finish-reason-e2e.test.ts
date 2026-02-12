@@ -92,3 +92,5 @@ const MESSAGES_TOOLS = [{ name: "get_weather", input_schema: WEATHER_PARAMS }];
 const RESPONSES_TOOLS = [{ type: "function", name: "get_weather", parameters: WEATHER_PARAMS }];
 
 // One Model per provider that reaches the upstream through the OpenAI bridge.
+const MODELS = [
+  ["google", "finish-gemini", "gemini-3.6-flash"],
