@@ -185,3 +185,6 @@ pub struct McpServer {
     /// consent to hand a third party the caller's credential or to graft
     /// the caller's trace onto that party's telemetry.
     ///
+    /// Headers whose forwarding would break the exchange rather than
+    /// change who it comes from are never forwarded whatever the patterns
+    /// say: `host`, the hop-by-hop headers that describe the caller's own

@@ -75,3 +75,5 @@ function makePki(): Pki {
     execFileSync("openssl", args, { stdio: ["ignore", "pipe", "pipe"] });
 
   openssl(["genrsa", "-out", p("ca.key"), "2048"]);
+  openssl([
+    "req", "-x509", "-new", "-key", p("ca.key"),
