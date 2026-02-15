@@ -837,3 +837,4 @@ impl Guardrail for GuardrailChain {
                 .await;
             record_execution(
                 self.recorders(),
+                m,
