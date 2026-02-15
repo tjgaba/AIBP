@@ -102,3 +102,5 @@ describe("pii guardrail e2e: mask + block on request and response", () => {
       allowed_models: ["pii-e2e"],
     });
 
+    const streamPk = await seed.createProviderKey({
+      display_name: "pii-stream-e2e-pk",

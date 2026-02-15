@@ -55,3 +55,4 @@ async function startMock(): Promise<Mock> {
         ],
         usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
       }),
+    );
