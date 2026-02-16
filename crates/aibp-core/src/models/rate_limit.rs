@@ -57,3 +57,7 @@ impl RateLimit {
 }
 
 /// Limits for one API key's calls to one MCP server
+/// (`ApiKey::mcp_rate_limits`).
+///
+/// Carries only the request-count dimensions of [`RateLimit`]: an MCP
+/// `tools/call` commits no tokens, so a token-rate cap here would never be

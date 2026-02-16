@@ -279,3 +279,7 @@ impl DatadogSink {
                 ("gen_ai.completion", enc.flat_response()),
             ] {
                 if let Some(value) = value {
+                    obj.insert(key.into(), json!(value));
+                }
+            }
+            if content.truncated {
