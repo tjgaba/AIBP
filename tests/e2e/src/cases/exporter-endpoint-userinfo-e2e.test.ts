@@ -78,3 +78,107 @@ async function startReceiver(answer: (r: Recorded) => number): Promise<Receiver>
 async function waitFor<T>(probe: () => T | undefined, what: string): Promise<T> {
   const deadline = Date.now() + 20_000;
   for (;;) {
+    const hit = probe();
+    if (hit !== undefined) return hit;
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+describe("exporter endpoint URLs may carry userinfo", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let otlp: Receiver | undefined;
+  let s3: Receiver | undefined;
+  let etcdReachable = false;
+
+  const basic = `Basic ${Buffer.from(`${OTLP_USER}:${OTLP_PASS}`).toString("base64")}`;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
+    otlp = await startReceiver((r) => (r.authorization.includes(basic) ? 200 : 401));
+    s3 = await startReceiver(() => 200);
+
+    const slug = CREDENTIAL_REF.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+    app = await spawnApp({
+      extraEnv: {
+        [`OBJSTORE_CRED_${slug}_AWS_ACCESS_KEY_ID`]: "AKIDE2E",
+        [`OBJSTORE_CRED_${slug}_AWS_SECRET_ACCESS_KEY`]: "secret-e2e",
+      },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "otlp-basic-auth",
+      enabled: true,
+      kind: "otlp_http",
+      endpoint: `http://${OTLP_USER}:${OTLP_PASS}@127.0.0.1:${otlp.port}/v1/traces`,
+    });
+    await seed.createObservabilityExporter({
+      name: "s3-userinfo-endpoint",
+      enabled: true,
+      kind: "object_store",
+      provider: "s3",
+      bucket: BUCKET,
+      prefix: "p",
+      region: "us-east-1",
+      endpoint: `http://ignored-user:ignored-pw@127.0.0.1:${s3.port}`,
+      compression: "none",
+      credential_ref: CREDENTIAL_REF,
+    });
+    const pk = await seed.createProviderKey({
+      display_name: "endpoint-userinfo-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({ key_hash: CALLER_HASH, allowed_models: [MODEL] });
+    const proxy = new ProxyClient(app.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await otlp?.close();
+    await s3?.close();
+  });
+
+  test("both exporters load and deliver", async (ctx) => {
+    if (!etcdReachable || !app || !otlp || !s3) return ctx.skip();
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }] }),
+    });
+    await res.arrayBuffer();
+    expect(res.status).toBe(200);
+    const requestId = res.headers.get("x-aibp-request-id") ?? "";
+    expect(requestId).not.toBe("");
+
+    // The OTLP receiver answers 401 to anything but the Basic credential
+    // written in the endpoint, so an accepted export is the proof.
+    const export_ = await waitFor(
+      () => otlp!.seen.find((r) => r.body.includes(requestId)),
+      "an OTLP export carrying the request",
+    );
+    expect(export_.authorization).toEqual([basic]);
+
+    // The S3 upload is signed by the provider, never Basic.
+    const upload = await waitFor(
+      () => s3!.seen.find((r) => r.method === "PUT" && r.body.includes(requestId)),
+      "an object upload carrying the request",
+    );
+    expect(upload.path.startsWith(`/${BUCKET}/p/`)).toBe(true);
+    expect(upload.authorization.some((a) => a.startsWith("AWS4-HMAC-SHA256 "))).toBe(true);
+  });
+});

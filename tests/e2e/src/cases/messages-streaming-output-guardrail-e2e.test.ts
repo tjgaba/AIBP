@@ -55,3 +55,66 @@ describe("streaming /v1/messages output guardrail (#448)", () => {
       provider: "anthropic",
       model_name: "claude-3-5-haiku-20241022",
       provider_key_id: pk.id,
+    });
+    await seed.createApiKey({ key_hash: HASH, allowed_models: ["msgstream-gr"] });
+    await seed.createGuardrail({
+      name: "msgstream-gr-output-keyword",
+      enabled: true,
+      hook_point: "output",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN }],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  const stream = () =>
+    fetch(`${app!.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": CALLER },
+      body: JSON.stringify({
+        model: "msgstream-gr",
+        max_tokens: 64,
+        stream: true,
+        messages: [{ role: "user", content: "go" }],
+      }),
+    });
+
+  test("a forbidden streamed response ends with an anthropic-shape error event", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await waitConfigPropagation(async () => {
+      const r = await stream();
+      const b = await r.text();
+      return b.includes("event: error");
+    });
+
+    const res = await stream();
+    expect(res.status).toBe(200); // stream starts 200; the block is in-band
+    const body = await res.text();
+    // #932 / #466-class: keyword output guardrails carry the BufferFull
+    // hold-back policy, so /v1/messages streaming now withholds the whole
+    // response until it scans clean — the matched content must NOT reach
+    // the wire (pre-fix it was forwarded verbatim before the error frame).
+    expect(body, "hold-back keeps the matched content off the wire").not.toContain(FORBIDDEN);
+    // The terminal frame carries `error.type = "invalid_request_error"` —
+    // the same value the HTTP 422 half of this endpoint renders. Anthropic's
+    // `error.type` is a closed enum with no `content_filter` member, so the
+    // two halves had been disagreeing and the SDK's typed parse rejected the
+    // streaming one. The refusal is named by `error.code` instead
+    // (AIBP-Cloud#726).
+    expect(body, "stream must end with an SSE error event").toContain("event: error");
+    const frame = body.slice(body.lastIndexOf("event: error"));
+    const payload = JSON.parse(
+      frame.slice(frame.indexOf("data: ") + "data: ".length, frame.indexOf("\n\n")),
+    ) as { type: string; error: { type: string; code?: string; message: string } };
+    expect(payload.type).toBe("error");
+    expect(payload.error.type).toBe("invalid_request_error");
+    expect(payload.error.code).toBe("content_filter");
+  });
+});
