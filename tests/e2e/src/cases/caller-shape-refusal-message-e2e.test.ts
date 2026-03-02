@@ -91,3 +91,175 @@ describe("a refused request shape is described as a request error", () => {
       api_base: baseUrl,
     });
     await seed.createModel({
+      display_name: "refusal-gemini",
+      provider: "google",
+      model_name: "gemini-2.5-flash",
+      provider_key_id: vertexPk.id,
+    });
+    const bedrockPk = await seed.createProviderKey({
+      display_name: "refusal-bedrock-pk",
+      provider: "bedrock",
+      adapter: "bedrock",
+      secret: JSON.stringify({
+        access_key_id: "AKIA-refusal",
+        secret_access_key: "sk-refusal",
+        region: "us-east-1",
+      }),
+      api_base: baseUrl,
+    });
+    await seed.createModel({
+      display_name: "refusal-bedrock-claude",
+      provider: "bedrock",
+      model_name: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+      provider_key_id: bedrockPk.id,
+    });
+    await seed.createModel({
+      display_name: "refusal-vertex-claude",
+      provider: "google",
+      model_name: "claude-sonnet-4-5@20250929",
+      provider_key_id: vertexPk.id,
+    });
+    const anthropicPk = await seed.createProviderKey({
+      display_name: "refusal-anthropic-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-refusal",
+      api_base: baseUrl,
+    });
+    await seed.createModel({
+      display_name: "refusal-claude",
+      provider: "anthropic",
+      model_name: "claude-sonnet-4-5",
+      provider_key_id: anthropicPk.id,
+    });
+    // Seeded last, so this key authenticating implies the whole seed set
+    // has reached the gateway's snapshot.
+    await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });
+      await res.text();
+      return res.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
+  });
+
+  async function expectRequestRefusal(res: Response, mentions: RegExp) {
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as any;
+    expect(body.error.type).toBe("invalid_request_error");
+    expect(body.error.message).not.toMatch(/invalid upstream configuration/i);
+    expect(body.error.message).toMatch(mentions);
+    const requestId = res.headers.get("x-aibp-request-id") ?? "";
+    expect(requestId).not.toBe("");
+    const line = await waitForLogLine(
+      app!,
+      (l) => l.includes(requestId) && l.includes("proxy request completed"),
+      `the access log of ${requestId}`,
+    );
+    expect(field(line, "error_class"), line).toBe("invalid_request_error");
+  }
+
+  const USER = { role: "user", content: "Weather in Paris?" };
+  const ORPHAN_TOOL_RESULT = { role: "tool", tool_call_id: "call_unknown", content: "sunny" };
+
+  test.for<[string, string, Record<string, unknown>, RegExp]>([
+    ["gemini: a non-function tool", "refusal-gemini", { tools: [{ type: "web_search" }] }, /^tool type "web_search" is not supported/],
+    [
+      "gemini: an orphan tool result",
+      "refusal-gemini",
+      { messages: [USER, ORPHAN_TOOL_RESULT] },
+      /^tool message has no corresponding tool call/,
+    ],
+  ])("chat: %s", async ([, model, extra, mentions], ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    for (const stream of [false, true]) {
+      const before = upstreamHits;
+      const res = await post(app, "/v1/chat/completions", {
+        model,
+        messages: [USER],
+        stream,
+        ...extra,
+      });
+      await expectRequestRefusal(res, mentions);
+      expect(upstreamHits, `stream=${stream}`).toBe(before);
+    }
+  });
+
+  // A tool result has to name the call it answers; the Anthropic-wire
+  // bridges cannot pair one that does not. Bedrock streams Claude through
+  // ConverseStream instead of `/invoke`, so only its non-streaming call is
+  // translated here.
+  const UNNAMED_TOOL_RESULT = [
+    USER,
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [
+        { id: "call_1", type: "function", function: { name: "get_weather", arguments: "{}" } },
+      ],
+    },
+    { role: "tool", content: "sunny" },
+  ];
+  test.for<[string, boolean[]]>([
+    ["refusal-claude", [false, true]],
+    ["refusal-vertex-claude", [false, true]],
+    ["refusal-bedrock-claude", [false]],
+  ])("chat: a tool message without tool_call_id on %s", async ([model, streams], ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    for (const stream of streams) {
+      const before = upstreamHits;
+      const res = await post(app, "/v1/chat/completions", {
+        model,
+        stream,
+        tools: [{ type: "function", function: WEATHER_FUNCTION }],
+        messages: UNNAMED_TOOL_RESULT,
+      });
+      await expectRequestRefusal(res, /^tool message missing tool_call_id/);
+      expect(upstreamHits, `stream=${stream}`).toBe(before);
+    }
+  });
+
+  test("messages: a tool_result with no tool_use before it", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    for (const stream of [false, true]) {
+      const before = upstreamHits;
+      const res = await post(app, "/v1/messages", {
+        model: "refusal-gemini",
+        max_tokens: 64,
+        stream,
+        messages: [
+          { role: "user", content: "Weather in Paris?" },
+          {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "toolu_unknown", content: "sunny" }],
+          },
+        ],
+      });
+      await expectRequestRefusal(res, /^tool message has no corresponding tool call/);
+      expect(upstreamHits, `stream=${stream}`).toBe(before);
+    }
+  });
+
+  test("responses: a function_call_output with no function_call before it", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    for (const stream of [false, true]) {
+      const before = upstreamHits;
+      const res = await post(app, "/v1/responses", {
+        model: "refusal-gemini",
+        stream,
+        input: [
+          { role: "user", content: "Weather in Paris?" },
+          { type: "function_call_output", call_id: "call_unknown", output: "sunny" },
+        ],
+      });
+      await expectRequestRefusal(res, /^tool message has no corresponding tool call/);
+      expect(upstreamHits, `stream=${stream}`).toBe(before);
+    }
+  });
+});

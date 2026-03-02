@@ -65,3 +65,132 @@ describe("pii capture-group + replacement e2e", () => {
           {
             index: 0,
             message: { role: "assistant", content: REPLY },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 8, total_tokens: 13 },
+      },
+    });
+
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pii-capture-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "pii-capture-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createGuardrail({
+      name: "pii-capture-guard",
+      enabled: true,
+      hook_point: "both",
+      kind: "pii",
+      custom_patterns: [
+        {
+          name: "eda_version",
+          regex: "(?:version|版本)\\s*[:：]\\s*(\\d+(?:\\.\\d+)+)",
+          action: "mask",
+          replacement: "***",
+        },
+        {
+          name: "eda_version_json",
+          regex: '"version"\\s*:\\s*"([^"]*)"',
+          action: "mask",
+          replacement: "***",
+        },
+      ],
+    });
+
+    // Caller key LAST: once it authenticates, every resource seeded
+    // before it (guardrail included) is in the snapshot (AGENTS.md gate
+    // rule — the gate must not exercise the behavior under test).
+    await seed.createApiKey({
+      key_hash: hash(CALLER),
+      allowed_models: ["pii-capture-e2e"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await new ProxyClient(app!.proxyUrl, CALLER).listModels();
+      return r.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  const client = () =>
+    new OpenAI({
+      apiKey: CALLER,
+      baseURL: `${app!.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+  const chat = (content: string) =>
+    client().chat.completions.create({
+      model: "pii-capture-e2e",
+      messages: [{ role: "user", content }],
+    });
+
+  test("request: value replaced in place, key + negatives byte-identical, zh+en", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const res = await chat(PROMPT);
+    // Mask never blocks: the call succeeded (a 422 would have thrown).
+    expect(res.choices[0]?.message?.content ?? "").not.toBe("");
+
+    // The upstream saw the ENTIRE prompt with only the two anchored
+    // values rewritten — exact equality is the byte-for-byte assertion
+    // for everything outside the hits (negatives included).
+    const sent = JSON.parse(upstream.receivedRequests.at(-1)!.body) as {
+      messages: Array<{ content: string }>;
+    };
+    expect(sent.messages[0].content).toBe(PROMPT_MASKED);
+  });
+
+  test("request: a no-hit prompt passes through byte-identical", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await chat(NEGATIVES);
+    const sent = JSON.parse(upstream.receivedRequests.at(-1)!.body) as {
+      messages: Array<{ content: string }>;
+    };
+    expect(sent.messages[0].content).toBe(NEGATIVES);
+  });
+
+  test("response: JSON form masked in place and still parseable", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const res = await chat("show me the config");
+    const reply = res.choices[0]?.message?.content ?? "";
+    // Only the value inside the quotes changed; prefix/suffix and the
+    // negatives after the JSON survive byte-for-byte.
+    expect(reply).toBe(
+      `config {"tool":"vcs","version": "***","cells":42} ok ${NEGATIVES}`,
+    );
+    // Structural acceptance: parse the embedded JSON, don't just diff it.
+    const embedded = reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1);
+    const parsed = JSON.parse(embedded) as {
+      tool: string;
+      version: string;
+      cells: number;
+    };
+    expect(parsed.version).toBe("***");
+    expect(parsed.tool).toBe("vcs");
+    expect(parsed.cells).toBe(42);
+    expect(reply).not.toContain("12.1");
+  });
+});
