@@ -551,3 +551,1578 @@ impl UpstreamClock {
 impl Cell {
     /// Complete the request's line from the terminal usage event with what
     /// its writer did not have in hand: the failure, for the families that
+    /// hand back an already-rendered response (`/a2a`, `/mcp`) or report a
+    /// refusal as a success (a buffered output guardrail block); and the
+    /// token counts, for every inline writer that never reads them itself
+    /// (`/v1/messages`, `/v1/embeddings`, `/v1/responses`, …). The line is
+    /// completed when the request ends, after the terminal event, so the
+    /// event is known by then even where the line was built first.
+    fn complete_from_terminal_event(&self, record: &mut aibp_obs::AccessLogRecord) {
+        if let Some((status, t)) = self.terminal_tokens {
+            record.fill_tokens_if_absent(status, t.prompt, t.completion, t.total);
+        }
+        if let Some((status, class, message)) = &self.terminal_error {
+            record.fill_failure_if_absent(
+                *status,
+                class,
+                message,
+                &self.terminal_provider_request_id,
+            );
+        } else {
+            record.fill_provider_request_id_if_absent(&self.terminal_provider_request_id);
+        }
+    }
+
+    /// The `upstream` end-to-end observation, once both of its halves are
+    /// known and it has not been recorded yet.
+    fn take_e2e_upstream(
+        &mut self,
+    ) -> Option<(
+        Arc<aibp_obs::Metrics>,
+        crate::request_metrics::OwnedLatencyLabels,
+        Duration,
+    )> {
+        if self.e2e_upstream_recorded {
+            return None;
+        }
+        let upstream = self.terminal_upstream?;
+        let (metrics, labels, downstream) = self.e2e_labels.take()?;
+        self.e2e_upstream_recorded = true;
+        // The attempt ran inside the request, but the two durations are read
+        // off the clock a moment apart — the downstream one first on some
+        // stream ends — so the later read can come out a millisecond longer.
+        Some((metrics, labels, upstream.min(downstream)))
+    }
+}
+
+/// A completed access-log line held until the response body is finished
+/// with, because both body sizes are only known then.
+struct ReadyLine {
+    record: aibp_obs::AccessLogRecord,
+    /// Set for a line whose `duration` must span the body relay rather than
+    /// end where the line was built — see [`emit_access_log_spanning_body`].
+    duration_from: Option<Instant>,
+}
+
+/// Body sizes, counted where the bytes cross the gateway's outermost
+/// layer. Atomics rather than the cell's lock because the request body is
+/// read on whatever task consumes it, possibly a client's connection task.
+#[derive(Default)]
+struct BodyCounters {
+    request_bytes: AtomicU64,
+    /// The request body was read to its end.
+    request_complete: AtomicBool,
+    /// The request body was read only to be thrown away, by a refusal that
+    /// decided before the body was read.
+    request_discarded: AtomicBool,
+    response_bytes: AtomicU64,
+    /// A streamed output capture is armed, so body frames are worth the
+    /// cell's lock ([`RequestAttribution::observe_response_output`]).
+    capturing_output: AtomicBool,
+}
+
+/// The maximum child embedding bridge invocations retained per parent event.
+///
+/// The parent event keeps this ordered prefix and a saturating dropped count,
+/// rather than allowing an attacker-controlled semantic configuration to make
+/// telemetry allocation unbounded.
+pub(crate) const MAX_GATEWAY_EMBEDDING_CALLS: usize = 64;
+
+/// Maximum byte length for a gateway-initiated embedding resource ID retained
+/// in the audit event. This field crosses the usage sink boundary, so validate
+/// it before it reaches the parent ledger rather than relying on individual
+/// exporters to do so.
+pub(crate) const MAX_GATEWAY_EMBEDDING_MODEL_ID_BYTES: usize = 128;
+
+/// Return a bounded ASCII-safe gateway embedding resource ID, or `unknown`.
+///
+/// Resource IDs originate in etcd and reach OTLP/exporters through the child
+/// embedding audit. Keep only the fixed `[A-Za-z0-9_-]` vocabulary; do not
+/// truncate an invalid value because a retained prefix could still expose it.
+pub(crate) fn capped_gateway_embedding_model_id(value: &str) -> String {
+    if !value.is_empty()
+        && value.len() <= MAX_GATEWAY_EMBEDDING_MODEL_ID_BYTES
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        value.to_owned()
+    } else {
+        "unknown".to_owned()
+    }
+}
+
+/// The child embedding calls a request caused while it was being served.
+///
+/// This sits outside [`Cell`]: [`detached`] must isolate target attribution,
+/// but semantic routing, the semantic cache, and semantic guardrails still
+/// need to append their gateway-initiated calls to the real parent's terminal
+/// usage event. A detached child therefore receives a fresh `Cell` and shares
+/// only this ledger with its parent.
+#[derive(Default)]
+struct GatewayEmbeddingLedger {
+    state: Mutex<GatewayEmbeddingLedgerState>,
+}
+
+#[derive(Default)]
+struct GatewayEmbeddingLedgerState {
+    calls: Vec<aibp_obs::GatewayEmbeddingCall>,
+    dropped: u32,
+}
+
+/// The bounded child-work audit transferred to a terminal parent event.
+#[derive(Default)]
+pub(crate) struct GatewayEmbeddingAudit {
+    pub(crate) calls: Vec<aibp_obs::GatewayEmbeddingCall>,
+    pub(crate) dropped: u32,
+}
+
+impl GatewayEmbeddingLedger {
+    fn record(&self, mut call: aibp_obs::GatewayEmbeddingCall) {
+        call.embedding_model_id = capped_gateway_embedding_model_id(&call.embedding_model_id);
+        let mut ledger = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if ledger.calls.len() < MAX_GATEWAY_EMBEDDING_CALLS {
+            ledger.calls.push(call);
+            return;
+        }
+        ledger.dropped = ledger.dropped.saturating_add(1);
+    }
+}
+
+/// Records an in-flight gateway-owned embedding call if its future is
+/// cancelled before the bridge returns.
+///
+/// The guard owns the ledger rather than consulting [`CURRENT`] from
+/// [`Drop`]. A handler cancellation drops the detached child scope before the
+/// parent cancel guard emits its terminal event, but task-local state is not a
+/// safe dependency for that cleanup path. The shared ledger is still alive at
+/// that point, so the terminal 499 event retains the failed child call.
+#[must_use = "an in-flight embedding call must stay guarded until it settles"]
+pub(crate) struct GatewayEmbeddingCallGuard {
+    ledger: Option<Arc<GatewayEmbeddingLedger>>,
+    purpose: aibp_obs::GatewayEmbeddingPurpose,
+    embedding_model_id: String,
+    started: Instant,
+    recorded: bool,
+}
+
+impl GatewayEmbeddingCallGuard {
+    /// Disarm the cancellation fallback and return this bridge invocation's
+    /// elapsed time for the ordinary success/error record.
+    pub(crate) fn settle(&mut self) -> u32 {
+        self.recorded = true;
+        crate::attempt::measured_ms(self.started.elapsed())
+    }
+}
+
+impl Drop for GatewayEmbeddingCallGuard {
+    fn drop(&mut self) {
+        if !self.recorded {
+            if let Some(ledger) = &self.ledger {
+                ledger.record(aibp_obs::GatewayEmbeddingCall {
+                    count: 1,
+                    purpose: self.purpose,
+                    embedding_model_id: self.embedding_model_id.clone(),
+                    prompt_tokens: 0,
+                    total_tokens: 0,
+                    usage_source: aibp_obs::GatewayEmbeddingUsageSource::Unavailable,
+                    latency_ms: crate::attempt::measured_ms(self.started.elapsed()),
+                    outcome: aibp_obs::GatewayEmbeddingOutcome::Failed,
+                });
+            }
+        }
+    }
+}
+
+/// The per-request cell. Attempts within a request are sequential, so the
+/// lock is uncontended; it exists because the cancel guard may read the
+/// cell from a different point in the stack than the writer.
+#[derive(Default)]
+pub(crate) struct RequestAttribution {
+    cell: Mutex<Cell>,
+    bodies: BodyCounters,
+    gateway_embedding_ledger: Arc<GatewayEmbeddingLedger>,
+    /// The upstream response headers this request's exporters asked for.
+    /// See [`aibp_gateway::response_tap`].
+    response_tap: Arc<aibp_gateway::ResponseHeaderTap>,
+}
+
+impl RequestAttribution {
+    /// A sub-call scope that cannot change the parent request's target
+    /// attribution but can still account for gateway-initiated embeddings on
+    /// the parent's eventual terminal usage event.
+    fn detached_child(&self) -> Self {
+        Self {
+            cell: Mutex::new(Cell::default()),
+            bodies: BodyCounters::default(),
+            gateway_embedding_ledger: Arc::clone(&self.gateway_embedding_ledger),
+            response_tap: Arc::default(),
+        }
+    }
+
+    /// A cell whose upstream responses record `names` for the exporters.
+    pub(crate) fn with_response_headers(names: Vec<String>) -> Self {
+        Self {
+            response_tap: Arc::new(aibp_gateway::ResponseHeaderTap::new(names)),
+            ..Self::default()
+        }
+    }
+
+    fn note_gateway_embedding_call(&self, call: aibp_obs::GatewayEmbeddingCall) {
+        self.gateway_embedding_ledger.record(call);
+    }
+
+    /// Move the bounded child-call prefix and its dropped count into the one
+    /// terminal parent event. Taking rather than cloning makes a duplicate
+    /// terminal emitter unable to report the same bridge call twice.
+    fn take_gateway_embedding_audit(&self) -> GatewayEmbeddingAudit {
+        let mut ledger = self
+            .gateway_embedding_ledger
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        GatewayEmbeddingAudit {
+            calls: std::mem::take(&mut ledger.calls),
+            dropped: std::mem::take(&mut ledger.dropped),
+        }
+    }
+
+    /// Mark this cell as installed by the telemetry middleware, which will
+    /// call [`Self::finish`] once the response body is done with. From here
+    /// an access-log line is held until then. `span` is the request span
+    /// the line is written in, since it is written from `Drop`.
+    pub(crate) fn track(&self, span: tracing::Span) {
+        self.lock().request_span = Some(span);
+    }
+
+    /// Read the streamed response's output parts off the bytes handed to
+    /// the caller, for the request's terminal usage event to take
+    /// ([`take_stream_output`]).
+    pub(crate) fn capture_stream_output(&self, collector: aibp_obs::OutputCollector) {
+        self.lock().stream_output = Some(collector);
+        self.bodies.capturing_output.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn observe_response_output(&self, data: &[u8]) {
+        if !self.bodies.capturing_output.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut cell = self.lock();
+        if let Some(collector) = cell.stream_output.as_mut() {
+            collector.feed_sse(data);
+        }
+        if let Some(observer) = cell.responses_finish.as_mut() {
+            observer.feed_sse(data);
+        }
+    }
+
+    /// Read a streamed `/v1/responses` result's finish reason off the
+    /// frames handed to the caller ([`take_responses_finish`]).
+    pub(crate) fn observe_responses_finish(&self) {
+        self.lock().responses_finish = Some(aibp_obs::ResponsesFinishObserver::default());
+        self.bodies.capturing_output.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn note_head_written(&self) {
+        self.lock().head_written = true;
+    }
+
+    pub(crate) fn add_request_bytes(&self, n: u64) {
+        self.bodies.request_bytes.fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub(crate) fn note_request_complete(&self) {
+        self.bodies.request_complete.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn add_response_bytes(&self, n: u64) {
+        self.bodies.response_bytes.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// `(request_body_bytes, response_body_bytes)` as the line reports them.
+    fn body_sizes(&self, head_written: bool) -> (Option<u64>, Option<u64>) {
+        let b = &self.bodies;
+        let request = (b.request_complete.load(Ordering::Relaxed)
+            && !b.request_discarded.load(Ordering::Relaxed))
+        .then(|| b.request_bytes.load(Ordering::Relaxed));
+        let response = head_written.then(|| b.response_bytes.load(Ordering::Relaxed));
+        (request, response)
+    }
+
+    /// Hold `line` until the body sizes are known, or write it now when
+    /// nothing will ever flush it (see [`Cell::request_span`] and
+    /// [`Cell::finished`]).
+    pub(crate) fn park_access_log(
+        &self,
+        line: &aibp_obs::AccessLog<'_>,
+        duration_from: Option<Instant>,
+    ) {
+        let mut cell = self.lock();
+        let mut record = line.to_record();
+        record.semantic = cell.semantic.clone();
+        cell.complete_from_terminal_event(&mut record);
+        let ready = ReadyLine {
+            record,
+            duration_from,
+        };
+        if cell.request_span.is_none() {
+            drop(cell);
+            ready.record.emit();
+            return;
+        }
+        if cell.finished {
+            let sizes = self.body_sizes(cell.head_written);
+            let span = cell.request_span.clone();
+            drop(cell);
+            write_line(ready, sizes, span);
+            return;
+        }
+        // One line per request is the invariant; should a path ever build
+        // two, the first is written now rather than lost.
+        if let Some(earlier) = cell.ready_line.replace(ready) {
+            let sizes = self.body_sizes(false);
+            let span = cell.request_span.clone();
+            drop(cell);
+            write_line(earlier, sizes, span);
+        }
+    }
+
+    /// The request is over: its response body was fully handed to the
+    /// server or dropped, or no response head was ever produced. Writes the
+    /// held line with its final body sizes. Called once, by the telemetry
+    /// middleware's guard.
+    pub(crate) fn finish(&self) {
+        let mut cell = self.lock();
+        cell.finished = true;
+        let mut line = cell.ready_line.take();
+        if let Some(line) = line.as_mut() {
+            cell.complete_from_terminal_event(&mut line.record);
+        }
+        let sizes = self.body_sizes(cell.head_written);
+        let span = cell.request_span.clone();
+        let body_end_e2e = cell.body_end_e2e.take();
+        drop(cell);
+        if let Some(line) = line {
+            write_line(line, sizes, span);
+        }
+        if let Some((metrics, labels, started)) = body_end_e2e {
+            metrics.record_request_e2e_latency(
+                labels.as_labels(),
+                aibp_obs::LatencySide::Downstream,
+                started.elapsed(),
+            );
+        }
+    }
+
+    pub(crate) fn get(&self) -> Resolved {
+        self.lock().resolved.clone()
+    }
+
+    /// Move the cancel context out of the cell. Only the cancel guard calls
+    /// this, once, from `Drop` — taking rather than cloning keeps the
+    /// `Vec<AttemptRecord>` off every other read of this cell.
+    pub(crate) fn take_cancel_context(&self) -> CancelContext {
+        std::mem::take(&mut self.lock().cancel)
+    }
+
+    /// Whether this request still has a parked line — i.e. whether a
+    /// terminal emitter is still owed one. Read by the cancel guard before
+    /// it builds a line of its own.
+    pub(crate) fn has_pending_access_log(&self) -> bool {
+        self.lock().pending_log.is_some()
+    }
+
+    /// Emit the request's deferred line, if it still has one, against the
+    /// outcome `event` reports. Returns whether a line went out.
+    ///
+    /// Read through the cell handle rather than the task-local because the
+    /// cancel guard holds the handle and runs from `Drop`, outside every
+    /// scope.
+    ///
+    /// The stream's request-metric samples go out here too, under the same
+    /// status — unless the response head was never written: a cancel that
+    /// lands between the handler parking them and returning is a head-phase
+    /// cancel, which the request families do not count.
+    pub(crate) fn emit_deferred_access_log(&self, event: &aibp_obs::UsageEvent) -> bool {
+        let mut cell = self.lock();
+        let metrics = cell.pending_metrics.take();
+        // A cell no telemetry middleware tracks never learns about its head;
+        // its line is written at once too (`park_access_log`).
+        let had_head = cell.head_written || cell.request_span.is_none();
+        let pending = cell.pending_log.take();
+        let target = cell.resolved.clone();
+        drop(cell);
+        if let Some(metrics) = metrics.filter(|_| had_head) {
+            metrics.record_terminal(event.status_code);
+        }
+        let Some(pending) = pending else {
+            return false;
+        };
+        pending.emit(self, &target, event);
+        true
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Cell> {
+        self.cell
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn write_line(line: ReadyLine, sizes: (Option<u64>, Option<u64>), span: Option<tracing::Span>) {
+    let mut record = line.record;
+    if let Some(from) = line.duration_from {
+        record.duration = from.elapsed();
+    }
+    (record.request_body_bytes, record.response_body_bytes) = sizes;
+    match span {
+        Some(span) => span.in_scope(|| record.emit()),
+        None => record.emit(),
+    }
+}
+
+tokio::task_local! {
+    static CURRENT: Arc<RequestAttribution>;
+}
+
+/// Install `attribution` as the cell for everything `fut` does.
+pub(crate) fn scope<F: Future>(
+    attribution: Arc<RequestAttribution>,
+    fut: F,
+) -> impl Future<Output = F::Output> {
+    let tap = attribution.response_tap.clone();
+    CURRENT.scope(attribution, aibp_gateway::response_tap::scope(tap, fut))
+}
+
+/// Install `cell` for the duration of one synchronous call.
+///
+/// Used to drop the response body inside the request's own cell
+/// (`TelemetryBody`): two families build their stream's terminal emitter
+/// OUTSIDE the generator, so it fires even on a body that was never polled
+/// — and the cancel guard must be able to see that it did, or it writes a
+/// second, contradicting row for the same request.
+pub(crate) fn sync_scope<T>(cell: &Arc<RequestAttribution>, f: impl FnOnce() -> T) -> T {
+    CURRENT.sync_scope(cell.clone(), || {
+        aibp_gateway::response_tap::sync_scope(&cell.response_tap, f)
+    })
+}
+
+/// Run `fut` against a throwaway cell, so a sub-call the request makes ON
+/// ITS OWN BEHALF cannot be mistaken for the target the CALLER addressed.
+///
+/// The cell records the last target `resolve_provider_key` committed to,
+/// which is right for every dispatch the caller asked for and wrong for
+/// every one the gateway decided to make: a semantic guardrail and the
+/// semantic cache both call an embedding model, and the guardrail's output
+/// hook and the cache write both run AFTER the winning attempt. Without
+/// this, the request's own access-log line would name the embedding model
+/// as the upstream it dispatched to — a field that is wrong rather than
+/// merely absent, on exactly the line an operator reads to find out which
+/// member of a routing group served them (AIBP-Cloud#1571).
+pub(crate) fn detached<F: Future>(fut: F) -> impl Future<Output = F::Output> {
+    let child = CURRENT
+        .try_with(|parent| Arc::new(parent.detached_child()))
+        .unwrap_or_else(|_| Arc::new(RequestAttribution::default()));
+    scope(child, fut)
+}
+
+/// Note the model name the caller addressed and the id of the entry it
+/// resolved to. Called from the resolution chokepoint, and only when the
+/// name resolved — an unresolvable name never reaches a target and its
+/// request fails before anything can read the cell. The first resolution
+/// wins, so the sub-dispatches a group makes to its members never replace
+/// the entry the caller addressed.
+pub(crate) fn note_requested_model(requested: &str, entry_id: &str) {
+    with(|r| {
+        if r.requested_model.is_empty() {
+            r.requested_model = requested.to_string();
+            r.requested_model_id = entry_id.to_string();
+        }
+    });
+}
+
+/// The id of the entry the current request resolved `requested` to, when
+/// `requested` is the name it resolved. `None` outside a request scope, or
+/// when the request never resolved that name through `resolve_model`.
+pub(crate) fn requested_model_id(requested: &str) -> Option<String> {
+    CURRENT
+        .try_with(|a| {
+            let cell = a.lock();
+            (!cell.resolved.requested_model_id.is_empty()
+                && cell.resolved.requested_model == requested)
+                .then(|| cell.resolved.requested_model_id.clone())
+        })
+        .ok()
+        .flatten()
+}
+
+/// `model_id` for an event no attempt of its own answers for — a failure
+/// before any target was selected, or one after the winning attempt
+/// settled. `model_id` only ever names a dispatchable model: the last
+/// target that settled when there was one, else the entry `requested`
+/// resolved to when that entry dispatches itself (see
+/// [`note_resolved_entry`]), else empty — so a routing group, semantic
+/// router or ensemble that failed before selecting a target reports none,
+/// as the cancel path does. Empty outside a request scope.
+pub(crate) fn unattempted_model_id(requested: &str) -> String {
+    CURRENT
+        .try_with(|a| {
+            let cell = a.lock();
+            if !cell.cancel.last_settled_model_id.is_empty() {
+                cell.cancel.last_settled_model_id.clone()
+            } else if cell.resolved.requested_model == requested {
+                cell.cancel.entry_model_id.clone()
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default()
+}
+
+/// Note the target this request is about to dispatch to. Called for every
+/// attempt, so the cell holds the last one — the target whose failure the
+/// caller was ultimately served.
+pub(crate) fn note_target(model: &Model, provider_key_id: &str) {
+    with(|r| {
+        r.provider = model.provider.clone().unwrap_or_default();
+        r.upstream_model = model.upstream_model().unwrap_or_default().to_string();
+        r.provider_key_id = provider_key_id.to_string();
+    });
+}
+
+/// Overwrite the target half with what a CACHE HIT may honestly claim.
+///
+/// A hit contacts no upstream, so nothing was dispatched to and the line
+/// must not report one. What survives is the entry's own static mapping: a
+/// DIRECT model's `model_name` and `provider_key_id` are properties of the
+/// row the caller addressed, true whether or not a request ever left the
+/// gateway. A Model Group has neither of its own, and which of its targets
+/// produced the stored entry is recorded nowhere, so its line names no
+/// target at all rather than the candidate this request happened to rank
+/// first (AIBP-Cloud#1571).
+///
+/// It OVERWRITES rather than fills, and that is the whole point: the
+/// pre-flight in [`crate::dispatch::resolve_provider_key`] runs before the
+/// cache is consulted and has already written a target for every entry
+/// that resolved to a SINGLE candidate — including a one-target routing
+/// group, whose candidate is no more the producer than any other.
+pub(crate) fn note_cache_hit_entry(entry: &Model, hit_layer: &'static str) {
+    note_target(entry, entry.provider_key_id.as_deref().unwrap_or_default());
+    with(|r| r.cache_hit_layer = Some(hit_layer));
+}
+
+/// What the current request has resolved, or `None` outside a request.
+pub(crate) fn current() -> Option<Resolved> {
+    CURRENT.try_with(|a| a.get()).ok()
+}
+
+/// Record one actual gateway-initiated embedding bridge call. This is safe
+/// inside [`detached`]: that scope keeps a throwaway target cell but shares
+/// the parent's [`GatewayEmbeddingLedger`]. Calls outside an HTTP request are
+/// deliberately dropped, just like every other attribution write.
+pub(crate) fn note_gateway_embedding_call(call: aibp_obs::GatewayEmbeddingCall) {
+    let _ = CURRENT.try_with(|a| a.note_gateway_embedding_call(call));
+}
+
+/// Start accounting for one gateway-initiated embedding bridge call.
+///
+/// Call this immediately before `bridge.embed(...).await`, then call
+/// [`GatewayEmbeddingCallGuard::settle`] before emitting the ordinary
+/// success/error record. If the enclosing request future is dropped while
+/// awaiting the bridge, [`Drop`] records a bounded failed call against the
+/// parent ledger before cancellation emits the parent event.
+pub(crate) fn begin_gateway_embedding_call(
+    purpose: aibp_obs::GatewayEmbeddingPurpose,
+    embedding_model_id: &str,
+) -> GatewayEmbeddingCallGuard {
+    GatewayEmbeddingCallGuard {
+        ledger: CURRENT
+            .try_with(|attribution| Arc::clone(&attribution.gateway_embedding_ledger))
+            .ok(),
+        purpose,
+        embedding_model_id: capped_gateway_embedding_model_id(embedding_model_id),
+        started: Instant::now(),
+        recorded: false,
+    }
+}
+
+/// Move this request's bounded gateway-initiated embedding audit into its
+/// terminal usage event. Outside a request scope this is empty; cancellation
+/// installs the original cell with [`sync_scope`] before it emits, so it
+/// follows the same path as ordinary and streaming terminal emitters.
+pub(crate) fn take_gateway_embedding_audit() -> GatewayEmbeddingAudit {
+    CURRENT
+        .try_with(|a| a.take_gateway_embedding_audit())
+        .unwrap_or_default()
+}
+
+/// The dispatched-target half of an access-log line (AIBP-Cloud#1571).
+///
+/// The line's `model=` is the entry the CALLER addressed — for a routing
+/// group, the group. That leaves the target that was actually selected
+/// unnamed anywhere an operator can reach by request id, which is exactly
+/// what a 499 line needs to say. Both fields are `None` until a target was
+/// selected, so a line written before dispatch carries no target-derived
+/// field at all.
+///
+/// Read off the request's attribution cell, so it is empty on the emitters
+/// that run detached from the request task (`/v1/realtime`'s session
+/// close) — there the same values ride the session's own usage event.
+pub(crate) struct AccessLogTarget(Resolved);
+
+impl AccessLogTarget {
+    /// The target this request last selected.
+    pub(crate) fn current() -> Self {
+        Self(current().unwrap_or_default())
+    }
+
+    /// For a caller that already has the cell's contents in hand.
+    pub(crate) fn from_resolved(resolved: Resolved) -> Self {
+        Self(resolved)
+    }
+
+    pub(crate) fn upstream_model(&self) -> Option<&str> {
+        (!self.0.upstream_model.is_empty()).then_some(self.0.upstream_model.as_str())
+    }
+
+    pub(crate) fn provider_key_id(&self) -> Option<&str> {
+        (!self.0.provider_key_id.is_empty()).then_some(self.0.provider_key_id.as_str())
+    }
+
+    /// The cache verdict for an emitter that has none of its own. Only a
+    /// HIT is ever recorded on the cell, so this is `None` on every other
+    /// outcome — including a miss, which the buffered success exit reports
+    /// from the verdict it holds directly.
+    pub(crate) fn cache(&self) -> Option<aibp_obs::CacheAccessLog<'_>> {
+        self.0
+            .cache_hit_layer
+            .map(|layer| aibp_obs::CacheAccessLog {
+                status: "hit",
+                hit_layer: Some(layer),
+            })
+    }
+}
+
+fn with(f: impl FnOnce(&mut Resolved)) {
+    let _ = CURRENT.try_with(|a| f(&mut a.lock().resolved));
+}
+
+/// Same, for the cancel half of the cell.
+fn with_cancel(f: impl FnOnce(&mut CancelContext)) {
+    let _ = CURRENT.try_with(|a| f(&mut a.lock().cancel));
+}
+
+/// Publish an ensemble's pending sub-calls for the cancel guard to report.
+/// See [`crate::chat::PendingEnsemble`].
+pub(crate) fn publish_ensemble(pending: crate::chat::PendingEnsemble) {
+    with_cancel(|c| c.ensemble = Some(pending));
+}
+
+/// The ensemble has charged its tokens to its entry layers, so a cancel from
+/// here on reports its rows without charging them again.
+pub(crate) fn note_ensemble_tokens_charged() {
+    with_cancel(|c| {
+        if let Some(pending) = c.ensemble.as_mut() {
+            pending.tokens_owed = false;
+        }
+    });
+}
+
+/// One of the request's own exits is settling the ensemble's sub-calls, so
+/// the cancel guard no longer speaks for them.
+pub(crate) fn settle_ensemble() {
+    with_cancel(|c| c.ensemble = None);
+}
+
+/// Note the caller behind this request. Called once, from the
+/// [`ClientContext`] extractor — the one place every client-facing handler
+/// resolves its caller, and which by construction runs after the `auth`
+/// extractor that publishes the api_key row.
+pub(crate) fn note_client(client: &ClientContext, api_key_id: &str) {
+    with_cancel(|c| {
+        // Never blank an id the auth chokepoint already resolved: this
+        // extractor reads the api_key EXTENSION, which a route that
+        // authenticates inside its own handler (passthrough, `/mcp`) has
+        // not set yet, and an empty write here would undo it.
+        if !api_key_id.is_empty() {
+            c.api_key_id = api_key_id.to_string();
+        }
+        c.request_headers = client.request_headers.clone();
+        c.client = Some(client.clone());
+    });
+}
+
+/// Note the request headers a usage event records, for the routes that
+/// build no [`ClientContext`] (`/mcp`, `/a2a`).
+pub(crate) fn note_request_headers(headers: &std::collections::BTreeMap<String, String>) {
+    with_cancel(|c| c.request_headers = headers.clone());
+}
+
+/// Note the authenticated principal. Called from the `AuthenticatedKey`
+/// extractor — the one place every authenticated route resolves who is
+/// calling, including the two that build no [`ClientContext`] and would
+/// otherwise reach the cancel emitter with nothing to attribute the row to.
+///
+/// `api_key_id` is written here as well as by [`note_client`]. Both assign
+/// unconditionally, so the later writer wins — which changes nothing,
+/// because both read the id off the same `api_key` row extension.
+pub(crate) fn note_authenticated(auth: &crate::auth::AuthenticatedKey) {
+    with_cancel(|c| {
+        c.api_key_id = auth.entry.id.clone();
+        c.auth = Some(auth.clone());
+    });
+}
+
+/// Note that this route files no usage row whatever the outcome. See
+/// [`CancelContext::unmetered`]; the census in [`crate::operation`] is where
+/// the routes that need it are named.
+pub(crate) fn note_unmetered_route() {
+    with_cancel(|c| c.unmetered = true);
+}
+
+/// Note the passthrough route this request matched, for the row a cancelled
+/// one files. Called once, after `match_route`.
+pub(crate) fn note_passthrough_route(route: &str) {
+    with_cancel(|c| {
+        c.route.passthrough_route = route.to_string();
+        // The one point that KNOWS this is passthrough traffic. See
+        // [`CancelContext::surface`] for the two route shapes whose path
+        // says something else entirely.
+        c.surface = Some(crate::operation::PASSTHROUGH);
+    });
+}
+
+/// Note the MCP server the request addressed, and the tool its JSON-RPC body
+/// named. Called twice: once with an empty `tool` before the body is read,
+/// so a cancel during the upload still reports the server a scoped entry
+/// named in its path, and again once the body has been parsed. Empty
+/// arguments never overwrite what is already there.
+pub(crate) fn note_mcp_call(server: &str, tool: &str) {
+    with_cancel(|c| {
+        if !server.is_empty() {
+            c.route.mcp_server = server.to_string();
+        }
+        if !tool.is_empty() {
+            c.route.mcp_tool = tool.to_string();
+        }
+    });
+}
+
+/// Note the A2A agent the request addressed and the JSON-RPC method it
+/// called.
+pub(crate) fn note_a2a_call(agent: &str, method: &str, operation: &str) {
+    with_cancel(|c| {
+        c.route.a2a_agent = agent.to_string();
+        if !method.is_empty() {
+            c.route.a2a_method = method.to_string();
+        }
+        if !operation.is_empty() {
+            c.route.a2a_operation = operation.to_string();
+        }
+    });
+}
+
+/// Note the Model row the caller's name resolved to, when that row is a
+/// dispatch target in its own right. Called from the resolution chokepoint
+/// beside [`note_requested_model`]; a composite entry passes an empty id,
+/// because its own uuid must never be reported as the model that served.
+pub(crate) fn note_resolved_entry(entry_model_id: &str) {
+    with_cancel(|c| {
+        if c.entry_model_id.is_empty() {
+            c.entry_model_id = entry_model_id.to_string();
+        }
+    });
+}
+
+/// Note that an attempt has begun. Paired with [`note_attempt_settled`],
+/// both driven from [`crate::attempt::RoutingTelemetry`] so the three
+/// Model-Group dispatch endpoints cannot record an attempt the cancel path
+/// cannot see.
+pub(crate) fn note_attempt_started(attempt: InFlightAttempt) {
+    let _ = CURRENT.try_with(|a| {
+        a.response_tap.take();
+        let mut cell = a.lock();
+        cell.cancel.in_flight = Some(attempt);
+        cell.upstream_clock.begin(Instant::now());
+    });
+}
+
+/// Note that the attempt in flight resolved, one way or the other.
+///
+/// A settled attempt is kept, not discarded — a cancel lands in the gaps too
+/// (the retry backoff; the output scan and cache write after the winner), and
+/// a target HAD been selected there. How much of it is kept depends on
+/// whether its own event exists yet: a FAILED attempt's does, so only its
+/// model id survives (`last_settled_model_id`) and repeating its index would
+/// put two rows under one `attempt_index`; a WINNING attempt's does not,
+/// because the handler writes that one after processing the response, so it
+/// is kept whole (`won`).
+pub(crate) fn note_attempt_settled(rec: &AttemptRecord) {
+    let _ = CURRENT.try_with(|a| {
+        let response = a.response_tap.take();
+        let mut cell = a.lock();
+        cell.attempts_settled = true;
+        cell.upstream_clock.settle(Instant::now(), rec.success);
+        if !response.is_empty() {
+            cell.attempt_responses.insert(rec.index, response);
+        }
+    });
+    with_cancel(|c| {
+        c.in_flight = None;
+        c.last_settled_model_id = rec.target_model_id.clone();
+        if rec.success {
+            c.won = Some(SettledWinner {
+                index: rec.index,
+                kind: rec.kind,
+                target_model: rec.target_model.clone(),
+                model_id: rec.target_model_id.clone(),
+                latency_ms: rec.latency_ms,
+            });
+        } else {
+            c.failed_attempts.push(rec.clone());
+        }
+    });
+}
+
+/// Park this request's access-log line and its request-metric samples until
+/// its outcome is known. Called by a streaming handler in place of writing
+/// either itself — see [`PendingAccessLog`] and
+/// [`crate::request_metrics::PendingRequestMetrics`]. Taken together so a
+/// streaming family cannot defer one and record the other at its head.
+pub(crate) fn defer_access_log(
+    pending: PendingAccessLog,
+    metrics: crate::request_metrics::PendingRequestMetrics,
+) {
+    let _ = CURRENT.try_with(|a| {
+        let mut cell = a.lock();
+        cell.pending_log = Some(pending);
+        cell.pending_metrics = Some(metrics);
+    });
+}
+
+/// Note that this request answered with a stream whose own terminal
+/// emitter will write the access-log line.
+///
+/// For the handlers that wrap their whole dispatch and log the wrapper's
+/// status (`/a2a`): the streaming branch is several frames below the tail
+/// that owns the line's fields, so it raises a flag there and the tail
+/// parks the line instead of writing it.
+pub(crate) fn note_stream_owns_access_log() {
+    let _ = CURRENT.try_with(|a| a.lock().stream_owns_log = true);
+}
+
+/// Whether [`note_stream_owns_access_log`] was raised on this request.
+pub(crate) fn stream_owns_access_log() -> bool {
+    CURRENT
+        .try_with(|a| a.lock().stream_owns_log)
+        .unwrap_or(false)
+}
+
+/// Write a request's access-log line. Every emitter in this crate goes
+/// through here rather than `AccessLog::emit`: inside a request the line is
+/// held until the response body is done with, so it can carry both body
+/// sizes; outside one it is written at once.
+pub(crate) fn emit_access_log(line: aibp_obs::AccessLog<'_>) {
+    park(line, None);
+}
+
+/// [`emit_access_log`] for a line built at the response head of a route
+/// that then relays an open-ended body (`/v1/videos/{id}/content`): its
+/// `duration` is measured from `started` to the end of that relay, as it is
+/// on every surface whose line is completed at the request's end.
+pub(crate) fn emit_access_log_spanning_body(line: aibp_obs::AccessLog<'_>, started: Instant) {
+    park(line, Some(started));
+}
+
+fn park(line: aibp_obs::AccessLog<'_>, duration_from: Option<Instant>) {
+    if CURRENT
+        .try_with(|a| a.park_access_log(&line, duration_from))
+        .is_err()
+    {
+        line.emit();
+    }
+}
+
+/// Note how the semantic router this request addressed decided, for its
+/// access-log line.
+///
+/// Published here rather than threaded to the line, because the line has
+/// several writers — the handler's buffered exit, a stream's terminal
+/// emitter, the cancel guard — and the decision is made before any of them
+/// exists. Every one of them parks its line on this cell, which is where
+/// it is attached ([`RequestAttribution::park_access_log`]).
+pub(crate) fn note_semantic_decision(decision: aibp_obs::SemanticAccessLog) {
+    let _ = CURRENT.try_with(|a| a.lock().semantic = Some(decision));
+}
+
+/// Note that the request body was read only to be discarded by a refusal
+/// decided before it was read, so the line reports no request size.
+pub(crate) fn note_request_body_discarded() {
+    let _ = CURRENT.try_with(|a| a.bodies.request_discarded.store(true, Ordering::Relaxed));
+}
+
+/// Note the labels of the request's `downstream` end-to-end latency
+/// observation, so its `upstream` sibling is recorded under the same ones.
+///
+/// The two halves of that sibling — these labels, and the terminal
+/// attempt's duration ([`note_terminal_upstream`]) — arrive in either
+/// order depending on the family, so whichever comes second records it.
+pub(crate) fn note_e2e_downstream(
+    metrics: Arc<aibp_obs::Metrics>,
+    labels: crate::request_metrics::OwnedLatencyLabels,
+    downstream: Duration,
+) {
+    record_e2e_upstream(|cell| cell.e2e_labels = Some((metrics, labels, downstream)));
+}
+
+/// Hold the request's `downstream` end-to-end observation until its response
+/// body relay ends ([`RequestAttribution::finish`]), timed from `started`.
+/// For a route that relays an open-ended body after its handler returned
+/// and files no terminal usage event to park on. Recorded at once outside a
+/// request scope, where nothing would ever finish it.
+pub(crate) fn note_e2e_at_body_end(
+    metrics: Arc<aibp_obs::Metrics>,
+    labels: crate::request_metrics::OwnedLatencyLabels,
+    started: Instant,
+) {
+    let mut pending = Some((metrics, labels));
+    let _ = CURRENT.try_with(|a| {
+        let mut cell = a.lock();
+        if !cell.finished && cell.request_span.is_some() {
+            if let Some((metrics, labels)) = pending.take() {
+                cell.body_end_e2e = Some((metrics, labels, started));
+            }
+        }
+    });
+    if let Some((metrics, labels)) = pending {
+        metrics.record_request_e2e_latency(
+            labels.as_labels(),
+            aibp_obs::LatencySide::Downstream,
+            started.elapsed(),
+        );
+    }
+}
+
+/// Note the failure, the provider's id and the token counts the request's
+/// terminal usage event names, so the access-log line carries them too
+/// ([`Cell::complete_from_terminal_event`]). Called from the emission
+/// chokepoint, so every family records it the same way.
+pub(crate) fn note_terminal_event(event: &aibp_obs::UsageEvent, provider_request_id: &str) {
+    let failure = (!event.error_class.is_empty()).then(|| {
+        (
+            event.status_code,
+            event.error_class.clone(),
+            event.error_message.clone(),
+        )
+    });
+    let tokens = LineTokens::of(event).map(|t| (event.status_code, t));
+    let _ = CURRENT.try_with(|a| {
+        let mut cell = a.lock();
+        cell.terminal_error = failure;
+        cell.terminal_provider_request_id = provider_request_id.to_string();
+        cell.terminal_tokens = tokens;
+    });
+}
+
+/// The `provider_request_id` of the request's terminal usage event, for a
+/// line written after it on a success that has no response object of its own
+/// to read one from (`/v1/messages/count_tokens`).
+pub(crate) fn terminal_provider_request_id() -> String {
+    CURRENT
+        .try_with(|a| a.lock().terminal_provider_request_id.clone())
+        .unwrap_or_default()
+}
+
+/// Note the upstream duration of the attempt behind the request's terminal
+/// usage event, when that attempt was dispatched. Called from the emission
+/// chokepoint, so it is the same figure as the event's
+/// `upstream_latency_ms`.
+pub(crate) fn note_terminal_upstream(upstream: Duration) {
+    record_e2e_upstream(|cell| cell.terminal_upstream = Some(upstream));
+}
+
+fn record_e2e_upstream(note: impl FnOnce(&mut Cell)) {
+    let ready = CURRENT
+        .try_with(|a| {
+            let mut cell = a.lock();
+            note(&mut cell);
+            cell.take_e2e_upstream()
+        })
+        .ok()
+        .flatten();
+    if let Some((metrics, labels, upstream)) = ready {
+        metrics.record_request_e2e_latency(
+            labels.as_labels(),
+            aibp_obs::LatencySide::Upstream,
+            upstream,
+        );
+    }
+}
+
+/// Emit the deferred line of the request running on this task, if it has
+/// one. Called from the terminal-usage-event chokepoint.
+pub(crate) fn emit_deferred_access_log(event: &aibp_obs::UsageEvent) {
+    let _ = CURRENT.try_with(|a| a.emit_deferred_access_log(event));
+}
+
+/// Note that a usage event has just left the emission chokepoint on this
+/// request's own task. See [`CancelContext::emitted_any`].
+pub(crate) fn note_usage_emitted(terminal: bool, attempt_index: u32) {
+    with_cancel(|c| {
+        c.emitted_any = true;
+        c.emitted_terminal |= terminal;
+        c.next_attempt_index = c.next_attempt_index.max(attempt_index.saturating_add(1));
+    });
+}
+
+/// Open an upstream wait for a surface that dispatches without
+/// [`crate::attempt::RoutingTelemetry`]; close it with
+/// [`note_upstream_wait_end`] or [`note_upstream_first_frame`]. See
+/// [`UpstreamClock`].
+pub(crate) fn note_upstream_wait_begin() {
+    let _ = CURRENT.try_with(|a| {
+        a.response_tap.take();
+        a.lock().upstream_clock.begin(Instant::now());
+    });
+}
+
+/// Close the upstream wait [`note_upstream_wait_begin`] opened: the
+/// upstream answered (`success`) or failed.
+pub(crate) fn note_upstream_wait_end(success: bool) {
+    let _ = CURRENT.try_with(|a| a.lock().upstream_clock.settle(Instant::now(), success));
+}
+
+/// The winning attempt's first streamed frame arrived. Every stream that
+/// stamps `upstream_ttft_ms` calls this at the same point.
+pub(crate) fn note_upstream_first_frame() {
+    let _ = CURRENT.try_with(|a| a.lock().upstream_clock.first_frame(Instant::now()));
+}
+
+/// The time this request has spent waiting on upstreams so far, or `None`
+/// outside a request.
+pub(crate) fn upstream_wait() -> Option<Duration> {
+    CURRENT
+        .try_with(|a| {
+            let cell = a.lock();
+            (!cell.upstream_unmeasured).then(|| cell.upstream_clock.total(Instant::now()))
+        })
+        .ok()
+        .flatten()
+}
+
+/// See [`Cell::upstream_unmeasured`].
+pub(crate) fn note_upstream_wait_unmeasured() {
+    let _ = CURRENT.try_with(|a| a.lock().upstream_unmeasured = true);
+}
+
+/// What the upstream response of the attempt `attempt_index` names left —
+/// the exporters' headers and the provider's request id — moved out so each
+/// attempt's are reported once. An attempt the routing telemetry never
+/// settled (a surface without it) takes the latest response the tap saw.
+pub(crate) fn take_attempt_upstream_response(
+    attempt_index: u32,
+) -> aibp_gateway::UpstreamResponseCapture {
+    CURRENT
+        .try_with(|a| {
+            let mut cell = a.lock();
+            if let Some(stored) = cell.attempt_responses.remove(&attempt_index) {
+                return stored;
+            }
+            if cell.attempts_settled || cell.upstream_unmeasured {
+                return Default::default();
+            }
+            drop(cell);
+            a.response_tap.take()
+        })
+        .unwrap_or_default()
+}
+
+/// The streamed output captured so far, moved out (see
+/// [`RequestAttribution::capture_stream_output`]); `None` when the response
+/// was not a captured stream.
+pub(crate) fn take_stream_output() -> Option<aibp_obs::OutputCapture> {
+    CURRENT
+        .try_with(|a| {
+            a.lock()
+                .stream_output
+                .take()
+                .map(aibp_obs::OutputCollector::finish)
+        })
+        .ok()
+        .flatten()
+}
+
+/// Note a buffered `/v1/responses` result as the caller receives it, for
+/// the request's terminal usage event's `finish_reason`.
+pub(crate) fn note_responses_result(response: &serde_json::Value) {
+    note_responses_finish(aibp_obs::responses_finish_reason(response));
+}
+
+/// [`note_responses_result`] for a result already read.
+pub(crate) fn note_responses_finish(finish: Option<&'static str>) {
+    let _ = CURRENT.try_with(|a| {
+        a.lock().responses_finish_value = Some(finish);
+    });
+}
+
+/// The finish reason of this request's `/v1/responses` result, buffered or
+/// streamed; `None` when the result named none (or there was none).
+pub(crate) fn take_responses_finish() -> Option<&'static str> {
+    CURRENT
+        .try_with(|a| {
+            let mut cell = a.lock();
+            if let Some(buffered) = cell.responses_finish_value.take() {
+                return buffered;
+            }
+            cell.responses_finish.as_ref().and_then(|o| o.finish())
+        })
+        .ok()
+        .flatten()
+}
+
+/// The `attempt_index` for a row that speaks for no attempt of its own — a
+/// request's synthesized terminal event, such as a failure after the winner,
+/// or an ensemble's terminal event after its panel rows: the index following
+/// the last one this request has already emitted, `0` when it has emitted
+/// none.
+///
+/// The control plane counts a request by its `attempt_index = 0` row, so
+/// every request must have exactly one; a synthesized row left at the
+/// default `0` after attempt rows is a second one.
+pub(crate) fn next_attempt_index() -> u32 {
+    CURRENT
+        .try_with(|a| a.lock().cancel.next_attempt_index)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(provider: &str, upstream: &str) -> Model {
+        serde_json::from_value(serde_json::json!({
+            "display_name": "m",
+            "provider": provider,
+            "model_name": upstream,
+            "provider_key_id": "pk-1",
+        }))
+        .unwrap()
+    }
+
+    fn embedding_call(index: usize) -> aibp_obs::GatewayEmbeddingCall {
+        aibp_obs::GatewayEmbeddingCall {
+            count: 1,
+            purpose: aibp_obs::GatewayEmbeddingPurpose::SemanticRoute,
+            embedding_model_id: format!("embed-{index}"),
+            prompt_tokens: index as u32,
+            total_tokens: index as u32,
+            usage_source: aibp_obs::GatewayEmbeddingUsageSource::Reported,
+            latency_ms: index as u32,
+            outcome: aibp_obs::GatewayEmbeddingOutcome::Succeeded,
+        }
+    }
+
+    /// The two sides are read off the clock a moment apart, downstream
+    /// first on some stream ends; the recorded upstream side must still
+    /// never exceed the request it ran inside.
+    #[tokio::test]
+    async fn the_upstream_side_never_exceeds_the_downstream_side() {
+        let metrics = Arc::new(aibp_obs::Metrics::new(false));
+        let labels = aibp_obs::LatencyLabels {
+            endpoint: "/v1/messages",
+            model: "m",
+            provider: "anthropic",
+            status: 200,
+            streaming: true,
+            ..Default::default()
+        };
+        scope(Arc::new(RequestAttribution::default()), async {
+            crate::request_metrics::record_e2e_downstream(
+                &metrics,
+                labels,
+                Duration::from_millis(306),
+            );
+            note_terminal_upstream(Duration::from_millis(307));
+        })
+        .await;
+        let text = metrics.render();
+        let sum = |side: &str| -> f64 {
+            text.lines()
+                .find(|l| {
+                    l.starts_with("aibp_request_e2e_latency_seconds_sum")
+                        && l.contains(&format!("side=\"{side}\""))
+                })
+                .and_then(|l| l.rsplit(' ').next())
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_else(|| panic!("no {side} sum in:\n{text}"))
+        };
+        assert!(
+            sum("upstream") <= sum("downstream"),
+            "upstream {} > downstream {}",
+            sum("upstream"),
+            sum("downstream")
+        );
+    }
+
+    /// Failed attempts count whole, the backoff between them not at all,
+    /// and a streamed winner only up to its first frame.
+    #[test]
+    fn the_upstream_clock_counts_attempts_not_the_gaps_between_them() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut clock = UpstreamClock::default();
+        clock.begin(ms(10));
+        clock.settle(ms(110), false); // failed attempt: 100ms
+        clock.begin(ms(300)); // 190ms backoff in between
+        clock.settle(ms(320), true); // streamed winner's head
+        assert_eq!(clock.total(ms(320)), Duration::from_millis(120));
+        clock.first_frame(ms(350)); // first frame 50ms after dispatch
+        assert_eq!(clock.total(ms(900)), Duration::from_millis(150));
+        clock.first_frame(ms(950)); // later frames change nothing
+        assert_eq!(clock.total(ms(990)), Duration::from_millis(150));
+
+        // A buffered winner keeps its whole duration; an open wait counts
+        // up to now.
+        let mut buffered = UpstreamClock::default();
+        buffered.begin(ms(0));
+        buffered.settle(ms(80), true);
+        assert_eq!(buffered.total(ms(500)), Duration::from_millis(80));
+        let mut open = UpstreamClock::default();
+        open.begin(ms(0));
+        assert_eq!(open.total(ms(40)), Duration::from_millis(40));
+    }
+
+    /// A write with no request scope must not panic — `resolve_provider_key`
+    /// also runs from the background health checker.
+    #[test]
+    fn writes_outside_a_request_are_dropped() {
+        note_requested_model("gpt-4o", "m-1");
+        note_target(&model("openai", "gpt-4o"), "pk-1");
+        assert!(current().is_none());
+    }
+
+    /// A gateway-owned embedding must retain the caller's actual target while
+    /// still reaching that caller's one terminal usage event. This is the
+    /// reason the detached cell shares only the child-call ledger, not its
+    /// resolved target state.
+    #[tokio::test]
+    async fn detached_embedding_call_reaches_the_parent_ledger_once() {
+        let parent = Arc::new(RequestAttribution::default());
+        scope(parent.clone(), async {
+            note_target(&model("anthropic", "claude-sonnet"), "pk-chat");
+            detached(async {
+                note_target(&model("openai", "text-embedding-3-small"), "pk-embed");
+                note_gateway_embedding_call(aibp_obs::GatewayEmbeddingCall {
+                    count: 1,
+                    purpose: aibp_obs::GatewayEmbeddingPurpose::Guardrail,
+                    embedding_model_id: "embed-model-id".into(),
+                    prompt_tokens: 4,
+                    total_tokens: 4,
+                    usage_source: aibp_obs::GatewayEmbeddingUsageSource::Reported,
+                    latency_ms: 9,
+                    outcome: aibp_obs::GatewayEmbeddingOutcome::Succeeded,
+                });
+            })
+            .await;
+
+            let target = current().expect("parent request remains in scope");
+            assert_eq!(target.upstream_model, "claude-sonnet");
+            assert_eq!(target.provider_key_id, "pk-chat");
+
+            let audit = take_gateway_embedding_audit();
+            assert_eq!(audit.calls.len(), 1);
+            assert_eq!(audit.dropped, 0);
+            assert_eq!(
+                audit.calls[0].purpose,
+                aibp_obs::GatewayEmbeddingPurpose::Guardrail
+            );
+            assert!(take_gateway_embedding_audit().calls.is_empty());
+        })
+        .await;
+    }
+
+    /// The guard is created immediately before `bridge.embed(...).await`.
+    /// Poll this child through that point, then drop it as a cancelled handler
+    /// would; the parent terminal emitter must still see the in-flight call.
+    #[tokio::test]
+    async fn cancelled_child_embedding_bridge_call_reaches_the_parent_ledger() {
+        let parent = Arc::new(RequestAttribution::default());
+        scope(parent, async {
+            let mut bridge_await = Box::pin(detached(async {
+                let _call = begin_gateway_embedding_call(
+                    aibp_obs::GatewayEmbeddingPurpose::SemanticRoute,
+                    "cancel-leak-情",
+                );
+                std::future::pending::<()>().await;
+            }));
+            std::future::poll_fn(|cx| {
+                assert!(std::future::Future::poll(bridge_await.as_mut(), cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            drop(bridge_await);
+
+            let audit = take_gateway_embedding_audit();
+            assert_eq!(audit.calls.len(), 1);
+            assert_eq!(audit.dropped, 0);
+            let call = &audit.calls[0];
+            assert_eq!(
+                call.purpose,
+                aibp_obs::GatewayEmbeddingPurpose::SemanticRoute
+            );
+            assert_eq!(call.embedding_model_id, "unknown");
+            assert_eq!(
+                call.usage_source,
+                aibp_obs::GatewayEmbeddingUsageSource::Unavailable
+            );
+            assert_eq!(call.outcome, aibp_obs::GatewayEmbeddingOutcome::Failed);
+            assert_eq!(call.prompt_tokens, 0);
+            assert_eq!(call.total_tokens, 0);
+        })
+        .await;
+    }
+
+    #[test]
+    fn child_embedding_model_ids_allow_only_bounded_ascii_safe_resource_ids() {
+        assert_eq!(
+            capped_gateway_embedding_model_id("embed_model-01"),
+            "embed_model-01"
+        );
+        assert_eq!(
+            capped_gateway_embedding_model_id("embed@customer"),
+            "unknown"
+        );
+        assert_eq!(
+            capped_gateway_embedding_model_id("embed\u{1b}[31m"),
+            "unknown"
+        );
+        assert_eq!(
+            capped_gateway_embedding_model_id(
+                &"a".repeat(MAX_GATEWAY_EMBEDDING_MODEL_ID_BYTES + 1)
+            ),
+            "unknown"
+        );
+    }
+
+    #[tokio::test]
+    async fn child_embedding_ledger_keeps_the_ordered_prefix_and_reports_all_drops() {
+        let parent = Arc::new(RequestAttribution::default());
+        scope(parent, async {
+            let total = MAX_GATEWAY_EMBEDDING_CALLS + 257;
+            for index in 0..total {
+                note_gateway_embedding_call(embedding_call(index));
+            }
+
+            let audit = take_gateway_embedding_audit();
+            assert_eq!(audit.calls.len(), MAX_GATEWAY_EMBEDDING_CALLS);
+            assert_eq!(audit.calls[0].embedding_model_id, "embed-0");
+            assert_eq!(
+                audit.calls[MAX_GATEWAY_EMBEDDING_CALLS - 1].embedding_model_id,
+                format!("embed-{}", MAX_GATEWAY_EMBEDDING_CALLS - 1),
+            );
+            assert_eq!(audit.dropped, 257);
+
+            let second_take = take_gateway_embedding_audit();
+            assert!(second_take.calls.is_empty());
+            assert_eq!(second_take.dropped, 0);
+        })
+        .await;
+    }
+
+    #[test]
+    fn child_embedding_ledger_drop_counter_saturates() {
+        let attribution = RequestAttribution::default();
+        for index in 0..MAX_GATEWAY_EMBEDDING_CALLS {
+            attribution.note_gateway_embedding_call(embedding_call(index));
+        }
+        attribution
+            .gateway_embedding_ledger
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .dropped = u32::MAX;
+
+        attribution.note_gateway_embedding_call(embedding_call(MAX_GATEWAY_EMBEDDING_CALLS));
+        let audit = attribution.take_gateway_embedding_audit();
+        assert_eq!(audit.calls.len(), MAX_GATEWAY_EMBEDDING_CALLS);
+        assert_eq!(audit.dropped, u32::MAX);
+    }
+
+    #[tokio::test]
+    async fn the_last_attempted_target_is_what_a_failure_reads() {
+        scope(Arc::new(RequestAttribution::default()), async {
+            note_requested_model("my-group", "g-1");
+            note_target(&model("openai", "gpt-4o"), "pk-openai");
+            // The group fell back; the caller's error came from the second
+            // target, so that is the one the terminal emit must name.
+            note_target(&model("anthropic", "claude-3-5-sonnet"), "pk-anthropic");
+            let r = current().expect("in scope");
+            // Nothing but a cache hit writes this, so a dispatched request
+            // must not look like one.
+            assert_eq!(r.cache_hit_layer, None);
+            assert!(AccessLogTarget::from_resolved(r.clone()).cache().is_none());
+            assert_eq!(r.requested_model, "my-group");
+            assert_eq!(r.provider, "anthropic");
+            assert_eq!(r.upstream_model, "claude-3-5-sonnet");
+            assert_eq!(r.provider_key_id, "pk-anthropic");
+        })
+        .await;
+    }
+
+    fn group_model() -> Model {
+        serde_json::from_value(serde_json::json!({
+            "display_name": "my-group",
+            "routing": {
+                "targets": [{"model": "a"}, {"model": "b"}],
+            },
+        }))
+        .unwrap()
+    }
+
+    /// A cache hit on a GROUP must leave no target behind, even though the
+    /// pre-flight already wrote one: a routing group with a single eligible
+    /// candidate reaches `resolve_provider_key` before the cache is
+    /// consulted, and that candidate did not serve the stored answer
+    /// (AIBP-Cloud#1571).
+    #[tokio::test]
+    async fn a_group_cache_hit_erases_the_preflight_target() {
+        scope(Arc::new(RequestAttribution::default()), async {
+            note_requested_model("my-group", "g-1");
+            note_target(&model("openai", "gpt-4o"), "pk-openai");
+            note_cache_hit_entry(&group_model(), "exact");
+            let r = current().expect("in scope");
+            assert_eq!(r.requested_model, "my-group");
+            assert_eq!(r.provider, "");
+            assert_eq!(r.upstream_model, "");
+            assert_eq!(r.provider_key_id, "");
+            let target = AccessLogTarget::from_resolved(r);
+            assert_eq!(target.upstream_model(), None);
+            assert_eq!(target.provider_key_id(), None);
+            // ...and the same call says WHY there is no target, for the
+            // emitters that hold a `ProxyError` and never saw the cache.
+            let cache = target.cache().expect("a hit was recorded");
+            assert_eq!(cache.status, "hit");
+            assert_eq!(cache.hit_layer, Some("exact"));
+        })
+        .await;
+    }
+
+    /// A direct entry keeps its own mapping across the same call: those
+    /// fields are properties of the row the caller addressed, not evidence
+    /// that anything was dispatched.
+    #[tokio::test]
+    async fn a_direct_cache_hit_keeps_the_entrys_own_mapping() {
+        scope(Arc::new(RequestAttribution::default()), async {
+            let direct = model("openai", "gpt-4o");
+            note_requested_model("m", "m-1");
+            note_cache_hit_entry(&direct, "semantic");
+            let r = current().expect("in scope");
+            assert_eq!(r.provider, "openai");
+            assert_eq!(r.upstream_model, "gpt-4o");
+            assert_eq!(r.provider_key_id, "pk-1");
+            assert_eq!(r.cache_hit_layer, Some("semantic"));
+        })
+        .await;
+    }
+
+    struct EmitOnDrop;
+    impl Drop for EmitOnDrop {
+        fn drop(&mut self) {
+            note_usage_emitted(true, 0);
+        }
+    }
+
+    /// The double-emission interlock rests on the cell being writable for as
+    /// long as the handler's own code can still run — which includes the
+    /// scoped future being DROPPED, since a `Drop` emitter inside the
+    /// handler runs there. tokio installs the value during that drop, so
+    /// `note_usage_emitted` reaches the cell and the guard stays quiet.
+    ///
+    /// What the interlock covers on this side is the handler emitting on
+    /// its own task and then awaiting again (a cache write, a content
+    /// capture) before returning. The streaming families reach the same
+    /// cell from the body phase instead — see [`sync_scope`].
+    /// This test pins the drop half anyway, because it is the half nothing
+    /// else would notice losing: were tokio to stop installing the value, a
+    /// future `Drop` emitter would silently write nowhere and one cancelled
+    /// request would report two contradicting terminal rows.
+    #[tokio::test]
+    async fn the_cell_is_writable_while_the_scoped_future_is_dropped() {
+        let cell = Arc::new(RequestAttribution::default());
+        let mut fut = Box::pin(scope(cell.clone(), async {
+            let _emitter = EmitOnDrop;
+            std::future::pending::<()>().await;
+        }));
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        assert!(
+            std::future::Future::poll(fut.as_mut(), &mut cx).is_pending(),
+            "premise: the future must be parked mid-flight, not finished",
+        );
+        // Cancellation, exactly as axum performs it.
+        drop(fut);
+        assert!(
+            cell.take_cancel_context().emitted_terminal,
+            "a Drop-time emitter inside the handler could not reach the cell — \
+             the cancel guard would now emit a second terminal event for the \
+             same request",
+        );
+    }
+
+    /// The caller-addressed name is the FIRST one noted: a routed request
+    /// resolves its group, then each target, and the `model` label belongs
+    /// to what the client asked for.
+    #[tokio::test]
+    async fn the_requested_model_is_not_overwritten_by_a_target() {
+        scope(Arc::new(RequestAttribution::default()), async {
+            note_requested_model("my-group", "g-1");
+            note_requested_model("gpt-4o", "m-1");
+            assert_eq!(current().unwrap().requested_model, "my-group");
+            assert_eq!(current().unwrap().requested_model_id, "g-1");
+            assert_eq!(requested_model_id("my-group").as_deref(), Some("g-1"));
+            // A name the request never resolved borrows nothing.
+            assert_eq!(requested_model_id("gpt-4o"), None);
+        })
+        .await;
+    }
+
+    /// An event no attempt answers for names only a dispatchable model:
+    /// the addressed direct model, nothing for a group that selected no
+    /// target, and the selected target once one settled.
+    #[tokio::test]
+    async fn an_unattempted_event_names_only_a_dispatchable_model() {
+        scope(Arc::new(RequestAttribution::default()), async {
+            note_requested_model("m", "m-1");
+            note_resolved_entry("m-1");
+            assert_eq!(unattempted_model_id("m"), "m-1");
+            // A name the request never resolved borrows nothing.
+            assert_eq!(unattempted_model_id("other"), "");
+        })
+        .await;
+
+        scope(Arc::new(RequestAttribution::default()), async {
+            // A group: `resolve_model` notes no dispatchable entry.
+            note_requested_model("my-group", "g-1");
+            assert_eq!(unattempted_model_id("my-group"), "");
+            note_attempt_settled(&AttemptRecord {
+                index: 0,
+                kind: "initial",
+                target_model: "gpt-4o".into(),
+                target_model_id: "m-target".into(),
+                provider_key_id: "pk-1".into(),
+                status: 200,
+                success: true,
+                error_class: String::new(),
+                error_message: String::new(),
+                latency_ms: 5,
+                dispatched: true,
+            });
+            // A failure after the winner settled names the winner.
+            assert_eq!(unattempted_model_id("my-group"), "m-target");
+        })
+        .await;
+    }
+}
