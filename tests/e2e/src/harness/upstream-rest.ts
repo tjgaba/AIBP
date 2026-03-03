@@ -42,3 +42,52 @@ export async function startRestUpstream(): Promise<RestUpstream> {
     token,
     close: () => new Promise((resolve) => httpServer.close(() => resolve())),
   };
+}
+
+async function handle(
+  token: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  const send = (status: number, body: unknown): void => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+
+  if (req.method === "GET" && url.pathname === "/v1/fail") {
+    res.writeHead(500, { "content-type": "text/plain" });
+    res.end("boom");
+    return;
+  }
+
+  if (req.headers.authorization !== `Bearer ${token}`) {
+    send(401, { error: "no auth" });
+    return;
+  }
+
+  const itemMatch = /^\/v1\/items\/([^/]+)$/.exec(url.pathname);
+  if (req.method === "GET" && itemMatch) {
+    send(200, {
+      id: decodeURIComponent(itemMatch[1]),
+      query: Object.fromEntries(url.searchParams),
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/v1/orders") {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    let body: unknown;
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      send(400, { error: "invalid json" });
+      return;
+    }
+    send(200, { created: body });
+    return;
+  }
+
+  send(404, { error: "not found" });
+}
