@@ -112,3 +112,191 @@ describe("anthropic content blocks → OpenAI upstream (#722)", () => {
         "x-api-key": CALLER_PLAINTEXT,
         "anthropic-version": "2023-06-01",
       },
+      body: JSON.stringify({
+        model: "blocks-tools-model",
+        max_tokens: 128,
+        tools: [
+          {
+            name: "get_weather",
+            description: "weather lookup",
+            input_schema: {
+              type: "object",
+              properties: { city: { type: "string" } },
+            },
+          },
+        ],
+        messages: [
+          { role: "user", content: "weather in SF?" },
+          {
+            role: "assistant",
+            content: [
+              { type: "text", text: "let me check" },
+              {
+                type: "tool_use",
+                id: "toolu_01",
+                name: "get_weather",
+                input: { city: "SF" },
+              },
+            ],
+          },
+          {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "toolu_01",
+                content: "sunny, 21C",
+              },
+              { type: "text", text: "summarize please" },
+            ],
+          },
+        ],
+      }),
+    });
+    expect(resp.status).toBe(200);
+
+    const seen = upstream.receivedRequests.find((r) =>
+      r.path.includes("/chat/completions"),
+    );
+    expect(seen).toBeDefined();
+    const sent = JSON.parse(seen!.body) as {
+      messages: {
+        role: string;
+        content: unknown;
+        tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+        tool_call_id?: string;
+      }[];
+      tools?: { type: string; function: { name: string } }[];
+    };
+
+    // Tool definitions translate (pre-existing #236 behavior still holds).
+    expect(sent.tools?.[0]?.type).toBe("function");
+    expect(sent.tools?.[0]?.function.name).toBe("get_weather");
+
+    // The conversation structure: user → assistant(tool_calls) →
+    // tool → user. Pre-#722 the assistant turn lost its tool_calls and
+    // the tool_result turn collapsed to an empty user message.
+    const roles = sent.messages.map((m) => m.role);
+    expect(roles).toEqual(["user", "assistant", "tool", "user"]);
+
+    const assistant = sent.messages[1];
+    expect(assistant.tool_calls?.length).toBe(1);
+    expect(assistant.tool_calls?.[0].id).toBe("toolu_01");
+    expect(assistant.tool_calls?.[0].function.name).toBe("get_weather");
+    expect(JSON.parse(assistant.tool_calls![0].function.arguments)).toEqual({
+      city: "SF",
+    });
+
+    const toolMsg = sent.messages[2];
+    expect(toolMsg.tool_call_id).toBe("toolu_01");
+    expect(toolMsg.content).toBe("sunny, 21C");
+
+    expect(sent.messages[3].content).toContain("summarize please");
+  });
+
+  test("the client's billing-attribution line does not reach a foreign upstream", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return;
+    }
+    const upstream = await modelBackedBy("blocks-billing-header-model");
+
+    // Anthropic-native clients prepend this line to the system prompt as
+    // attribution metadata for Anthropic's own API. It carries a segment
+    // that varies per request, and it sits at the very front of the
+    // prompt — so forwarding it to a provider that cannot read it anyway
+    // changes the prompt prefix on every turn and costs that provider's
+    // prompt cache every hit it would have had.
+    const resp = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": CALLER_PLAINTEXT,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "blocks-billing-header-model",
+        max_tokens: 64,
+        system: [
+          {
+            type: "text",
+            text: "x-anthropic-billing-header: cc_version=2.1.0; cc_entrypoint=cli; cch=7f3a91;",
+          },
+          { type: "text", text: "You are a terse assistant." },
+        ],
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(resp.status).toBe(200);
+
+    const seen = upstream.receivedRequests.find((r) =>
+      r.path.includes("/chat/completions"),
+    );
+    expect(seen).toBeDefined();
+    expect(seen!.body).not.toContain("x-anthropic-billing-header");
+
+    const sent = JSON.parse(seen!.body) as {
+      messages: { role: string; content: unknown }[];
+    };
+    // The operator's actual system prompt still arrives — the strip must
+    // not take the whole field with it.
+    expect(sent.messages[0].role).toBe("system");
+    expect(sent.messages[0].content).toBe("You are a terse assistant.");
+    expect(sent.messages[1].content).toContain("hi");
+  });
+
+  test("vision: base64 image block reaches the upstream as an image_url data URL", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return;
+    }
+    const upstream = await modelBackedBy("blocks-vision-model");
+
+    const resp = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": CALLER_PLAINTEXT,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "blocks-vision-model",
+        max_tokens: 64,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "what is in this image?" },
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/png",
+                  data: "aGVsbG8=",
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    expect(resp.status).toBe(200);
+
+    const seen = upstream.receivedRequests.find((r) =>
+      r.path.includes("/chat/completions"),
+    );
+    expect(seen).toBeDefined();
+    const sent = JSON.parse(seen!.body) as {
+      messages: { role: string; content: unknown }[];
+    };
+    const content = sent.messages[0].content as {
+      type: string;
+      text?: string;
+      image_url?: { url: string };
+    }[];
+    expect(Array.isArray(content)).toBe(true);
+    expect(content[0]).toEqual({ type: "text", text: "what is in this image?" });
+    expect(content[1].type).toBe("image_url");
+    expect(content[1].image_url?.url).toBe("data:image/png;base64,aGVsbG8=");
+  });
+});

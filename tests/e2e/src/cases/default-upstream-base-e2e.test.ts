@@ -59,3 +59,128 @@ describe("default upstream base on the direct-HTTP routes e2e", () => {
   let proxy: ConnectRecorder | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    proxy = await startConnectRecorder();
+    app = await spawnApp({
+      extraEnv: {
+        HTTPS_PROXY: proxy.url,
+        https_proxy: proxy.url,
+      },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const anthropicPk = await seed.createProviderKey({
+      display_name: "anthropic-no-base",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-e2e",
+    });
+    const legacyAnthropicPk = await seed.createProviderKey({
+      display_name: "legacy-anthropic-no-base",
+      provider: "",
+      adapter: "anthropic",
+      secret: "sk-ant-legacy-e2e",
+    });
+    const legacyOpenaiPk = await seed.createProviderKey({
+      display_name: "legacy-openai-no-base",
+      provider: "",
+      adapter: "openai",
+      secret: "sk-oai-legacy-e2e",
+    });
+    await seed.createModel({
+      display_name: "anthropic-default",
+      provider: "anthropic",
+      model_name: "claude-sonnet-4-5",
+      provider_key_id: anthropicPk.id,
+    });
+    await seed.createModel({
+      display_name: "legacy-anthropic-default",
+      provider: "anthropic",
+      model_name: "claude-sonnet-4-5",
+      provider_key_id: legacyAnthropicPk.id,
+    });
+    await seed.createModel({
+      display_name: "legacy-openai-default",
+      provider: "openai",
+      model_name: "gpt-4o-mini-tts",
+      provider_key_id: legacyOpenaiPk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [
+        "anthropic-default",
+        "legacy-anthropic-default",
+        "legacy-openai-default",
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await proxy?.close();
+  });
+
+  async function ready(): Promise<SpawnedApp> {
+    const probe = new ProxyClient(app!.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      return res.status === 200;
+    });
+    return app!;
+  }
+
+  async function post(path: string, body: unknown): Promise<number> {
+    const res = await fetch(`${app!.proxyUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      },
+      body: JSON.stringify(body),
+    });
+    await res.arrayBuffer();
+    return res.status;
+  }
+
+  const messages = [{ role: "user", content: "hi" }];
+
+  test.for([
+    ["/v1/messages", "anthropic-default", { max_tokens: 8, messages }],
+    ["/v1/messages/count_tokens", "anthropic-default", { messages }],
+    ["/v1/messages", "legacy-anthropic-default", { max_tokens: 8, messages }],
+    ["/v1/messages/count_tokens", "legacy-anthropic-default", { messages }],
+  ] as const)(
+    "%s on %s dials api.anthropic.com",
+    async ([path, model, body], ctx) => {
+      if (!etcdReachable || !app) {
+        ctx.skip();
+        return;
+      }
+      await ready();
+      const before = proxy!.targets.length;
+      const status = await post(path, { model, ...body });
+      expect(status).not.toBe(400);
+      expect(proxy!.targets.slice(before)).toContain("api.anthropic.com:443");
+    },
+  );
+
+  test("legacy empty-vendor openai-adapter key dials api.openai.com on /v1/audio/speech", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    await ready();
+    const before = proxy!.targets.length;
+    const status = await post("/v1/audio/speech", {
+      model: "legacy-openai-default",
+      input: "hi",
+      voice: "alloy",
+    });
+    expect(status).not.toBe(400);
+    expect(proxy!.targets.slice(before)).toContain("api.openai.com:443");
+  });
+});
