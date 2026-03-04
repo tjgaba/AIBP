@@ -447,3 +447,1021 @@ describe("direct-model effort mapping", () => {
   async function post(
     path: string,
     body: Record<string, unknown>,
+    auth: "openai" | "anthropic" = "openai",
+  ): Promise<{ body: string; contentType: string | null }> {
+    const response = await fetch(`${app!.proxyUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(auth === "openai"
+          ? { authorization: `Bearer ${API_KEY}` }
+          : { "x-api-key": API_KEY }),
+      },
+      body: JSON.stringify(body),
+    });
+    const responseBody = await response.text();
+    expect(response.ok, responseBody).toBe(true);
+    return {
+      body: responseBody,
+      contentType: response.headers.get("content-type"),
+    };
+  }
+
+  function receivedSince(
+    upstream: OpenAiUpstream,
+    baseline: number,
+    path: string,
+  ): Record<string, unknown> {
+    const request = upstream.receivedRequests
+      .slice(baseline)
+      .find((candidate) => candidate.path === path);
+    expect(request).toBeDefined();
+    return JSON.parse(request!.body) as Record<string, unknown>;
+  }
+
+  function chatRequestsSince(
+    upstream: OpenAiUpstream,
+    baseline: number,
+  ): Record<string, unknown>[] {
+    return upstream.receivedRequests
+      .slice(baseline)
+      .filter((request) => request.path === "/v1/chat/completions")
+      .map((request) => JSON.parse(request.body) as Record<string, unknown>);
+  }
+
+  test("maps every supported request shape on native and translated paths", async (ctx) => {
+    if (!etcdReachable || !app || !openai || !anthropic) {
+      ctx.skip();
+      return;
+    }
+
+    let baseline = openai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-map-openai",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+    });
+    expect(
+      receivedSince(openai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("high");
+
+    baseline = openai.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-map-openai",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        output_config: { effort: "medium" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(openai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("high");
+
+    baseline = openai.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-map-openai",
+      input: "hello",
+      reasoning: { effort: "medium", summary: "auto" },
+    });
+    expect(
+      receivedSince(openai, baseline, "/v1/responses").reasoning,
+    ).toEqual({ effort: "high", summary: "auto" });
+
+    baseline = anthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-map-anthropic",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        output_config: { effort: "medium" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(anthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "high" });
+
+    baseline = anthropic.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-map-anthropic",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+    });
+    expect(
+      receivedSince(anthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "high" });
+
+    baseline = anthropic.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-map-anthropic",
+      input: "hello",
+      reasoning: { effort: "medium" },
+    });
+    expect(
+      receivedSince(anthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "high" });
+
+    baseline = anthropic.receivedRequests.length;
+    await post(
+      "/v1/messages/count_tokens",
+      {
+        model: "effort-map-anthropic",
+        messages: [{ role: "user", content: "hello" }],
+        output_config: { effort: "medium" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(
+        anthropic,
+        baseline,
+        "/v1/messages/count_tokens",
+      ).output_config,
+    ).toEqual({ effort: "high" });
+  });
+
+  test("uses the dispatched target map once and passes unlisted values through", async (ctx) => {
+    if (!etcdReachable || !app || !openai) {
+      ctx.skip();
+      return;
+    }
+
+    let baseline = openai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-map-group",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+    });
+    expect(
+      receivedSince(openai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("high");
+
+    baseline = openai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-map-openai",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "low",
+    });
+    expect(
+      receivedSince(openai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("low");
+
+    baseline = openai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-map-ensemble",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+    });
+    const ensembleRequests = chatRequestsSince(openai, baseline);
+    expect(
+      ensembleRequests.find(
+        (request) => request.model === "glm-ensemble-panel-wire",
+      )?.reasoning_effort,
+    ).toBe("high");
+    expect(
+      ensembleRequests.find(
+        (request) => request.model === "glm-ensemble-judge-wire",
+      )?.reasoning_effort,
+    ).toBe("max");
+  });
+
+  test("adds the configured effort when the request sets none", async (ctx) => {
+    if (!etcdReachable || !app || !tokensOpenai || !tokensAnthropic || !tokensCount) {
+      ctx.skip();
+      return;
+    }
+
+    // A request sets no effort three ways, and all three take the same
+    // entry: the field is absent, it is null, or it is empty.
+    for (const carrier of NO_EFFORT_CARRIERS) {
+      const baseline = tokensOpenai.receivedRequests.length;
+      await post("/v1/chat/completions", {
+        model: "effort-tokens-openai",
+        messages: [{ role: "user", content: "hello" }],
+        ...carrier,
+      });
+      expect(
+        receivedSince(tokensOpenai, baseline, "/v1/chat/completions")
+          .reasoning_effort,
+        JSON.stringify(carrier),
+      ).toBe("high");
+    }
+
+    for (const carrier of [
+      {},
+      { reasoning: null },
+      { reasoning: { effort: null } },
+      { reasoning: { effort: "" } },
+    ]) {
+      const baseline = tokensOpenai.receivedRequests.length;
+      await post("/v1/responses", {
+        model: "effort-tokens-openai",
+        input: "hello",
+        ...carrier,
+      });
+      expect(
+        receivedSince(tokensOpenai, baseline, "/v1/responses").reasoning,
+        JSON.stringify(carrier),
+      ).toEqual({ effort: "high" });
+    }
+
+    // An existing parent object keeps the keys the caller put beside the
+    // effort.
+    let baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-tokens-openai",
+      input: "hello",
+      reasoning: { summary: "auto" },
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/responses").reasoning,
+    ).toEqual({ effort: "high", summary: "auto" });
+
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-tokens-anthropic",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "high" });
+
+    // Same model reached through the Responses → Chat bridge.
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-tokens-anthropic",
+      input: "hello",
+    });
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "high" });
+
+    baseline = tokensCount.receivedRequests.length;
+    await post(
+      "/v1/messages/count_tokens",
+      {
+        model: "effort-tokens-count",
+        messages: [{ role: "user", content: "hello" }],
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensCount, baseline, "/v1/messages/count_tokens")
+        .output_config,
+    ).toEqual({ effort: "high" });
+  });
+
+  test("removes the effort field when the entry maps to null", async (ctx) => {
+    if (!etcdReachable || !app || !tokensOpenai || !tokensAnthropic || !tokensCount) {
+      ctx.skip();
+      return;
+    }
+
+    let baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-openai",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/chat/completions"),
+    ).not.toHaveProperty("reasoning_effort");
+
+    // Removing the leaf empties `reasoning`, so the parent goes too.
+    baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-tokens-openai",
+      input: "hello",
+      reasoning: { effort: "medium" },
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/responses"),
+    ).not.toHaveProperty("reasoning");
+
+    // A sibling key keeps the parent alive and is left as the caller
+    // wrote it.
+    baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-tokens-openai",
+      input: "hello",
+      reasoning: { effort: "medium", summary: "auto" },
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/responses").reasoning,
+    ).toEqual({ summary: "auto" });
+
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-tokens-anthropic",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        output_config: { effort: "medium" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages"),
+    ).not.toHaveProperty("output_config");
+
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-tokens-anthropic",
+      input: "hello",
+      reasoning: { effort: "medium" },
+    });
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages"),
+    ).not.toHaveProperty("output_config");
+
+    baseline = tokensCount.receivedRequests.length;
+    await post(
+      "/v1/messages/count_tokens",
+      {
+        model: "effort-tokens-count",
+        messages: [{ role: "user", content: "hello" }],
+        output_config: { effort: "medium" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensCount, baseline, "/v1/messages/count_tokens"),
+    ).not.toHaveProperty("output_config");
+  });
+
+  test("falls back to the wildcard only for a present unlisted value", async (ctx) => {
+    if (!etcdReachable || !app || !tokensOpenai || !tokensAnthropic || !tokensCount) {
+      ctx.skip();
+      return;
+    }
+
+    let baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-openai",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "xl",
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("low");
+
+    baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-tokens-openai",
+      input: "hello",
+      reasoning: { effort: "xl" },
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/responses").reasoning,
+    ).toEqual({ effort: "low" });
+
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-tokens-anthropic",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        output_config: { effort: "xl" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "low" });
+
+    baseline = tokensCount.receivedRequests.length;
+    await post(
+      "/v1/messages/count_tokens",
+      {
+        model: "effort-tokens-count",
+        messages: [{ role: "user", content: "hello" }],
+        output_config: { effort: "xl" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensCount, baseline, "/v1/messages/count_tokens")
+        .output_config,
+    ).toEqual({ effort: "low" });
+
+    // A model whose only entry is the wildcard leaves a request that sets
+    // no effort alone: the wildcard stands for a value, not for its
+    // absence.
+    for (const carrier of NO_EFFORT_CARRIERS) {
+      baseline = tokensOpenai.receivedRequests.length;
+      await post("/v1/chat/completions", {
+        model: "effort-tokens-star",
+        messages: [{ role: "user", content: "hello" }],
+        ...carrier,
+      });
+      const sent = receivedSince(
+        tokensOpenai,
+        baseline,
+        "/v1/chat/completions",
+      );
+      expect(sent.reasoning_effort, JSON.stringify(carrier)).toEqual(
+        carrier.reasoning_effort,
+      );
+    }
+  });
+
+  test("carries the reserved entries across the chat-to-Anthropic translation", async (ctx) => {
+    if (!etcdReachable || !app || !tokensAnthropic) {
+      ctx.skip();
+      return;
+    }
+
+    // Removal on this path is a relay between two functions: `chat_request`
+    // drops `reasoning_effort`, and the Anthropic translation then has
+    // nothing to turn into an `output_config`.
+    let baseline = tokensAnthropic.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-anthropic",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+    });
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages"),
+    ).not.toHaveProperty("output_config");
+
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-anthropic",
+      messages: [{ role: "user", content: "hello" }],
+    });
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "high" });
+  });
+
+  test("fills the ensemble judge request from the judge's own not-set entry", async (ctx) => {
+    if (!etcdReachable || !app || !tokensOpenai) {
+      ctx.skip();
+      return;
+    }
+
+    const baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-ensemble",
+      messages: [{ role: "user", content: "hello" }],
+    });
+    const requests = chatRequestsSince(tokensOpenai, baseline);
+    expect(
+      requests.find((request) => request.model === "glm-tokens-panel-wire"),
+    ).not.toHaveProperty("reasoning_effort");
+    expect(
+      requests.find((request) => request.model === "glm-tokens-judge-wire")
+        ?.reasoning_effort,
+    ).toBe("high");
+  });
+
+  test("treats a thinking block as no effort at all", async (ctx) => {
+    if (!etcdReachable || !app || !tokensAnthropic || !tokensCount || !tokensOpenai) {
+      ctx.skip();
+      return;
+    }
+
+    // A `thinking` block is not an effort setting: these requests set no
+    // effort, so the `""` entry fills one in — whichever shape the block
+    // uses — and the block itself is forwarded untouched.
+    for (const thinking of [
+      { type: "enabled", budget_tokens: 8192 },
+      { type: "adaptive" },
+    ]) {
+      let baseline = tokensAnthropic.receivedRequests.length;
+      await post(
+        "/v1/messages",
+        {
+          model: "effort-tokens-anthropic",
+          max_tokens: 64,
+          messages: [{ role: "user", content: "hello" }],
+          thinking,
+        },
+        "anthropic",
+      );
+      const sent = receivedSince(tokensAnthropic, baseline, "/v1/messages");
+      expect(sent.output_config, JSON.stringify(thinking)).toEqual({
+        effort: "high",
+      });
+      expect(sent.thinking, JSON.stringify(thinking)).toEqual(thinking);
+
+      baseline = tokensCount.receivedRequests.length;
+      await post(
+        "/v1/messages/count_tokens",
+        {
+          model: "effort-tokens-count",
+          messages: [{ role: "user", content: "hello" }],
+          thinking,
+        },
+        "anthropic",
+      );
+      const counted = receivedSince(
+        tokensCount,
+        baseline,
+        "/v1/messages/count_tokens",
+      );
+      expect(counted.output_config, JSON.stringify(thinking)).toEqual({
+        effort: "high",
+      });
+      expect(counted.thinking, JSON.stringify(thinking)).toEqual(thinking);
+    }
+
+    // Dispatched to a provider that does not accept the Anthropic
+    // protocol, the injected effort is what the upstream gets: a budget
+    // of 1024 would otherwise have been resolved as `low`.
+    const crossBaseline = tokensOpenai.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-tokens-openai",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        thinking: { type: "enabled", budget_tokens: 1024 },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensOpenai, crossBaseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("high");
+
+    // The effort a `thinking` block states takes no part in matching: an
+    // `output_config.effort` beside it maps exactly as it would alone.
+    const baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-tokens-anthropic",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        thinking: { type: "enabled", budget_tokens: 8192 },
+        output_config: { effort: "xl" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "low" });
+  });
+
+  test("never writes a tier beside disabled thinking", async (ctx) => {
+    if (!etcdReachable || !app || !tokensAnthropic || !tokensCount) {
+      ctx.skip();
+      return;
+    }
+
+    const disabled = { type: "disabled" };
+
+    // Control: without the opt-out this model does write. Every "no
+    // tier" assertion below would otherwise pass on a map that never
+    // fires at all.
+    let baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-thinking-disabled",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        thinking: { type: "adaptive" },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensAnthropic, baseline, "/v1/messages").output_config,
+    ).toEqual({ effort: "low" });
+
+    // Each kind of write, skipped. The not-set entry has nothing to
+    // inject into, so no `output_config` reaches the upstream at all;
+    // the two rewrites leave the caller's own tier exactly as sent.
+    for (const [label, sent, expected] of [
+      ["not-set entry", {}, undefined],
+      ["exact entry", { output_config: { effort: "medium" } }, { effort: "medium" }],
+      ["wildcard entry", { output_config: { effort: "xl" } }, { effort: "xl" }],
+    ] as const) {
+      baseline = tokensAnthropic.receivedRequests.length;
+      await post(
+        "/v1/messages",
+        {
+          model: "effort-thinking-disabled",
+          max_tokens: 64,
+          messages: [{ role: "user", content: "hello" }],
+          thinking: disabled,
+          ...sent,
+        },
+        "anthropic",
+      );
+      const got = receivedSince(tokensAnthropic, baseline, "/v1/messages");
+      expect(got.output_config, label).toEqual(expected);
+      expect(got.thinking, label).toEqual(disabled);
+    }
+
+    // A removal is not a tier, so it still applies.
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-thinking-disabled",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        thinking: disabled,
+        output_config: { effort: "low" },
+      },
+      "anthropic",
+    );
+    const removed = receivedSince(tokensAnthropic, baseline, "/v1/messages");
+    expect(removed).not.toHaveProperty("output_config");
+    expect(removed.thinking).toEqual(disabled);
+
+    // The token-counting sibling shares the mapping, so it shares this.
+    baseline = tokensCount.receivedRequests.length;
+    await post(
+      "/v1/messages/count_tokens",
+      {
+        model: "effort-tokens-count",
+        messages: [{ role: "user", content: "hello" }],
+        thinking: disabled,
+      },
+      "anthropic",
+    );
+    const counted = receivedSince(
+      tokensCount,
+      baseline,
+      "/v1/messages/count_tokens",
+    );
+    expect(counted).not.toHaveProperty("output_config");
+    expect(counted.thinking).toEqual(disabled);
+  });
+
+  test("resolves the upstream effort of a thinking-only request on the bridge", async (ctx) => {
+    if (!etcdReachable || !app || !tokensOpenai) {
+      ctx.skip();
+      return;
+    }
+
+    // The shape Claude Code sends when its user picked no effort level.
+    const claudeCodeDefault = {
+      max_tokens: 64,
+      messages: [{ role: "user", content: "hello" }],
+      thinking: { type: "adaptive" },
+    };
+
+    // Injected, and the injected tier is what goes upstream — `adaptive`
+    // on its own resolves to `high`, so `low` can only be the entry.
+    let baseline = tokensOpenai.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      { model: "effort-thinking-low", ...claudeCodeDefault },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("low");
+
+    // A budget of 8192 buckets to `high`; the entry's `minimal` wins.
+    baseline = tokensOpenai.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-thinking-minimal",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        thinking: { type: "enabled", budget_tokens: 8192 },
+      },
+      "anthropic",
+    );
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("minimal");
+
+    // An entry that removed the effort sends none: the `thinking` block
+    // beside it must not be resolved back into one. Both routes to a
+    // removal — the exact entry and the wildcard.
+    for (const model of [
+      "effort-thinking-drop-exact",
+      "effort-thinking-drop-star",
+    ]) {
+      baseline = tokensOpenai.receivedRequests.length;
+      await post(
+        "/v1/messages",
+        {
+          model,
+          max_tokens: 64,
+          messages: [{ role: "user", content: "hello" }],
+          thinking: { type: "adaptive" },
+          output_config: { effort: "high" },
+        },
+        "anthropic",
+      );
+      expect(
+        receivedSince(tokensOpenai, baseline, "/v1/chat/completions"),
+        model,
+      ).not.toHaveProperty("reasoning_effort");
+    }
+
+    // Turning reasoning off is the client's own instruction and outranks
+    // the operator's level mapping, injected or removed alike. The
+    // removal leg needs a present effort for `*` to match and drop —
+    // without one no entry fires and the cell is not a removal at all.
+    for (const model of ["effort-thinking-low", "effort-thinking-drop-star"]) {
+      baseline = tokensOpenai.receivedRequests.length;
+      await post(
+        "/v1/messages",
+        {
+          model,
+          max_tokens: 64,
+          messages: [{ role: "user", content: "hello" }],
+          thinking: { type: "disabled" },
+          ...(model === "effort-thinking-drop-star"
+            ? { output_config: { effort: "high" } }
+            : {}),
+        },
+        "anthropic",
+      );
+      expect(
+        receivedSince(tokensOpenai, baseline, "/v1/chat/completions")
+          .reasoning_effort,
+        model,
+      ).toBe("none");
+    }
+  });
+
+  test("leaves the thinking block alone on an Anthropic upstream", async (ctx) => {
+    if (!etcdReachable || !app || !tokensAnthropic) {
+      ctx.skip();
+      return;
+    }
+
+    // Passthrough: the mapped effort lands beside the block the caller
+    // sent, which is forwarded byte for byte.
+    const thinking = { type: "adaptive" };
+    let baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-thinking-passthrough",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        thinking,
+      },
+      "anthropic",
+    );
+    let sent = receivedSince(tokensAnthropic, baseline, "/v1/messages");
+    expect(sent.output_config).toEqual({ effort: "low" });
+    expect(sent.thinking).toEqual(thinking);
+
+    // And a removal drops only the effort.
+    baseline = tokensAnthropic.receivedRequests.length;
+    await post(
+      "/v1/messages",
+      {
+        model: "effort-thinking-passthrough",
+        max_tokens: 64,
+        messages: [{ role: "user", content: "hello" }],
+        thinking,
+        output_config: { effort: "high" },
+      },
+      "anthropic",
+    );
+    sent = receivedSince(tokensAnthropic, baseline, "/v1/messages");
+    expect(sent).not.toHaveProperty("output_config");
+    expect(sent.thinking).toEqual(thinking);
+  });
+
+  test("strips the effort from every unlisted value when the wildcard maps to null", async (ctx) => {
+    if (!etcdReachable || !app || !tokensOpenai) {
+      ctx.skip();
+      return;
+    }
+
+    let baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-strip",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "xl",
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/chat/completions"),
+    ).not.toHaveProperty("reasoning_effort");
+
+    // An exact entry still outranks the wildcard, and a request that sets
+    // no effort is still not the wildcard's business.
+    baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-strip",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("high");
+
+    baseline = tokensOpenai.receivedRequests.length;
+    await post("/v1/chat/completions", {
+      model: "effort-tokens-strip",
+      messages: [{ role: "user", content: "hello" }],
+    });
+    expect(
+      receivedSince(tokensOpenai, baseline, "/v1/chat/completions"),
+    ).not.toHaveProperty("reasoning_effort");
+  });
+
+  test("passes an unset effort through when no entry matches it", async (ctx) => {
+    if (!etcdReachable || !app || !openai) {
+      ctx.skip();
+      return;
+    }
+
+    // `effort-map-openai` maps only `medium` and `high`, so a request that
+    // sets no effort reaches the upstream exactly as the caller wrote it —
+    // an explicit null or empty string included.
+    for (const carrier of NO_EFFORT_CARRIERS) {
+      const baseline = openai.receivedRequests.length;
+      await post("/v1/chat/completions", {
+        model: "effort-map-openai",
+        messages: [{ role: "user", content: "hello" }],
+        ...carrier,
+      });
+      const sent = receivedSince(openai, baseline, "/v1/chat/completions");
+      expect(sent.reasoning_effort, JSON.stringify(carrier)).toEqual(
+        carrier.reasoning_effort,
+      );
+    }
+
+    let baseline = openai.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-map-openai",
+      input: "hello",
+      reasoning: { effort: null, summary: "auto" },
+    });
+    expect(
+      receivedSince(openai, baseline, "/v1/responses").reasoning,
+    ).toEqual({ effort: null, summary: "auto" });
+
+    baseline = openai.receivedRequests.length;
+    await post("/v1/responses", {
+      model: "effort-map-openai",
+      input: "hello",
+    });
+    expect(
+      receivedSince(openai, baseline, "/v1/responses"),
+    ).not.toHaveProperty("reasoning");
+  });
+
+  test("maps native and translated streaming requests", async (ctx) => {
+    if (
+      !etcdReachable ||
+      !app ||
+      !openaiStream ||
+      !anthropicStream ||
+      !ensembleStream
+    ) {
+      ctx.skip();
+      return;
+    }
+
+    let baseline = openaiStream.receivedRequests.length;
+    const openaiResponse = await post("/v1/chat/completions", {
+      model: "effort-map-openai-stream",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "high",
+      stream: true,
+    });
+    expect(openaiResponse.contentType).toContain("text/event-stream");
+    expect(openaiResponse.body).toContain("data:");
+    expect(
+      receivedSince(openaiStream, baseline, "/v1/chat/completions")
+        .reasoning_effort,
+    ).toBe("max");
+
+    baseline = anthropicStream.receivedRequests.length;
+    const translatedResponse = await post("/v1/chat/completions", {
+      model: "effort-map-anthropic-stream",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+      stream: true,
+    });
+    expect(translatedResponse.contentType).toContain("text/event-stream");
+    expect(translatedResponse.body).toContain("data:");
+    expect(
+      receivedSince(anthropicStream, baseline, "/v1/messages")
+        .output_config,
+    ).toEqual({ effort: "high" });
+
+    baseline = ensembleStream.receivedRequests.length;
+    const ensembleResponse = await post("/v1/chat/completions", {
+      model: "effort-map-ensemble-stream",
+      messages: [{ role: "user", content: "hello" }],
+      reasoning_effort: "medium",
+      stream: true,
+    });
+    expect(ensembleResponse.contentType).toContain("text/event-stream");
+    expect(ensembleResponse.body).toContain("data:");
+    const ensembleRequests = chatRequestsSince(ensembleStream, baseline);
+    expect(
+      ensembleRequests.find(
+        (request) => request.model === "glm-ensemble-stream-panel-wire",
+      )?.reasoning_effort,
+    ).toBe("high");
+    expect(
+      ensembleRequests.find(
+        (request) => request.model === "glm-ensemble-stream-judge-wire",
+      )?.reasoning_effort,
+    ).toBe("max");
+  });
+});
+
+// The empty-string key stands for a request that sets no effort, and a
+// null value removes the effort field — so the pair asks to remove a field
+// the request never set. A rule that can never do anything is refused at
+// the write contract rather than stored and never read.
+describe("resources file: the not-set key may not map to null", () => {
+  const BIN_PATH =
+    process.env.AIBP_BIN ??
+    join(process.cwd(), "..", "..", "target", "debug", "aibp");
+
+  const file = (mapping: string) =>
+    [
+      '_format_version: "1"',
+      "provider_keys:",
+      "  - display_name: pk",
+      "    api_key: sk-x",
+      "models:",
+      "  - display_name: m",
+      "    provider: openai",
+      "    model_name: gpt-4o",
+      "    provider_key: pk",
+      "    effort_mapping:",
+      mapping,
+    ].join("\n");
+
+  test("`\"\": null` is refused, and the other two tokens validate", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "aibp-effort-tokens-"));
+    try {
+      const bad = join(dir, "bad.yaml");
+      await writeFile(bad, file('      "": null'), "utf8");
+      let failure: (Error & { code?: number; stderr?: string }) | undefined;
+      try {
+        await execFileP(BIN_PATH, ["validate", "--resources", bad]);
+      } catch (e) {
+        failure = e as Error & { code?: number; stderr?: string };
+      }
+      if (!failure) throw new Error("expected `aibp validate` to fail");
+      expect(failure.code).toBe(1);
+      expect(String(failure.stderr)).toContain("effort_mapping");
+
+      // The same file with a value on that key, plus the two tokens that
+      // do combine, validates — so the refusal is the pair and nothing
+      // else in the fixture.
+      const good = join(dir, "good.yaml");
+      await writeFile(
+        good,
+        file('      "": high\n      "*": low\n      medium: null'),
+        "utf8",
+      );
+      const ok = await execFileP(BIN_PATH, ["validate", "--resources", good]);
+      expect(ok.stdout).toContain("OK:");
+
+      // An empty target value asks to send an effort the gateway itself
+      // reads back as "no effort set".
+      for (const [label, mapping] of [
+        ["listed", '      medium: ""'],
+        ["not-set", '      "": ""'],
+      ]) {
+        const emptyValue = join(dir, `empty-${label}.yaml`);
+        await writeFile(emptyValue, file(mapping), "utf8");
+        let rejected: (Error & { code?: number; stderr?: string }) | undefined;
+        try {
+          await execFileP(BIN_PATH, ["validate", "--resources", emptyValue]);
+        } catch (e) {
+          rejected = e as Error & { code?: number; stderr?: string };
+        }
+        if (!rejected) {
+          throw new Error(`${label}: expected \`aibp validate\` to fail`);
+        }
+        expect(rejected.code, label).toBe(1);
+        expect(String(rejected.stderr), label).toContain("effort_mapping");
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});

@@ -65,3 +65,77 @@ describe("/v1/chat/completions anthropic streaming input tokens (#450)", () => {
       adapter: "anthropic",
       secret: "sk-anth-mock",
       api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "chat-anth-stream",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({ key_hash: CALLER_HASH, allowed_models: ["chat-anth-stream"] });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("records non-zero input_tokens on streaming chat completions (#450)", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${CALLER}` },
+          body: JSON.stringify({ model: "chat-anth-stream", stream: true, messages: [{ role: "user", content: "probe" }] }),
+        });
+        return r.ok;
+      } catch {
+        return false;
+      }
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${CALLER}` },
+      body: JSON.stringify({
+        model: "chat-anth-stream",
+        stream: true,
+        messages: [{ role: "user", content: "What is the capital of France?" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+
+    const deadline = Date.now() + 5_000;
+    let inTok = 0;
+    let outTok = 0;
+    while (Date.now() < deadline) {
+      const scrape = await fetch(`${app.metricsUrl}/metrics`).then((r) => r.text());
+      inTok = sumMetric(scrape, "aibp_llm_input_tokens_total", "/v1/chat/completions");
+      outTok = sumMetric(scrape, "aibp_llm_output_tokens_total", "/v1/chat/completions");
+      if (inTok > 0 && outTok > 0) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    expect(
+      inTok,
+      "input_tokens must reflect message_start usage — #450 (pre-fix it was 0)",
+    ).toBeGreaterThanOrEqual(INPUT_TOKENS);
+    expect(outTok).toBeGreaterThanOrEqual(OUTPUT_TOKENS);
+  });
+});
+
+function sumMetric(scrape: string, metric: string, endpoint: string): number {
+  let total = 0;
+  for (const line of scrape.split("\n")) {
+    if (!line.startsWith(`${metric}{`)) continue;
+    if (!line.includes(`endpoint="${endpoint}"`)) continue;
+    const v = Number.parseFloat(line.split("}").at(-1)?.trim() ?? "");
+    if (!Number.isNaN(v)) total += v;
+  }
+  return total;
+}
