@@ -179,3 +179,4 @@ pub(crate) fn responses_request<'a>(body: &'a Value, model: &Model) -> Cow<'a, V
     let carrier = json_carrier(body, "reasoning", "effort");
     json_request(body, model, "reasoning", "effort", carrier).0
 }
+

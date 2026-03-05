@@ -54,3 +54,4 @@ describe("upstream 401 error.code preserved across Content-Type (#543)", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
