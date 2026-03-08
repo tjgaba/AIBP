@@ -49,3 +49,5 @@ describe("rate limit e2e: RPM=1 second call gets 429", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "rl-e2e",
+      provider: "openai",

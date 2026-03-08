@@ -39,3 +39,4 @@ pub struct Team {
     /// shape.
     #[serde(skip)]
     pub(crate) runtime_id: String,
+}
