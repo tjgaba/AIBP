@@ -743,3 +743,6 @@ struct MonitorGuardrail {
 
 impl MonitorGuardrail {
     /// Log the mask counts a monitor-mode redacting guardrail WOULD have
+    /// applied. Counts carry detector names only, never matched values.
+    fn observe_redaction(&self, hook: &'static str, r: Option<Redaction>) {
+        if let Some(r) = r {

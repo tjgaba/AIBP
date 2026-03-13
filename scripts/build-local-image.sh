@@ -9,3 +9,4 @@
 # Usage: scripts/build-local-image.sh [image-tag]
 set -euo pipefail
 
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd)"

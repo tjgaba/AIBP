@@ -62,3 +62,5 @@ impl MemoryCache {
         Self { inner, ttl }
     }
 
+    pub fn with_defaults() -> Self {
+        Self::new(DEFAULT_TTL, DEFAULT_CAPACITY)
