@@ -35,3 +35,6 @@
 //!   (the `@20241022` is the model version tag Anthropic uses)
 //! - `llama-3-70b-instruct-maas` → publisher `meta`
 //!
+//! Single-prefix routing: every Vertex-hosted model goes through one
+//! provider name in cp-api's catalog (`google-vertex`), and the
+//! publisher is resolved inside the bridge from the upstream model

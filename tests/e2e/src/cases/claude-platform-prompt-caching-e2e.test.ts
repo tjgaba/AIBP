@@ -180,3 +180,6 @@ async function startUpstream(): Promise<RecordingUpstream> {
 }
 
 const EPHEMERAL = { type: "ephemeral" };
+const HOUR = { type: "ephemeral", ttl: "1h" };
+const PNG_B64 = "iVBORw0KGgo=";
+
