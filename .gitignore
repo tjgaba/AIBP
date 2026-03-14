@@ -27,3 +27,7 @@ coverage/
 !.vscode/settings.json
 *.swp
 *.swo
+
+# Local runtime / test artifacts
+/tmp
+/.claude-local

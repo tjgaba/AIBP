@@ -177,3 +177,5 @@ pub(crate) fn restamp_sse_buffer(
     client_facing_model: &str,
     selects_model: fn(&[PathSeg]) -> bool,
 ) -> Vec<u8> {
+    splice_sse_buffer(buf, |payload| {
+        restamp_json_bytes(payload, client_facing_model, selects_model)
