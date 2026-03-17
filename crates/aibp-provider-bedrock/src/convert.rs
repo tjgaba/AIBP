@@ -40,3 +40,6 @@ pub(crate) fn json_to_document(value: &Value) -> Document {
             map.iter()
                 .map(|(k, v)| (k.clone(), json_to_document(v)))
                 .collect(),
+        ),
+    }
+}

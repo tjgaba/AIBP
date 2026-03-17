@@ -72,3 +72,6 @@ describe("streaming edges e2e: client abort mid-stream", () => {
   test("client aborts mid-stream: gateway stays healthy, subsequent request succeeds", async (ctx) => {
     if (!etcdReachable || !app || !seed) {
       ctx.skip();
+      return;
+    }
+
