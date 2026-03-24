@@ -405,3 +405,6 @@ fn apply_outbound_overrides(
             crate::reasoning::apply_reasoning_token_cap(body);
         }
     }
+    if response.is_some_and(|r| r.content_list_to_string) {
+        apply_content_list_to_string(body);
+    }

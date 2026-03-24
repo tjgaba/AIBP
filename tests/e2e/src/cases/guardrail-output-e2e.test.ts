@@ -138,3 +138,6 @@ describe("output guardrail e2e: model-emitted forbidden text is blocked before r
   afterAll(async () => {
     await app?.exit();
     await upstream?.close();
+    await streamUpstream?.close();
+  });
+
