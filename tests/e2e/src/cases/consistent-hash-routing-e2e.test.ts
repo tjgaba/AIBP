@@ -88,3 +88,7 @@ describe("consistent-hash routing + priority tiers e2e", () => {
     const providerKey = await seed.createProviderKey({
       display_name: `${displayName}-pk`,
       api_key: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: displayName,

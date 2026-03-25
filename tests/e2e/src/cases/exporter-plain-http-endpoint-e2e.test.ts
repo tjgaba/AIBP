@@ -88,3 +88,6 @@ async function chat(app: SpawnedApp): Promise<string> {
   expect(requestId).not.toBe("");
   return requestId;
 }
+
+const spanOf = (otlp: MockOtlp, requestId: string) =>
+  otlp.spans.find((s) => s.attributes["aibp.request_id"] === requestId);
