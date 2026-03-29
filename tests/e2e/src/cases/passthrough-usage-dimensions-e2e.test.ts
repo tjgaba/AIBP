@@ -172,3 +172,6 @@ describe("passthrough-route usage event: token dimensions and the caller's wait"
     });
     seed = new SeedClient(etcd, app.etcdPrefix);
 
+    await seed.createObservabilityExporter({
+      name: "ptr-dims-datadog",
+      enabled: true,

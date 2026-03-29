@@ -132,3 +132,4 @@ const OK_BODY = {
   usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
 };
 
+describe("client-supplied request id (AIBP-Cloud#1288)", () => {

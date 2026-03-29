@@ -55,3 +55,5 @@ describe("api_base tolerance e2e: endpoint suffix is stripped before dispatch", 
 
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+
+    await seed.createApiKey({
