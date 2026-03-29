@@ -184,3 +184,7 @@ describe("jwt auth e2e: OIDC trust providers + jwt_subject key binding", () => {
   afterAll(async () => {
     await app?.exit();
     await upstream?.close();
+    await idp?.close();
+    await idp2?.close();
+  });
+

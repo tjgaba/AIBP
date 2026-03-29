@@ -139,3 +139,5 @@ async fn a_wrong_password_field_reads_as_a_refusal() {
 async fn the_password_field_overrides_a_credential_in_the_url() {
     let (Some(url), Some(pw)) = (plain_url(), password()) else {
         return;
+    };
+    let cfg = RedisConnConfig {

@@ -61,3 +61,5 @@ mod tests {
         assert_eq!(
             wildcard_capture("openai/*", "openai/gpt-4o").as_deref(),
             Some("gpt-4o")
+        );
+        assert_eq!(
