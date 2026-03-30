@@ -75,3 +75,7 @@
           "title": "No authentication",
           "type": "string"
         },
+        {
+          "description": "Bearer token authentication. The token is supplied in `secret` and sent as `Authorization: Bearer <secret>`.",
+          "enum": [
+            "bearer"

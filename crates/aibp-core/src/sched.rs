@@ -41,3 +41,6 @@
 pub fn demote_current_thread() {
     #[cfg(target_os = "linux")]
     {
+        // PRIO_PROCESS with a thread id is per-thread on Linux.
+        let _ = rustix::process::setpriority_process(
+            Some(
