@@ -100,3 +100,4 @@ describe("byo + anthropic adapter e2e: the Anthropic-native routes key on the ad
       key_hash: CALLER_KEY_HASH,
       allowed_models: [MODEL_ALIAS, FIRST_PARTY_ALIAS],
     });
+  });
