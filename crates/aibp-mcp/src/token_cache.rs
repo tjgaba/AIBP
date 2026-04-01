@@ -48,3 +48,7 @@ pub(crate) struct TokenCache {
     /// first purges the expired ones and then the ones closest to expiry.
     capacity: Option<usize>,
 }
+
+impl TokenCache {
+    pub(crate) fn new(capacity: Option<usize>) -> Self {
+        Self {

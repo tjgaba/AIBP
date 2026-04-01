@@ -268,3 +268,7 @@ impl PresidioGuardrail {
             return Err(clock.fail(PresidioFailure::ConfigError));
         }
         match clock.within(resp.json()).await {
+            Ok(r) => r.map_err(|e| clock.fail_with(PresidioFailure::ServerError, &e)),
+            Err(_) => Err(clock.fail(PresidioFailure::Timeout)),
+        }
+    }
