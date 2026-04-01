@@ -10,3 +10,4 @@ description = "aibp: shared Redis connection layer (single / cluster / sentinel)
 
 [dependencies]
 aibp-core = { path = "../aibp-core" }
+redis.workspace = true

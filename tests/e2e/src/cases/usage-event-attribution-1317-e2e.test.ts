@@ -137,3 +137,5 @@ describe("usage-event and cancel attribution #1317 e2e", () => {
 
     // The caller key is seeded last, so `GET /v1/models` answering 200 implies
     // every model and ProviderKey above is already in the snapshot. Gating on
+    // a request that exercises the behavior under test would make a handler
+    // regression surface as a propagation timeout (tests/e2e/AGENTS.md).
