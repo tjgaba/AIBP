@@ -12,3 +12,4 @@ api_keys:
     mcp_access:
       allow: ["*"]
 
+mcp_auth_settings:

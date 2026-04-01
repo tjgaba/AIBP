@@ -1402,3 +1402,7 @@ pub const RETIRED_METRIC_FAMILIES: &[&str] = &["aibp_llm_spend_micro_usd_total"]
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct MetricsConfig {
+    pub prometheus: PrometheusConfig,
+    /// Complete label selections by metric family name. An omitted family
