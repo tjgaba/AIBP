@@ -112,3 +112,4 @@ impl AuthEtcd {
             Some(Duration::from_secs(10)),
         )
         .await
+        .expect("the cluster is up and the credentials are good")

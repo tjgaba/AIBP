@@ -92,3 +92,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
 }
 
 async function waitForSpan(
+  recv: OtlpReceiver,

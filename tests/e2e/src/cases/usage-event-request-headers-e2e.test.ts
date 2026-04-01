@@ -103,3 +103,4 @@ describe("exporters record the request and upstream response headers they list",
   function map(row: Map<string, string>, field: string): Record<string, string> | undefined {
     const raw = row.get(field);
     return raw === undefined ? undefined : JSON.parse(raw);
+  }
