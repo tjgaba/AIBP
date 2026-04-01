@@ -82,3 +82,6 @@ impl CallClock {
             http_status: None,
         }
     }
+
+    /// Run `fut` against the call's deadline. `Err` means the deadline
+    /// passed, which every kind reports as its `Timeout` failure — whether

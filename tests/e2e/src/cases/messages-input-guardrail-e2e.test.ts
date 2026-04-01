@@ -40,3 +40,7 @@ describe("/v1/messages input guardrail (#448)", () => {
     });
     await seed.createModel({
       display_name: "msg-gr",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });

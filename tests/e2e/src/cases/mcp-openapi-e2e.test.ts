@@ -74,3 +74,6 @@ describe("mcp openapi e2e: REST API exposed as MCP tools", () => {
     try {
       json = text ? JSON.parse(text) : undefined;
     } catch {
+      json = undefined;
+    }
+    return { status: res.status, json };

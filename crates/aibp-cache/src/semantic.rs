@@ -175,3 +175,4 @@ impl SemanticCacheStore for MemorySemanticCache {
 
     async fn store(
         &self,
+        policy_id: &str,
