@@ -183,3 +183,6 @@ fn upstream_response(path: &str) -> serde_json::Value {
             "usage": {"input_tokens": 2, "output_tokens": 1}
         })
     } else if path.ends_with("/responses") {
+        serde_json::json!({
+            "id": "resp_upstream",
+            "object": "response",

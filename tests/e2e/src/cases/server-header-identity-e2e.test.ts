@@ -60,3 +60,4 @@ const SERVER_HEADER_PATTERN = /^AIBP\/(\d+\.\d+\.\d+([-+][\w.-]+)?|dev(\+sha-[0-
 describe("data plane identifies itself via Server header on every response", () => {
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;

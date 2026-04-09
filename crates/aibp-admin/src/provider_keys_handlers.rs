@@ -13,3 +13,6 @@ use crate::state::AdminState;
 pub async fn list_provider_keys(
     _auth: AdminAuth,
     State(state): State<AdminState>,
+) -> Result<Json<Vec<ResourceEntry<ProviderKey>>>, AdminError> {
+    let entries = state.store.list_provider_keys().await?;
+    Ok(Json(entries))
