@@ -104,3 +104,6 @@ describe("pii guardrail e2e: mask + block on request and response", () => {
 
     const streamPk = await seed.createProviderKey({
       display_name: "pii-stream-e2e-pk",
+      secret: "sk-mock",
+      api_base: `${streamUpstream.baseUrl}/v1`,
+    });
