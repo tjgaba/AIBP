@@ -223,3 +223,632 @@ describe("Amazon Bedrock: Converse, Chat Completions and errors", () => {
       api_base: base,
     });
     await seed.createModel({
+      display_name: "cc-azure",
+      provider: "azure-openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: azure.id,
+    });
+    const openai = await seed.createProviderKey({
+      display_name: "bedrock-cc-e2e-openai",
+      secret: "sk-openai",
+      api_base: `${base}/oai`,
+    });
+    await seed.createModel({
+      display_name: "cc-openai",
+      provider: "openai",
+      model_name: "gpt-4o",
+      provider_key_id: openai.id,
+    });
+    // Seeded last: this key authenticating implies the whole seed set is in
+    // the gateway's snapshot.
+    await seed.createApiKey({ key_hash: CALLER_HASH, allowed_models: ["*"] });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER}` },
+      });
+      await res.text();
+      return res.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
+  });
+
+  const skip = (ctx: { skip: () => void }) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return true;
+    }
+    respond = defaultReply;
+    return false;
+  };
+
+  const TOOLS = [
+    { type: "function", function: { name: "get_weather", parameters: { type: "object", properties: {} } } },
+  ];
+
+  // ── Chat Completions route ──────────────────────────────────────────
+
+  test("a GPT 5.6-class model on a cross-region profile answers through Chat Completions, signed for bedrock", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-gpt",
+        messages: [{ role: "user", content: "weather?" }],
+        tools: TOOLS,
+        reasoning_effort: "none",
+        max_tokens: 64,
+        stop: ["END"],
+        n: 1,
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].path).toBe("/openai/v1/chat/completions");
+    expect(sent[0].headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIA-cc-e2e\/\d{8}\/us-east-1\/bedrock\/aws4_request/);
+    expect(sent[0].body.model).toBe("global.openai.gpt-6.1-sol");
+    expect(sent[0].body.max_completion_tokens).toBe(64);
+    expect(sent[0].body.max_tokens).toBeUndefined();
+    expect(sent[0].body.stop).toEqual(["END"]);
+    expect(sent[0].body.n).toBe(1);
+    expect(sent[0].body.tools).toHaveLength(1);
+    // The positional `call_0` / `call_1` are replaced by unique ids, one per call.
+    const body = JSON.parse(result.text);
+    const ids = body.choices[0].message.tool_calls.map((c: any) => c.id);
+    expect(ids).toHaveLength(2);
+    for (const id of ids) expect(id).toMatch(/^call_[0-9a-f]{32}$/);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  test("a Chat Completions error keeps the endpoint's own message and code", async (ctx) => {
+    if (skip(ctx)) return;
+    respond = () => ({
+      status: 400,
+      body: {
+        error: {
+          type: "invalid_request_error",
+          code: "context_length_exceeded",
+          message: "This model's maximum context length is 400000 tokens.",
+        },
+      },
+    });
+    const res = await chat({ model: "cc-gpt", messages: [{ role: "user", content: "hi" }] });
+    expect(res.status).toBe(400);
+    const body = JSON.parse(res.text);
+    expect(body.error.message).toBe("This model's maximum context length is 400000 tokens.");
+    expect(body.error.code).toBe("context_length_exceeded");
+  });
+
+  // AWS's refusal of a parameter for a model is answered with its own 400,
+  // which the caller receives; nothing the caller sent is dropped first.
+  const CHAT_COMPLETIONS_REFUSAL = "Unsupported parameter: 'temperature' is not supported with this model.";
+  const refuseChatCompletions: Responder = (r) =>
+    r.path.endsWith("/openai/v1/chat/completions")
+      ? {
+          status: 400,
+          body: { error: { message: CHAT_COMPLETIONS_REFUSAL, type: "invalid_request_error", param: null, code: null } },
+        }
+      : defaultReply(r);
+
+  test("a GPT model while it reasons gets its sampling and logprob parameters as sent", async (ctx) => {
+    if (skip(ctx)) return;
+    // Binary fractions, so the values survive the f32 sampling fields exactly.
+    const params = {
+      temperature: 0.5,
+      top_p: 0.75,
+      frequency_penalty: 0.5,
+      presence_penalty: 0.25,
+      logprobs: true,
+      top_logprobs: 2,
+      n: 2,
+      stop: "END",
+    };
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-gpt", messages: [{ role: "user", content: "hi" }], ...params }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].path).toBe("/openai/v1/chat/completions");
+    expect(sent[0].body).toMatchObject(params);
+
+    respond = refuseChatCompletions;
+    const refused = await chat({ model: "cc-gpt", messages: [{ role: "user", content: "hi" }], ...params });
+    expect(refused.status, refused.text).toBe(400);
+    expect(JSON.parse(refused.text).error.message).toBe(CHAT_COMPLETIONS_REFUSAL);
+  });
+
+  test("Chat Completions streams through the same endpoint", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-gpt", stream: true, messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toBe("/openai/v1/chat/completions");
+    expect(sent[0].body.stream).toBe(true);
+    expect(result.text).toContain("Hi ");
+    expect(result.text).toContain("there");
+    expect(result.text).toContain("[DONE]");
+  });
+
+  test("a GPT model with tools at its default effort falls back to Converse", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-gpt", messages: [{ role: "user", content: "weather?" }], tools: TOOLS }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toBe("/model/global.openai.gpt-6.1-sol/converse");
+    expect(result.text).toContain("converse answer");
+  });
+
+  test("a Bedrock-native block keeps a Chat Completions model on Converse, at the top level", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-gpt",
+        messages: [{ role: "user", content: "hi" }],
+        guardrailConfig: { guardrailIdentifier: "gr-1", guardrailVersion: "2", trace: "enabled" },
+        performanceConfig: { latency: "optimized" },
+        requestMetadata: { team: "e2e" },
+        service_tier: "auto",
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toBe("/model/global.openai.gpt-6.1-sol/converse");
+    expect(sent[0].body.guardrailConfig).toEqual({
+      guardrailIdentifier: "gr-1",
+      guardrailVersion: "2",
+      trace: "enabled",
+    });
+    expect(sent[0].body.performanceConfig).toEqual({ latency: "optimized" });
+    expect(sent[0].body.requestMetadata).toEqual({ team: "e2e" });
+    expect(sent[0].body.serviceTier).toEqual({ type: "default" });
+    // With a guardrail, the newest user text is what it evaluates.
+    expect(sent[0].body.messages.at(-1).content).toEqual([{ guardContent: { text: { text: "hi" } } }]);
+    expect(sent[0].body.additionalModelRequestFields).toBeUndefined();
+  });
+
+  test("Grok keeps tools on Chat Completions and gets its penalties, stop, n and effort as sent", async (ctx) => {
+    if (skip(ctx)) return;
+    const params = {
+      frequency_penalty: 0.5,
+      presence_penalty: 0.5,
+      reasoning_effort: "none",
+      stop: ["END", "STOP"],
+      n: 2,
+    };
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-grok", messages: [{ role: "user", content: "weather?" }], tools: TOOLS, ...params }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toBe("/openai/v1/chat/completions");
+    expect(sent[0].body.model).toBe("us.xai.grok-4.6");
+    expect(sent[0].body).toMatchObject(params);
+    expect(sent[0].body.tools).toHaveLength(1);
+
+    respond = refuseChatCompletions;
+    const refused = await chat({ model: "cc-grok", messages: [{ role: "user", content: "hi" }], ...params });
+    expect(refused.status, refused.text).toBe(400);
+    expect(JSON.parse(refused.text).error.message).toBe(CHAT_COMPLETIONS_REFUSAL);
+  });
+
+  test("a non-string reasoning_effort reaches Chat Completions as sent", async (ctx) => {
+    if (skip(ctx)) return;
+    for (const model of ["cc-grok", "cc-gpt"]) {
+      const { result, sent } = await capture(() =>
+        chat({ model, messages: [{ role: "user", content: "hi" }], reasoning_effort: { level: "high" } }),
+      );
+      expect(result.status, result.text).toBe(200);
+      expect(sent[0].path, model).toBe("/openai/v1/chat/completions");
+      expect(sent[0].body.reasoning_effort, model).toEqual({ level: "high" });
+    }
+  });
+
+  test("an in-region GPT id stays on Converse", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-gpt-bare", messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toBe("/model/openai.gpt-6-sol/converse");
+  });
+
+  // ── Converse request shape ──────────────────────────────────────────
+
+  test("ConverseStream merges a tool result and the user turn after it into one user message", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-claude",
+        stream: true,
+        tools: TOOLS,
+        messages: [
+          { role: "user", content: "weather?" },
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [{ id: "tooluse_1", type: "function", function: { name: "get_weather", arguments: "{}" } }],
+          },
+          { role: "tool", tool_call_id: "tooluse_1", content: "sunny" },
+          { role: "user", content: "and tomorrow?" },
+        ],
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toMatch(/\/converse-stream$/);
+    const roles = sent[0].body.messages.map((m: any) => m.role);
+    expect(roles).toEqual(["user", "assistant", "user"]);
+    const last = sent[0].body.messages[2].content;
+    expect(last[0].toolResult.toolUseId).toBe("tooluse_1");
+    expect(last.at(-1)).toEqual({ text: "and tomorrow?" });
+  });
+
+  test("a Claude thinking budget fits under max_completion_tokens", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-claude",
+        stream: true,
+        messages: [{ role: "user", content: "think" }],
+        max_completion_tokens: 3000,
+        reasoning_effort: "high",
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    const body = sent[0].body;
+    expect(body.inferenceConfig.maxTokens).toBe(3000);
+    const budget = body.additionalModelRequestFields?.thinking?.budget_tokens;
+    expect(budget).toBeGreaterThan(0);
+    expect(budget).toBeLessThan(3000);
+  });
+
+  test("a non-streamed Claude request with requestMetadata is served by Converse", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-claude", messages: [{ role: "user", content: "hi" }], requestMetadata: { team: "e2e" } }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toMatch(/\/converse$/);
+    expect(sent[0].body.requestMetadata).toEqual({ team: "e2e" });
+  });
+
+  test("stop and max_completion_tokens reach inferenceConfig", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-llama", messages: [{ role: "user", content: "hi" }], stop: "END", max_completion_tokens: 50 }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].body.inferenceConfig).toEqual({ maxTokens: 50, stopSequences: ["END"] });
+  });
+
+  // Models AWS refuses stop sequences for still get them, and the caller
+  // receives AWS's refusal.
+  test("gpt-oss, Grok and GPT get stop sequences on Converse, streamed or not", async (ctx) => {
+    if (skip(ctx)) return;
+    const refusal = "This model doesn't support the stopSequences field. Remove stopSequences and try again.";
+    for (const model of ["cc-gptoss", "cc-grok-bare", "cc-gpt-bare"]) {
+      for (const stream of [false, true]) {
+        const what = `${model} stream=${stream}`;
+        respond = defaultReply;
+        const { result, sent } = await capture(() =>
+          chat({ model, stream, messages: [{ role: "user", content: "hi" }], stop: ["END"], max_tokens: 50 }),
+        );
+        expect(result.status, `${what}: ${result.text}`).toBe(200);
+        expect(sent[0].path, what).toMatch(stream ? /\/converse-stream$/ : /\/converse$/);
+        expect(sent[0].body.inferenceConfig, what).toEqual({ maxTokens: 50, stopSequences: ["END"] });
+
+        respond = () => ({
+          status: 400,
+          headers: { "x-amzn-errortype": "ValidationException:http://internal.amazon.com/coral/com.amazon.bedrock/" },
+          body: { message: refusal },
+        });
+        const refused = await chat({ model, stream, messages: [{ role: "user", content: "hi" }], stop: ["END"] });
+        expect(refused.status, `${what}: ${refused.text}`).toBe(400);
+        expect(JSON.parse(refused.text).error.message, what).toBe(refusal);
+      }
+    }
+  });
+
+  // Converse is built from typed fields, so a value it cannot carry cannot be
+  // forwarded for Bedrock to refuse: the gateway refuses it, naming the field.
+  test("Converse refuses a stop or max_completion_tokens it cannot carry", async (ctx) => {
+    if (skip(ctx)) return;
+    const invalid: Array<[string, Record<string, unknown>]> = [
+      ["stop", { stop: 5 }],
+      ["stop", { stop: { a: 1 } }],
+      ["stop", { stop: ["END", 1] }],
+      ["stop", { stop: ["END", ""] }],
+      ["max_completion_tokens", { max_completion_tokens: -1 }],
+      ["max_completion_tokens", { max_completion_tokens: 1.5 }],
+      ["max_completion_tokens", { max_completion_tokens: "many" }],
+    ];
+    const routes: Array<Record<string, unknown>> = [
+      { model: "cc-llama" },
+      { model: "cc-llama", stream: true },
+      { model: "cc-gptoss" },
+      { model: "cc-claude", stream: true },
+      { model: "cc-claude", requestMetadata: { team: "a" } },
+    ];
+    for (const route of routes) {
+      for (const [field, extra] of invalid) {
+        const what = JSON.stringify({ ...route, ...extra });
+        const { result, sent } = await capture(() =>
+          chat({ ...route, messages: [{ role: "user", content: "hi" }], ...extra }),
+        );
+        expect(result.status, `${what}: ${result.text}`).toBe(400);
+        const err = JSON.parse(result.text).error;
+        expect(err.type, what).toBe("invalid_request_error");
+        expect(err.message, what).toContain(field);
+        expect(sent, what).toHaveLength(0);
+      }
+    }
+    // A lone empty string is still skipped: Converse rejects it, and it asks
+    // for nothing.
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-llama", messages: [{ role: "user", content: "hi" }], stop: "", max_completion_tokens: 50 }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].body.inferenceConfig).toEqual({ maxTokens: 50 });
+  });
+
+  // Converse refuses `stopSequences` beside an additional `stop_sequences`.
+  test("ConverseStream to Claude lets a native stop_sequences win over stop", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-claude",
+        stream: true,
+        max_tokens: 60,
+        stop: ["delta"],
+        stop_sequences: ["beta"],
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toMatch(/\/converse-stream$/);
+    expect(sent[0].body.inferenceConfig).toEqual({ maxTokens: 60 });
+    expect(sent[0].body.additionalModelRequestFields).toEqual({ stop_sequences: ["beta"] });
+  });
+
+  // Values Claude's Messages API refuses are the upstream's to refuse, as on
+  // the Anthropic route; a value OpenAI itself does not allow is refused,
+  // naming the field.
+  test("a non-streamed Claude request forwards stop as sent and refuses a wrong-typed stop or cap", async (ctx) => {
+    if (skip(ctx)) return;
+    const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [{ stop: "" }, { stop_sequences: [""] }],
+      [{ stop: ["", "gamma"] }, { stop_sequences: ["", "gamma"] }],
+    ];
+    for (const [extra, expected] of cases) {
+      const { result, sent } = await capture(() =>
+        chat({ model: "cc-claude", messages: [{ role: "user", content: "hi" }], ...extra }),
+      );
+      expect(result.status, result.text).toBe(200);
+      expect(sent[0].path).toMatch(/\/invoke$/);
+      expect(sent[0].body, JSON.stringify(extra)).toMatchObject(expected);
+    }
+    for (const [field, extra] of [
+      ["stop", { stop: 5 }],
+      ["max_completion_tokens", { max_completion_tokens: "many" }],
+    ] as const) {
+      const { result, sent } = await capture(() =>
+        chat({ model: "cc-claude", messages: [{ role: "user", content: "hi" }], ...extra }),
+      );
+      expect(result.status, result.text).toBe(400);
+      expect(JSON.parse(result.text).error.message).toContain(field);
+      expect(sent).toHaveLength(0);
+    }
+  });
+
+  test("an OpenAI GPT model on Converse gets reasoning.effort, its stop sequences, and its cap as sent", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-gpt-bare",
+        messages: [{ role: "user", content: "hi" }],
+        reasoning_effort: "high",
+        stop: ["END"],
+        max_tokens: 4,
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].body.additionalModelRequestFields).toEqual({ reasoning: { effort: "high" } });
+    expect(sent[0].body.inferenceConfig).toEqual({ maxTokens: 4, stopSequences: ["END"] });
+  });
+
+  test("Nova 2 takes reasoning_effort as reasoningConfig", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({ model: "cc-nova2", messages: [{ role: "user", content: "hi" }], reasoning_effort: "medium" }),
+    );
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].body.additionalModelRequestFields).toEqual({
+      reasoningConfig: { type: "enabled", maxReasoningEffort: "medium" },
+    });
+  });
+
+  test("gpt-oss gets reasoning_effort verbatim, a forced JSON tool for response_format, and model-specific fields", async (ctx) => {
+    if (skip(ctx)) return;
+    respond = (r) =>
+      r.path.endsWith("/converse")
+        ? {
+            body: {
+              output: {
+                message: {
+                  role: "assistant",
+                  content: [{ toolUse: { toolUseId: "t1", name: "json_tool_call", input: { city: "Paris" } } }],
+                },
+              },
+              stopReason: "tool_use",
+              usage: { inputTokens: 10, outputTokens: 3, totalTokens: 13 },
+              metrics: { latencyMs: 5 },
+            },
+          }
+        : defaultReply(r);
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-gptoss",
+        messages: [{ role: "user", content: "where?" }],
+        reasoning_effort: "high",
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "place", schema: { type: "object", properties: { city: { type: "string" } } } },
+        },
+        additionalModelRequestFields: { custom_a: 1 },
+        custom_b: "two",
+        seed: 7,
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    const body = sent[0].body;
+    expect(body.additionalModelRequestFields).toEqual({
+      custom_a: 1,
+      custom_b: "two",
+      reasoning_effort: "high",
+      seed: 7,
+    });
+    expect(body.toolConfig.tools[0].toolSpec.name).toBe("json_tool_call");
+    expect(body.toolConfig.toolChoice).toEqual({ tool: { name: "json_tool_call" } });
+    const reply = JSON.parse(result.text);
+    expect(JSON.parse(reply.choices[0].message.content)).toEqual({ city: "Paris" });
+    expect(reply.choices[0].finish_reason).toBe("stop");
+  });
+
+  test("tool_choice none with tool history sends no toolConfig and the history as text", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(() =>
+      chat({
+        model: "cc-llama",
+        tools: TOOLS,
+        tool_choice: "none",
+        messages: [
+          { role: "user", content: "weather?" },
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [{ id: "tooluse_9", type: "function", function: { name: "get_weather", arguments: "{}" } }],
+          },
+          { role: "tool", tool_call_id: "tooluse_9", content: "sunny" },
+        ],
+      }),
+    );
+    expect(result.status, result.text).toBe(200);
+    const body = sent[0].body;
+    expect(body.toolConfig).toBeUndefined();
+    expect(JSON.stringify(body.messages)).not.toContain("toolUse");
+    expect(body.messages[1].content).toEqual([{ text: "[tool call tooluse_9: get_weather({})]" }]);
+    expect(body.messages[2].content).toEqual([{ text: "[tool result for tooluse_9: sunny]" }]);
+  });
+
+  test("an image in a tool result rides toolResult.content for Claude and beside it for GPT", async (ctx) => {
+    if (skip(ctx)) return;
+    const messages = [
+      { role: "user", content: "look" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "tooluse_img", type: "function", function: { name: "get_weather", arguments: "{}" } }],
+      },
+      {
+        role: "tool",
+        tool_call_id: "tooluse_img",
+        content: [
+          { type: "text", text: "chart" },
+          { type: "image_url", image_url: { url: `data:image/png;base64,${PNG_1PX}` } },
+        ],
+      },
+    ];
+    const claude = await capture(() => chat({ model: "cc-claude", stream: true, tools: TOOLS, messages }));
+    expect(claude.result.status, claude.result.text).toBe(200);
+    const claudeResult = claude.sent[0].body.messages[2].content[0].toolResult;
+    expect(claudeResult.content[0]).toEqual({ text: "chart" });
+    expect(claudeResult.content[1].image.format).toBe("png");
+
+    const gpt = await capture(() => chat({ model: "cc-gpt-bare", tools: TOOLS, messages }));
+    expect(gpt.result.status, gpt.result.text).toBe(200);
+    const turn = gpt.sent[0].body.messages[2].content;
+    expect(turn[0].toolResult.content).toEqual([{ text: "chart" }]);
+    expect(turn[1].image.format).toBe("png");
+  });
+
+  test("ARN model ids dispatch: an application inference profile through Converse, a Claude profile through InvokeModel", async (ctx) => {
+    if (skip(ctx)) return;
+    const app1 = await capture(() => chat({ model: "cc-arn-app", messages: [{ role: "user", content: "hi" }] }));
+    expect(app1.result.status, app1.result.text).toBe(200);
+    expect(app1.sent[0].path).toBe(
+      "/model/arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc123xyz/converse",
+    );
+    const claude = await capture(() => chat({ model: "cc-arn-claude", messages: [{ role: "user", content: "hi" }] }));
+    expect(claude.result.status, claude.result.text).toBe(200);
+    expect(claude.sent[0].path).toMatch(/inference-profile\/us\.anthropic\.claude-sonnet-4-5-20250929-v1:0\/invoke$/);
+    expect(claude.result.text).toContain("invoke answer");
+  });
+
+  // ── Errors and request ids ──────────────────────────────────────────
+
+  test("a Bedrock error reaches the caller with its own message, and an overflow carries context_length_exceeded", async (ctx) => {
+    if (skip(ctx)) return;
+    respond = () => ({
+      status: 400,
+      headers: { "x-amzn-errortype": "ValidationException:http://internal.amazon.com/coral/com.amazon.bedrock/" },
+      body: { message: "Input is too long for requested model." },
+    });
+    const res = await chat({ model: "cc-llama", messages: [{ role: "user", content: "hi" }] });
+    expect(res.status).toBe(400);
+    const body = JSON.parse(res.text);
+    expect(body.error.message).toBe("Input is too long for requested model.");
+    expect(body.error.code).toBe("context_length_exceeded");
+  });
+
+  test("an Azure error and an OpenAI 5xx reach the caller with the upstream's own message", async (ctx) => {
+    if (skip(ctx)) return;
+    respond = (r) =>
+      r.path.startsWith("/oai")
+        ? { status: 503, body: { error: { message: "engine offline shard 47", type: "server_error" } } }
+        : {
+            status: 404,
+            body: { error: { code: "DeploymentNotFound", message: "The API deployment for this resource does not exist." } },
+          };
+    const azure = await chat({ model: "cc-azure", messages: [{ role: "user", content: "hi" }] });
+    expect(azure.status).toBe(404);
+    expect(JSON.parse(azure.text).error.message).toBe("The API deployment for this resource does not exist.");
+    const openai = await chat({ model: "cc-openai", messages: [{ role: "user", content: "hi" }] });
+    expect(openai.status).toBe(502);
+    expect(JSON.parse(openai.text).error.message).toBe("engine offline shard 47");
+  });
+
+  test("x-amzn-requestid is the recorded provider request id for a Converse call", async (ctx) => {
+    if (skip(ctx)) return;
+    respond = (r) => ({ ...defaultReply(r), headers: { "x-amzn-requestid": "bedrock-req-e2e-7f3a" } });
+    const res = await chat({ model: "cc-llama", messages: [{ role: "user", content: "hi" }] });
+    expect(res.status, res.text).toBe(200);
+    expect(JSON.parse(res.text).id).toBe("bedrock-req-e2e-7f3a");
+    const line = await waitForLogLine(
+      app!,
+      (l) => l.includes("proxy request completed") && l.includes(`request_id="${res.requestId}"`),
+      "the access-log line for the Converse request",
+    );
+    expect(line).toContain(`provider_request_id="bedrock-req-e2e-7f3a"`);
+  });
+
+  // ── Embeddings ──────────────────────────────────────────────────────
+
+  test("Cohere embeddings take the caller's input_type and read the v4 response and its usage", async (ctx) => {
+    if (skip(ctx)) return;
+    const { result, sent } = await capture(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/embeddings`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+        body: JSON.stringify({ model: "cc-cohere", input: ["a", "b"], input_type: "search_query" }),
+      });
+      return { status: res.status, text: await res.text() };
+    });
+    expect(result.status, result.text).toBe(200);
+    expect(sent[0].path).toBe("/model/cohere.embed-v4:0/invoke");
+    expect(sent[0].body).toEqual({ texts: ["a", "b"], input_type: "search_query" });
+    const body = JSON.parse(result.text);
+    expect(body.data.map((d: any) => d.embedding)).toEqual([[0.1, 0.2], [0.3, 0.4]]);
+    expect(body.usage.prompt_tokens).toBe(6);
+  });
+});

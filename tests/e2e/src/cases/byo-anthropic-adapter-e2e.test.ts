@@ -101,3 +101,229 @@ describe("byo + anthropic adapter e2e: the Anthropic-native routes key on the ad
       allowed_models: [MODEL_ALIAS, FIRST_PARTY_ALIAS],
     });
   });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("/v1/messages forwards the caller's cache_control unchanged", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const send = () =>
+      fetch(`${app!.proxyUrl}/v1/messages`, {
+        method: "POST",
+        headers: anthropicHeaders,
+        body: JSON.stringify({
+          model: MODEL_ALIAS,
+          max_tokens: 64,
+          system: [
+            {
+              type: "text",
+              text: "long shared preamble",
+              cache_control: { type: "ephemeral", ttl: "5m" },
+            },
+          ],
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      });
+
+    await waitConfigPropagation(async () => {
+      try {
+        return (await send()).ok;
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+    const res = await send();
+    expect(res.status).toBe(200);
+
+    const req = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path === "/v1/messages");
+    expect(req).toBeDefined();
+
+    const sent = JSON.parse(req!.body) as {
+      model?: string;
+      system?: Array<{ cache_control?: unknown }>;
+    };
+    // Alias rewritten to the upstream id, everything else verbatim.
+    expect(sent.model).toBe(UPSTREAM_MODEL_ID);
+    expect(sent.system?.[0]?.cache_control).toEqual({
+      type: "ephemeral",
+      ttl: "5m",
+    });
+    // Anthropic auth shape, not Bearer.
+    expect(req!.headers["x-api-key"]).toBe("sk-byo-upstream");
+    expect(req!.headers["authorization"]).toBeUndefined();
+  });
+
+  test("/v1/messages/count_tokens serves the model instead of rejecting it", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const baseline = upstream.receivedRequests.length;
+    const res = await fetch(`${app.proxyUrl}/v1/messages/count_tokens`, {
+      method: "POST",
+      headers: anthropicHeaders,
+      body: JSON.stringify({
+        model: MODEL_ALIAS,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { input_tokens?: unknown };
+    expect(body.input_tokens).toBe(42);
+
+    const req = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path === "/v1/messages/count_tokens");
+    expect(req).toBeDefined();
+    expect((JSON.parse(req!.body) as { model?: string }).model).toBe(
+      UPSTREAM_MODEL_ID,
+    );
+  });
+  // The billing-attribution line Anthropic-native clients prepend to the
+  // system prompt is metadata for Anthropic's own API. It carries a
+  // per-request-varying segment and sits at the very front of the prompt,
+  // so an upstream that cannot read it still pays for it: every turn
+  // presents a different prefix and misses that provider's prompt cache.
+  // The vendor id is what decides, not the protocol — this key speaks the
+  // Anthropic wire and is still not Anthropic.
+  test("/v1/messages drops the billing-attribution block for a third-party Anthropic upstream", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const baseline = upstream.receivedRequests.length;
+    const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: anthropicHeaders,
+      body: JSON.stringify({
+        model: MODEL_ALIAS,
+        max_tokens: 64,
+        system: [
+          { type: "text", text: BILLING_LINE },
+          {
+            type: "text",
+            text: "long shared preamble",
+            cache_control: { type: "ephemeral", ttl: "5m" },
+          },
+        ],
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+
+    const req = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path === "/v1/messages");
+    expect(req).toBeDefined();
+    expect(req!.body).not.toContain("x-anthropic-billing-header");
+
+    const sent = JSON.parse(req!.body) as {
+      system?: Array<{ type?: string; text?: string; cache_control?: unknown }>;
+    };
+    // Everything else survives the rewrite, cache_control included — the
+    // block that stays is what the upstream's prompt cache keys on.
+    expect(sent.system).toEqual([
+      {
+        type: "text",
+        text: "long shared preamble",
+        cache_control: { type: "ephemeral", ttl: "5m" },
+      },
+    ]);
+  });
+
+  test("/v1/messages/count_tokens drops it too, so the count matches what would be sent", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const baseline = upstream.receivedRequests.length;
+    const res = await fetch(`${app.proxyUrl}/v1/messages/count_tokens`, {
+      method: "POST",
+      headers: anthropicHeaders,
+      body: JSON.stringify({
+        model: MODEL_ALIAS,
+        system: [
+          { type: "text", text: BILLING_LINE },
+          { type: "text", text: "long shared preamble" },
+        ],
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+
+    const req = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path === "/v1/messages/count_tokens");
+    expect(req).toBeDefined();
+    expect(req!.body).not.toContain("x-anthropic-billing-header");
+    const sent = JSON.parse(req!.body) as { system?: Array<{ text?: string }> };
+    expect(sent.system).toEqual([
+      { type: "text", text: "long shared preamble" },
+    ]);
+  });
+
+  test("/v1/messages keeps the billing-attribution block for the anthropic vendor", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const system = [
+      { type: "text", text: BILLING_LINE },
+      {
+        type: "text",
+        text: "long shared preamble",
+        cache_control: { type: "ephemeral", ttl: "5m" },
+      },
+    ];
+
+    const send = () =>
+      fetch(`${app!.proxyUrl}/v1/messages`, {
+        method: "POST",
+        headers: anthropicHeaders,
+        body: JSON.stringify({
+          model: FIRST_PARTY_ALIAS,
+          max_tokens: 64,
+          system,
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      });
+
+    await waitConfigPropagation(async () => {
+      try {
+        return (await send()).ok;
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+    const res = await send();
+    expect(res.status).toBe(200);
+
+    const req = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path === "/v1/messages");
+    expect(req).toBeDefined();
+
+    // Anthropic's own API is the one consumer of this line, so it goes
+    // through untouched — the strip must key on the vendor id and nothing
+    // else.
+    const sent = JSON.parse(req!.body) as { system?: unknown };
+    expect(sent.system).toEqual(system);
+  });
+});

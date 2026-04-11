@@ -74,3 +74,126 @@ async function startFailingBedrock(): Promise<{ url: string; server: Server }> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const addr = server.address();
   if (addr === null || typeof addr === "string") throw new Error("no port");
+  return { url: `http://127.0.0.1:${addr.port}`, server };
+}
+
+describe("Bedrock guardrail failure tags", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let bedrock: Awaited<ReturnType<typeof startFailingBedrock>> | undefined;
+  let sts: Awaited<ReturnType<typeof startDenyingSts>> | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-bft",
+        object: "chat.completion",
+        model: "gpt-4o-mini",
+        choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+      },
+    });
+    bedrock = await startFailingBedrock();
+    sts = await startDenyingSts();
+    app = await spawnApp({
+      extraEnv: {
+        AWS_ENDPOINT_URL_STS: sts.url,
+        AWS_EC2_METADATA_DISABLED: "true",
+        AWS_CONFIG_FILE: "/nonexistent/aibp-e2e-aws-config",
+        AWS_SHARED_CREDENTIALS_FILE: "/nonexistent/aibp-e2e-aws-credentials",
+      },
+      extra: { bedrock_endpoint_url: bedrock.url },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
+      display_name: "bft-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    const models: string[] = [];
+    for (const id of [...Object.keys(FAILURES), DENIED_ROLE_GUARDRAIL]) {
+      const model = await seed.createModel({
+        display_name: `bft-${id}`,
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: pk.id,
+      });
+      const gr = await seed.createGuardrail(
+        {
+          name: `bft-${id}`,
+          enabled: true,
+          hook_point: "input",
+          fail_open: true,
+          kind: "bedrock",
+          guardrail_id: id,
+          guardrail_version: "DRAFT",
+          region: "us-east-1",
+          aws_credentials: {
+            kind: "static",
+            access_key_id: "AKIDFAILURETAG000001",
+            secret_access_key: "s",
+            ...(id === DENIED_ROLE_GUARDRAIL ? { role_arn: "arn:aws:iam::111122223333:role/Denied" } : {}),
+          },
+          latency_mode: { kind: "serial" },
+        },
+        { attach: false },
+      );
+      await seed.attachGuardrailToModel(gr.id, model.id);
+      models.push(`bft-${id}`);
+    }
+    await seed.createApiKey({ key_hash: hash(CALLER), allowed_models: models });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, { headers: { authorization: `Bearer ${CALLER}` } });
+      const body = await r.text();
+      return r.status === 200 && models.every((m) => body.includes(m));
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    for (const s of [bedrock?.server, sts?.server]) {
+      if (s) await new Promise<void>((resolve) => s.close(() => resolve()));
+    }
+  });
+
+  async function bypassReasonOf(id: string): Promise<Record<string, number>> {
+    const before = await scrapeMetrics(app!.metricsUrl);
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: `bft-${id}`, messages: [{ role: "user", content: "hello" }] }),
+    });
+    expect(res.status, await res.text()).toBe(200);
+    const after = await scrapeMetrics(app!.metricsUrl);
+    const out: Record<string, number> = {};
+    for (const reason of ["bedrock_config_error", "bedrock_5xx"]) {
+      out[reason] = metricDelta(before, after, "aibp_guardrail_bypasses_total", { reason });
+    }
+    return out;
+  }
+
+  for (const [id, { status, type }] of Object.entries(FAILURES)) {
+    const expected = status >= 500 ? "bedrock_5xx" : "bedrock_config_error";
+    test(`a ${status} ${type} fails open as ${expected}`, async (ctx) => {
+      if (!etcdReachable || !app) return ctx.skip();
+      const deltas = await bypassReasonOf(id);
+      expect(deltas).toEqual({
+        bedrock_config_error: expected === "bedrock_config_error" ? 1 : 0,
+        bedrock_5xx: expected === "bedrock_5xx" ? 1 : 0,
+      });
+    });
+  }
+
+  test("credentials STS refuses to issue fail open as bedrock_config_error", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const before = sts!.calls();
+    const deltas = await bypassReasonOf(DENIED_ROLE_GUARDRAIL);
+    expect(sts!.calls()).toBeGreaterThan(before);
+    expect(deltas).toEqual({ bedrock_config_error: 1, bedrock_5xx: 0 });
+  });
+});
