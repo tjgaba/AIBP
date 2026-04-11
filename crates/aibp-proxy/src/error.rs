@@ -426,3 +426,1408 @@ pub(crate) fn guardrail_block_message(
 }
 
 /// [`guardrail_block_message`] wrapped in the error the LLM handlers
+/// return. The `Option<String>` sites (SSE error frames, `/mcp` tool
+/// results, hand-built JSON bodies) use the message helper directly; every
+/// site that returns a [`ProxyError`] goes through this one so the message
+/// and the `unavailable` tag can never be set from different verdicts.
+pub(crate) fn guardrail_block_error(
+    side: &str,
+    guardrail_name: Option<&str>,
+    unavailable: Option<&str>,
+) -> ProxyError {
+    ProxyError::ContentFiltered {
+        message: guardrail_block_message(side, guardrail_name, unavailable),
+        unavailable: unavailable.map(str::to_owned),
+    }
+}
+
+/// The `data:` payload of the OpenAI-shape SSE `event: error` frame that
+/// ends a streamed response an output guardrail refused. It is the buffered
+/// 422 body for the same refusal, so the two halves of an endpoint carry the
+/// same `error.type` and the same `error.code` (`guardrail_unavailable` for
+/// a fail-closed refusal, none for a policy block).
+pub(crate) fn guardrail_block_frame_payload(
+    guardrail_name: Option<&str>,
+    unavailable: Option<&str>,
+) -> String {
+    serde_json::to_string(
+        &guardrail_block_error("response", guardrail_name, unavailable).envelope(),
+    )
+    .expect("an error envelope serializes")
+}
+
+impl ProxyError {
+    pub fn status(&self) -> StatusCode {
+        match self {
+            ProxyError::MissingRouteAuthHeader(_)
+            | ProxyError::MissingAuth(_)
+            | ProxyError::InvalidApiKey
+            | ProxyError::ApiKeyExpired
+            | ProxyError::ApiKeyDisabled
+            | ProxyError::JwtInvalid
+            | ProxyError::JwtExpired
+            | ProxyError::JwtIdentityUnmapped => StatusCode::UNAUTHORIZED,
+            ProxyError::JwtClaimsRejected | ProxyError::JwtInsufficientScope { .. } => {
+                StatusCode::FORBIDDEN
+            }
+            ProxyError::JwksUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            ProxyError::McpTokenExchange(failure) => match failure {
+                aibp_mcp::TokenExchangeFailure::NoSubject
+                | aibp_mcp::TokenExchangeFailure::SubjectRejected { .. } => {
+                    StatusCode::UNAUTHORIZED
+                }
+                aibp_mcp::TokenExchangeFailure::Misconfigured => StatusCode::INTERNAL_SERVER_ERROR,
+                aibp_mcp::TokenExchangeFailure::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+            },
+            ProxyError::ModelForbidden(_) => StatusCode::FORBIDDEN,
+            ProxyError::ModelIpRestricted(_) => StatusCode::FORBIDDEN,
+            ProxyError::RouteIpRestricted(_) => StatusCode::FORBIDDEN,
+            ProxyError::RouteForbidden(_) => StatusCode::FORBIDDEN,
+            ProxyError::ModelNotFound(_) => StatusCode::NOT_FOUND,
+            ProxyError::VideoNotFound(_) => StatusCode::NOT_FOUND,
+            ProxyError::InvalidRequest(_) => StatusCode::BAD_REQUEST,
+            ProxyError::WebSocketUpgradeRequired { status, .. } => *status,
+            ProxyError::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            ProxyError::SemanticDecisionFailed { .. } => StatusCode::SERVICE_UNAVAILABLE,
+            ProxyError::AllCandidatesUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
+            ProxyError::ContentFiltered { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            ProxyError::BudgetExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
+            ProxyError::BudgetUnverified => StatusCode::SERVICE_UNAVAILABLE,
+            ProxyError::RequestTooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+            ProxyError::RateLimit(_) => StatusCode::TOO_MANY_REQUESTS,
+            ProxyError::PolicyRateLimit { .. } => StatusCode::TOO_MANY_REQUESTS,
+            ProxyError::Bridge(b) => {
+                StatusCode::from_u16(b.http_status()).unwrap_or(StatusCode::BAD_GATEWAY)
+            }
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ProxyError::MissingRouteAuthHeader(_)
+            | ProxyError::MissingAuth(_)
+            | ProxyError::InvalidApiKey
+            | ProxyError::ApiKeyExpired
+            | ProxyError::ApiKeyDisabled
+            | ProxyError::JwtInvalid
+            | ProxyError::JwtExpired
+            | ProxyError::JwtIdentityUnmapped => "invalid_api_key",
+            ProxyError::JwtClaimsRejected | ProxyError::JwtInsufficientScope { .. } => {
+                "permission_denied"
+            }
+            // Auth infrastructure fault, not a credential judgment — the
+            // generic server-fault family, like a 5xx from dispatch.
+            ProxyError::JwksUnavailable => "api_error",
+            ProxyError::McpTokenExchange(failure) => match failure {
+                aibp_mcp::TokenExchangeFailure::NoSubject
+                | aibp_mcp::TokenExchangeFailure::SubjectRejected { .. } => "authentication_error",
+                aibp_mcp::TokenExchangeFailure::Misconfigured
+                | aibp_mcp::TokenExchangeFailure::Unavailable => "api_error",
+            },
+            ProxyError::ModelForbidden(_) => "permission_denied",
+            ProxyError::ModelIpRestricted(_) => "permission_denied",
+            ProxyError::RouteIpRestricted(_) => "permission_denied",
+            ProxyError::RouteForbidden(_) => "permission_denied",
+            ProxyError::ModelNotFound(_) => "model_not_found",
+            ProxyError::VideoNotFound(_) => "video_not_found",
+            ProxyError::InvalidRequest(_) => "invalid_request_error",
+            ProxyError::WebSocketUpgradeRequired { .. } => "websocket_upgrade_required",
+            ProxyError::RequestTooLarge { .. } => "invalid_request_error",
+            ProxyError::ProviderUnavailable => "provider_unavailable",
+            // A gateway-side dependency failed, like `JwksUnavailable`;
+            // `error.code` carries the distinction.
+            ProxyError::SemanticDecisionFailed { .. } => "api_error",
+            ProxyError::AllCandidatesUnavailable { .. } => "all_candidates_unavailable",
+            ProxyError::ContentFiltered { .. } => "content_filter",
+            ProxyError::BudgetExceeded(_) => "billing_error",
+            // A gateway-side dependency failed, like `JwksUnavailable`;
+            // `error.code` carries the distinction.
+            ProxyError::BudgetUnverified => "api_error",
+            ProxyError::RateLimit(_) => "rate_limit_exceeded",
+            ProxyError::PolicyRateLimit { .. } => "rate_limit_exceeded",
+            ProxyError::Bridge(b) => b.error_type(),
+        }
+    }
+
+    /// Whether this failure IS a guardrail refusal — the request was
+    /// stopped by the guardrail machinery rather than by an upstream, a
+    /// quota, a credential or a malformed body.
+    ///
+    /// Drives `UsageEvent::guardrail_blocked`, which is the indexed column
+    /// the dashboard's "Guardrail blocks" view and the
+    /// `guardrail_blocked=true` usage query filter on. Every failure-path
+    /// emitter reads it from here rather than re-deriving the match, so a
+    /// new handler cannot join the family with the flag silently left at
+    /// its `false` default (AIBP-Cloud#1428).
+    ///
+    /// A fail-closed refusal (`unavailable: Some(_)` — the guardrail could
+    /// not evaluate the request and its row refuses what it cannot check)
+    /// counts too: the guardrail machinery is still what stopped the
+    /// request, and hiding it from the Blocked view would leave an operator
+    /// with a 422 that nothing accounts for. Which of the two it was stays
+    /// legible on `guardrail_enforced_hits.action`
+    /// (`blocked` vs `blocked_unavailable`).
+    pub(crate) fn is_guardrail_block(&self) -> bool {
+        matches!(self, ProxyError::ContentFiltered { .. })
+    }
+
+    /// Seconds the client should wait before retrying. Only present for
+    /// rate-limit-style rejections so the proxy can emit a `Retry-After`
+    /// header.
+    pub fn retry_after_secs(&self) -> Option<u64> {
+        match self {
+            ProxyError::RateLimit(e) => e.retry_after_secs(),
+            ProxyError::PolicyRateLimit { source, .. } => source.retry_after_secs(),
+            ProxyError::AllCandidatesUnavailable { retry_after_secs } => *retry_after_secs,
+            // Source the Retry-After header from the same value the 429
+            // body carries (prd-09b §5.8 retry_after_seconds), so the
+            // header and body agree — SDKs back off on the header.
+            ProxyError::BudgetExceeded(r) => r.retry_after_seconds,
+            // Forward an upstream 429's Retry-After hint so SDK clients
+            // back off on the provider's actual cool-down instead of a
+            // default. The hint is parsed into `UpstreamStatus.retry_after`
+            // by the bridge; only 429 carries a meaningful value.
+            ProxyError::Bridge(BridgeError::UpstreamStatus {
+                status: 429,
+                retry_after: Some(d),
+                ..
+            }) => Some(d.as_secs()),
+            _ => None,
+        }
+    }
+
+    pub fn envelope(&self) -> ErrorEnvelope {
+        // Bridge-surface upstream errors get special handling: the
+        // bridge has best-effort-parsed the upstream envelope into a
+        // structured [`UpstreamErrorView`], and for a 4xx we translate
+        // its fields into the client's envelope. 5xx and non-JSON bodies
+        // take the generic envelope; every one carries the upstream's own
+        // message.
+        if let ProxyError::Bridge(aibp_gateway::BridgeError::UpstreamStatus {
+            status,
+            message,
+            parsed,
+            wire,
+            ..
+        }) = self
+        {
+            return render_bridge_upstream_envelope(*status, message, parsed.as_deref(), *wire);
+        }
+        // An in-band stream error (provider error inside a 2xx stream,
+        // caught pre-first-chunk) carries the same parsed view — render
+        // it with the embedded status so a provider's in-band 429 /
+        // overloaded gets the same translated envelope its HTTP twin
+        // would. No embedded status → the generic 502 family.
+        if let ProxyError::Bridge(aibp_gateway::BridgeError::UpstreamInBand {
+            status,
+            message,
+            parsed,
+            wire,
+        }) = self
+        {
+            return render_bridge_upstream_envelope(
+                status.unwrap_or(502),
+                message,
+                parsed.as_deref(),
+                *wire,
+            );
+        }
+        // A timeout's transport cause names the upstream host and the
+        // connection-layer fault it hit. Same rule as the 5xx body below:
+        // that is operator diagnostics, so it reaches the logs and the
+        // per-attempt telemetry through `Display`, while the caller keeps
+        // the bare sentence it has always had — an `api_base` is internal
+        // topology and does not belong in a customer-facing envelope.
+        if let ProxyError::Bridge(aibp_gateway::BridgeError::Timeout { elapsed_ms, .. }) = self {
+            return ErrorEnvelope::new(
+                format!("upstream request timed out after {elapsed_ms}ms"),
+                self.kind(),
+            );
+        }
+        let env = ErrorEnvelope::new(self.to_string(), self.kind());
+        match self {
+            ProxyError::BudgetExceeded(r) => env.with_code("budget_exceeded").with_budget(r),
+            ProxyError::BudgetUnverified => env.with_code("budget_unverified"),
+            // Attribution for policy-layer 429s (AIBP-Cloud#892): the
+            // OpenAI envelope names the offending policy. The Anthropic
+            // envelope keeps its strict {type,message} shape.
+            ProxyError::PolicyRateLimit {
+                policy_id,
+                policy_name,
+                ..
+            } => env.with_policy(policy_id, policy_name),
+            // Stable machine-readable code for SDKs to branch on, distinct
+            // from the generic `permission_denied` type shared with
+            // ModelForbidden (#557 AC-1).
+            ProxyError::ModelIpRestricted(_) => env.with_code("ip_restricted"),
+            ProxyError::RouteIpRestricted(_) => env.with_code("ip_restricted"),
+            // Stable machine-readable codes so SDKs can branch on the
+            // lifecycle reason without parsing the message, while the
+            // `error.type` stays the family-wide `invalid_api_key`.
+            ProxyError::ApiKeyExpired => env.with_code("api_key_expired"),
+            ProxyError::ApiKeyDisabled => env.with_code("api_key_disabled"),
+            // Same stable-code convention for the JWT auth path
+            // (AIBP-Cloud#1080/#1081): SDKs and agent frameworks branch
+            // on `error.code` to decide between refreshing the token
+            // (`jwt_expired`), fixing the token request
+            // (`jwt_invalid` / `jwt_claims_rejected`), and asking the
+            // gateway operator to bind the identity to a key
+            // (`jwt_identity_unmapped`).
+            ProxyError::JwtInvalid => env.with_code("jwt_invalid"),
+            ProxyError::JwtExpired => env.with_code("jwt_expired"),
+            ProxyError::JwtClaimsRejected | ProxyError::JwtInsufficientScope { .. } => {
+                env.with_code("jwt_claims_rejected")
+            }
+            ProxyError::JwtIdentityUnmapped => env.with_code("jwt_identity_unmapped"),
+            ProxyError::JwksUnavailable => env.with_code("jwks_unavailable"),
+            ProxyError::McpTokenExchange(failure) => env.with_code(match failure {
+                aibp_mcp::TokenExchangeFailure::NoSubject => "token_exchange_subject_missing",
+                aibp_mcp::TokenExchangeFailure::SubjectRejected { .. } => {
+                    "token_exchange_subject_rejected"
+                }
+                aibp_mcp::TokenExchangeFailure::Misconfigured => "token_exchange_misconfigured",
+                aibp_mcp::TokenExchangeFailure::Unavailable => "token_exchange_unavailable",
+            }),
+            ProxyError::SemanticDecisionFailed { .. } => env.with_code("semantic_routing_failed"),
+            // Same stable-code convention, for the one distinction a
+            // caller cannot make from `error.type`: `content_filter`
+            // covers both a policy refusal and a fail-closed row that
+            // could not evaluate the request. The `type` stays
+            // `content_filter` — it is a shipped contract and both really
+            // are guardrail refusals — while the code lets an SDK branch,
+            // and lets an operator's dashboard stop counting a broken
+            // script as policy volume.
+            ProxyError::ContentFiltered {
+                unavailable: Some(_),
+                ..
+            } => env.with_code("guardrail_unavailable"),
+            _ => env,
+        }
+    }
+}
+
+/// Build the customer-visible envelope for an upstream HTTP error.
+///
+/// **4xx**: delegate to [`crate::error_translate::render_openai_envelope`],
+/// which (a) passes OpenAI-wire fields verbatim, (b) translates
+/// Anthropic / Bedrock / Vertex / AzureOpenAI taxonomy via per-wire
+/// tables so the OpenAI-shape `error.type` and `error.code` carry the
+/// retry semantics SDKs depend on.
+///
+/// **5xx and synthesised errors** (`UpstreamWire::Unknown`): the generic
+/// `upstream_error` envelope carrying the upstream's own message.
+///
+/// An upstream that answers with no usable message (an empty body, or an
+/// envelope whose `message` is blank) is named by its status and reason
+/// phrase instead, so the caller never receives an empty `error.message`.
+/// Response headers are deliberately not echoed: a redirect's `Location`
+/// names a host the operator never configured.
+fn render_bridge_upstream_envelope(
+    status: u16,
+    message: &str,
+    parsed: Option<&aibp_gateway::UpstreamErrorView>,
+    wire: aibp_gateway::UpstreamWire,
+) -> ErrorEnvelope {
+    let status_message;
+    let message = if message.trim().is_empty() {
+        status_message = upstream_status_message(status);
+        status_message.as_str()
+    } else {
+        message
+    };
+    let is_4xx = (400..500).contains(&status);
+    if is_4xx && !matches!(wire, aibp_gateway::UpstreamWire::Unknown) {
+        return ErrorEnvelope {
+            error: crate::error_translate::render_openai_envelope(parsed, wire, message),
+        };
+    }
+    ErrorEnvelope::new(message.to_string(), "upstream_error")
+}
+
+fn upstream_status_message(status: u16) -> String {
+    match StatusCode::from_u16(status)
+        .ok()
+        .and_then(|s| s.canonical_reason())
+    {
+        Some(reason) => format!("upstream returned {status} {reason}"),
+        None => format!("upstream returned {status}"),
+    }
+}
+
+/// Auth-failure classification attached to the response as an extension
+/// so the `/mcp` challenge middleware (`crate::mcp_auth`) can add the
+/// RFC 9728 `WWW-Authenticate` header. Classification must happen here:
+/// `IntoResponse` has no access to route or snapshot state, and only the
+/// active `/mcp` surface actually renders the header.
+#[derive(Debug, Clone)]
+pub(crate) enum AuthChallenge {
+    /// No usable credential was presented — bare `resource_metadata`.
+    MissingCredentials,
+    /// A credential was presented and rejected — `error="invalid_token"`.
+    InvalidToken,
+    /// A valid token lacks the scopes this operation requires —
+    /// `error="insufficient_scope"` plus the currently-required scopes
+    /// (SEP-2350 semantics: only what this operation needs, never an
+    /// echo of previously granted scopes).
+    InsufficientScope { required_scopes: Vec<String> },
+    /// The identity provider demands a step-up (Microsoft Entra claims
+    /// challenge) before it accepts the caller's token for an on-behalf-of
+    /// exchange — `error="insufficient_claims"` plus the provider's claims,
+    /// base64-encoded, for the client to satisfy at the provider and retry.
+    InsufficientClaims { claims: String },
+}
+
+impl ProxyError {
+    /// The challenge classification for this error, when it is an
+    /// auth failure a Bearer challenge can describe. `JwtClaimsRejected`
+    /// (`bound_claims` policy denial) deliberately maps to `None`:
+    /// re-authenticating cannot cure it, so a challenge would only send
+    /// clients into a retry loop. `JwksUnavailable` is a gateway-side
+    /// fault, not a credential judgment.
+    fn auth_challenge(&self) -> Option<AuthChallenge> {
+        match self {
+            ProxyError::MissingAuth(_) => Some(AuthChallenge::MissingCredentials),
+            ProxyError::InvalidApiKey
+            | ProxyError::ApiKeyExpired
+            | ProxyError::ApiKeyDisabled
+            | ProxyError::JwtInvalid
+            | ProxyError::JwtExpired
+            | ProxyError::JwtIdentityUnmapped => Some(AuthChallenge::InvalidToken),
+            ProxyError::JwtInsufficientScope { required_scopes } => {
+                Some(AuthChallenge::InsufficientScope {
+                    required_scopes: required_scopes.clone(),
+                })
+            }
+            // The token an on-behalf-of exchange needs is one the
+            // environment's own trust provider issues, which is exactly
+            // what the gateway's discovery document names.
+            ProxyError::McpTokenExchange(aibp_mcp::TokenExchangeFailure::SubjectRejected {
+                claims: Some(claims),
+            }) => Some(AuthChallenge::InsufficientClaims {
+                claims: claims.clone(),
+            }),
+            ProxyError::McpTokenExchange(
+                aibp_mcp::TokenExchangeFailure::NoSubject
+                | aibp_mcp::TokenExchangeFailure::SubjectRejected { claims: None },
+            ) => Some(AuthChallenge::InvalidToken),
+            _ => None,
+        }
+    }
+}
+
+impl ProxyError {
+    /// The gateway limit that refused this request, when the gateway's
+    /// OWN limiter is what refused it.
+    ///
+    /// `None` for every other 429: a budget rejection caps spend in
+    /// dollars, not requests or tokens, and an upstream 429 reports the
+    /// provider's quota, which the gateway does not know. Both would
+    /// have to invent the numbers. That makes the presence of the
+    /// `x-ratelimit-*` trio on a 429 the caller's signal that AIBP
+    /// itself rejected the request rather than relaying somebody else's
+    /// rejection.
+    fn rate_limit_detail(&self) -> Option<aibp_ratelimit::LimitDetail> {
+        match self {
+            ProxyError::RateLimit(e) => Some(e.detail()),
+            ProxyError::PolicyRateLimit { source, .. } => Some(source.detail()),
+            _ => None,
+        }
+    }
+}
+
+/// Write the retry / rate-limit headers both envelopes owe a rejection.
+///
+/// Shared so the OpenAI-shape and Anthropic-shape renderers cannot
+/// drift: `/v1/messages` answering a 429 without the headers
+/// `/v1/chat/completions` carries would be the same class of bug #336
+/// fixed for the body.
+///
+/// `X-RateLimit-Reset` is delta-seconds, deliberately the same number
+/// as `Retry-After` for a windowed dimension — a caller may read either
+/// one and back off identically, with no clock sync against the
+/// gateway. `X-RateLimit-Scope` is an AIBP extension naming which
+/// dimension fired; without it `x-ratelimit-limit: 100` cannot be told
+/// apart between an rpm, a tpm and a concurrency cap, whose units all
+/// differ.
+fn apply_retry_headers(
+    response: &mut Response,
+    retry_after_secs: Option<u64>,
+    detail: Option<aibp_ratelimit::LimitDetail>,
+) {
+    let headers = response.headers_mut();
+    let mut set = |name: &'static str, value: String| {
+        if let Ok(v) = HeaderValue::from_str(&value) {
+            headers.insert(name, v);
+        }
+    };
+    if let Some(secs) = retry_after_secs {
+        set("retry-after", secs.to_string());
+    }
+    if let Some(d) = detail {
+        set("x-ratelimit-limit", d.limit.to_string());
+        set("x-ratelimit-remaining", d.remaining.to_string());
+        set("x-ratelimit-reset", d.reset_secs.to_string());
+        set("x-ratelimit-scope", d.dimension.to_string());
+    }
+}
+
+impl IntoResponse for ProxyError {
+    fn into_response(self) -> Response {
+        let challenge = self.auth_challenge();
+        let status = self.status();
+        let retry_after = self.retry_after_secs();
+        let rate_limit_detail = self.rate_limit_detail();
+        let upgrade_reject = matches!(self, ProxyError::WebSocketUpgradeRequired { .. });
+        let body = self.envelope();
+        let mut response = (status, Json(body)).into_response();
+        apply_retry_headers(&mut response, retry_after, rate_limit_detail);
+        if let Some(challenge) = challenge {
+            response.extensions_mut().insert(challenge);
+        }
+        // RFC 9110: a 426 must name the protocol to switch to (§15.5.22)
+        // and a 405 must list the allowed methods (§15.5.6; GET implies
+        // HEAD on this route). axum's bare rejection omitted both, but the
+        // response is the gateway's own now.
+        if upgrade_reject {
+            match status {
+                StatusCode::UPGRADE_REQUIRED => {
+                    response
+                        .headers_mut()
+                        .insert("upgrade", HeaderValue::from_static("websocket"));
+                }
+                StatusCode::METHOD_NOT_ALLOWED => {
+                    response
+                        .headers_mut()
+                        .insert("allow", HeaderValue::from_static("GET, HEAD"));
+                }
+                _ => {}
+            }
+        }
+        response
+    }
+}
+
+/// Anthropic-shape error envelope serialized on the wire.
+///
+/// Matches the shape Anthropic SDKs parse — `body.type === "error"`
+/// is the discriminator the official SDK branches on
+/// (anthropic-sdk-python `_response.py::_to_api_error`). The nested
+/// `error.type` carries the DP's stable taxonomy (the same string
+/// the OpenAI envelope's `error.type` carries), so SDKs that branch
+/// on the inner type still see the gateway-normalized value
+/// (e.g. `"upstream_error"` per ai-gateway#327).
+#[derive(Debug, Serialize, Clone)]
+struct AnthropicErrorEnvelope {
+    /// Top-level discriminator. Always `"error"` for error envelopes.
+    #[serde(rename = "type")]
+    discriminator: &'static str,
+    error: AnthropicErrorBody,
+}
+
+#[derive(Debug, Serialize, Clone)]
+struct AnthropicErrorBody {
+    #[serde(rename = "type")]
+    kind: String,
+    message: String,
+    /// Set only on a guardrail refusal ([`anthropic_guardrail_code`]):
+    /// `type` is pinned to the SDK's closed literal, so without it a
+    /// policy block and a malformed request are the same 422.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+}
+
+/// The Anthropic envelope's `error.code` for a guardrail refusal, shared by
+/// the HTTP 422 body and the streaming `event: error` frame of
+/// `/v1/messages` and `/v1/messages/count_tokens`.
+///
+/// `error.type` cannot carry the signal there: it stays
+/// `invalid_request_error`, because the Anthropic SDK types it as a closed
+/// literal and a `content_filter` type once failed its typed parse. The
+/// code does: `content_filter` for a policy block, and for a fail-closed
+/// refusal the same `guardrail_unavailable` the OpenAI envelope carries.
+pub(crate) fn anthropic_guardrail_code(unavailable: Option<&str>) -> &'static str {
+    if unavailable.is_some() {
+        "guardrail_unavailable"
+    } else {
+        "content_filter"
+    }
+}
+
+/// Map an HTTP status code to the Anthropic-canonical `error.type`
+/// string (the SDK's `ErrorType` literal at
+/// `anthropic-sdk-python/src/anthropic/types/shared/error_type.py`).
+///
+/// This deliberately diverges from the DP-stable OpenAI-shape inner
+/// taxonomy (`upstream_error`, `model_not_found`, …) because the
+/// Anthropic SDK's `ErrorType` is a strict `Literal[...]` — non-
+/// canonical strings on `error.type` are static-type violations for
+/// any customer doing `isinstance(e, anthropic.RateLimitError)` plus
+/// `e.body['error']['type'] == 'rate_limit_error'`. Per CLAUDE.md §7
+/// reference-implementation rule, this mapping mirrors the established
+/// ecosystem's Anthropic status-to-type table verbatim — divergence from
+/// the established ecosystem here would silently break Claude SDK users.
+///
+/// (The OpenAI envelope's inner `error.type` keeps the DP-stable
+/// strings per ai-gateway#327; that contract is unchanged on
+/// `/v1/chat/completions`.)
+pub(crate) fn anthropic_kind_from_status(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        400 | 422 => "invalid_request_error",
+        401 => "authentication_error",
+        403 => "permission_error",
+        404 => "not_found_error",
+        413 => "request_too_large",
+        429 => "rate_limit_error",
+        503 => "overloaded_error",
+        // 408 timeout maps to `timeout_error` in the SDK literal; the
+        // gateway doesn't emit 408 today (timeouts surface as 502 via
+        // the Bridge), but the case is kept for completeness.
+        408 => "timeout_error",
+        // 500 / 502 / 504-599 plus anything outside the recognised
+        // codes fall back to `api_error` — the SDK literal's catch-all
+        // for generic upstream / server faults.
+        _ => "api_error",
+    }
+}
+
+impl ProxyError {
+    /// Render this error as an Anthropic-shape `{type:"error", error:
+    /// {type, message}}` HTTP response, plus `error.code` on a guardrail
+    /// refusal ([`anthropic_guardrail_code`]). Used by `/v1/messages` so the
+    /// Anthropic SDK's envelope parser sees a shape the official
+    /// SDK and the broader ecosystem both treat as canonical.
+    ///
+    /// **Inner `error.type` policy:** maps from the HTTP status code
+    /// to the Anthropic SDK's `ErrorType` literal via
+    /// [`anthropic_kind_from_status`] — NOT the DP-stable OpenAI-shape
+    /// inner taxonomy. The Anthropic SDK's `ErrorType` is a strict
+    /// `Literal[...]`, so emitting DP-internal strings like
+    /// `"upstream_error"` would break customers branching on
+    /// `error.type`. The DP-stable taxonomy is preserved on the
+    /// OpenAI envelope only (ai-gateway#327); the Anthropic envelope
+    /// follows ecosystem convention.
+    ///
+    /// Reuses [`Self::envelope`] for the 4xx/5xx message-classification
+    /// and upstream-message logic so the two envelope
+    /// renderers can't drift on those rules.
+    pub fn into_anthropic_response(self) -> Response {
+        let status = self.status();
+        let retry_after = self.retry_after_secs();
+        let rate_limit_detail = self.rate_limit_detail();
+        let kind = anthropic_kind_from_status(status).to_string();
+        let code = match &self {
+            ProxyError::ContentFiltered { unavailable, .. } => {
+                Some(anthropic_guardrail_code(unavailable.as_deref()))
+            }
+            _ => None,
+        };
+        // Reuse OpenAI envelope only for the SAFE-MESSAGE logic
+        // (the upstream message, translated on a 4xx).
+        // The inner type is overwritten to the Anthropic-canonical
+        // string above.
+        let openai_env = self.envelope();
+        let anth_body = AnthropicErrorEnvelope {
+            discriminator: "error",
+            error: AnthropicErrorBody {
+                kind,
+                message: openai_env.error.message,
+                code,
+            },
+        };
+        let mut response = (status, Json(anth_body)).into_response();
+        apply_retry_headers(&mut response, retry_after, rate_limit_detail);
+        response
+    }
+}
+
+/// Map an axum `JsonRejection` (the body-extractor failure on a POST
+/// handler) onto the internal [`ProxyError`] taxonomy. The caller
+/// decides the wire envelope (`into_response` for OpenAI shape /
+/// `into_anthropic_response` for the Anthropic shape) — this helper
+/// only classifies the failure.
+///
+/// Shared by `/v1/messages` and `/v1/messages/count_tokens` so the two
+/// Anthropic-protocol handlers can't drift on the discrimination rules
+/// below:
+///
+/// - `BytesRejection` is a composite rejection whose inner
+///   `FailedToBufferBody` has two variants: `LengthLimitError`
+///   (`413 PAYLOAD_TOO_LARGE` — the configured body cap was exceeded
+///   during read; the chunked / no-Content-Length case the
+///   `enforce_request_body_limit` middleware can't catch up front) and
+///   `UnknownBodyError` (`400 BAD_REQUEST` — a transport-side body-read
+///   failure, e.g. peer reset mid-body). They MUST map to
+///   `RequestTooLarge` vs `InvalidRequest` respectively, because the
+///   Anthropic SDK's non-retriable-cap branch assumes a true cap hit —
+///   mislabelling a transport failure as `request_too_large` breaks it.
+///   Discriminate via the rejection's own `.status()`.
+/// - `JsonRejection` is `#[non_exhaustive]`, so the fallback arm catches
+///   today's `JsonDataError` / `JsonSyntaxError` / `MissingJsonContentType`
+///   AND any future variant axum adds, defaulting to a 400
+///   `invalid_request_error` until each gets an explicit policy.
+pub(crate) fn proxy_error_from_json_rejection(
+    rej: axum::extract::rejection::JsonRejection,
+    limit_bytes: usize,
+) -> ProxyError {
+    use axum::extract::rejection::JsonRejection;
+    match rej {
+        JsonRejection::BytesRejection(inner) if inner.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            ProxyError::RequestTooLarge { limit_bytes }
+        }
+        JsonRejection::BytesRejection(_) => {
+            ProxyError::InvalidRequest("failed to read request body".into())
+        }
+        // Valid JSON whose value does not fit the request type: name the
+        // field it failed at (`messages[0].content: ...`, `max_tokens:
+        // invalid value: integer `-1`, expected u32`) rather than leave the
+        // caller to guess.
+        JsonRejection::JsonDataError(e) => {
+            let text = e.body_text();
+            let detail = text
+                .strip_prefix("Failed to deserialize the JSON body into the target type: ")
+                .unwrap_or(&text);
+            ProxyError::InvalidRequest(format!("invalid request body: {detail}"))
+        }
+        _ => ProxyError::InvalidRequest("invalid JSON request body".into()),
+    }
+}
+
+/// [`proxy_error_from_json_rejection`]'s sibling for handlers that take
+/// the raw `Bytes` extractor (batches / fine-tuning): same 413-vs-400
+/// discrimination, no JSON layer.
+pub(crate) fn proxy_error_from_bytes_rejection(
+    rej: axum::extract::rejection::BytesRejection,
+    limit_bytes: usize,
+) -> ProxyError {
+    if rej.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        ProxyError::RequestTooLarge { limit_bytes }
+    } else {
+        ProxyError::InvalidRequest("failed to read request body".into())
+    }
+}
+
+/// Map a multipart read failure, preserving axum's 413 discrimination:
+/// an over-cap stream or part is a real `RequestTooLarge` (axum's
+/// `MultipartError::status()` already classifies it 413); everything
+/// else stays the 400 the call site describes via `context`. Without
+/// this, an over-limit chunked upload surfaced as a generic 400
+/// `invalid_request_error` instead of `request_too_large`.
+pub(crate) fn proxy_error_from_multipart(
+    err: axum::extract::multipart::MultipartError,
+    limit_bytes: usize,
+    context: &str,
+) -> ProxyError {
+    if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        ProxyError::RequestTooLarge { limit_bytes }
+    } else {
+        ProxyError::InvalidRequest(format!("{context}: {err}"))
+    }
+}
+
+/// Cap for manual `axum::body::to_bytes` reads: the configured
+/// `request_body_limit_bytes` with the `0` = "no cap" sentinel widened to
+/// `usize::MAX`, mirroring what `DefaultBodyLimit::disable()` does on the
+/// extractor path.
+pub(crate) fn body_read_cap(limit_bytes: usize) -> usize {
+    if limit_bytes == 0 {
+        usize::MAX
+    } else {
+        limit_bytes
+    }
+}
+
+/// Whether a manual body read failed because it hit the length cap
+/// (→ 413) rather than a transport fault (→ 400). `axum::body::to_bytes`
+/// folds both into one opaque `axum::Error`; the cap case carries
+/// `http_body_util::LengthLimitError` in its source chain.
+pub(crate) fn is_length_limit_error(err: &axum::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = source {
+        if e.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        source = e.source();
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AIBP-Cloud#1093 carries the transport cause on a timeout so an
+    /// operator can tell a `connect_timeout` from an expired request
+    /// budget. That cause names the upstream host, so it must reach the
+    /// logs and telemetry (`Display`) but NOT the caller's envelope —
+    /// same split the 5xx path already enforces.
+    #[test]
+    fn timeout_cause_reaches_logs_but_not_the_caller() {
+        let err = ProxyError::Bridge(aibp_gateway::BridgeError::Timeout {
+            elapsed_ms: 5_002,
+            cause: "error sending request for url (http://10.1.2.3:8080/v1/messages): \
+                    client error (Connect): tcp connect error: deadline has elapsed"
+                .to_string(),
+        });
+
+        // Operator-facing: the full chain, which is what the WARN log line
+        // and the per-attempt `error_message` are built from.
+        let logged = err.to_string();
+        assert!(logged.contains("deadline has elapsed"), "{logged}");
+        assert!(logged.contains("10.1.2.3"), "{logged}");
+
+        // Customer-facing: the bare sentence, byte-identical to what it
+        // was before `cause` existed, with no internal topology in it.
+        let envelope = err.envelope();
+        assert_eq!(
+            envelope.error.message,
+            "upstream request timed out after 5002ms"
+        );
+        assert!(!envelope.error.message.contains("10.1.2.3"));
+        assert_eq!(err.status(), StatusCode::GATEWAY_TIMEOUT);
+    }
+
+    #[test]
+    fn missing_auth_maps_to_401_invalid_api_key() {
+        let e = ProxyError::MissingAuth("Authorization");
+        assert_eq!(e.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(e.kind(), "invalid_api_key");
+    }
+
+    /// AIBP-Cloud#1143: the scope-failure variant split out of
+    /// `JwtClaimsRejected` must stay byte-identical on the wire — same
+    /// 403, `permission_denied` type, `jwt_claims_rejected` code and
+    /// message — so `/v1` callers cannot observe the split. The only
+    /// difference is the challenge classification for the `/mcp`
+    /// middleware.
+    #[test]
+    fn insufficient_scope_renders_identically_to_claims_rejected() {
+        let scope_err = ProxyError::JwtInsufficientScope {
+            required_scopes: vec!["mcp:tools".into()],
+        };
+        let policy_err = ProxyError::JwtClaimsRejected;
+        assert_eq!(scope_err.status(), policy_err.status());
+        assert_eq!(scope_err.kind(), policy_err.kind());
+        let a = serde_json::to_value(scope_err.envelope()).unwrap();
+        let b = serde_json::to_value(policy_err.envelope()).unwrap();
+        assert_eq!(a, b, "wire envelopes must not diverge");
+    }
+
+    #[test]
+    fn auth_challenge_classification_covers_exactly_the_curable_failures() {
+        assert!(matches!(
+            ProxyError::MissingAuth("Authorization").auth_challenge(),
+            Some(AuthChallenge::MissingCredentials)
+        ));
+        for e in [
+            ProxyError::InvalidApiKey,
+            ProxyError::ApiKeyExpired,
+            ProxyError::ApiKeyDisabled,
+            ProxyError::JwtInvalid,
+            ProxyError::JwtExpired,
+            ProxyError::JwtIdentityUnmapped,
+        ] {
+            assert!(matches!(
+                e.auth_challenge(),
+                Some(AuthChallenge::InvalidToken)
+            ));
+        }
+        let scope_err = ProxyError::JwtInsufficientScope {
+            required_scopes: vec!["mcp:tools".into()],
+        };
+        match scope_err.auth_challenge() {
+            Some(AuthChallenge::InsufficientScope { required_scopes }) => {
+                assert_eq!(required_scopes, vec!["mcp:tools".to_string()]);
+            }
+            other => panic!("expected InsufficientScope, got {other:?}"),
+        }
+        // A bound_claims policy denial is not curable by re-consenting:
+        // no challenge, ever. Same for the gateway-side JWKS fault.
+        assert!(ProxyError::JwtClaimsRejected.auth_challenge().is_none());
+        assert!(ProxyError::JwksUnavailable.auth_challenge().is_none());
+
+        use aibp_mcp::TokenExchangeFailure as F;
+        for f in [F::NoSubject, F::SubjectRejected { claims: None }] {
+            assert!(matches!(
+                ProxyError::McpTokenExchange(f).auth_challenge(),
+                Some(AuthChallenge::InvalidToken)
+            ));
+        }
+        match ProxyError::McpTokenExchange(F::SubjectRejected {
+            claims: Some("{}".into()),
+        })
+        .auth_challenge()
+        {
+            Some(AuthChallenge::InsufficientClaims { claims }) => assert_eq!(claims, "{}"),
+            other => panic!("expected InsufficientClaims, got {other:?}"),
+        }
+        for f in [F::Misconfigured, F::Unavailable] {
+            assert!(ProxyError::McpTokenExchange(f).auth_challenge().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn into_response_attaches_the_challenge_extension() {
+        let resp = ProxyError::MissingAuth("Authorization").into_response();
+        assert!(matches!(
+            resp.extensions().get::<AuthChallenge>(),
+            Some(AuthChallenge::MissingCredentials)
+        ));
+        // Non-auth errors carry no marker.
+        let resp = ProxyError::ModelNotFound("m".into()).into_response();
+        assert!(resp.extensions().get::<AuthChallenge>().is_none());
+    }
+
+    #[test]
+    fn model_forbidden_is_403_permission_denied() {
+        let e = ProxyError::ModelForbidden("gpt-4o".into());
+        assert_eq!(e.status(), StatusCode::FORBIDDEN);
+        assert_eq!(e.kind(), "permission_denied");
+    }
+
+    #[test]
+    fn model_ip_restricted_is_403_with_ip_restricted_code() {
+        let e = ProxyError::ModelIpRestricted("gpt-4o".into());
+        assert_eq!(e.status(), StatusCode::FORBIDDEN);
+        assert_eq!(e.kind(), "permission_denied");
+        let json = serde_json::to_value(e.envelope()).unwrap();
+        assert_eq!(json["error"]["type"], "permission_denied");
+        assert_eq!(json["error"]["code"], "ip_restricted");
+        // Message must stay generic — never echo the configured CIDR list.
+        let msg = json["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("not allowed to access this model"));
+        assert!(!msg.contains("gpt-4o"));
+    }
+
+    #[test]
+    fn bridge_error_inherits_status_and_type() {
+        let bridge_err = BridgeError::upstream_status(429, "rate limited");
+        let wrapped = ProxyError::Bridge(bridge_err);
+        assert_eq!(wrapped.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(wrapped.kind(), "upstream_error");
+    }
+
+    #[test]
+    fn upstream_429_forwards_retry_after_hint() {
+        // An upstream 429 carrying a parsed Retry-After must surface
+        // through retry_after_secs so the response writer emits the
+        // header SDKs back off on (#144).
+        let wrapped = ProxyError::Bridge(BridgeError::upstream_status_with_retry_after(
+            429,
+            "rate limited",
+            Some(std::time::Duration::from_secs(30)),
+        ));
+        assert_eq!(wrapped.retry_after_secs(), Some(30));
+    }
+
+    #[test]
+    fn upstream_429_without_hint_has_no_retry_after() {
+        let wrapped = ProxyError::Bridge(BridgeError::upstream_status(429, "rate limited"));
+        assert_eq!(wrapped.retry_after_secs(), None);
+    }
+
+    #[test]
+    fn non_429_upstream_does_not_forward_retry_after() {
+        // Only 429 carries a meaningful hint; a stray Retry-After on a
+        // 5xx must not leak to the client.
+        let wrapped = ProxyError::Bridge(BridgeError::upstream_status_with_retry_after(
+            503,
+            "unavailable",
+            Some(std::time::Duration::from_secs(30)),
+        ));
+        assert_eq!(wrapped.retry_after_secs(), None);
+    }
+
+    #[test]
+    fn bridge_5xx_collapses_via_bridge_error_mapping() {
+        let bridge_err = BridgeError::upstream_status(503, "busy");
+        let wrapped = ProxyError::Bridge(bridge_err);
+        assert_eq!(wrapped.status(), StatusCode::BAD_GATEWAY);
+    }
+
+    #[test]
+    fn all_candidates_unavailable_is_503_with_optional_retry_after() {
+        let with_hint = ProxyError::AllCandidatesUnavailable {
+            retry_after_secs: Some(42),
+        };
+        assert_eq!(with_hint.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(with_hint.kind(), "all_candidates_unavailable");
+        assert_eq!(with_hint.retry_after_secs(), Some(42));
+
+        let no_hint = ProxyError::AllCandidatesUnavailable {
+            retry_after_secs: None,
+        };
+        assert_eq!(no_hint.retry_after_secs(), None);
+    }
+
+    #[test]
+    fn envelope_omits_null_param_and_code_on_wire() {
+        let env = ProxyError::ModelNotFound("x".into()).envelope();
+        let json = serde_json::to_value(&env).unwrap();
+        assert_eq!(json["error"]["type"], "model_not_found");
+        assert!(json["error"].get("param").is_none());
+        assert!(json["error"].get("code").is_none());
+    }
+
+    // ─── Anthropic envelope (#336) ────────────────────────────────────
+    //
+    // /v1/messages must emit `{type:"error", error:{type, message}}`
+    // — the Anthropic-SDK strict envelope discriminator
+    // (anthropic-sdk-python `_response.py::_to_api_error`). These tests
+    // assert the wire shape AND that the DP-stable inner `error.type`
+    // taxonomy (`upstream_error`, `invalid_api_key`, …) is preserved
+    // unchanged from the OpenAI envelope per ai-gateway#327.
+
+    use axum::body::to_bytes;
+
+    async fn body_to_json(resp: Response) -> serde_json::Value {
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// Shared envelope-shape assertion used across every Anthropic
+    /// envelope test below — keeps the contract surface tight against
+    /// a future regression that flipped any single error variant back
+    /// to the OpenAI envelope.
+    async fn assert_anthropic_envelope(
+        resp: Response,
+        expected_status: StatusCode,
+        expected_kind: &str,
+    ) -> serde_json::Value {
+        assert_eq!(resp.status(), expected_status);
+        let json = body_to_json(resp).await;
+        assert_eq!(
+            json["type"], "error",
+            "top-level discriminator must be the literal string \"error\""
+        );
+        assert_eq!(
+            json["error"]["type"], expected_kind,
+            "inner error.type must follow Anthropic SDK ErrorType literal"
+        );
+        assert!(
+            json["error"]["message"].is_string(),
+            "error.message must be present and a string"
+        );
+        assert!(
+            json["error"].get("code").is_none(),
+            "OpenAI-only field `code` must be absent from the Anthropic envelope"
+        );
+        assert!(
+            json["error"].get("param").is_none(),
+            "OpenAI-only field `param` must be absent from the Anthropic envelope"
+        );
+        json
+    }
+
+    #[test]
+    fn a_guardrail_that_could_not_evaluate_does_not_claim_a_content_decision() {
+        // The whole defect in one assertion: the two refusals shared a
+        // sentence, so a broken fail-closed row looked exactly like a
+        // working policy to the caller.
+        let policy = guardrail_block_error("request", Some("my-guard"), None);
+        let broken = guardrail_block_error("request", Some("my-guard"), Some("custom_no_verdict"));
+        assert_eq!(
+            policy.to_string(),
+            "request blocked by content policy (guardrail 'my-guard')"
+        );
+        assert_ne!(policy.to_string(), broken.to_string());
+        assert!(broken.to_string().contains("could not evaluate"));
+        assert!(!broken.to_string().contains("content policy"));
+        // The tag is named so an operator can grep the message straight
+        // onto the dashboard series that carries the same value.
+        assert!(broken.to_string().contains("custom_no_verdict"));
+        // Both still name the firing row (#519 B.4b) and neither carries
+        // matched content (#153).
+        assert!(broken.to_string().contains("my-guard"));
+    }
+
+    #[test]
+    fn an_unattributed_availability_refusal_still_says_which_kind_of_refusal_it_is() {
+        let msg = guardrail_block_message("response", None, Some("output_buffer_exceeded"));
+        assert_eq!(
+            msg,
+            "response rejected: a guardrail could not evaluate it (output_buffer_exceeded)"
+        );
+    }
+
+    #[test]
+    fn the_availability_refusal_keeps_the_status_and_type_but_adds_a_machine_readable_code() {
+        let policy = guardrail_block_error("request", Some("g"), None);
+        let broken = guardrail_block_error("request", Some("g"), Some("custom_unknown_action"));
+        // Same shipped contract: an SDK branching on status or type sees
+        // no change, and an operator alert on `content_filter` keeps
+        // counting both.
+        assert_eq!(policy.status(), broken.status());
+        assert_eq!(policy.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(policy.kind(), "content_filter");
+        assert_eq!(broken.kind(), "content_filter");
+        // The code is the new discriminator.
+        assert_eq!(policy.envelope().error.code, None);
+        assert_eq!(
+            broken.envelope().error.code.as_deref(),
+            Some("guardrail_unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_404_maps_to_not_found_error() {
+        let err = ProxyError::ModelNotFound("claude-x".into());
+        let resp = err.into_anthropic_response();
+        let json = assert_anthropic_envelope(resp, StatusCode::NOT_FOUND, "not_found_error").await;
+        assert!(
+            json["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("claude-x"),
+            "error message must surface the missing model id",
+        );
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_401_maps_to_authentication_error() {
+        let err = ProxyError::MissingAuth("Authorization");
+        let resp = err.into_anthropic_response();
+        assert_anthropic_envelope(resp, StatusCode::UNAUTHORIZED, "authentication_error").await;
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_403_maps_to_permission_error() {
+        let err = ProxyError::ModelForbidden("gpt-4o".into());
+        let resp = err.into_anthropic_response();
+        assert_anthropic_envelope(resp, StatusCode::FORBIDDEN, "permission_error").await;
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_403_ip_restricted_maps_to_permission_error() {
+        let err = ProxyError::ModelIpRestricted("claude-sonnet-4-5".into());
+        let resp = err.into_anthropic_response();
+        assert_anthropic_envelope(resp, StatusCode::FORBIDDEN, "permission_error").await;
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_400_maps_to_invalid_request_error() {
+        let err = ProxyError::InvalidRequest("`max_tokens` is required".into());
+        let resp = err.into_anthropic_response();
+        assert_anthropic_envelope(resp, StatusCode::BAD_REQUEST, "invalid_request_error").await;
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_413_maps_to_request_too_large() {
+        let err = ProxyError::RequestTooLarge {
+            limit_bytes: 1_048_576,
+        };
+        let resp = err.into_anthropic_response();
+        assert_anthropic_envelope(resp, StatusCode::PAYLOAD_TOO_LARGE, "request_too_large").await;
+    }
+
+    /// Content-filter rejections share 422 with the OpenAI side, and the
+    /// Anthropic-canonical 422 is `invalid_request_error` (the SDK literal
+    /// has no content-filter type). AIBP-Cloud#726: so `error.code` is the
+    /// only field that tells a guardrail refusal from a malformed request —
+    /// and a broken fail-closed row from a policy hit.
+    #[tokio::test]
+    async fn anthropic_envelope_422_content_filter_maps_to_invalid_request_error_with_a_code() {
+        async fn body(err: ProxyError) -> serde_json::Value {
+            let resp = err.into_anthropic_response();
+            assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            body_to_json(resp).await
+        }
+        let policy = body(guardrail_block_error("request", Some("gr"), None)).await;
+        assert_eq!(policy["error"]["type"], "invalid_request_error");
+        assert_eq!(policy["error"]["code"], "content_filter");
+
+        let broken = body(guardrail_block_error(
+            "request",
+            Some("gr"),
+            Some(TAG_UNSCANNABLE_BODY),
+        ))
+        .await;
+        assert_eq!(broken["error"]["type"], "invalid_request_error");
+        assert_eq!(broken["error"]["code"], "guardrail_unavailable");
+        // The same code the OpenAI envelope carries for a fail-closed row.
+        assert_eq!(
+            guardrail_block_error("request", None, Some(TAG_UNSCANNABLE_BODY))
+                .envelope()
+                .error
+                .code
+                .as_deref(),
+            Some("guardrail_unavailable"),
+        );
+
+        assert!(policy["error"].get("param").is_none());
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_429_budget_exceeded_maps_to_rate_limit_error() {
+        let err =
+            ProxyError::BudgetExceeded(Box::new(crate::budget::BudgetReason::message_only("ak-1")));
+        let resp = err.into_anthropic_response();
+        assert_anthropic_envelope(resp, StatusCode::TOO_MANY_REQUESTS, "rate_limit_error").await;
+    }
+
+    #[test]
+    fn openai_envelope_budget_exceeded_carries_structured_fields() {
+        // prd-09b §5.8: the budget_exceeded 429 lifts the budget's structured
+        // reason into the error block. Pin scope / scope_ref / limit_usd /
+        // spent_usd / period so a regression that drops them (the old
+        // String-only variant) fails here.
+        let err = ProxyError::BudgetExceeded(Box::new(crate::budget::BudgetReason {
+            message: "team budget 'frontend' exceeded ($1.00/month). Resets soon.".into(),
+            scope: Some("team".into()),
+            scope_ref: Some("team-uuid-1".into()),
+            limit_usd: Some("1.00".into()),
+            spent_usd: Some("2.00".into()),
+            period: Some("month".into()),
+            period_resets_at: Some("2026-06-01T00:00:00Z".into()),
+            retry_after_seconds: Some(259_200),
+            ..Default::default()
+        }));
+        // The Retry-After *header* must source the same value the body
+        // carries — otherwise SDKs (which back off on the header) and
+        // the body disagree.
+        assert_eq!(err.retry_after_secs(), Some(259_200));
+        let v = serde_json::to_value(err.envelope()).unwrap();
+        let e = &v["error"];
+        assert_eq!(e["type"], "billing_error");
+        assert_eq!(e["code"], "budget_exceeded");
+        assert_eq!(e["scope"], "team");
+        assert_eq!(e["scope_ref"], "team-uuid-1");
+        assert_eq!(e["limit_usd"], "1.00");
+        assert_eq!(e["spent_usd"], "2.00");
+        assert_eq!(e["period"], "month");
+        assert_eq!(e["period_resets_at"], "2026-06-01T00:00:00Z");
+        assert_eq!(e["retry_after_seconds"], 259_200);
+        assert!(e["message"]
+            .as_str()
+            .unwrap()
+            .contains("team budget 'frontend'"));
+
+        // A non-budget error must NOT carry these fields — the flatten
+        // omits them so every other error keeps the bare OpenAI shape.
+        let other = serde_json::to_value(ProxyError::ModelNotFound("m".into()).envelope()).unwrap();
+        assert!(other["error"].get("scope").is_none());
+        assert!(other["error"].get("limit_usd").is_none());
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_budget_exceeded_omits_structured_fields() {
+        // The structured budget fields are an OpenAI-envelope extension
+        // only. The Anthropic /v1/messages error block is the strict
+        // {type, message} shape — a fully-populated reason must NOT leak
+        // scope / limit_usd etc. into it.
+        let err = ProxyError::BudgetExceeded(Box::new(crate::budget::BudgetReason {
+            message: "team budget 'frontend' exceeded ($1.00/month). Resets soon.".into(),
+            scope: Some("team".into()),
+            scope_ref: Some("team-uuid-1".into()),
+            limit_usd: Some("1.00".into()),
+            spent_usd: Some("2.00".into()),
+            period: Some("month".into()),
+            period_resets_at: Some("2026-06-01T00:00:00Z".into()),
+            retry_after_seconds: Some(259_200),
+            ..Default::default()
+        }));
+        let resp = err.into_anthropic_response();
+        let json =
+            assert_anthropic_envelope(resp, StatusCode::TOO_MANY_REQUESTS, "rate_limit_error")
+                .await;
+        assert!(json["error"].get("scope").is_none());
+        assert!(json["error"].get("scope_ref").is_none());
+        assert!(json["error"].get("limit_usd").is_none());
+        assert!(json["error"].get("spent_usd").is_none());
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_503_all_candidates_unavailable_maps_to_overloaded_error() {
+        let err = ProxyError::AllCandidatesUnavailable {
+            retry_after_secs: Some(7),
+        };
+        let resp = err.into_anthropic_response();
+        assert_anthropic_envelope(resp, StatusCode::SERVICE_UNAVAILABLE, "overloaded_error").await;
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_503_carries_retry_after_header() {
+        // Anthropic SDK honors the `Retry-After` header on 503 + 429
+        // (anthropic-sdk-python `_base_client.py::_should_retry`).
+        // The Anthropic envelope renderer must propagate it the same
+        // way the OpenAI envelope renderer does.
+        let err = ProxyError::AllCandidatesUnavailable {
+            retry_after_secs: Some(42),
+        };
+        let resp = err.into_anthropic_response();
+        let retry_after = resp.headers().get("retry-after").expect("retry-after set");
+        assert_eq!(retry_after.to_str().unwrap(), "42");
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_bridge_5xx_maps_to_api_error_with_the_upstream_message() {
+        // 5xx collapse contract from ai-gateway#322/#327: the customer
+        // sees a 502 wrapped in the Anthropic-shape envelope with
+        // `error.type = "api_error"` (Anthropic's catch-all for
+        // upstream/server failure), carrying the upstream's own message.
+        let bridge_err = BridgeError::upstream_status(503, "engine internal panic");
+        let err = ProxyError::Bridge(bridge_err);
+        let resp = err.into_anthropic_response();
+        let json = assert_anthropic_envelope(resp, StatusCode::BAD_GATEWAY, "api_error").await;
+        assert_eq!(json["error"]["message"], "engine internal panic");
+    }
+
+    /// The four headers a gateway-produced 429 owes the caller, on the
+    /// OpenAI-shape envelope. `x-ratelimit-reset` is delta-seconds and
+    /// equals `retry-after` for a windowed dimension, so a client may
+    /// back off on either without a clock shared with the gateway.
+    #[tokio::test]
+    async fn gateway_429_carries_the_standard_rate_limit_headers() {
+        let err = ProxyError::RateLimit(aibp_ratelimit::RateLimitError::Requests {
+            scope: aibp_core::RateLimitScope::Requests,
+            detail: aibp_ratelimit::LimitDetail {
+                dimension: "rpm",
+                limit: 100,
+                remaining: 0,
+                reset_secs: 43,
+            },
+        });
+        let resp = err.into_response();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        let h = resp.headers();
+        assert_eq!(h.get("retry-after").unwrap(), "43");
+        assert_eq!(h.get("x-ratelimit-limit").unwrap(), "100");
+        assert_eq!(h.get("x-ratelimit-remaining").unwrap(), "0");
+        assert_eq!(h.get("x-ratelimit-reset").unwrap(), "43");
+        assert_eq!(h.get("x-ratelimit-scope").unwrap(), "rpm");
+    }
+
+    /// `/v1/messages` answers in the Anthropic envelope but owes the
+    /// same headers — the renderers share one writer precisely so this
+    /// cannot drift per endpoint.
+    #[tokio::test]
+    async fn anthropic_envelope_429_carries_the_same_rate_limit_headers() {
+        let err = ProxyError::RateLimit(aibp_ratelimit::RateLimitError::Tokens {
+            scope: aibp_core::RateLimitScope::Tokens,
+            detail: aibp_ratelimit::LimitDetail {
+                dimension: "tpm",
+                limit: 50_000,
+                remaining: 0,
+                reset_secs: 12,
+            },
+        });
+        let resp = err.into_anthropic_response();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        let h = resp.headers();
+        assert_eq!(h.get("retry-after").unwrap(), "12");
+        assert_eq!(h.get("x-ratelimit-limit").unwrap(), "50000");
+        assert_eq!(h.get("x-ratelimit-remaining").unwrap(), "0");
+        assert_eq!(h.get("x-ratelimit-reset").unwrap(), "12");
+        assert_eq!(h.get("x-ratelimit-scope").unwrap(), "tpm");
+    }
+
+    /// A policy-layer rejection is the same rejection with an attributed
+    /// policy — it reports the policy's own limit, not a blank.
+    #[tokio::test]
+    async fn policy_429_reports_the_policy_layer_limit() {
+        let err = ProxyError::PolicyRateLimit {
+            source: aibp_ratelimit::RateLimitError::Requests {
+                scope: aibp_core::RateLimitScope::Requests,
+                detail: aibp_ratelimit::LimitDetail {
+                    dimension: "rpd",
+                    limit: 5_000,
+                    remaining: 0,
+                    reset_secs: 3_600,
+                },
+            },
+            policy_id: "pol-1".into(),
+            policy_name: "team-daily".into(),
+        };
+        let resp = err.into_response();
+        let h = resp.headers();
+        assert_eq!(h.get("x-ratelimit-limit").unwrap(), "5000");
+        assert_eq!(h.get("x-ratelimit-scope").unwrap(), "rpd");
+        assert_eq!(h.get("x-ratelimit-reset").unwrap(), "3600");
+    }
+
+    /// A concurrency cap has no window, so it reports a fixed hint —
+    /// but it DOES report all four headers. Before this contract a
+    /// concurrency 429 carried no retry hint at all, leaving a client
+    /// with nothing to back off on.
+    #[tokio::test]
+    async fn concurrency_429_carries_all_four_headers() {
+        let err = ProxyError::RateLimit(aibp_ratelimit::RateLimitError::Concurrency {
+            detail: aibp_ratelimit::LimitDetail {
+                dimension: aibp_ratelimit::CONCURRENCY_DIMENSION,
+                limit: 8,
+                remaining: 0,
+                reset_secs: aibp_ratelimit::CONCURRENCY_RETRY_AFTER_SECS,
+            },
+        });
+        let resp = err.into_response();
+        let h = resp.headers();
+        assert_eq!(h.get("retry-after").unwrap(), "60");
+        assert_eq!(h.get("x-ratelimit-limit").unwrap(), "8");
+        assert_eq!(h.get("x-ratelimit-remaining").unwrap(), "0");
+        assert_eq!(h.get("x-ratelimit-reset").unwrap(), "60");
+        assert_eq!(h.get("x-ratelimit-scope").unwrap(), "concurrency");
+    }
+
+    /// An upstream 429 is the provider's rejection, not the gateway's.
+    /// Its `Retry-After` is forwarded, but the gateway must NOT invent
+    /// `x-ratelimit-*` values for a quota it does not know — their
+    /// absence is how a caller tells the two 429s apart.
+    #[tokio::test]
+    async fn upstream_429_forwards_retry_after_but_no_gateway_ratelimit_headers() {
+        let err = ProxyError::Bridge(BridgeError::upstream_status_with_retry_after(
+            429,
+            "rate limited by provider",
+            Some(std::time::Duration::from_secs(30)),
+        ));
+        let resp = err.into_response();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        let h = resp.headers();
+        assert_eq!(h.get("retry-after").unwrap(), "30");
+        assert!(h.get("x-ratelimit-limit").is_none());
+        assert!(h.get("x-ratelimit-remaining").is_none());
+        assert!(h.get("x-ratelimit-reset").is_none());
+        assert!(h.get("x-ratelimit-scope").is_none());
+    }
+
+    /// A budget rejection caps spend in dollars. It shares the 429
+    /// status but has no request/token dimension, so the trio must stay
+    /// absent rather than carry a number in the wrong unit.
+    #[tokio::test]
+    async fn budget_429_keeps_retry_after_without_rate_limit_headers() {
+        let err = ProxyError::BudgetExceeded(Box::new(crate::budget::BudgetReason {
+            message: "budget exceeded".into(),
+            scope: None,
+            scope_ref: None,
+            limit_usd: Some("1.00".into()),
+            spent_usd: Some("2.00".into()),
+            period: None,
+            period_resets_at: None,
+            retry_after_seconds: Some(600),
+            ..Default::default()
+        }));
+        let resp = err.into_response();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        let h = resp.headers();
+        assert_eq!(h.get("retry-after").unwrap(), "600");
+        assert!(h.get("x-ratelimit-limit").is_none());
+        assert!(h.get("x-ratelimit-scope").is_none());
+    }
+
+    #[tokio::test]
+    async fn anthropic_envelope_bridge_429_maps_to_rate_limit_error() {
+        // Upstream 429 passes through verbatim status; Anthropic-side
+        // `error.type` maps to `rate_limit_error`. The upstream
+        // message is preserved on 4xx (vs 5xx redaction).
+        let bridge_err = BridgeError::upstream_status(429, "rate limited by anthropic");
+        let err = ProxyError::Bridge(bridge_err);
+        let resp = err.into_anthropic_response();
+        let json =
+            assert_anthropic_envelope(resp, StatusCode::TOO_MANY_REQUESTS, "rate_limit_error")
+                .await;
+        // 4xx message pass-through.
+        let msg = json["error"]["message"].as_str().unwrap_or("");
+        assert!(
+            msg.contains("rate limited"),
+            "4xx upstream message must pass through to Anthropic envelope, got: {msg}",
+        );
+    }
+}
