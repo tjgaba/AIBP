@@ -33,3 +33,67 @@ pub struct AdminState {
     /// `/admin/v1/health` endpoint includes etcd revision +
     /// snapshot age so operators can detect a frozen / wedged config
     /// stream that would otherwise let the gateway serve a stale
+    /// snapshot indefinitely. See issue #114.
+    pub watch_status: Option<WatchStatus>,
+    /// Shared liveness state for the public `GET /livez` endpoint.
+    pub livez_state: Arc<LivezState>,
+    /// Proxy router shared for the `/playground/chat/completions` endpoint.
+    /// The playground handler calls `router.oneshot(req)` so the request
+    /// goes through the full proxy middleware stack (auth, rate-limit, bridge)
+    /// without an additional network hop.
+    pub proxy_router: Option<Router>,
+}
+
+impl AdminState {
+    pub fn new(
+        snapshot: SnapshotHandle<AibpSnapshot>,
+        store: Arc<dyn ConfigStore>,
+        cfg: &AdminConfig,
+    ) -> Self {
+        Self {
+            snapshot,
+            admin_keys: Arc::from(cfg.admin_keys.clone()),
+            store,
+            health_tracker: None,
+            runtime_status_tracker: None,
+            watch_status: None,
+            livez_state: Arc::new(LivezState::new()),
+            proxy_router: None,
+        }
+    }
+
+    /// Attach the watch supervisor's freshness status. When set, the
+    /// `/admin/v1/health` response includes etcd revision + snapshot
+    /// age so operators can spot a wedged config stream.
+    pub fn with_watch_status(mut self, status: WatchStatus) -> Self {
+        self.watch_status = Some(status);
+        self
+    }
+
+    /// Attach the in-process health tracker from the proxy. When set,
+    /// `GET /admin/v1/health` reflects per-model upstream health.
+    pub fn with_health_tracker(mut self, tracker: Arc<HealthTracker>) -> Self {
+        self.health_tracker = Some(tracker);
+        self
+    }
+
+    /// Share the public liveness state with the proxy so both listeners
+    /// report the same shutdown signal.
+    pub fn with_livez_state(mut self, livez_state: Arc<LivezState>) -> Self {
+        self.livez_state = livez_state;
+        self
+    }
+
+    /// Attach the in-process runtime status tracker from the proxy.
+    pub fn with_runtime_status_tracker(mut self, tracker: Arc<ModelRuntimeStatusTracker>) -> Self {
+        self.runtime_status_tracker = Some(tracker);
+        self
+    }
+
+    /// Wire the proxy router so the playground endpoint can forward
+    /// requests to it in-process via `tower::ServiceExt::oneshot`.
+    pub fn with_proxy_router(mut self, router: Router) -> Self {
+        self.proxy_router = Some(router);
+        self
+    }
+}
