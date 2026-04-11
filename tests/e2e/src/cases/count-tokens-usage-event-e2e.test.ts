@@ -75,3 +75,142 @@ describe("count_tokens usage e2e: served and refused requests both leave a row (
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
       },
+      body: JSON.stringify({
+        model: MODEL_ALIAS,
+        messages: [{ role: "user", content: text }],
+      }),
+    });
+    await res.text();
+    return {
+      status: res.status,
+      requestId: res.headers.get("x-aibp-request-id") ?? "",
+    };
+  }
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    sls = await startMockSls();
+    // Anthropic's documented count_tokens response shape. The mock is
+    // path-agnostic, so it stands in for the upstream's own sub-route.
+    upstream = await startOpenAiUpstream({ nonStreamBody: { input_tokens: 42 } });
+
+    app = await spawnApp({
+      extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: MOCK_AK_ID,
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: MOCK_AK_SECRET,
+      },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    await seed.createObservabilityExporter({
+      name: "ctu-sls",
+      enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: SLS_PROJECT,
+      logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,
+    });
+
+    // Anthropic bridge appends the path to the bare host (no `/v1`), and
+    // count_tokens only dispatches to Anthropic-protocol targets.
+    const pk = await seed.createProviderKey({
+      display_name: "ctu-pk",
+      secret: "sk-ant-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: MODEL_ALIAS,
+      provider: "anthropic",
+      model_name: UPSTREAM_MODEL_ID,
+      provider_key_id: pk.id,
+    });
+    await seed.createGuardrail({
+      name: "ctu-guard",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
+    });
+    // Written last: one etcd watch applies events in revision order, so
+    // the moment this key authenticates everything above is in the
+    // snapshot.
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [MODEL_ALIAS],
+    });
+
+    // Independent of the route under test (tests/e2e/AGENTS.md). Gating on
+    // count_tokens itself would make a regression in it surface as a
+    // propagation timeout in `beforeAll` instead of a failed assertion, and
+    // every gate attempt would plant a served row the first test could then
+    // match instead of its own.
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await sls?.close();
+  });
+
+  test("a served count_tokens leaves a row, and bills nothing", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await countTokens("how long is this prompt");
+    expect(res.status).toBe(200);
+    expect(res.requestId).not.toBe("");
+
+    const log = await waitForSlsLog(
+      sls,
+      LOGSTORE,
+      (l) => l.get("request_id") === res.requestId,
+      "served count_tokens usage row",
+      15_000,
+    );
+    expect(log.get("status_code")).toBe("200");
+    expect(log.get("requested_model")).toBe(MODEL_ALIAS);
+    expect(log.get("inbound_protocol")).toBe("anthropic");
+    expect(log.get("guardrail_blocked")).not.toBe("true");
+    // The upstream answered `input_tokens: 42`; that is a measurement of
+    // the prompt, not consumption, so it must not become spend.
+    expect(log.get("prompt_tokens") ?? "0").toBe("0");
+    expect(log.get("completion_tokens") ?? "0").toBe("0");
+    // One request, one row.
+    expect(rowsForRequest(sls, res.requestId)).toHaveLength(1);
+  });
+
+  test("a refused count_tokens reaches the Blocked view", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await countTokens(`please ${FORBIDDEN_WORD} now`);
+    expect(res.status).toBe(422);
+    expect(res.requestId).not.toBe("");
+
+    const log = await waitForSlsLog(
+      sls,
+      LOGSTORE,
+      (l) => l.get("request_id") === res.requestId,
+      "refused count_tokens usage row",
+      15_000,
+    );
+    // The predicate the dashboard's "Guardrail blocks" view filters on.
+    expect(log.get("guardrail_blocked")).toBe("true");
+    expect(log.get("status_code")).toBe("422");
+    expect(log.get("requested_model")).toBe(MODEL_ALIAS);
+    expect(log.get("inbound_protocol")).toBe("anthropic");
+    // Refused before dispatch, so nothing was sent and nothing is owed.
+    expect(log.get("prompt_tokens") ?? "0").toBe("0");
+    expect(log.get("completion_tokens") ?? "0").toBe("0");
+    // One refusal, one row — not one per resolved target.
+    expect(rowsForRequest(sls, res.requestId)).toHaveLength(1);
+  });
+});

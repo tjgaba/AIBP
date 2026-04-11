@@ -56,3 +56,145 @@ async function startMock(): Promise<Mock> {
         usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
       }),
     );
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { server, port: (server.address() as AddressInfo).port, received };
+}
+
+function resources(port: number): string {
+  return `
+_format_version: "1"
+provider_keys:
+  - display_name: drain-late-request-pk
+    provider: openai
+    api_key: sk-mock
+    api_base: http://127.0.0.1:${port}/v1
+models:
+  - display_name: ${MODEL}
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: drain-late-request-pk
+api_keys:
+  - display_name: drain-late-request-caller
+    key_env: ${CALLER_KEY_ENV}
+    allowed_models: ["${MODEL}"]
+`;
+}
+
+function rawChat(marker: string): string {
+  const body = JSON.stringify({ model: MODEL, messages: [{ role: "user", content: marker }] });
+  return (
+    "POST /v1/chat/completions HTTP/1.1\r\n" +
+    "Host: 127.0.0.1\r\n" +
+    `Authorization: Bearer ${CALLER_PLAINTEXT}\r\n` +
+    "Content-Type: application/json\r\n" +
+    `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n` +
+    body
+  );
+}
+
+async function openSocket(port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const s = connect(port, "127.0.0.1", () => resolve(s));
+    s.once("error", reject);
+  });
+}
+
+/** A TLS connection whose handshake has completed, with nothing sent on it. */
+async function openTlsSocket(port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const s = tlsConnect(
+      { host: "127.0.0.1", port, rejectUnauthorized: false, ALPNProtocols: ["http/1.1"] },
+      () => resolve(s),
+    );
+    s.once("error", reject);
+  });
+}
+
+/** Send `marker` on `socket` and resolve with whatever came back before the server closed it. */
+function exchange(socket: Socket, marker: string): Promise<string> {
+  return new Promise((resolve) => {
+    let raw = "";
+    socket.on("data", (d) => (raw += d.toString("utf8")));
+    socket.on("error", () => {});
+    socket.on("close", () => resolve(raw));
+    socket.write(rawChat(marker));
+  });
+}
+
+describe("drain: a request that arrives after the drain ended", () => {
+  const cleanup: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    for (const fn of cleanup.reverse()) await fn().catch(() => {});
+    cleanup.length = 0;
+  });
+
+  async function run(tls: boolean): Promise<void> {
+    const mock = await startMock();
+    cleanup.push(() => new Promise<void>((r) => mock.server.close(() => r())));
+    let proxyListeners: Array<{ tls?: { cert_file: string; key_file: string } }> | undefined;
+    if (tls) {
+      const dir = await mkdtemp(join(tmpdir(), "aibp-drain-late-request-"));
+      cleanup.push(() => rm(dir, { recursive: true, force: true }));
+      const certFile = join(dir, "server.crt");
+      const keyFile = join(dir, "server.key");
+      execFileSync("openssl", [
+        "req", "-x509", "-newkey", "rsa:2048",
+        "-keyout", keyFile, "-out", certFile,
+        "-days", "1", "-nodes",
+        "-subj", "/CN=127.0.0.1",
+        "-addext", "subjectAltName=IP:127.0.0.1",
+      ]);
+      // The harness needs a plaintext listener for its own readiness check.
+      proxyListeners = [{}, { tls: { cert_file: certFile, key_file: keyFile } }];
+    }
+    const app: SpawnedApp = await spawnApp({
+      // "drain complete" is reported at INFO; the suite default is WARN.
+      logLevel: "info",
+      resourcesFile: resources(mock.port),
+      extraEnv: { [CALLER_KEY_ENV]: CALLER_PLAINTEXT },
+      extra: { shutdown: { min_drain_secs: 1 } },
+      proxyListeners,
+    });
+    cleanup.push(() => app.exit());
+    const target = new URL(tls ? app.proxyUrls[1] : app.proxyUrl);
+    expect(target.protocol).toBe(tls ? "https:" : "http:");
+    const port = Number(target.port);
+
+    // Connected well before the drain ends — the window alone is a
+    // second — and silent until it has.
+    const sockets = await Promise.all(
+      Array.from({ length: LATE_CONNECTIONS }, () => (tls ? openTlsSocket(port) : openSocket(port))),
+    );
+    app.signal("SIGTERM");
+    await waitForLogLine(app, (l) => l.includes("drain complete"), "the drain to end", 10_000);
+
+    const markers = sockets.map((_, i) => `late-${tls ? "tls" : "plain"}-${i}`);
+    const answers = await Promise.all(sockets.map((s, i) => exchange(s, markers[i])));
+
+    for (const [i, raw] of answers.entries()) {
+      const head = raw.split("\r\n\r\n")[0] ?? "";
+      expect(
+        {
+          marker: markers[i],
+          status: /^HTTP\/1\.1 (\d{3})/.exec(head)?.[1] ?? "no response",
+          connectionClose: /^connection: close$/im.test(head),
+          upstreamCount: mock.received.get(markers[i]) ?? 0,
+        },
+        raw,
+      ).toEqual({ marker: markers[i], status: "200", connectionClose: true, upstreamCount: 1 });
+    }
+
+    // Every connection is answered and closed, so nothing holds the
+    // gateway any longer.
+    await app.waitForExit(20_000);
+  }
+
+  test("is served and answered with Connection: close, not dropped unanswered", () => run(false), 60_000);
+
+  test(
+    "is served on a TLS connection that completed its handshake but sent nothing before the drain ended",
+    () => run(true),
+    60_000,
+  );
+});

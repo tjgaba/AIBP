@@ -69,3 +69,84 @@ describe("cache policy e2e: identical request hits cache", () => {
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["cache-e2e"],
+    });
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("second identical request is served from cache, upstream not re-hit", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    // First call with a fresh fingerprint — cache miss, upstream hit.
+    const first = await client.chat.completions.create({
+      model: "cache-e2e",
+      messages: [{ role: "user", content: "cached prompt" }],
+    });
+    expect(upstream.receivedRequests.length).toBe(baseline + 1);
+
+    // Second identical call — cache hit, upstream NOT re-hit.
+    const second = await client.chat.completions.create({
+      model: "cache-e2e",
+      messages: [{ role: "user", content: "cached prompt" }],
+    });
+    expect(upstream.receivedRequests.length).toBe(baseline + 1);
+
+    // Cache must replay the original response, not synthesize a new
+    // one — caller can't distinguish cache hit from upstream re-call.
+    expect(second.choices[0]?.message.content).toBe(
+      first.choices[0]?.message.content,
+    );
+    expect(second.choices[0]?.message.role).toBe("assistant");
+
+    // Caller-observable cache signaling — the gateway emits an
+    // `x-aibp-cache: hit|miss` header (`miss` on first call when
+    // an enabled policy applies, `hit` on identical follow-up).
+    // The header is absent when no enabled cache_policy matches
+    // the request — that "no header" outcome is pinned in the Rust
+    // unit `disabled_cache_policy_does_not_cache_and_emits_no_header`.
+    // The OpenAI SDK swallows response headers, so drop down to
+    // fetch directly to verify. Use a fresh prompt so this header
+    // check doesn't reuse the cache entry built up by the SDK calls
+    // above.
+    const headerCheckHeaders = {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+    };
+    const headerCheckBody = JSON.stringify({
+      model: "cache-e2e",
+      messages: [{ role: "user", content: "header-check-prompt" }],
+    });
+    const missResp = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: headerCheckHeaders,
+      body: headerCheckBody,
+    });
+    expect(missResp.status).toBe(200);
+    expect(missResp.headers.get("x-aibp-cache")).toBe("miss");
+    await missResp.text();
+
+    const hitResp = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: headerCheckHeaders,
+      body: headerCheckBody,
+    });
+    expect(hitResp.status).toBe(200);
+    expect(hitResp.headers.get("x-aibp-cache")).toBe("hit");
+    await hitResp.text();
+  });
+});
