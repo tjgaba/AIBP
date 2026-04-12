@@ -69,3 +69,108 @@ pub(crate) struct Dim {
     pub name: &'static str,
     pub window_secs: u64,
     pub limit: u64,
+}
+
+/// Request-count dimensions (rps/rpm/rph/rpd) that carry a limit.
+pub(crate) fn request_dims(limits: &RateLimit) -> Vec<Dim> {
+    [
+        (DIM_RPS, SECOND_SECS, limits.rps),
+        (DIM_RPM, MINUTE_SECS, limits.rpm),
+        (DIM_RPH, HOUR_SECS, limits.rph),
+        (DIM_RPD, DAY_SECS, limits.rpd),
+    ]
+    .into_iter()
+    .filter_map(|(name, window_secs, limit)| {
+        limit.map(|limit| Dim {
+            name,
+            window_secs,
+            limit,
+        })
+    })
+    .collect()
+}
+
+/// Token-count dimensions (tpm/tpd) that carry a limit.
+pub(crate) fn token_dims(limits: &RateLimit) -> Vec<Dim> {
+    [
+        (DIM_TPM, MINUTE_SECS, limits.tpm),
+        (DIM_TPD, DAY_SECS, limits.tpd),
+    ]
+    .into_iter()
+    .filter_map(|(name, window_secs, limit)| {
+        limit.map(|limit| Dim {
+            name,
+            window_secs,
+            limit,
+        })
+    })
+    .collect()
+}
+
+/// Backend that holds the rate-limit counters for a bucket.
+///
+/// `member` is a process-unique reservation id (`<instance>:<seq>`) used
+/// by distributed backends to track exactly one in-flight slot in the
+/// concurrency set; the local backend ignores it (its `in_flight` is a
+/// plain counter).
+#[async_trait]
+pub trait RateStore: Send + Sync + 'static {
+    /// Pre-commit acquire for a single bucket. Atomically (per bucket):
+    /// gate concurrency, check (but do not increment) token windows, then
+    /// check-and-increment every request window. All-or-nothing: on
+    /// rejection nothing is incremented and the concurrency slot is not
+    /// taken.
+    async fn acquire(
+        &self,
+        key: &str,
+        limits: &RateLimit,
+        member: &str,
+    ) -> Result<(), RateLimitError>;
+
+    /// Post-deduct: add `tokens` to the tpm/tpd windows AND release the
+    /// concurrency slot held by `member`. Like the local backend this
+    /// always touches both token windows; the tpd counter is harmless
+    /// when no tpd limit is configured (it simply expires unread).
+    async fn commit(&self, key: &str, tokens: u64, member: &str);
+
+    /// Release the concurrency slot held by `member` without recording
+    /// tokens. Sync so it can run from `Drop`; the Redis impl spawns a
+    /// detached release (the concurrency set self-heals via TTL pruning
+    /// even if the spawn is lost).
+    fn release(&self, key: &str, member: &str);
+
+    /// Post-stream token accounting: add `tokens` to tpm/tpd only (no
+    /// concurrency change). Sync so it can run from the synchronous SSE
+    /// completion callback; the Redis impl makes it fire-and-forget.
+    fn add_tokens(&self, key: &str, tokens: u64);
+
+    /// How often a live streaming reservation should renew its distributed
+    /// concurrency lease. Local counters have no lease, so they opt out.
+    fn stream_lease_refresh_interval(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Refresh a live streaming reservation's distributed concurrency lease.
+    /// Implementations must never recreate a member that has already been
+    /// released: a final refresh racing with stream teardown must be a no-op.
+    async fn refresh_stream_lease(&self, _key: &str, _member: &str) {}
+
+    /// Refresh a streaming lease while reporting whether its member still
+    /// exists. This preserves the legacy [`RateStore::refresh_stream_lease`]
+    /// hook for external stores: an implementation that only provides that
+    /// hook remains fail-open because it cannot prove that its member vanished.
+    async fn refresh_stream_lease_outcome(&self, key: &str, member: &str) -> StreamLeaseRefresh {
+        self.refresh_stream_lease(key, member).await;
+        StreamLeaseRefresh::Unavailable
+    }
+
+    /// Read-only snapshot for the `x-ratelimit-*` headers. Returns `None`
+    /// when there is nothing meaningful to report for the bucket.
+    async fn peek(&self, key: &str, limits: &RateLimit) -> Option<RateLimitStatus>;
+
+    /// Keys this process holds counters for; `None` for a shared store
+    /// whose counters live elsewhere.
+    fn local_key_count(&self) -> Option<u64> {
+        None
+    }
+}
