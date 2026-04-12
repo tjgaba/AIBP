@@ -90,3 +90,166 @@ describe("custom guardrail script: ctx.model on the segment pass", () => {
     const anthropicPk = await seed.createProviderKey({
       display_name: "csm-anthropic-pk",
       provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      api_base: upstream.baseUrl,
+    });
+    for (const alias of [CT_BLOCKED, CT_ALLOWED]) {
+      const model = await seed.createModel({
+        display_name: alias,
+        provider: "anthropic",
+        model_name: "claude-3-5-haiku-20241022",
+        provider_key_id: anthropicPk.id,
+      });
+      await seed.attachGuardrailToModel(gr.id, model.id);
+    }
+
+    for (const [alias, target] of [
+      [ROUTER_BLOCKED, ALLOWED],
+      [ROUTER_ALLOWED, BLOCKED],
+    ]) {
+      const model = await seed.createModel({
+        display_name: alias,
+        routing: { strategy: "failover", targets: [{ model: target }] },
+      });
+      await seed.attachGuardrailToModel(gr.id, model.id);
+    }
+
+    // Seeded last: this key authenticating implies everything above it is
+    // in the gateway's snapshot.
+    await seed.createApiKey({
+      key_hash: HASH,
+      allowed_models: [
+        BLOCKED,
+        ALLOWED,
+        CT_BLOCKED,
+        CT_ALLOWED,
+        ROUTER_BLOCKED,
+        ROUTER_ALLOWED,
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  const post = (path: string, body: unknown): Promise<Response> =>
+    fetch(`${app!.proxyUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${CALLER}`,
+        "x-api-key": CALLER,
+      },
+      body: JSON.stringify(body),
+    });
+
+  const send = {
+    chat: (model: string) =>
+      post("/v1/chat/completions", {
+        model,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    responses: (model: string) =>
+      post("/v1/responses", { model, input: "hello" }),
+    messages: (model: string) =>
+      post("/v1/messages", {
+        model,
+        max_tokens: 16,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    completions: (model: string) =>
+      post("/v1/completions", { model, prompt: "hello", max_tokens: 16 }),
+  };
+
+  // The caller key is seeded after the guardrail and every model, so the
+  // key authenticating means the policy is loaded too. Gated on
+  // `GET /v1/models` so the wait never depends on the guardrail under test:
+  // a guardrail failure shows up as a failed assertion, not a timeout.
+  async function waitForPolicy(): Promise<void> {
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER}` },
+      });
+      await res.text();
+      return res.status === 200;
+    });
+  }
+
+  for (const endpoint of ["chat", "responses", "messages", "completions"] as const) {
+    test(`${endpoint}: a script branching on ctx.model blocks only the addressed model`, async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      await waitForPolicy();
+
+      const before = upstream.receivedRequests.length;
+      const blocked = await send[endpoint](BLOCKED);
+      const blockedBody = await blocked.text();
+      expect(blocked.status, blockedBody).toBe(422);
+      expect(
+        upstream.receivedRequests.length - before,
+        "a blocked request never reaches the upstream",
+      ).toBe(0);
+
+      const allowed = await send[endpoint](ALLOWED);
+      const allowedBody = await allowed.text();
+      expect(
+        allowed.status,
+        `the same script lets the other model through: ${allowedBody}`,
+      ).not.toBe(422);
+    });
+  }
+
+  test("count_tokens: a script branching on ctx.model blocks only the addressed model", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await waitForPolicy();
+    const count = (model: string) =>
+      post("/v1/messages/count_tokens", {
+        model,
+        messages: [{ role: "user", content: "hello" }],
+      });
+
+    const before = upstream.receivedRequests.length;
+    const blocked = await count(CT_BLOCKED);
+    const blockedBody = await blocked.text();
+    expect(blocked.status, blockedBody).toBe(422);
+    expect(upstream.receivedRequests.length - before).toBe(0);
+
+    const allowed = await count(CT_ALLOWED);
+    const allowedBody = await allowed.text();
+    expect(allowed.status, allowedBody).not.toBe(422);
+    expect(
+      upstream.receivedRequests.length - before,
+      "the open model's count reached the upstream, so the 422 above was the policy",
+    ).toBe(1);
+  });
+
+  test("routing: the script sees the routing model the caller addressed, not the dispatched target", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await waitForPolicy();
+
+    const blocked = await send.chat(ROUTER_BLOCKED);
+    const blockedBody = await blocked.text();
+    expect(
+      blocked.status,
+      `the restricted routing parent is refused although its target is open: ${blockedBody}`,
+    ).toBe(422);
+
+    const allowed = await send.chat(ROUTER_ALLOWED);
+    const allowedBody = await allowed.text();
+    expect(
+      allowed.status,
+      `the open routing parent is served although its target is restricted: ${allowedBody}`,
+    ).toBe(200);
+  });
+});
