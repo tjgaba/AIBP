@@ -27,3 +27,47 @@ on:
   pull_request:
     paths:
       - .github/workflows/ghcr-retention.yml
+      - scripts/ghcr-retention.sh
+      - scripts/ghcr-retention-test.sh
+
+# Read-only by default: the pull_request dry run runs the PR's own copy of
+# the script, so only the scheduled/dispatched job may delete.
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ghcr-retention-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+
+jobs:
+  dry-run:
+    name: list versions that would be deleted
+    if: github.event_name == 'pull_request' || inputs.dry_run
+    runs-on: ubuntu-latest
+    # Paging the shared notary package alone takes several minutes.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check retry and failure handling against a stubbed API
+        run: scripts/ghcr-retention-test.sh
+      - name: List versions past retention
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX_DELETES: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.max_deletes) || '' }}
+        run: scripts/ghcr-retention.sh --dry-run
+
+  cleanup:
+    name: delete versions past retention
+    if: github.event_name != 'pull_request' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: Delete versions past retention
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX_DELETES: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.max_deletes) || '' }}
+        run: scripts/ghcr-retention.sh

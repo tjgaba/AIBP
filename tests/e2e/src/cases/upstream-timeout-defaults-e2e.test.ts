@@ -124,3 +124,177 @@ describe("deployment-wide upstream timeout default", () => {
       const seed = new SeedClient(etcd, app.etcdPrefix);
       const pk = async (name: string, u: OpenAiUpstream) =>
         (
+          await seed.createProviderKey({
+            display_name: name,
+            secret: "sk-mock",
+            api_base: `${u.baseUrl}/v1`,
+          })
+        ).id;
+      const stallingPk = await pk("td-stalling-pk", stalling);
+      const slowOkPk = await pk("td-slow-ok-pk", slowOk);
+      const streamStallPk = await pk("td-stream-stall-pk", streamStall);
+      // No `timeout` anywhere → inherits the deployment default.
+      await seed.createModel({
+        display_name: "td-defaulted",
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: stallingPk,
+        cooldown: { enabled: false },
+      });
+      // Same silent upstream, `timeout: 0` → opted out of the backstop.
+      await seed.createModel({
+        display_name: "td-opted-out",
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: slowOkPk,
+        timeout: 0,
+        cooldown: { enabled: false },
+      });
+      // Explicit model `timeout` above the deployment default wins.
+      await seed.createModel({
+        display_name: "td-explicit",
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: slowOkPk,
+        timeout: SLOW_OK_MS + 2000,
+        cooldown: { enabled: false },
+      });
+      // Streaming: no `stream_timeout`/`timeout` → the deployment default
+      // is the streaming budget too.
+      await seed.createModel({
+        display_name: "td-stream-defaulted",
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: streamStallPk,
+        cooldown: { enabled: false },
+      });
+      await seed.createApiKey({
+        key_hash: CALLER_KEY_HASH,
+        allowed_models: [
+          "td-defaulted",
+          "td-opted-out",
+          "td-explicit",
+          "td-stream-defaulted",
+        ],
+      });
+      await waitConfigPropagation(async () => {
+        const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+          headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+        });
+        if (!res.ok) return false;
+        const body = (await res.json()) as { data?: Array<{ id: string }> };
+        return !!body.data?.some((m) => m.id === "td-stream-defaulted");
+      });
+    }
+
+    {
+      const seed = new SeedClient(etcd, grouped.etcdPrefix);
+      const pkId = (
+        await seed.createProviderKey({
+          display_name: "td-group-pk",
+          secret: "sk-mock",
+          api_base: `${groupStalling.baseUrl}/v1`,
+        })
+      ).id;
+      await seed.createModel({
+        display_name: "td-member",
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: pkId,
+        cooldown: { enabled: false },
+      });
+      // The group's own `timeout` — the member sets none, and the
+      // deployment default here is 60s, so a fast 504 can only come from
+      // this level.
+      await seed.createModel({
+        display_name: "td-group",
+        timeout: DEFAULT_MS,
+        routing: { strategy: "failover", targets: [{ model: "td-member" }] },
+      });
+      await seed.createApiKey({
+        key_hash: CALLER_KEY_HASH,
+        allowed_models: ["td-group"],
+      });
+      // The group showing up on /v1/models would only prove the group itself
+      // propagated — gate on a probe call instead (the pattern
+      // timeout-fallback-e2e uses). A 504 means the virtual model and its
+      // member are both loaded; before that the gateway answers 404.
+      await waitConfigPropagation(async () => {
+        const res = await callChat(grouped!, "td-group");
+        if (res.status !== 504) {
+          await res.text();
+          return false;
+        }
+        await res.text();
+        return true;
+      });
+    }
+  });
+
+  afterAll(async () => {
+    await Promise.all([app?.exit(), grouped?.exit()]);
+    await Promise.all([
+      stalling?.close(),
+      slowOk?.close(),
+      streamStall?.close(),
+      groupStalling?.close(),
+    ]);
+  });
+
+  test("a model with no timeout inherits the deployment default", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const started = Date.now();
+    const res = await callChat(app, "td-defaulted");
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(504);
+    // Cut by the 1.5s default, well before the 8s upstream stall.
+    expect(elapsed).toBeGreaterThanOrEqual(DEFAULT_MS - 200);
+    expect(elapsed).toBeLessThan(STALL_MS - 1500);
+    const body = (await res.json()) as { error?: { message?: string } };
+    expect(body.error?.message ?? "").toContain("timed out");
+  }, 30_000);
+
+  test("timeout: 0 opts a model out of the deployment default", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const res = await callChat(app, "td-opted-out");
+    // 3s upstream, 1.5s deployment default: only the opt-out lets this
+    // complete.
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      choices: Array<{ message: { content: string } }>;
+    };
+    expect(body.choices[0]?.message.content).toBe("slow-ok");
+  }, 30_000);
+
+  test("an explicit model timeout beats the deployment default", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const res = await callChat(app, "td-explicit");
+    expect(res.status).toBe(200);
+  }, 30_000);
+
+  test("streaming inherits the deployment default as its chunk budget", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const started = Date.now();
+    const res = await callChat(app, "td-stream-defaulted", true);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const elapsed = Date.now() - started;
+    // The first chunk arrived; the 8s mid-stream stall was cut by the
+    // 1.5s default rather than waiting out the upstream.
+    expect(text).toContain("first");
+    expect(text).not.toContain("never");
+    expect(elapsed).toBeLessThan(STALL_MS - 1500);
+  }, 30_000);
+
+  test("a group's timeout applies to members without their own", async (ctx) => {
+    if (!etcdReachable || !grouped) return ctx.skip();
+    const started = Date.now();
+    const res = await callChat(grouped, "td-group");
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(504);
+    // The deployment default in this app is 60s; only the group's own
+    // 1.5s `timeout` can cut the call this early.
+    expect(elapsed).toBeGreaterThanOrEqual(DEFAULT_MS - 200);
+    expect(elapsed).toBeLessThan(STALL_MS - 1500);
+  }, 30_000);
+});
