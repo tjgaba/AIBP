@@ -69,3 +69,136 @@ describe("cache TTL eviction e2e: entry expires after ttl_seconds", () => {
     await seed.createModel({
       display_name: "cache-ttl-model",
       provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["cache-ttl-model"],
+    });
+    // CachePolicy with a short TTL so the test can wait it out
+    // synchronously instead of mocking the clock.
+    await seed.createCachePolicy({
+      name: "cache-ttl-policy",
+      enabled: true,
+      applies_to: "all",
+      ttl_seconds: TTL_SECONDS,
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test(
+    "entry served from cache before TTL, re-dispatched after",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+
+      // Snapshot propagation — drive the proxy path itself with a
+      // distinct prompt so the readiness probe doesn't pollute the
+      // cache fingerprint we're about to test against.
+      const probeBody = JSON.stringify({
+        model: "cache-ttl-model",
+        messages: [{ role: "user", content: "ready-probe" }],
+      });
+      const reqHeaders = {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      };
+      // Probe waits not just for Model+ApiKey+ProviderKey readiness
+      // but also for the CachePolicy to land in the snapshot. Without
+      // a CachePolicy in scope the gateway emits `x-aibp-cache:
+      // disabled`; once the policy applies it emits `miss` (or `hit`
+      // for a repeat). Asserting `miss` on a fresh prompt confirms
+      // the policy is loaded — closes the propagation race the
+      // earlier G2 audit highlighted.
+      await waitConfigPropagation(async () => {
+        try {
+          const r = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+            method: "POST",
+            headers: reqHeaders,
+            body: probeBody,
+          });
+          await r.text();
+          return (
+            r.status === 200 &&
+            r.headers.get("x-aibp-cache") === "miss"
+          );
+        } catch {
+          return false;
+        }
+      });
+
+      // Baseline-isolate the readiness probe so the upstream-call-count
+      // assertions below measure only the actual test calls.
+      const baseline = upstream.receivedRequests.length;
+
+      const cacheBody = JSON.stringify({
+        model: "cache-ttl-model",
+        messages: [{ role: "user", content: "cache-ttl-prompt" }],
+      });
+
+      // (1) First call — cache miss, upstream hit.
+      const first = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: reqHeaders,
+        body: cacheBody,
+      });
+      expect(first.status).toBe(200);
+      expect(first.headers.get("x-aibp-cache")).toBe("miss");
+      await first.text();
+      expect(upstream.receivedRequests.length).toBe(baseline + 1);
+
+      // (2) Second call within TTL — cache hit, upstream NOT re-hit.
+      const second = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: reqHeaders,
+        body: cacheBody,
+      });
+      expect(second.status).toBe(200);
+      expect(second.headers.get("x-aibp-cache")).toBe("hit");
+      await second.text();
+      expect(upstream.receivedRequests.length).toBe(baseline + 1);
+
+      // (3) Wait past TTL.
+      await new Promise((r) => setTimeout(r, POST_EXPIRY_WAIT_MS));
+
+      // (4) Third call after TTL — cache miss, upstream re-hit. This
+      // is the contract being pinned; a regression that ignored
+      // `ttl_seconds` (e.g. relied on the moka backend's global TTL
+      // configured to a much larger value) would still return `hit`
+      // here and never re-dispatch.
+      const third = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: reqHeaders,
+        body: cacheBody,
+      });
+      expect(third.status).toBe(200);
+      expect(third.headers.get("x-aibp-cache")).toBe("miss");
+      await third.text();
+      expect(upstream.receivedRequests.length).toBe(baseline + 2);
+
+      // (5) Upstream wire-shape assertion: the third call's body
+      // actually carried the same prompt that drove the test, not
+      // an empty / wrong-body request whose receivedRequests count
+      // would still increment. Closes the same blind spot
+      // CLAUDE.md §8 calls out by name.
+      const lastSent = upstream.receivedRequests.at(-1);
+      expect(lastSent?.path).toBe("/v1/chat/completions");
+      expect(lastSent?.method).toBe("POST");
+      const lastBody = JSON.parse(lastSent?.body ?? "{}");
+      expect(lastBody.model).toBe("gpt-4o-mini");
+      expect(lastBody.messages?.[0]?.content).toBe("cache-ttl-prompt");
+    },
+    // Per-test timeout: TTL wait + headroom for the four round-trips
+    // and snapshot propagation. Default 60s would also work but is
+    // tighter; set explicitly so a slow runner can't time out before
+    // the post-expiry probe.
+    POST_EXPIRY_WAIT_MS + 30_000,
+  );
+});
