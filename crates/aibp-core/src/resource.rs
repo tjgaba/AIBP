@@ -57,3 +57,69 @@ impl<T> ResourceEntry<T> {
     }
 }
 
+/// Deref-through so callers can write `entry.name()` instead of `entry.value.name()`.
+///
+/// Example:
+/// ```ignore
+/// let entry: ResourceEntry<Model> = …;
+/// let name: &str = entry.name();   // routes through Deref → Model::name()
+/// ```
+impl<T> Deref for ResourceEntry<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        &self.value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Widget {
+        id: String,
+        name: String,
+    }
+
+    impl Resource for Widget {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn kind() -> &'static str {
+            "widgets"
+        }
+    }
+
+    #[test]
+    fn deref_forwards_to_inner_resource_methods() {
+        let w = Widget {
+            id: "w-1".into(),
+            name: "alpha".into(),
+        };
+        let entry = ResourceEntry::new("w-1", w, 42);
+        // The whole point: .name() resolves through Deref without `entry.value.`.
+        assert_eq!(entry.name(), "alpha");
+        assert_eq!(entry.id(), "w-1");
+        assert_eq!(entry.revision, 42);
+    }
+
+    #[test]
+    fn serialises_as_flat_id_value_revision() {
+        #[derive(Serialize, Deserialize, Debug, PartialEq)]
+        struct Tiny {
+            x: u32,
+        }
+
+        let e = ResourceEntry::new("t-1", Tiny { x: 7 }, 3);
+        let json = serde_json::to_value(&e).unwrap();
+        assert_eq!(json["id"], "t-1");
+        assert_eq!(json["revision"], 3);
+        assert_eq!(json["value"]["x"], 7);
+    }
+}
