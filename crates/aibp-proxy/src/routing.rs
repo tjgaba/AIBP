@@ -702,3 +702,7 @@ where
             match call(target.clone(), timeouts).await {
                 Ok(value) => {
                     let refusal = unsupported(&value);
+                    // The route answered its own 501 without contacting the
+                    // provider, so it is no evidence of upstream health.
+                    let dispatched = refusal.is_none();
+                    let latency_ms = crate::attempt::ms_since(attempt_started);

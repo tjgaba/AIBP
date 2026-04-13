@@ -34,3 +34,7 @@ async function reachableWithRetry(endpoint: string): Promise<boolean> {
  * assigned to it, and `e2e (vitest) + coverage` still reports success.
  *
  * So the reachability check moves here, once, before any fork starts:
+ *
+ *   - on CI, every configured endpoint must answer. A skipped file on CI
+ *     is a coverage hole, not a convenience.
+ *   - locally, the same applies as soon as MORE THAN ONE endpoint is
