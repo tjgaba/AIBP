@@ -272,3 +272,7 @@ impl PresidioGuardrail {
             Err(_) => Err(clock.fail(PresidioFailure::Timeout)),
         }
     }
+
+    /// Analyze one text and fold the entity hits into a decision.
+    async fn decide(&self, text: &str) -> Result<TextDecision, CallFailure<PresidioFailure>> {
+        let results = self.analyze(text).await?;

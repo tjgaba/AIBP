@@ -114,3 +114,6 @@ fn erp_spec() -> Value {
                             "properties": { "note": { "type": "string" } },
                             "required": ["note"]
                         } } }
+                    }
+                }
+            },

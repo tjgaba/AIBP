@@ -64,3 +64,4 @@ follow, and both belong to the release flow:
   released image's performance: any perf number must come from a `vX.Y.Z`
   image or a local `scripts/build-image-binary.sh pgo` build, never from
   `:dev` or an rc.
+- **The release tag is the first build to run the PGO pipeline on that
