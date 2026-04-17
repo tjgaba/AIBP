@@ -71,3 +71,4 @@ describe("provider_request_id reaches the access log and the plain log", () => {
   let seed: SeedClient | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {

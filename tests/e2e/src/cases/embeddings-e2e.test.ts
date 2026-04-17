@@ -71,3 +71,7 @@ describe("embeddings e2e: /v1/embeddings dispatch + response passthrough", () =>
 
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
