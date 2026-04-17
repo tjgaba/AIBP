@@ -121,3 +121,6 @@ describe("Amazon Bedrock: request fields by the target's contract", () => {
 
     app = await spawnApp();
     const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
+      display_name: "param-bedrock-pk",
+      provider: "bedrock",

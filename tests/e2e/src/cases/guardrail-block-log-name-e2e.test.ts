@@ -60,3 +60,5 @@ describe("guardrail block log lines name the guardrail", () => {
       model_name: "gpt-4o-mini",
       provider_key_id: pk.id,
     });
+    const keyword = async (name: string, hook: string) => {
+      const g = await seed.createGuardrail(
