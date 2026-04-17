@@ -151,3 +151,5 @@ describe("jwt auth e2e: shared-secret (HMAC) trust providers", () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();

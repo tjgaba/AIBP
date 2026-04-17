@@ -39,3 +39,6 @@ impl ErrorRedactor {
             .rules
             .iter()
             .position(|(n, _)| n.len() < needle.len())
+            .unwrap_or(self.rules.len());
+        self.rules.insert(at, (needle, replacement));
+    }
