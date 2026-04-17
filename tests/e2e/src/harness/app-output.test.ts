@@ -31,3 +31,4 @@ test("startup assertions retain an error between long logs and a backtrace", asy
     process.exit(1);
   `);
   await expect(spawnApp({ resourcesFile: '_format_version: "1"\n' })).rejects.toThrow(/unsupported variable.*request_id/);
+});
