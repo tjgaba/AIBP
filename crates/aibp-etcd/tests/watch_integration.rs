@@ -87,3 +87,5 @@ async fn watch_stream_delivers_events_after_put() {
 
     // Cleanup
     writer
+        .delete(test_key.as_bytes(), None)
+        .await

@@ -56,3 +56,7 @@ describe("guardrail block log lines name the guardrail", () => {
     });
     const model = await seed.createModel({
       display_name: "block-log-chat",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });

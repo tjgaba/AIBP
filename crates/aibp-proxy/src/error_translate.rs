@@ -107,3 +107,5 @@ fn generic(message: &str) -> ErrorBody {
         param: None,
         code: None,
         budget: None,
+        policy: None,
+    }
