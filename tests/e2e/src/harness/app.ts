@@ -220,3 +220,7 @@ export interface SpawnedApp {
   adminKey: string;
   etcdPrefix: string;
   /**
+   * Dedicated metrics listener URL — the only Prometheus scrape surface.
+   * The port is reserved even when `prometheus: false` (nothing listens
+   * there in that case).
+   */
