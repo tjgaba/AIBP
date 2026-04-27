@@ -55,3 +55,4 @@ describe("cache hit runs output guardrails (#448)", () => {
       applies_to: "all",
     });
     await seed.createApiKey({ key_hash: HASH, allowed_models: ["cache-gr"] });
+    const proxy = new ProxyClient(app.proxyUrl, CALLER);

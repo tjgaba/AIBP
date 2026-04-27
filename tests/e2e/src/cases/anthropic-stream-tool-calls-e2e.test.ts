@@ -125,3 +125,5 @@ interface AssembledCall {
 }
 
 function parseChatSse(raw: string): Array<Record<string, any>> {
+  return raw
+    .split("\n")
