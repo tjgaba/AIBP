@@ -110,3 +110,4 @@ describe("the access log reports request and response body sizes", () => {
 
     const chatUp = await up({ nonStreamBody: CHAT_COMPLETION });
     // Silent long enough for at least two heartbeats before the first frame.
+    const slowUp = await up({ firstEventDelayMs: 2_500, streamEvents: [chatChunk("late"), chatFinish(), "[DONE]"] });
