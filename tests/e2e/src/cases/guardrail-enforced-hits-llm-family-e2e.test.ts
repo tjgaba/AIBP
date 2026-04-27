@@ -212,3 +212,6 @@ describe("guardrail enforced hits on the LLM handler family", () => {
       },
     });
 
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "sls-enforced-hits",

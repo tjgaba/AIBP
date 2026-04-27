@@ -83,3 +83,6 @@ function responsesBody(text: string) {
     usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 },
   };
 }
+
+async function postJson(app: SpawnedApp, path: string, body: unknown): Promise<Response> {
+  const res = await fetch(`${app.proxyUrl}${path}`, {
