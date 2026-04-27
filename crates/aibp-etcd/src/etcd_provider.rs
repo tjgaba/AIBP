@@ -272,3 +272,5 @@ impl ConfigProvider for EtcdConfigProvider {
         let prefix = self.prefix.as_bytes().to_vec();
         let resp = self
             .client
+            .call(self.request_timeout, move |client| {
+                let prefix = prefix.clone();

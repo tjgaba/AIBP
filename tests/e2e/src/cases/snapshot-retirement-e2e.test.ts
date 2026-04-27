@@ -41,3 +41,7 @@ test("configuration replacement preserves held requests and accepts cancellation
       secret: "sk-mock", api_base: `http://127.0.0.1:${address.port}/v1`,
     }));
     const putModel = (revision: number) => etcd.put(`${prefix}/models/${modelId}`, JSON.stringify({
+      display_name: `held-model-${revision}`, provider: "openai",
+      model_name: "gpt-4o-mini", provider_key_id: provider,
+    }));
+    const secret = `sk-retire-${randomUUID()}`;

@@ -19,3 +19,4 @@ pub async fn list_passthrough_routes(
     let entries = state.store.list_passthrough_routes().await?;
     Ok(Json(entries))
 }
+
