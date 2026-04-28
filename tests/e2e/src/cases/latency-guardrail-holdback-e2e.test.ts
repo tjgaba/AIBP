@@ -95,3 +95,4 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
       res.statusCode = 200;
       res.end("{}");
     });
+  });

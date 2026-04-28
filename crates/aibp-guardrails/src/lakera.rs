@@ -235,3 +235,4 @@ impl LakeraGuardrail {
         role: &'static str,
         texts: &[String],
         fail_open: bool,
+    ) -> SegmentsOutcome {
