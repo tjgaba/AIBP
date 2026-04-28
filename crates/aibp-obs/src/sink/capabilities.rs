@@ -59,3 +59,5 @@ pub enum BatchUnit {
     /// Bound by whichever limit is hit first.
     Both,
 }
+
+/// Identifies one ordered delivery channel for a sink.
