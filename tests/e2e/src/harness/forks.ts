@@ -31,3 +31,23 @@ export function configuredEtcdEndpoints(): string[] {
  *
  * AIBP_E2E_MAX_FORKS can only LOWER the result. Letting it raise past
  * the endpoint count would put two gateways' watch sets on one cluster
+ * — #157 exactly — while vitest.config.ts advertises the opposite as a
+ * guarantee, so the knob is clamped by the same bound everything else
+ * is.
+ */
+export function forkBudget(): number {
+  const endpoints = configuredEtcdEndpoints().length;
+  const cores = availableParallelism();
+  const derived = Math.min(
+    endpoints > 0 ? endpoints : 2,
+    RANGE_SLOTS,
+    // The floor of 2 belongs to the UNCONFIGURED case only — it is the
+    // historical value, not a claim about the hardware. With a list
+    // present the core count is honoured literally, so a one-core host
+    // runs one fork rather than two gateways on one core.
+    endpoints > 0 ? cores : Math.max(2, cores),
+  );
+  const override = Number(process.env.AIBP_E2E_MAX_FORKS);
+  if (Number.isInteger(override) && override >= 1) return Math.min(override, derived);
+  return derived;
+}
