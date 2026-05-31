@@ -53,3 +53,53 @@ describe("mcp cleartext credential warning e2e", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startMcpUpstream("alpha");
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    // Credentialed (bearer) server over plain http — the harness upstream
+    // ignores auth headers, so calls succeed while the credential is the
+    // warning's subject.
+    await seed.update("mcp_servers", randomUUID(), {
+      display_name: "alpha",
+      url: upstream.url,
+      enabled: true,
+      auth_type: "bearer",
+      secret: "warn-e2e-token",
+    });
+    await seed.createApiKey({
+      key_hash: sha256(KEY),
+      allowed_models: [],
+      mcp_access: { allow: ["*"] },
+    });
+
+    await waitConfigPropagation(async () => (await initialize()) === 200);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("warns once about the cleartext credential and keeps serving", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+
+    // The propagation probe already drove at least one request through the
+    // gateway; poll for the line rather than racing the stderr pipe.
+    await waitConfigPropagation(async () => warnCount() >= 1);
+    expect(warnCount()).toBe(1);
+    expect(app.output()).toContain("alpha");
+
+    // …and it stays at one across further requests (per-process dedup),
+    // while the endpoint keeps answering — a warning, not a rejection. The
+    // short settle lets any (buggy) extra warn line reach the pipe buffer
+    // before the count is read, so a dedup regression can actually fail
+    // this assertion.
+    expect(await initialize()).toBe(200);
+    expect(await initialize()).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(warnCount()).toBe(1);
+  });
+});
