@@ -149,3 +149,322 @@ pub fn resolve(spec: &AwsAuthSpec) -> AwsAuth {
             if let Some(provider) = providers.get(spec) {
                 return AwsAuth::SigV4(provider.clone());
             }
+            if providers.len() >= MAX_PROVIDERS {
+                providers.clear();
+            }
+            let provider = SharedCredentialsProvider::new(RefreshingCredentials {
+                spec: spec.clone(),
+                cached: tokio::sync::Mutex::new(None),
+                sdk_config: tokio::sync::OnceCell::new(),
+            });
+            providers.insert(spec.clone(), provider.clone());
+            AwsAuth::SigV4(provider)
+        }
+    }
+}
+
+/// Fetches credentials for the default chain and for AssumeRole, and keeps
+/// them until [`EXPIRY_MARGIN`] before they expire.
+struct RefreshingCredentials {
+    spec: AwsAuthSpec,
+    /// The last credentials fetched, and when.
+    cached: tokio::sync::Mutex<Option<(Credentials, SystemTime)>>,
+    sdk_config: tokio::sync::OnceCell<SdkConfig>,
+}
+
+impl std::fmt::Debug for RefreshingCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefreshingCredentials")
+            .field("spec", &self.spec)
+            .finish()
+    }
+}
+
+impl ProvideCredentials for RefreshingCredentials {
+    fn provide_credentials<'a>(&'a self) -> future::ProvideCredentials<'a>
+    where
+        Self: 'a,
+    {
+        future::ProvideCredentials::new(self.credentials())
+    }
+}
+
+impl RefreshingCredentials {
+    async fn credentials(&self) -> Result<Credentials, CredentialsError> {
+        let mut cached = self.cached.lock().await;
+        let now = SystemTime::now();
+        if let Some((c, fetched_at)) = cached.as_ref() {
+            let fresh = match c.expiry() {
+                Some(exp) => exp > now + EXPIRY_MARGIN,
+                None => now < *fetched_at + UNEXPIRING_REFRESH,
+            };
+            if fresh {
+                return Ok(c.clone());
+            }
+        }
+        let fetched = tokio::time::timeout(FETCH_TIMEOUT, self.fetch())
+            .await
+            .unwrap_or_else(|_| Err(CredentialsError::provider_timed_out(FETCH_TIMEOUT)));
+        match fetched {
+            Ok(c) => {
+                *cached = Some((c.clone(), now));
+                Ok(c)
+            }
+            Err(e) => {
+                tracing::warn!(
+                    auth_type = self.spec.mode_name(),
+                    role_arn = self.spec.assume_role.as_ref().map(|r| r.role_arn.as_str()),
+                    region = %self.spec.region,
+                    error = %aws_smithy_types::error::display::DisplayErrorContext(&e),
+                    "could not obtain AWS credentials"
+                );
+                // A refresh that fails inside the margin keeps serving the
+                // credentials it was meant to replace until they expire.
+                match cached.as_ref() {
+                    Some((c, _)) if c.expiry().is_none_or(|exp| exp > now) => Ok(c.clone()),
+                    _ => Err(e),
+                }
+            }
+        }
+    }
+
+    /// The SDK configuration the gateway's AWS environment describes:
+    /// the default credential chain, and the STS endpoint
+    /// (`AWS_ENDPOINT_URL_STS` / `AWS_ENDPOINT_URL` when set).
+    async fn sdk_config(&self) -> &SdkConfig {
+        self.sdk_config
+            .get_or_init(|| async {
+                let mut timeouts = aws_smithy_types::timeout::TimeoutConfig::builder();
+                match crate::upstream_http::config().connect_timeout {
+                    Some(d) => timeouts = timeouts.connect_timeout(d),
+                    None => timeouts = timeouts.disable_connect_timeout(),
+                }
+                let region = Region::new(self.spec.region.clone());
+                // The chain reaches its own credential endpoints directly
+                // and everything else — its STS calls included — through
+                // the proxy environment; its instance-metadata client is
+                // never proxied, wherever aws-config resolves the endpoint
+                // (the default, the IPv6 endpoint mode, or a configured
+                // one). Building the chain here, rather than letting the
+                // loader do it, is what lets it take that client, so the
+                // FIPS / dual-stack settings the loader would have read for
+                // it are read here the same way.
+                let imds = aws_config::imds::Client::builder()
+                    .configure(&ProviderConfig::default().with_http_client(
+                        crate::upstream_tls::aws_credential_endpoint_http_client(),
+                    ))
+                    .build();
+                let conf = ProviderConfig::default()
+                    .with_http_client(crate::upstream_tls::aws_credential_chain_http_client());
+                let use_fips = use_fips::use_fips_provider(&conf).await;
+                let use_dual_stack = use_dual_stack::use_dual_stack_provider(&conf).await;
+                let conf = conf
+                    .with_use_fips(use_fips)
+                    .with_use_dual_stack(use_dual_stack);
+                // A profile's `credential_source = Ec2InstanceMetadata`
+                // builds an instance-metadata provider of its own; this
+                // one replaces it so that call is direct too.
+                let profile_imds =
+                    aws_config::imds::credentials::ImdsCredentialsProvider::builder()
+                        .imds_client(imds.clone())
+                        .configure(&conf)
+                        .build();
+                let chain = DefaultCredentialsChain::builder()
+                    .configure(conf)
+                    .region(region.clone())
+                    .imds_client(imds)
+                    .with_custom_credential_source("Ec2InstanceMetadata", profile_imds)
+                    .build()
+                    .await;
+                aws_config::defaults(BehaviorVersion::latest())
+                    .region(region)
+                    .http_client(crate::upstream_tls::aws_http_client())
+                    .credentials_provider(chain)
+                    .timeout_config(timeouts.build())
+                    .load()
+                    .await
+            })
+            .await
+    }
+
+    async fn fetch(&self) -> Result<Credentials, CredentialsError> {
+        let base = match &self.spec.mode {
+            AwsAuthMode::AccessKey {
+                access_key_id,
+                secret_access_key,
+                session_token,
+            } => Credentials::new(
+                access_key_id,
+                secret_access_key,
+                session_token.clone(),
+                None,
+                PROVIDER_NAME,
+            ),
+            AwsAuthMode::DefaultChain => {
+                let chain = self
+                    .sdk_config()
+                    .await
+                    .credentials_provider()
+                    .ok_or_else(|| {
+                        CredentialsError::not_loaded(
+                            "the default AWS credential chain is unavailable",
+                        )
+                    })?;
+                chain.provide_credentials().await?
+            }
+            AwsAuthMode::ApiKey(_) => {
+                return Err(CredentialsError::invalid_configuration(
+                    "a Bedrock API key does not sign requests",
+                ))
+            }
+        };
+        let Some(role) = &self.spec.assume_role else {
+            return Ok(base);
+        };
+        let sts_conf = aws_sdk_sts::config::Builder::from(self.sdk_config().await)
+            .credentials_provider(SharedCredentialsProvider::new(base.clone()))
+            .build();
+        let sts = aws_sdk_sts::Client::from_conf(sts_conf);
+        if self.already_is_role(&sts, &role.role_arn).await {
+            tracing::debug!(
+                role_arn = %role.role_arn,
+                "the current AWS identity already is the configured role; using its credentials"
+            );
+            return Ok(base);
+        }
+        let session_name = role.role_session_name.clone().unwrap_or_else(|| {
+            let secs = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default();
+            format!("aibp-session-{secs}")
+        });
+        let out = sts
+            .assume_role()
+            .role_arn(&role.role_arn)
+            .role_session_name(session_name)
+            .set_external_id(role.external_id.clone())
+            .send()
+            .await
+            .map_err(|e| {
+                let msg = format!(
+                    "sts:AssumeRole for {} failed: {}",
+                    role.role_arn,
+                    aws_sdk_sts::error::DisplayErrorContext(&e)
+                );
+                // A refusal (access denied, malformed role) is the
+                // configuration's to fix; anything else may pass.
+                let status = e.raw_response().map(|r| r.status().as_u16());
+                let throttled = e.as_service_error().and_then(|s| {
+                    use aws_sdk_sts::error::ProvideErrorMetadata as _;
+                    s.code().map(|c| c.contains("Throttl"))
+                }) == Some(true);
+                match status {
+                    Some(400..=499) if !throttled => CredentialsError::invalid_configuration(msg),
+                    _ => CredentialsError::provider_error(msg),
+                }
+            })?;
+        let c = out.credentials().ok_or_else(|| {
+            CredentialsError::unhandled("sts:AssumeRole answered without credentials")
+        })?;
+        let expiry = SystemTime::try_from(*c.expiration()).map_err(|_| {
+            CredentialsError::unhandled("sts:AssumeRole answered with an unusable expiration")
+        })?;
+        Ok(Credentials::new(
+            c.access_key_id(),
+            c.secret_access_key(),
+            Some(c.session_token().to_string()),
+            Some(expiry),
+            PROVIDER_NAME,
+        ))
+    }
+
+    /// Whether the base credentials already are `role_arn`, in which case
+    /// there is nothing to assume — a role is often not trusted to assume
+    /// itself. Under web identity (IRSA) the role is named in the
+    /// environment (unless environment access keys, which the chain
+    /// prefers, are set); otherwise `sts:GetCallerIdentity` says who the
+    /// credentials belong to. Asked once per credential refresh. An
+    /// identity that cannot be determined is treated as a different one,
+    /// so the role is assumed.
+    async fn already_is_role(&self, sts: &aws_sdk_sts::Client, role_arn: &str) -> bool {
+        let Some(target) = role_identity(role_arn) else {
+            return false;
+        };
+        if self.spec.mode == AwsAuthMode::DefaultChain
+            && std::env::var_os("AWS_ACCESS_KEY_ID").is_none()
+        {
+            if let (Ok(web_role), Ok(_)) = (
+                std::env::var("AWS_ROLE_ARN"),
+                std::env::var("AWS_WEB_IDENTITY_TOKEN_FILE"),
+            ) {
+                return role_identity(&web_role) == Some(target);
+            }
+        }
+        match sts.get_caller_identity().send().await {
+            Ok(out) => out.arn().and_then(role_identity) == Some(target),
+            Err(e) => {
+                tracing::debug!(
+                    error = %aws_sdk_sts::error::DisplayErrorContext(&e),
+                    "sts:GetCallerIdentity failed; assuming the configured role"
+                );
+                false
+            }
+        }
+    }
+}
+
+/// `(partition, account, role name)` of an IAM role ARN
+/// (`arn:aws:iam::123:role/path/Name`) or an assumed-role session ARN
+/// (`arn:aws:sts::123:assumed-role/Name/session`).
+fn role_identity(arn: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = arn.splitn(6, ':');
+    if parts.next()? != "arn" {
+        return None;
+    }
+    let partition = parts.next()?;
+    let _service = parts.next()?;
+    let _region = parts.next()?;
+    let account = parts.next()?;
+    let resource = parts.next()?;
+    let name = if let Some(path) = resource.strip_prefix("role/") {
+        path.rsplit('/').next()?
+    } else {
+        resource.strip_prefix("assumed-role/")?.split('/').next()?
+    };
+    (!name.is_empty()).then_some((partition, account, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_and_assumed_role_arns_name_the_same_identity() {
+        assert_eq!(
+            role_identity("arn:aws:iam::123456789012:role/team/Bedrock"),
+            Some(("aws", "123456789012", "Bedrock"))
+        );
+        assert_eq!(
+            role_identity("arn:aws:sts::123456789012:assumed-role/Bedrock/aibp-session-1"),
+            Some(("aws", "123456789012", "Bedrock"))
+        );
+        assert_eq!(role_identity("arn:aws:iam::123456789012:user/alice"), None);
+        assert_eq!(role_identity("not-an-arn"), None);
+    }
+
+    #[test]
+    fn debug_never_prints_secrets() {
+        let spec = AwsAuthSpec {
+            mode: AwsAuthMode::AccessKey {
+                access_key_id: "AKIA-visible-id".into(),
+                secret_access_key: "very-secret-value".into(),
+                session_token: Some("very-secret-token".into()),
+            },
+            assume_role: None,
+            region: "us-east-1".into(),
+        };
+        let printed = format!("{spec:?}");
+        assert!(!printed.contains("very-secret"), "{printed}");
+    }
+}

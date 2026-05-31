@@ -1477,3 +1477,7913 @@ pub fn translate_openai_tools_to_anthropic(
             if let Some(strict) = function.get("strict").filter(|v| !v.is_null()) {
                 anthropic_tool.insert("strict".into(), strict.clone());
             }
+            // OpenAI's `parameters` (JSON Schema) maps to Anthropic's
+            // `input_schema` verbatim — both are JSON Schema.
+            if let Some(params) = function.get("parameters") {
+                anthropic_tool.insert("input_schema".into(), params.clone());
+            }
+            // Anthropic tools accept a `cache_control` prompt-cache
+            // marker on the tool entry
+            // (<https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching>).
+            // OpenAI-shape callers attach it at the tool's top level or
+            // inside `function`; forward either spelling — tool
+            // definitions sit first in the prompt-cache prefix
+            // hierarchy, so a stripped marker silently disables the
+            // caller's whole caching strategy (AIBP-Cloud#1110 Gap A).
+            if let Some(cc) = t
+                .get("cache_control")
+                .or_else(|| function.get("cache_control"))
+            {
+                anthropic_tool.insert("cache_control".into(), cc.clone());
+            }
+            Some(serde_json::Value::Object(anthropic_tool))
+        })
+        .collect();
+    if translated.is_empty() {
+        None
+    } else {
+        Some(translated)
+    }
+}
+
+/// Translate the caller's OpenAI-shape `tool_choice` to Anthropic's.
+///
+///   OpenAI                              Anthropic
+///   "auto"                          →   {"type":"auto"}
+///   "none"                          →   {"type":"none"}
+///   "required"                      →   {"type":"any"}    (Anthropic's name for "must call something")
+///   {type:"function",                   {"type":"tool",
+///    function:{name:"X"}}           →    "name":"X"}
+///
+/// `null` and the shapes naming something Claude cannot be offered — an
+/// `allowed_tools` subset, a `custom` tool — set no choice. Any other
+/// shape is not a valid OpenAI `tool_choice` and is refused, naming the
+/// field.
+pub fn translate_openai_tool_choice_to_anthropic(
+    v: serde_json::Value,
+) -> Result<Option<serde_json::Value>, BridgeError> {
+    let invalid = || {
+        BridgeError::InvalidRequest(
+            "tool_choice must be \"none\", \"auto\", \"required\" or a \
+             {\"type\": \"function\", \"function\": {\"name\": …}} object"
+                .into(),
+        )
+    };
+    match v {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::String(s) => match s.as_str() {
+            "auto" | "none" => Ok(Some(serde_json::json!({"type": s}))),
+            "required" => Ok(Some(serde_json::json!({"type": "any"}))),
+            _ => Err(invalid()),
+        },
+        serde_json::Value::Object(o) => match o.get("type").and_then(|t| t.as_str()) {
+            Some("function") => {
+                let name = o
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                    .filter(|n| !n.is_empty())
+                    .ok_or_else(|| {
+                        BridgeError::InvalidRequest("tool_choice.function.name is required".into())
+                    })?;
+                Ok(Some(serde_json::json!({"type": "tool", "name": name})))
+            }
+            Some("allowed_tools" | "custom") => Ok(None),
+            _ => Err(invalid()),
+        },
+        _ => Err(invalid()),
+    }
+}
+
+/// Translate Anthropic-shape `tools` array into OpenAI's tools-spec shape.
+///
+///   Anthropic                                 OpenAI
+///   {name,                                    {type: "function",
+///    description,                              function: {name, description,
+///    input_schema}                                        parameters}}
+///
+/// Returns `None` when the input isn't an array or when no entries
+/// translated — keeping the field absent from the outbound request.
+pub fn translate_anthropic_tools_to_openai(tools: serde_json::Value) -> Option<serde_json::Value> {
+    anthropic_tools_to_openai(tools, CacheMarkers::Drop)
+}
+
+fn anthropic_tools_to_openai(
+    tools: serde_json::Value,
+    markers: CacheMarkers,
+) -> Option<serde_json::Value> {
+    let arr = tools.as_array()?;
+    let translated: Vec<serde_json::Value> = arr
+        .iter()
+        .filter_map(|t| {
+            if t.get("type")
+                .and_then(|v| v.as_str())
+                .is_some_and(is_anthropic_server_tool)
+            {
+                return None;
+            }
+            let name = t.get("name")?.as_str()?;
+            let mut function = serde_json::Map::new();
+            function.insert("name".into(), name.into());
+            if let Some(desc) = t.get("description") {
+                function.insert("description".into(), desc.clone());
+            }
+            if let Some(schema) = t.get("input_schema") {
+                function.insert("parameters".into(), schema.clone());
+            }
+            if let Some(strict) = t.get("strict").filter(|v| !v.is_null()) {
+                function.insert("strict".into(), strict.clone());
+            }
+            Some(with_marker_of(
+                serde_json::json!({
+                    "type": "function",
+                    "function": serde_json::Value::Object(function),
+                }),
+                t,
+                markers,
+            ))
+        })
+        .collect();
+    if translated.is_empty() {
+        None
+    } else {
+        Some(serde_json::Value::Array(translated))
+    }
+}
+
+/// An Anthropic server tool: Anthropic runs it itself, so no other upstream
+/// can — offering one there as a function the model may call would invent
+/// a tool nobody executes. Anthropic's client tools (`bash_*`,
+/// `text_editor_*`, `computer_*`, `memory_*`) are executed by the caller
+/// and are not in this list.
+fn is_anthropic_server_tool(tool_type: &str) -> bool {
+    const SERVER_TOOL_PREFIXES: &[&str] = &[
+        "web_search_",
+        "web_fetch_",
+        "code_execution_",
+        "tool_search_tool_",
+    ];
+    SERVER_TOOL_PREFIXES
+        .iter()
+        .any(|prefix| tool_type.starts_with(prefix))
+}
+
+/// Translate Anthropic-shape `tool_choice` to OpenAI's.
+///
+///   Anthropic                              OpenAI
+///   {"type":"auto"}                    →   "auto"
+///   {"type":"none"}                    →   "none"  (Anthropic doesn't officially
+///                                          document this but clients may send it)
+///   {"type":"any"}                     →   "required"
+///   {"type":"tool", "name":"X"}        →   {type:"function", function:{name:"X"}}
+///
+/// Returns `None` for unrecognised shapes.
+pub fn translate_anthropic_tool_choice_to_openai(
+    v: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let obj = v.as_object()?;
+    let typ = obj.get("type").and_then(|t| t.as_str())?;
+    match typ {
+        "auto" | "none" => Some(serde_json::Value::String(typ.to_string())),
+        "any" => Some(serde_json::Value::String("required".to_string())),
+        "tool" => {
+            let name = obj.get("name").and_then(|n| n.as_str())?;
+            Some(serde_json::json!({
+                "type": "function",
+                "function": {"name": name}
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// Rewrite `extra` (as filled by [`parse_inbound_request`], i.e. raw
+/// Anthropic `/v1/messages` top-level fields) into the OpenAI chat shape
+/// that non-Anthropic bridges expect. Whitelist-translate what maps
+/// cleanly; drop everything else — Anthropic-only fields flattened onto
+/// an OpenAI-compatible upstream request are rejected as unknown
+/// parameters, e.g. 400 "Unknown parameter: 'context_management'"
+/// (AIBP-Cloud#953). Mirrors the `/v1/responses` bridge's
+/// whitelist-and-drop policy (#825) in the opposite direction.
+///
+/// Translations (matching LiteLLM's Anthropic→OpenAI adapter):
+///   tools / tool_choice                → OpenAI shapes (existing helpers)
+///   tool_choice.disable_parallel_tool_use → parallel_tool_calls
+///   stop_sequences                     → stop
+///   metadata.user_id                   → user
+///   thinking / output_config.effort    → reasoning_effort
+///   output_format / output_config.format → response_format
+///
+/// `thinking` and `output_config` are resolved together after the loop:
+/// both encode the same OpenAI knob, so neither can be translated by
+/// looking at one key in isolation (AIBP-Cloud#1474).
+///
+/// `mapped_effort` reports what the target model's effort mapping did to
+/// the request before it got here, so a mapping that removed the effort
+/// is not undone by resolving `thinking` into one.
+///
+/// Returns whether it set a strict `response_format` schema of its own —
+/// see [`aibp_gateway::ChatFormat::gateway_strict_schema`].
+pub fn translate_extras_to_openai_shape(
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+    mapped_effort: MappedEffort,
+) -> bool {
+    translate_extras_to_openai_shape_with(extra, mapped_effort, CacheMarkers::Drop)
+}
+
+/// [`translate_extras_to_openai_shape`] that, under [`CacheMarkers::Keep`],
+/// carries a tool definition's `cache_control` marker onto the translated
+/// `{type:"function"}` tool entry.
+pub fn translate_extras_to_openai_shape_with(
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+    mapped_effort: MappedEffort,
+    markers: CacheMarkers,
+) -> bool {
+    let anthropic = std::mem::take(extra);
+    let mut thinking = None;
+    let mut output_config = None;
+    let mut output_format = None;
+    let mut serial_tool_calls = false;
+    for (key, value) in anthropic {
+        match key.as_str() {
+            "tools" => {
+                if let Some(translated) = anthropic_tools_to_openai(value, markers) {
+                    extra.insert("tools".to_string(), translated);
+                }
+            }
+            "tool_choice" => {
+                serial_tool_calls = value
+                    .get("disable_parallel_tool_use")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if let Some(translated) = translate_anthropic_tool_choice_to_openai(value) {
+                    extra.insert("tool_choice".to_string(), translated);
+                }
+            }
+            "stop_sequences" => {
+                extra.insert("stop".to_string(), value);
+            }
+            "metadata" => {
+                if let Some(user_id) = value.get("user_id").and_then(|v| v.as_str()) {
+                    extra.insert("user".to_string(), user_id.into());
+                }
+            }
+            "thinking" => thinking = Some(value),
+            "output_config" => output_config = Some(value),
+            "output_format" => output_format = Some(value),
+            _ => {
+                tracing::debug!(
+                    field = %key,
+                    "dropping Anthropic-only request field on cross-provider dispatch"
+                );
+            }
+        }
+    }
+
+    // An OpenAI-compatible upstream rejects `tool_choice` that arrives
+    // without `tools` ("'tool_choice' is only allowed when 'tools' are
+    // specified"), so a caller-supplied choice is dropped whenever no
+    // tool survived translation — an empty list, or one holding only
+    // entries this bridge cannot express (AIBP-Cloud#1614).
+    if !extra.contains_key("tools") && extra.remove("tool_choice").is_some() {
+        tracing::debug!("dropping tool_choice: no tool survived translation to OpenAI shape");
+    }
+
+    // Anthropic carries "one tool call at a time" inside `tool_choice`;
+    // chat carries it as its own boolean. It travels under the same
+    // condition as `tool_choice` itself, and skips a `none` choice for
+    // the same reason the forward direction does.
+    if serial_tool_calls
+        && extra.contains_key("tools")
+        && extra.get("tool_choice").and_then(|c| c.as_str()) != Some("none")
+    {
+        extra.insert("parallel_tool_calls".to_string(), false.into());
+    }
+
+    if let Some(effort) =
+        reasoning_effort_for(thinking.as_ref(), output_config.as_ref(), mapped_effort)
+    {
+        extra.insert("reasoning_effort".to_string(), effort);
+    }
+
+    // Anthropic carries a structured-output schema either at the legacy
+    // top-level `output_format` or, since Structured Outputs, at
+    // `output_config.format`. The legacy field wins when both are set,
+    // matching LiteLLM.
+    let format = output_format
+        .or_else(|| output_config.and_then(|c| c.get("format").cloned()))
+        .and_then(anthropic_output_format_to_response_format);
+    let strict_schema = format.is_some();
+    if let Some(response_format) = format {
+        extra.insert("response_format".to_string(), response_format);
+    }
+    strict_schema
+}
+
+/// Resolve the OpenAI `reasoning_effort` a request's Anthropic thinking
+/// controls ask for. Precedence, highest first:
+///
+/// 1. `thinking.type = "disabled"` → `none`. An explicit opt-out is a
+///    stronger instruction than a depth tier, so a stray
+///    `output_config.effort` does not override it (LiteLLM resolves
+///    this pair the same way).
+/// 2. `output_config.effort` → forwarded verbatim. This is Anthropic's
+///    current effort control and the only one Opus 4.7 and later accept.
+/// 3. An effort mapping that removed the request's effort
+///    ([`MappedEffort::Removed`]) → none. The operator asked
+///    for no effort field, and deriving one from `thinking` would put
+///    back exactly what was removed. Rule 1 still outranks this: an
+///    explicit client opt-out is not the operator's to overrule.
+/// 4. `thinking.type = "enabled"` → bucketed from `budget_tokens`.
+///    Deprecated on Opus 4.6 and rejected outright from 4.7, kept for
+///    clients still sending it.
+/// 5. `thinking.type = "adaptive"` with no effort → `high`, which is
+///    what Anthropic itself applies when `output_config.effort` is
+///    omitted.
+///
+/// Tiers are forwarded as written: `max` and `xhigh` reach an upstream
+/// that may not accept them and are rejected there, which is the
+/// intended outcome — silently degrading a tier the caller chose is the
+/// failure this resolution order exists to prevent.
+fn reasoning_effort_for(
+    thinking: Option<&serde_json::Value>,
+    output_config: Option<&serde_json::Value>,
+    mapped_effort: MappedEffort,
+) -> Option<serde_json::Value> {
+    let thinking_type = thinking
+        .and_then(|t| t.get("type"))
+        .and_then(|t| t.as_str());
+    if thinking_type == Some("disabled") {
+        return Some("none".into());
+    }
+    let declared = output_config
+        .and_then(|c| c.get("effort"))
+        .and_then(|e| e.as_str());
+    if let Some(effort) = declared {
+        return Some(effort.into());
+    }
+    if mapped_effort == MappedEffort::Removed {
+        return None;
+    }
+    reasoning_effort_from_thinking(thinking?).map(Into::into)
+}
+
+/// Bucket an Anthropic `thinking` block into an OpenAI `reasoning_effort`
+/// label. `budget_tokens` thresholds match LiteLLM's
+/// `reasoning_effort_from_thinking_budget` (≥ 4096 → high, ≥ 2048 →
+/// medium, ≥ 1024 → low, below → minimal). `adaptive` carries no budget;
+/// it resolves to Anthropic's own default tier, and callers who want a
+/// different one send `output_config.effort` (see [`reasoning_effort_for`]).
+fn reasoning_effort_from_thinking(thinking: &serde_json::Value) -> Option<&'static str> {
+    match thinking.get("type").and_then(|t| t.as_str())? {
+        "enabled" => {
+            let budget = thinking
+                .get("budget_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            Some(match budget {
+                b if b >= 4096 => "high",
+                b if b >= 2048 => "medium",
+                b if b >= 1024 => "low",
+                _ => "minimal",
+            })
+        }
+        "adaptive" => Some(ANTHROPIC_DEFAULT_EFFORT),
+        _ => None,
+    }
+}
+
+/// The tier Anthropic applies when a request omits `output_config.effort`.
+const ANTHROPIC_DEFAULT_EFFORT: &str = "high";
+
+/// Translate an Anthropic structured-output block —
+/// `{"type": "json_schema", "schema": {…}}` — into the OpenAI
+/// `response_format` shape. Anthropic's structured outputs are
+/// constrained-decoded, so the OpenAI side is emitted with
+/// `strict: true` to keep that guarantee rather than degrading it to a
+/// best-effort hint.
+///
+/// The schema itself is carried **verbatim**. Strict mode's requirement
+/// that every declared property be listed in `required` is applied by
+/// the OpenAI request builder, at the edge where `strict: true` actually
+/// goes on the wire — doing it here would rewrite the caller's schema
+/// for every downstream, and this translation also feeds the Anthropic
+/// and Bedrock edges, where an optional property must stay optional.
+/// Returns `None` for any other shape, which is then dropped.
+fn anthropic_output_format_to_response_format(
+    output_format: serde_json::Value,
+) -> Option<serde_json::Value> {
+    if output_format.get("type").and_then(|t| t.as_str())? != "json_schema" {
+        return None;
+    }
+    let schema = output_format.get("schema")?.clone();
+    if schema.is_null() {
+        return None;
+    }
+    Some(serde_json::json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "structured_output",
+            "schema": schema,
+            "strict": true,
+        }
+    }))
+}
+
+/// Non-streaming response shape from `/v1/messages`.
+#[derive(Debug, Deserialize)]
+pub struct AnthropicResponse {
+    pub id: String,
+    pub model: String,
+    #[serde(default)]
+    pub content: Vec<AnthropicResponseBlock>,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+    #[serde(default)]
+    pub usage: Option<AnthropicUsage>,
+}
+
+/// The tier an Anthropic usage object's raw `speed` / `service_tier`
+/// report. Both are kept as raw values so a non-string in either cannot fail
+/// the whole decode.
+fn usage_service_tier(
+    speed: &Option<serde_json::Value>,
+    service_tier: &Option<serde_json::Value>,
+) -> Option<ServiceTier> {
+    fn s(v: &Option<serde_json::Value>) -> Option<&str> {
+        v.as_ref().and_then(serde_json::Value::as_str)
+    }
+    ServiceTier::native(aibp_gateway::chat::anthropic_service_tier(
+        s(speed),
+        s(service_tier),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+pub enum AnthropicResponseBlock {
+    #[serde(rename = "text")]
+    Text { text: String },
+    /// Anthropic's `tool_use` content block. The model is asking to
+    /// invoke a tool: `id` is the call id, `name` is the tool name,
+    /// and `input` is a JSON object with the tool's arguments. Per
+    /// docs §6 outbound-axis table ("tool_use ↔ tool_calls"), the
+    /// gateway translates this into OpenAI's `tool_calls` shape on
+    /// the response so OpenAI-SDK callers (and every agent framework
+    /// built on that shape) work transparently against Anthropic
+    /// upstreams.
+    /// <https://docs.anthropic.com/en/api/messages#example-of-tool-use>
+    #[serde(rename = "tool_use")]
+    ToolUse {
+        id: String,
+        name: String,
+        #[serde(default)]
+        input: serde_json::Value,
+    },
+    /// Extended-thinking output. Its readable text surfaces as the
+    /// OpenAI-shape `message.reasoning_content`; the `signature` has no
+    /// slot on that wire and is not read.
+    /// <https://docs.anthropic.com/en/docs/build-with-claude/extended-thinking>
+    #[serde(rename = "thinking")]
+    Thinking {
+        #[serde(default)]
+        thinking: String,
+    },
+    /// Other content-block types (`redacted_thinking`, server-tool
+    /// blocks, future additions). Not surfaced; accepted so unknown
+    /// block types don't fail the whole response parse.
+    #[serde(other)]
+    Other,
+}
+
+// `#[serde(default)]` at the container level so a response missing any
+// token counter deserializes to 0 rather than failing the whole body
+// decode (same bug class as OpenAI usage, #474).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AnthropicUsage {
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+    /// Tokens written to the prompt cache (1.25× input rate). Optional
+    /// — present only on requests with cache_control segments.
+    #[serde(default)]
+    pub cache_creation_input_tokens: u32,
+    /// Tokens served from the prompt cache (0.10× input rate).
+    #[serde(default)]
+    pub cache_read_input_tokens: u32,
+    /// `cache_creation_input_tokens` split by cache lifetime.
+    #[serde(default)]
+    pub cache_creation: Option<serde_json::Value>,
+    #[serde(default)]
+    pub speed: Option<serde_json::Value>,
+    #[serde(default)]
+    pub service_tier: Option<serde_json::Value>,
+}
+
+pub fn response_into_chat_response(raw: AnthropicResponse) -> ChatResponse {
+    let mut saw_text_block = false;
+    let text = raw
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            AnthropicResponseBlock::Text { text } => {
+                saw_text_block = true;
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    // #395: when an Anthropic upstream returns only `tool_use` blocks
+    // (no text block at all), surface `content: null` on the OpenAI
+    // shape rather than `""` — same wire-shape parity fix as the OpenAI
+    // passthrough. An explicit empty text block (`text: ""`) is distinct
+    // and preserved as `Some("")`.
+    let content = saw_text_block.then_some(text);
+
+    // Translate Anthropic `tool_use` content blocks into OpenAI's
+    // `message.tool_calls` shape so OpenAI-SDK callers see a
+    // standard tool-call response. Field mapping per
+    // <https://docs.anthropic.com/en/api/messages> and
+    // <https://platform.openai.com/docs/api-reference/chat/object#chat-create-tool_calls>:
+    //
+    //   Anthropic                  OpenAI
+    //   id          (string)   →   tool_calls[].id
+    //   name        (string)   →   tool_calls[].function.name
+    //   input       (object)   →   tool_calls[].function.arguments  (JSON-encoded string)
+    //   (implicit)             →   tool_calls[].type: "function"
+    //
+    // `arguments` MUST be a JSON-encoded STRING in OpenAI's shape
+    // (not the parsed object) so SDK consumers round-trip via
+    // `JSON.parse(toolCall.function.arguments)`.
+    let tool_calls: Vec<serde_json::Value> = raw
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            AnthropicResponseBlock::ToolUse { id, name, input } => Some(serde_json::json!({
+                "id": id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    // OpenAI emits `"{}"` (empty object) for no-args
+                    // tool calls, not `"null"`. Normalise here so SDK
+                    // consumers doing `JSON.parse(args)` get an
+                    // object back even when Anthropic's `input`
+                    // field is absent / null.
+                    "arguments": match input {
+                        serde_json::Value::Null => "{}".to_string(),
+                        other => serde_json::to_string(other)
+                            .unwrap_or_else(|_| "{}".to_string()),
+                    },
+                },
+            })),
+            _ => None,
+        })
+        .collect();
+    let mut extra = serde_json::Map::new();
+    if !tool_calls.is_empty() {
+        extra.insert(
+            "tool_calls".to_string(),
+            serde_json::Value::Array(tool_calls),
+        );
+    }
+    let reasoning = raw
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            AnthropicResponseBlock::Thinking { thinking } if !thinking.is_empty() => {
+                Some(thinking.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !reasoning.is_empty() {
+        extra.insert(
+            "reasoning_content".to_string(),
+            serde_json::Value::String(reasoning),
+        );
+    }
+
+    let service_tier = raw
+        .usage
+        .as_ref()
+        .and_then(|u| usage_service_tier(&u.speed, &u.service_tier));
+    let usage = raw
+        .usage
+        .map(|u| {
+            // Anthropic bills cache_creation / cache_read as input classes
+            // *on top of* input_tokens, so `total_tokens` must fold them
+            // in — `input + output` alone under-counts (#906). Cache
+            // counters stay separate; Anthropic doesn't use OpenAI's
+            // cached-prompt / reasoning taxonomy (those default to 0).
+            UsageStats {
+                cache_creation_ttl: CacheCreationTtl::from_anthropic(u.cache_creation.as_ref()),
+                ..UsageStats::with_cache(
+                    u.input_tokens,
+                    u.output_tokens,
+                    u.cache_creation_input_tokens,
+                    u.cache_read_input_tokens,
+                )
+            }
+        })
+        .unwrap_or_default();
+
+    ChatResponse {
+        logprobs: None,
+        more_choices: Vec::new(),
+        id: raw.id,
+        model: raw.model,
+        message: ChatMessage {
+            role: Role::Assistant,
+            content,
+            content_blocks: None,
+            name: None,
+            tool_call_id: None,
+            extra,
+        },
+        finish_reason: map_stop_reason(raw.stop_reason.as_deref()),
+        usage,
+        service_tier,
+    }
+}
+
+/// Claude's `stop_reason` in OpenAI's `finish_reason` vocabulary, which
+/// has no slot for a raw Anthropic value. `pause_turn` (a server tool
+/// paused a long turn for the client to continue) ends this response
+/// normally; `model_context_window_exceeded` is the context-window form of
+/// running out of tokens.
+fn map_stop_reason(raw: Option<&str>) -> FinishReason {
+    match raw {
+        Some("end_turn") | Some("stop_sequence") | Some("pause_turn") | None => FinishReason::Stop,
+        Some("max_tokens") | Some("model_context_window_exceeded") => FinishReason::Length,
+        Some("tool_use") => FinishReason::ToolCalls,
+        Some("refusal") => FinishReason::ContentFilter,
+        Some(other) => FinishReason::Other(other.to_string()),
+    }
+}
+
+/// The Messages `stop_reason` a chat answer ends with. A content filter is
+/// Claude's `refusal`, and so is an answer the upstream marked as a
+/// refusal, unless it ran out of tokens first.
+fn anthropic_stop_reason(reason: &FinishReason, refused: bool) -> &'static str {
+    match reason {
+        FinishReason::Length => "max_tokens",
+        FinishReason::ContentFilter => "refusal",
+        _ if refused => "refusal",
+        FinishReason::ToolCalls => "tool_use",
+        FinishReason::Stop | FinishReason::Other(_) => "end_turn",
+    }
+}
+
+/// Streaming events from Anthropic. Only variants that can yield user-
+/// visible output or terminate the stream are modeled here; the rest are
+/// quietly dropped by the Bridge.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+pub enum AnthropicStreamEvent {
+    #[serde(rename = "message_start")]
+    MessageStart {
+        message: AnthropicStreamStartMessage,
+    },
+    /// Opens a content block. Read for `tool_use` blocks, the only frame
+    /// that carries a tool call's `id` and `name`. The block stays an
+    /// untyped value so a block this decoder doesn't understand can never
+    /// fail the stream.
+    #[serde(rename = "content_block_start")]
+    ContentBlockStart {
+        #[serde(default)]
+        index: Option<u64>,
+        #[serde(default)]
+        content_block: serde_json::Value,
+    },
+    /// Closes a content block. Read to give an argument-less tool call
+    /// the `"{}"` arguments the non-streaming path reports for it.
+    #[serde(rename = "content_block_stop")]
+    ContentBlockStop {
+        #[serde(default)]
+        index: Option<u64>,
+    },
+    #[serde(rename = "content_block_delta")]
+    ContentBlockDelta {
+        /// The content block the delta belongs to. Read only to tell one
+        /// thinking block from the next.
+        #[serde(default)]
+        index: Option<u64>,
+        delta: AnthropicStreamDelta,
+    },
+    #[serde(rename = "message_delta")]
+    MessageDelta {
+        delta: AnthropicStreamMessageDelta,
+        #[serde(default)]
+        usage: Option<AnthropicStreamUsage>,
+    },
+    #[serde(rename = "message_stop")]
+    MessageStop,
+    /// In-band error event — Anthropic reports mid-stream failures
+    /// (`overloaded_error`, `api_error`, …) as an `event: error` frame
+    /// inside the committed 200 stream instead of an HTTP status.
+    /// Without this variant the frame fell into [`Self::Other`] and was
+    /// silently swallowed: the connection then closed and the truncated
+    /// stream looked like a clean completion (AIBP-Cloud#1222).
+    #[serde(rename = "error")]
+    Error { error: AnthropicStreamErrorBody },
+    /// Catch-all for ping / unknown event types.
+    #[serde(other)]
+    Other,
+}
+
+/// A `tool_use` block opened by `content_block_start`: its id, its name,
+/// and its `input` when the frame already carries a non-empty one (Claude
+/// sends `{}` and streams the input as `input_json_delta` instead).
+fn stream_tool_use(block: &serde_json::Value) -> Option<(&str, &str, Option<String>)> {
+    if block.get("type")?.as_str()? != "tool_use" {
+        return None;
+    }
+    let field = |k| {
+        block
+            .get(k)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+    };
+    let input = block
+        .get("input")
+        .and_then(serde_json::Value::as_object)
+        .filter(|o| !o.is_empty())
+        .map(|o| serde_json::Value::Object(o.clone()).to_string());
+    Some((field("id"), field("name"), input))
+}
+
+/// Body of an in-band `event: error` frame:
+/// `{"type":"error","error":{"type":"overloaded_error","message":"…"}}`.
+#[derive(Debug, Deserialize)]
+pub struct AnthropicStreamErrorBody {
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// The HTTP status Anthropic documents for each error type — in-band
+/// stream errors carry only the type token, and this is the same
+/// mapping the HTTP (non-2xx) surface uses for those errors.
+/// Reference: <https://docs.anthropic.com/en/api/errors>.
+/// Unknown / absent types return `None`; the proxy treats a
+/// status-less in-band error as a transient upstream fault.
+pub fn anthropic_error_kind_status(kind: Option<&str>) -> Option<u16> {
+    match kind? {
+        "invalid_request_error" => Some(400),
+        "authentication_error" => Some(401),
+        "permission_error" => Some(403),
+        "not_found_error" => Some(404),
+        "request_too_large" => Some(413),
+        "rate_limit_error" => Some(429),
+        "api_error" => Some(500),
+        "overloaded_error" => Some(529),
+        _ => None,
+    }
+}
+
+/// The failure a 2xx Anthropic-wire body reports in place of a message
+/// (`{"type":"error","error":{...}}`), when its `error` reports one by the
+/// shared rule ([`aibp_gateway::in_band_error_reported`]). An error that
+/// names an Anthropic error type reads through that taxonomy; any other
+/// (an aggregator's `{"code":502,"message":…}`) through the generic probe.
+pub fn body_in_band_error(body: &serde_json::Value) -> Option<BridgeError> {
+    let error = body.get("error")?;
+    if !aibp_gateway::in_band_error_reported(error) {
+        return None;
+    }
+    if error.get("type").is_some_and(serde_json::Value::is_string) {
+        if let Ok(parsed) = serde_json::from_value::<AnthropicStreamErrorBody>(error.clone()) {
+            return Some(stream_error_into_bridge_error(&parsed));
+        }
+    }
+    aibp_gateway::capture_in_band_error_value(body, aibp_gateway::UpstreamWire::Anthropic)
+}
+
+/// Read a 2xx Anthropic-wire body and decode it as the success shape `T`,
+/// unless it reports a failure ([`body_in_band_error`]), which is returned
+/// instead.
+pub async fn decode_success_body<T: serde::de::DeserializeOwned>(
+    resp: reqwest::Response,
+) -> Result<T, BridgeError> {
+    let body = resp
+        .bytes()
+        .await
+        .map_err(|e| BridgeError::UpstreamDecode(e.to_string()))?;
+    if let Some(err) = aibp_gateway::in_band_error_body(&body)
+        .as_ref()
+        .and_then(body_in_band_error)
+    {
+        return Err(err);
+    }
+    serde_json::from_slice(&body).map_err(|e| BridgeError::UpstreamDecode(e.to_string()))
+}
+
+/// Convert an in-band `event: error` body into the typed
+/// [`BridgeError::UpstreamInBand`]. Shared by the Anthropic bridge and
+/// the Vertex Claude (`:streamRawPredict`) path — both speak the
+/// Anthropic Messages wire, so the Anthropic taxonomy applies to the
+/// envelope translation either way.
+pub fn stream_error_into_bridge_error(err: &AnthropicStreamErrorBody) -> BridgeError {
+    let cap = aibp_gateway::MAX_UPSTREAM_ERROR_MESSAGE_BYTES;
+    let status = anthropic_error_kind_status(err.kind.as_deref());
+    let kind = err
+        .kind
+        .as_deref()
+        .map(|k| aibp_gateway::truncate_lossy(k, cap));
+    let message = err
+        .message
+        .as_deref()
+        .map(|m| aibp_gateway::truncate_lossy(m, cap));
+    BridgeError::UpstreamInBand {
+        status,
+        message: message
+            .clone()
+            .unwrap_or_else(|| "upstream reported a stream error".to_string()),
+        parsed: Some(Box::new(aibp_gateway::UpstreamErrorView {
+            kind,
+            message,
+            code: None,
+            param: None,
+        })),
+        wire: aibp_gateway::UpstreamWire::Anthropic,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AnthropicStreamStartMessage {
+    pub id: String,
+    pub model: String,
+    /// `message_start` carries the prompt token count in `usage.input_tokens`.
+    /// Anthropic only sends it on this first event, so we must capture it here
+    /// or prompt tokens are lost for the whole stream (TPM/budget/telemetry).
+    #[serde(default)]
+    pub usage: Option<AnthropicStreamStartUsage>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AnthropicStreamStartUsage {
+    #[serde(default)]
+    pub input_tokens: Option<u32>,
+    /// Cache write / read counters ride on `message_start` alongside
+    /// `input_tokens` and are sent only there — capture them here or
+    /// they're lost for the whole stream on the cross-protocol bridge
+    /// path (#906).
+    #[serde(default)]
+    pub cache_creation_input_tokens: Option<u32>,
+    #[serde(default)]
+    pub cache_read_input_tokens: Option<u32>,
+    #[serde(default)]
+    pub cache_creation: Option<serde_json::Value>,
+    #[serde(default)]
+    pub speed: Option<serde_json::Value>,
+    #[serde(default)]
+    pub service_tier: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type")]
+pub enum AnthropicStreamDelta {
+    #[serde(rename = "text_delta")]
+    TextDelta { text: String },
+    /// Extended-thinking text, surfaced as `delta.reasoning_content`.
+    /// `signature_delta` stays in [`Self::Other`]: the OpenAI wire has no
+    /// slot for it.
+    #[serde(rename = "thinking_delta")]
+    ThinkingDelta { thinking: String },
+    /// A fragment of a `tool_use` block's JSON input.
+    #[serde(rename = "input_json_delta")]
+    InputJsonDelta {
+        #[serde(default)]
+        partial_json: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AnthropicStreamMessageDelta {
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AnthropicStreamUsage {
+    #[serde(default)]
+    pub output_tokens: Option<u32>,
+    /// Cumulative input/cache counts on the terminal `message_delta` —
+    /// newer Anthropic wire sends them there too, and for some relay
+    /// backends it is the ONLY frame that carries them (AIBP-Cloud#952:
+    /// `message_start` shipped no usable usage, so prompt tokens
+    /// recorded as 0).
+    #[serde(default)]
+    pub input_tokens: Option<u32>,
+    #[serde(default)]
+    pub cache_creation_input_tokens: Option<u32>,
+    #[serde(default)]
+    pub cache_read_input_tokens: Option<u32>,
+    #[serde(default)]
+    pub cache_creation: Option<serde_json::Value>,
+    #[serde(default)]
+    pub speed: Option<serde_json::Value>,
+    #[serde(default)]
+    pub service_tier: Option<serde_json::Value>,
+}
+
+/// Rolling state the Bridge carries across a stream so chunks can be
+/// tagged with the message id/model even though only the first event
+/// carries them.
+#[derive(Debug, Default)]
+pub struct StreamState {
+    pub id: String,
+    pub model: String,
+    /// Prompt tokens captured from `message_start`; folded into the usage
+    /// emitted on the terminal `message_delta` so the final `UsageStats`
+    /// carries both prompt and completion (and a correct total).
+    pub input_tokens: u32,
+    /// Cache write / read counters captured from `message_start`, carried
+    /// onto the terminal usage so the bridge doesn't drop them (#906).
+    pub cache_creation_tokens: u32,
+    pub cache_read_tokens: u32,
+    pub cache_creation_ttl: CacheCreationTtl,
+    /// The tier the last `message_start` / `message_delta` usage reported,
+    /// stamped on every chunk after it.
+    pub service_tier: Option<ServiceTier>,
+    /// Index of the last thinking block that produced text, and whether the
+    /// current delta opens a later one — whose text then starts on a new
+    /// line, as the non-streaming path joins blocks with `"\n"`.
+    last_thinking_block: Option<u64>,
+    thinking_block_changed: bool,
+    /// One entry per `tool_use` block in arrival order: its content-block
+    /// index and whether any argument text arrived for it. A block's
+    /// position here is its OpenAI `tool_calls[].index`, so text or
+    /// thinking blocks ahead of it don't shift the numbering.
+    tool_blocks: Vec<(Option<u64>, bool)>,
+    /// The tool block currently open, for frames that carry no `index`.
+    open_tool: Option<usize>,
+    /// The tool call the event last passed to [`Self::update`] emits for.
+    event_tool: Option<usize>,
+    /// The input and cache counts `message_start` reported, until a chunk
+    /// carries them to the accounting (see [`Self::next_chunk`]).
+    start_usage: Option<UsageStats>,
+}
+
+impl StreamState {
+    pub fn update(&mut self, event: &AnthropicStreamEvent) {
+        self.event_tool = None;
+        match event {
+            AnthropicStreamEvent::MessageStart { message } => {
+                self.tool_blocks.clear();
+                self.open_tool = None;
+                self.id = message.id.clone();
+                self.model = message.model.clone();
+                // Reset on every message_start so a later message_start without
+                // usage can't leave a stale prompt-token count from a prior one.
+                self.input_tokens = message
+                    .usage
+                    .as_ref()
+                    .and_then(|u| u.input_tokens)
+                    .unwrap_or(0);
+                self.cache_creation_tokens = message
+                    .usage
+                    .as_ref()
+                    .and_then(|u| u.cache_creation_input_tokens)
+                    .unwrap_or(0);
+                self.cache_read_tokens = message
+                    .usage
+                    .as_ref()
+                    .and_then(|u| u.cache_read_input_tokens)
+                    .unwrap_or(0);
+                self.cache_creation_ttl = CacheCreationTtl::from_anthropic(
+                    message
+                        .usage
+                        .as_ref()
+                        .and_then(|u| u.cache_creation.as_ref()),
+                );
+                if let Some(tier) = message
+                    .usage
+                    .as_ref()
+                    .and_then(|u| usage_service_tier(&u.speed, &u.service_tier))
+                {
+                    self.service_tier = Some(tier);
+                }
+                self.start_usage = message.usage.as_ref().map(|_| UsageStats {
+                    cache_creation_ttl: self.cache_creation_ttl,
+                    ..UsageStats::with_cache(
+                        self.input_tokens,
+                        0,
+                        self.cache_creation_tokens,
+                        self.cache_read_tokens,
+                    )
+                });
+            }
+            AnthropicStreamEvent::ContentBlockDelta {
+                index,
+                delta: AnthropicStreamDelta::ThinkingDelta { thinking },
+            } if !thinking.is_empty() => {
+                self.thinking_block_changed =
+                    self.last_thinking_block.is_some() && self.last_thinking_block != *index;
+                self.last_thinking_block = *index;
+            }
+            AnthropicStreamEvent::ContentBlockStart {
+                index,
+                content_block,
+            } => {
+                self.open_tool = stream_tool_use(content_block).map(|(_, _, input)| {
+                    self.tool_blocks.push((*index, input.is_some()));
+                    self.tool_blocks.len() - 1
+                });
+                self.event_tool = self.open_tool;
+            }
+            AnthropicStreamEvent::ContentBlockDelta {
+                index,
+                delta: AnthropicStreamDelta::InputJsonDelta { partial_json },
+            } if !partial_json.is_empty() => {
+                self.event_tool = self.tool_position(*index);
+                if let Some(pos) = self.event_tool {
+                    self.tool_blocks[pos].1 = true;
+                }
+            }
+            // A tool call no argument text arrived for is closed with "{}".
+            AnthropicStreamEvent::ContentBlockStop { index } => {
+                if let Some(pos) = self.tool_position(*index) {
+                    if !self.tool_blocks[pos].1 {
+                        self.tool_blocks[pos].1 = true;
+                        self.event_tool = Some(pos);
+                    }
+                }
+                self.open_tool = None;
+            }
+            // AIBP-Cloud#952: harvest cumulative input/cache counts from
+            // the terminal message_delta too (max-wins) — some backends
+            // report them only there. Runs before to_chunk() for the same
+            // event, so the emitted UsageStats picks these up.
+            AnthropicStreamEvent::MessageDelta {
+                usage: Some(usage), ..
+            } => {
+                if let Some(t) = usage.input_tokens {
+                    self.input_tokens = self.input_tokens.max(t);
+                }
+                if let Some(t) = usage.cache_creation_input_tokens {
+                    self.cache_creation_tokens = self.cache_creation_tokens.max(t);
+                }
+                if let Some(t) = usage.cache_read_input_tokens {
+                    self.cache_read_tokens = self.cache_read_tokens.max(t);
+                }
+                self.cache_creation_ttl =
+                    self.cache_creation_ttl
+                        .max_fieldwise(&CacheCreationTtl::from_anthropic(
+                            usage.cache_creation.as_ref(),
+                        ));
+                if let Some(tier) = usage_service_tier(&usage.speed, &usage.service_tier) {
+                    self.service_tier = Some(tier);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tool_position(&self, index: Option<u64>) -> Option<usize> {
+        match index {
+            Some(_) => self.tool_blocks.iter().rposition(|(i, _)| *i == index),
+            None => self.open_tool,
+        }
+    }
+
+    fn tool_call_chunk(&self, call: serde_json::Value) -> ChatChunk {
+        ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: self.id.clone(),
+            model: self.model.clone(),
+            delta: ChatDelta {
+                tool_calls: Some(vec![call]),
+                ..Default::default()
+            },
+            finish_reason: None,
+            usage: None,
+            service_tier: self.service_tier.clone(),
+            accounting_usage: None,
+        }
+    }
+
+    /// [`Self::update`] then [`Self::to_chunk`] for one event, with the
+    /// counts `message_start` reported attached to the first chunk after it
+    /// as [`ChatChunk::accounting_usage`]. The client sees them only on the
+    /// terminal `message_delta` usage, but a stream that stops before that
+    /// event is still accounted with the input and cache counts the
+    /// upstream reported, rather than an estimate.
+    pub fn next_chunk(&mut self, event: &AnthropicStreamEvent) -> Option<ChatChunk> {
+        self.update(event);
+        let mut chunk = self.to_chunk(event)?;
+        if let Some(start) = self.start_usage.take() {
+            if chunk.usage.is_none() {
+                chunk.accounting_usage = Some(start);
+            }
+        }
+        Some(chunk)
+    }
+
+    /// Translate one event into an optional chunk to yield upstream.
+    /// [`Self::update`] must have seen the event first.
+    pub fn to_chunk(&self, event: &AnthropicStreamEvent) -> Option<ChatChunk> {
+        match event {
+            AnthropicStreamEvent::ContentBlockStart { content_block, .. } => {
+                let (id, name, input) = stream_tool_use(content_block)?;
+                Some(self.tool_call_chunk(serde_json::json!({
+                    "index": self.event_tool?,
+                    "id": id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": input.unwrap_or_default()},
+                })))
+            }
+            AnthropicStreamEvent::ContentBlockDelta {
+                delta: AnthropicStreamDelta::InputJsonDelta { partial_json },
+                ..
+            } => Some(self.tool_call_chunk(serde_json::json!({
+                "index": self.event_tool?,
+                "function": {"arguments": partial_json},
+            }))),
+            AnthropicStreamEvent::ContentBlockStop { .. } => {
+                Some(self.tool_call_chunk(serde_json::json!({
+                    "index": self.event_tool?,
+                    "function": {"arguments": "{}"},
+                })))
+            }
+            AnthropicStreamEvent::ContentBlockDelta {
+                delta: AnthropicStreamDelta::TextDelta { text },
+                ..
+            } => Some(ChatChunk {
+                choice_index: 0,
+                logprobs: None,
+                id: self.id.clone(),
+                model: self.model.clone(),
+                delta: ChatDelta {
+                    extra: Default::default(),
+                    role: None,
+                    content: Some(text.clone()),
+                    tool_calls: None,
+                    reasoning_content: None,
+                    audio: None,
+                },
+                finish_reason: None,
+                usage: None,
+                service_tier: self.service_tier.clone(),
+                accounting_usage: None,
+            }),
+            AnthropicStreamEvent::ContentBlockDelta {
+                delta: AnthropicStreamDelta::ThinkingDelta { thinking },
+                ..
+            } if !thinking.is_empty() => Some(ChatChunk {
+                choice_index: 0,
+                logprobs: None,
+                id: self.id.clone(),
+                model: self.model.clone(),
+                delta: ChatDelta {
+                    extra: Default::default(),
+                    role: None,
+                    content: None,
+                    tool_calls: None,
+                    reasoning_content: Some(if self.thinking_block_changed {
+                        format!("\n{thinking}")
+                    } else {
+                        thinking.clone()
+                    }),
+                    audio: None,
+                },
+                finish_reason: None,
+                usage: None,
+                service_tier: self.service_tier.clone(),
+                accounting_usage: None,
+            }),
+            AnthropicStreamEvent::MessageDelta { delta, usage } => {
+                let finish = delta
+                    .stop_reason
+                    .as_deref()
+                    .map(|r| map_stop_reason(Some(r)));
+                let usage = usage.as_ref().and_then(|u| {
+                    u.output_tokens.map(|n| UsageStats {
+                        cache_creation_ttl: self.cache_creation_ttl,
+                        ..UsageStats::with_cache(
+                            self.input_tokens,
+                            n,
+                            self.cache_creation_tokens,
+                            self.cache_read_tokens,
+                        )
+                    })
+                });
+                if finish.is_none() && usage.is_none() {
+                    return None;
+                }
+                Some(ChatChunk {
+                    choice_index: 0,
+                    logprobs: None,
+                    id: self.id.clone(),
+                    model: self.model.clone(),
+                    delta: ChatDelta::default(),
+                    finish_reason: finish,
+                    usage,
+                    service_tier: self.service_tier.clone(),
+                    accounting_usage: None,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_terminal(event: &AnthropicStreamEvent) -> bool {
+        matches!(event, AnthropicStreamEvent::MessageStop)
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Inbound translation — Anthropic protocol  →  internal ChatFormat.
+//
+// Used by the proxy's /v1/messages handler when the Model targeted by
+// the request points at a non-Anthropic upstream: we accept the
+// Anthropic-shaped body, translate to ChatFormat, and dispatch through
+// the Hub. The reverse direction (ChatFormat → Anthropic wire request)
+// is handled by `split_system` + `build_request` for the
+// Anthropic-upstream case above.
+//
+// Content-block coverage (#722, matching LiteLLM's
+// `LiteLLMAnthropicMessagesAdapter.translate_anthropic_messages_to_openai`):
+// `text`, `image` (base64 + url), `document` (→ image_url data URL, the
+// LiteLLM mapping), assistant `tool_use` (→ OpenAI `tool_calls`), and
+// `tool_result` (→ a `role:"tool"` message; string / single-text /
+// multi-block content forms). An assistant turn's `thinking` blocks
+// replay as its `reasoning_content` — the slot OpenAI-compatible
+// reasoning models read their own earlier chain-of-thought from, and
+// which some of them require back on every prior turn of a tool-using
+// conversation. Their signatures have no slot there and drop, as do
+// `redacted_thinking` blocks (provider ciphertext, no readable text).
+// The top-level `thinking` config key maps to `reasoning_effort`, see
+// `translate_extras_to_openai_shape`.
+
+#[derive(Debug, thiserror::Error)]
+pub enum AnthropicInboundError {
+    #[error("body is not a JSON object")]
+    NotAnObject,
+    #[error("missing or non-string `model` field")]
+    MissingModel,
+    #[error("missing or non-array `messages` field")]
+    MissingMessages,
+    #[error("messages[{idx}] missing `role`")]
+    MessageMissingRole { idx: usize },
+    #[error("messages[{idx}] role {role:?} is not 'user', 'assistant' or 'system'")]
+    UnsupportedRole { idx: usize, role: String },
+    #[error("messages[{idx}].content must be a string or an array of content blocks")]
+    UnsupportedContent { idx: usize },
+    #[error("`system` field must be a string or an array of text blocks")]
+    UnsupportedSystem,
+    #[error("`{field}` must be {expected}")]
+    InvalidField {
+        field: &'static str,
+        expected: &'static str,
+    },
+}
+
+/// What a parsed body is going to be used for.
+///
+/// The two answers differ in exactly one place — an assistant turn's
+/// `thinking` blocks — and that difference is the whole reason this enum
+/// exists. A body bridged to a non-Anthropic upstream carries them as the
+/// turn's `reasoning_content`; a body handed to the guardrail chain reads
+/// them as the turn's text, so the two callers must not share one parse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InboundUse {
+    /// The result is translated onto the OpenAI wire and sent upstream.
+    Dispatch,
+    /// The result is scan text for the input guardrail chain and is never
+    /// sent anywhere.
+    Scan,
+}
+
+/// Leading marker of the attribution line some Anthropic-native clients
+/// prepend to the system prompt.
+///
+/// The line is metadata for Anthropic's own billing and telemetry — no
+/// other provider reads it — and clients emit it as the first line of the
+/// system prompt. Matched case-insensitively: the name is header-shaped,
+/// and a client that capitalises it the way HTTP does would otherwise
+/// bypass the strip with no signal.
+const BILLING_HEADER_PREFIX: &str = "x-anthropic-billing-header:";
+
+/// What is left of one system text once the attribution line is removed.
+enum SystemText<'a> {
+    /// No attribution line here — the text stands exactly as written.
+    Unchanged,
+    /// The line was removed; this is what followed it.
+    Remainder(&'a str),
+    /// The text was the attribution line and nothing else.
+    Empty,
+}
+
+/// Remove a leading attribution line from one system text.
+///
+/// Line-granular on purpose, for both wire shapes. The marker prefixes a
+/// line, not necessarily a whole block or a whole string: a client that
+/// puts the line and its real system prompt in the same block would
+/// otherwise lose the prompt entirely, which is a far worse failure than
+/// the cache miss this exists to prevent.
+fn without_billing_header_line(text: &str) -> SystemText<'_> {
+    // Leading whitespace belongs to the line being removed, so the cut is
+    // measured from `trimmed`. Cutting the raw text instead would split at
+    // a leading newline and leave the attribution line itself in place.
+    let trimmed = text.trim_start();
+    if !trimmed
+        .get(..BILLING_HEADER_PREFIX.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(BILLING_HEADER_PREFIX))
+    {
+        return SystemText::Unchanged;
+    }
+    match trimmed.split_once('\n') {
+        // A remainder that is only whitespace is nothing surviving, not a
+        // prompt: keeping it would put a blank `system` on the wire, and
+        // Anthropic-protocol upstreams reject an empty text block.
+        Some((_, rest)) if !rest.trim().is_empty() => SystemText::Remainder(rest),
+        // No newline: the client emits the attribution as its own line, so
+        // a text that starts with the marker and never ends the line is
+        // the attribution and nothing else.
+        _ => SystemText::Empty,
+    }
+}
+
+/// Drop every `thinking` block whose `signature` is the empty string from
+/// an Anthropic `/v1/messages` body, returning it unchanged (borrowed) when
+/// there is none.
+///
+/// Callers apply this only when the resolved upstream is Anthropic's own
+/// API (`dispatch::is_first_party_anthropic`). The gateway renders an
+/// OpenAI-compatible upstream's reasoning as a thinking block with
+/// `signature: ""`, because that upstream issued no signature; a client
+/// replays the block verbatim, and Anthropic rejects any thinking block
+/// whose signature does not verify — anywhere in the history — with a 400.
+/// Signed blocks and `redacted_thinking` are kept. An assistant message
+/// left with no content is removed, since Anthropic rejects an empty
+/// `content` array and combines the consecutive same-role turns its
+/// removal leaves.
+pub fn strip_unsigned_thinking_blocks(body: &serde_json::Value) -> Cow<'_, serde_json::Value> {
+    use serde_json::Value;
+    let is_unsigned = |b: &Value| {
+        b.get("type").and_then(Value::as_str) == Some("thinking")
+            && b.get("signature").and_then(Value::as_str) == Some("")
+    };
+    let carries_one = body
+        .get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|msgs| {
+            msgs.iter().any(|m| {
+                m.get("content")
+                    .and_then(Value::as_array)
+                    .is_some_and(|blocks| blocks.iter().any(is_unsigned))
+            })
+        });
+    if !carries_one {
+        return Cow::Borrowed(body);
+    }
+    let mut body = body.clone();
+    if let Some(msgs) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        msgs.retain_mut(
+            |m| match m.get_mut("content").and_then(Value::as_array_mut) {
+                Some(blocks) if blocks.iter().any(is_unsigned) => {
+                    blocks.retain(|b| !is_unsigned(b));
+                    !blocks.is_empty()
+                }
+                _ => true,
+            },
+        );
+    }
+    Cow::Owned(body)
+}
+
+/// Drop the client's billing-header attribution line from an Anthropic
+/// `/v1/messages` body's `system` field, returning the body unchanged
+/// (borrowed) when there is nothing to drop.
+///
+/// Callers apply this only when the resolved upstream is NOT Anthropic's
+/// own first-party API (`dispatch::is_first_party_anthropic`). The line
+/// carries a segment that varies per request in some deployments, and it
+/// sits at the very start of the system prompt, so forwarding it to any
+/// other provider changes the prefix of every prompt and defeats that
+/// provider's prompt cache for the whole conversation — while the line
+/// itself means nothing there.
+///
+/// Only `system` is rewritten; `messages` is never touched, because a
+/// caller may legitimately quote the line inside conversation content and
+/// removing it there would alter what the model is asked about.
+///
+/// Both wire shapes of `system` are handled, and both remove the LINE
+/// rather than its container: a string keeps whatever followed it, and an
+/// array block keeps its remaining text along with its `cache_control`.
+/// A block or a string left with nothing is dropped, and a `system` left
+/// with no blocks at all is removed outright rather than sent empty.
+///
+/// A block qualifies by carrying a `text` string, not by declaring
+/// `type: "text"` — that is what [`parse_inbound`] flattens into the
+/// prompt, and a block this gateway would forward has to be a block it
+/// would also consider.
+pub fn strip_billing_header_attribution(body: &serde_json::Value) -> Cow<'_, serde_json::Value> {
+    use serde_json::Value;
+
+    let Some(system) = body.get("system") else {
+        return Cow::Borrowed(body);
+    };
+
+    let replacement = match system {
+        Value::Array(blocks) => {
+            let mut changed = false;
+            let mut kept: Vec<Value> = Vec::with_capacity(blocks.len());
+            for block in blocks {
+                let verdict = block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(without_billing_header_line);
+                match verdict {
+                    None | Some(SystemText::Unchanged) => kept.push(block.clone()),
+                    Some(SystemText::Remainder(rest)) => {
+                        changed = true;
+                        let mut rewritten = block.clone();
+                        if let Some(obj) = rewritten.as_object_mut() {
+                            obj.insert("text".to_string(), Value::String(rest.to_string()));
+                        }
+                        kept.push(rewritten);
+                    }
+                    Some(SystemText::Empty) => changed = true,
+                }
+            }
+            if !changed {
+                return Cow::Borrowed(body);
+            }
+            (!kept.is_empty()).then_some(Value::Array(kept))
+        }
+        Value::String(s) => match without_billing_header_line(s) {
+            SystemText::Unchanged => return Cow::Borrowed(body),
+            SystemText::Remainder(rest) => Some(Value::String(rest.to_string())),
+            SystemText::Empty => None,
+        },
+        _ => return Cow::Borrowed(body),
+    };
+
+    let mut outbound = body.clone();
+    let obj = outbound
+        .as_object_mut()
+        .expect("`system` was read from an object");
+    match replacement {
+        Some(v) => {
+            obj.insert("system".to_string(), v);
+        }
+        None => {
+            obj.remove("system");
+        }
+    }
+    Cow::Owned(outbound)
+}
+
+/// Parse an Anthropic `POST /v1/messages` JSON body into the gateway's
+/// internal [`ChatFormat`], for **cross-provider dispatch**. The `system`
+/// field is folded into a leading system message. Message content blocks
+/// translate to their OpenAI equivalents (see the module comment above for
+/// the per-block map); a user message whose blocks include `tool_result`s
+/// expands into the preceding `role:"tool"` messages OpenAI expects.
+/// Unrecognized top-level keys (`metadata`, `tools`, `tool_choice`, etc.)
+/// flow into `ChatFormat::extra` for `translate_extras_to_openai_shape`.
+///
+/// Assistant `thinking` blocks become the turn's `reasoning_content`;
+/// `redacted_thinking` blocks are dropped. Use
+/// [`parse_inbound_request_for_scan`] for a guardrail scan, which reads the
+/// thinking text as part of the turn's text instead.
+pub fn parse_inbound_request(
+    body: &serde_json::Value,
+) -> Result<ChatFormat, AnthropicInboundError> {
+    parse_inbound(body, InboundUse::Dispatch, CacheMarkers::Drop)
+}
+
+/// What a translation does with the caller's `cache_control` prompt-cache
+/// markers.
+///
+/// They are kept only for an upstream that reads them — a Claude or Amazon
+/// Nova model behind a platform adapter ([`aibp_gateway::Bridge::reads_cache_markers`]).
+/// Every other upstream gets the request exactly as before: no marker, and
+/// the plain-string shapes a marker would otherwise force into content-part
+/// arrays, which several OpenAI-compatible upstreams reject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheMarkers {
+    Drop,
+    Keep,
+}
+
+/// [`parse_inbound_request`] that, under [`CacheMarkers::Keep`], carries each
+/// `cache_control` marker into the chat form where the bridges that read
+/// one look for it:
+///
+/// - a `system` block (top-level or a mid-conversation system turn) → the
+///   matching `text` part of the system message, which then holds its text
+///   as parts;
+/// - a user `text` / `image` / `document` block → the matching content part;
+/// - an assistant `text` block → the matching text part of the turn;
+/// - an assistant `tool_use` block → its `tool_calls[]` entry;
+/// - a `tool_result` block → the `role:"tool"` message it becomes, as a
+///   message-level `cache_control`.
+///
+/// Tool definitions are translated by [`translate_extras_to_openai_shape_with`].
+/// A `thinking` block's marker is not carried: replayed reasoning has no
+/// block of its own on the translated wires.
+pub fn parse_inbound_request_with(
+    body: &serde_json::Value,
+    markers: CacheMarkers,
+) -> Result<ChatFormat, AnthropicInboundError> {
+    parse_inbound(body, InboundUse::Dispatch, markers)
+}
+
+/// The same parse, for the **input guardrail scan**: an assistant turn's
+/// `thinking` blocks contribute their text.
+///
+/// Reasoning replayed by the caller is text entering the model like any
+/// other, so the scan has to see it; the dispatch parse carries it in
+/// `reasoning_content` instead, which the upstream body needs and the
+/// scan text does not double-count. `redacted_thinking`
+/// carries only the provider's encrypted `data` blob — there is no
+/// plaintext in it for a scan to read, so it contributes nothing here (a
+/// mask-action hit inside either block is forwarded unchanged — see
+/// `redact::redact_anthropic_content`).
+pub fn parse_inbound_request_for_scan(
+    body: &serde_json::Value,
+) -> Result<ChatFormat, AnthropicInboundError> {
+    parse_inbound(body, InboundUse::Scan, CacheMarkers::Drop)
+}
+
+fn parse_inbound(
+    body: &serde_json::Value,
+    purpose: InboundUse,
+    markers: CacheMarkers,
+) -> Result<ChatFormat, AnthropicInboundError> {
+    use serde_json::Value;
+    let obj = body.as_object().ok_or(AnthropicInboundError::NotAnObject)?;
+
+    let model = obj
+        .get("model")
+        .and_then(Value::as_str)
+        .ok_or(AnthropicInboundError::MissingModel)?
+        .to_string();
+
+    let raw_messages = obj
+        .get("messages")
+        .and_then(Value::as_array)
+        .ok_or(AnthropicInboundError::MissingMessages)?;
+
+    let mut messages: Vec<ChatMessage> = Vec::with_capacity(raw_messages.len() + 1);
+
+    // `system`: prepend as leading system message. Anthropic accepts
+    // string OR array of text blocks; we accept both shapes.
+    if let Some(system) = obj.get("system") {
+        if let Some(msg) = marked_system_message(system, markers) {
+            messages.push(msg);
+        } else {
+            let system_text = match system {
+                Value::String(s) => s.clone(),
+                Value::Array(blocks) => {
+                    let mut parts = Vec::new();
+                    for block in blocks {
+                        if let Some(text) = block.get("text").and_then(Value::as_str) {
+                            parts.push(text);
+                        }
+                    }
+                    parts.join("\n")
+                }
+                Value::Null => String::new(),
+                _ => return Err(AnthropicInboundError::UnsupportedSystem),
+            };
+            if !system_text.is_empty() {
+                messages.push(ChatMessage::system(system_text));
+            }
+        }
+    }
+
+    for (idx, m) in raw_messages.iter().enumerate() {
+        let role = m
+            .get("role")
+            .and_then(Value::as_str)
+            .ok_or(AnthropicInboundError::MessageMissingRole { idx })?;
+
+        match (role, m.get("content")) {
+            ("user", Some(Value::String(s))) => messages.push(ChatMessage::user(s.clone())),
+            ("assistant", Some(Value::String(s))) => {
+                messages.push(ChatMessage::assistant(s.clone()))
+            }
+            // Not in the Anthropic spec, but Claude Code/cc-switch send it
+            // (#597). Keep it as a system message so OpenAI-compatible
+            // upstreams receive it natively instead of a 400 here.
+            ("system", Some(Value::String(s))) => messages.push(ChatMessage::system(s.clone())),
+            ("user", Some(Value::Array(blocks))) => {
+                translate_user_blocks(blocks, markers, &mut messages);
+            }
+            ("assistant", Some(Value::Array(blocks))) => {
+                messages.push(translate_assistant_blocks(blocks, purpose, markers));
+            }
+            ("system", Some(Value::Array(blocks))) => {
+                let content = m.get("content").unwrap_or(&Value::Null);
+                messages.push(
+                    marked_system_message(content, markers)
+                        .unwrap_or_else(|| ChatMessage::system(concat_text_blocks(blocks))),
+                );
+            }
+            ("user" | "assistant" | "system", _) => {
+                return Err(AnthropicInboundError::UnsupportedContent { idx })
+            }
+            (other, _) => {
+                return Err(AnthropicInboundError::UnsupportedRole {
+                    idx,
+                    role: other.to_string(),
+                })
+            }
+        }
+    }
+
+    let mut chat = ChatFormat::new(model, messages);
+
+    if purpose == InboundUse::Dispatch {
+        // Translated, the body can no longer reach Anthropic to be judged
+        // there, so a value of the wrong type is refused here, naming the
+        // field. The scan parse leaves the judgement to the passthrough's
+        // upstream.
+        let invalid = |field, expected| AnthropicInboundError::InvalidField { field, expected };
+        let present = |key| obj.get(key).filter(|v| !v.is_null());
+        if let Some(v) = present("temperature") {
+            chat.temperature = Some(v.as_f64().ok_or(invalid("temperature", "a number"))?);
+        }
+        if let Some(v) = present("top_p") {
+            chat.top_p = Some(v.as_f64().ok_or(invalid("top_p", "a number"))?);
+        }
+        if let Some(v) = present("max_tokens") {
+            chat.max_tokens = Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(
+                invalid(
+                    "max_tokens",
+                    "a non-negative integer no larger than 4294967295",
+                ),
+            )?);
+        }
+        if let Some(v) = present("stream") {
+            chat.stream = Some(v.as_bool().ok_or(invalid("stream", "a boolean"))?);
+        }
+        if let Some(v) = present("top_k") {
+            chat.top_k = Some(
+                v.as_u64()
+                    .ok_or(invalid("top_k", "a non-negative integer"))?,
+            );
+        }
+        let thinking = present("thinking");
+        if thinking.and_then(|t| t.get("type")).and_then(Value::as_str) == Some("enabled") {
+            if let Some(v) = thinking
+                .and_then(|t| t.get("budget_tokens"))
+                .filter(|v| !v.is_null())
+            {
+                chat.thinking_budget_tokens = Some(
+                    v.as_u64()
+                        .ok_or(invalid("thinking.budget_tokens", "a non-negative integer"))?,
+                );
+            }
+        }
+    } else {
+        chat.temperature = obj.get("temperature").and_then(Value::as_f64);
+        chat.top_p = obj.get("top_p").and_then(Value::as_f64);
+        chat.max_tokens = obj
+            .get("max_tokens")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok());
+        chat.stream = obj.get("stream").and_then(Value::as_bool);
+    }
+
+    // Pass remaining keys through `extra` so future bridges can use
+    // them. We deliberately don't whitelist — bridges that don't
+    // understand a key just ignore it.
+    for (key, value) in obj {
+        if !matches!(
+            key.as_str(),
+            "model" | "messages" | "system" | "temperature" | "top_p" | "max_tokens" | "stream"
+        ) {
+            chat.extra.insert(key.clone(), value.clone());
+        }
+    }
+
+    Ok(chat)
+}
+
+/// OpenAI function-name length cap; LiteLLM truncates the same way
+/// (`truncate_tool_name`).
+const OPENAI_TOOL_NAME_MAX: usize = 64;
+
+fn truncate_tool_name(name: &str) -> &str {
+    match name.char_indices().nth(OPENAI_TOOL_NAME_MAX) {
+        Some((byte_idx, _)) => &name[..byte_idx],
+        None => name,
+    }
+}
+
+/// Under [`CacheMarkers::Keep`], a system prompt given as blocks of which at
+/// least one carries a `cache_control` marker, as a system message holding
+/// its text blocks as parts with their markers. `None` otherwise, for the
+/// joined-string form every other system prompt keeps.
+fn marked_system_message(system: &serde_json::Value, markers: CacheMarkers) -> Option<ChatMessage> {
+    let blocks = system.as_array()?;
+    if markers == CacheMarkers::Drop || !blocks.iter().any(has_cache_control) {
+        return None;
+    }
+    let parts: Vec<serde_json::Value> = blocks
+        .iter()
+        .filter_map(|block| {
+            let text = block.get("text").and_then(serde_json::Value::as_str)?;
+            Some(with_marker_of(
+                serde_json::json!({"type": "text", "text": text}),
+                block,
+                markers,
+            ))
+        })
+        .collect();
+    let mut msg = ChatMessage::system(String::new());
+    msg.content = None;
+    msg.content_blocks = Some(parts);
+    Some(msg)
+}
+
+fn has_cache_control(block: &serde_json::Value) -> bool {
+    block.get("cache_control").is_some()
+}
+
+/// `part` with the `cache_control` marker `source` carries, under
+/// [`CacheMarkers::Keep`].
+fn with_marker_of(
+    mut part: serde_json::Value,
+    source: &serde_json::Value,
+    markers: CacheMarkers,
+) -> serde_json::Value {
+    if markers == CacheMarkers::Keep {
+        if let (Some(marker), Some(obj)) = (source.get("cache_control"), part.as_object_mut()) {
+            obj.insert("cache_control".into(), marker.clone());
+        }
+    }
+    part
+}
+
+fn concat_text_blocks(blocks: &[serde_json::Value]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        if let Some(text) = block.get("text").and_then(serde_json::Value::as_str) {
+            out.push_str(text);
+        }
+    }
+    out
+}
+
+/// Translate one Anthropic `image` or `document` block into the OpenAI
+/// `image_url` content part. Base64 sources become `data:` URLs; URL
+/// sources pass through. Documents map to `image_url` as well — the
+/// LiteLLM `_translate_anthropic_image_to_openai` behavior.
+fn openai_media_part_from_anthropic(block: &serde_json::Value) -> Option<serde_json::Value> {
+    let source = block.get("source")?;
+    let url = match source.get("type").and_then(serde_json::Value::as_str) {
+        Some("base64") => {
+            let media_type = source
+                .get("media_type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("application/octet-stream");
+            let data = source.get("data").and_then(serde_json::Value::as_str)?;
+            format!("data:{media_type};base64,{data}")
+        }
+        Some("url") => source
+            .get("url")
+            .and_then(serde_json::Value::as_str)?
+            .to_string(),
+        _ => return None,
+    };
+    Some(serde_json::json!({"type": "image_url", "image_url": {"url": url}}))
+}
+
+/// Translate one Anthropic assistant `tool_use` block into an OpenAI
+/// `tool_calls[]` entry (`arguments` is the JSON-*encoded* input).
+fn tool_call_from_tool_use(
+    block: &serde_json::Value,
+    markers: CacheMarkers,
+) -> Option<serde_json::Value> {
+    let id = block.get("id").and_then(serde_json::Value::as_str)?;
+    let name = block.get("name").and_then(serde_json::Value::as_str)?;
+    let input = block
+        .get("input")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    Some(with_marker_of(
+        serde_json::json!({
+            "id": id,
+            "type": "function",
+            "function": {
+                "name": truncate_tool_name(name),
+                "arguments": input.to_string(),
+            }
+        }),
+        block,
+        markers,
+    ))
+}
+
+/// Translate one Anthropic `tool_result` block into the OpenAI
+/// `role:"tool"` message. Content forms (LiteLLM parity): absent → "",
+/// string → string, single-text array → collapsed string, multi-block
+/// array → combined text+image content parts on ONE tool message.
+fn tool_message_from_tool_result(block: &serde_json::Value, markers: CacheMarkers) -> ChatMessage {
+    use serde_json::Value;
+    let tool_use_id = block
+        .get("tool_use_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+
+    let (content, content_blocks) = match block.get("content") {
+        Some(Value::String(s)) => (Some(s.clone()), None),
+        Some(Value::Array(items)) => {
+            let mut text = String::new();
+            for item in items {
+                match item.get("type").and_then(Value::as_str) {
+                    Some("text") => {
+                        if let Some(t) = item.get("text").and_then(Value::as_str) {
+                            text.push_str(t);
+                        }
+                    }
+                    other => {
+                        tracing::debug!(
+                            block_type = ?other,
+                            "dropping unsupported tool_result item on cross-provider dispatch",
+                        );
+                    }
+                }
+            }
+            // Text only, always. OpenAI rejects a `tool` message carrying
+            // an image part outright ("Image URLs are only allowed for
+            // messages with role 'user'"), and no bridge reads blocks off
+            // a tool message — an Anthropic target filters a tool result
+            // back down to its text blocks — so forwarding the image
+            // turned a tool result that used to answer into a 400 without
+            // any upstream gaining the image.
+            (Some(text), None)
+        }
+        _ => (Some(String::new()), None),
+    };
+
+    // The result travels as one block, so a marker on the block or on any
+    // item of its `content` sets the breakpoint after it.
+    let marker = block.get("cache_control").or_else(|| {
+        block
+            .get("content")?
+            .as_array()?
+            .iter()
+            .find_map(|item| item.get("cache_control"))
+    });
+    let mut extra = serde_json::Map::new();
+    if let (CacheMarkers::Keep, Some(marker)) = (markers, marker) {
+        extra.insert("cache_control".into(), marker.clone());
+    }
+    ChatMessage {
+        role: Role::Tool,
+        content,
+        content_blocks,
+        name: None,
+        tool_call_id: (!tool_use_id.is_empty()).then_some(tool_use_id),
+        extra,
+    }
+}
+
+/// Expand one Anthropic user message's content blocks. `tool_result`
+/// blocks become individual `role:"tool"` messages emitted BEFORE the
+/// user turn (OpenAI requires tool messages to directly follow the
+/// assistant `tool_calls` turn); the remaining text/image/document
+/// blocks form the user message itself.
+fn translate_user_blocks(
+    blocks: &[serde_json::Value],
+    markers: CacheMarkers,
+    out: &mut Vec<ChatMessage>,
+) {
+    use serde_json::Value;
+    let mut tool_messages: Vec<ChatMessage> = Vec::new();
+    let mut parts: Vec<Value> = Vec::new();
+    let mut text = String::new();
+    // Media, or a part carrying a kept marker: either needs the parts array.
+    let mut non_text = false;
+
+    for block in blocks {
+        let marked = markers == CacheMarkers::Keep && has_cache_control(block);
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(t) = block.get("text").and_then(Value::as_str) {
+                    text.push_str(t);
+                    parts.push(with_marker_of(
+                        serde_json::json!({"type": "text", "text": t}),
+                        block,
+                        markers,
+                    ));
+                    non_text |= marked;
+                }
+            }
+            Some("image") | Some("document") => {
+                if let Some(p) = openai_media_part_from_anthropic(block) {
+                    parts.push(with_marker_of(p, block, markers));
+                    non_text = true;
+                } else {
+                    tracing::debug!(
+                        "dropping image/document block with unsupported source on \
+                         cross-provider dispatch",
+                    );
+                }
+            }
+            Some("tool_result") => {
+                tool_messages.push(tool_message_from_tool_result(block, markers))
+            }
+            other => {
+                tracing::debug!(
+                    block_type = ?other,
+                    "dropping unsupported Anthropic content block on cross-provider dispatch",
+                );
+            }
+        }
+    }
+
+    let had_tool_messages = !tool_messages.is_empty();
+    out.append(&mut tool_messages);
+
+    if !parts.is_empty() {
+        let mut msg = ChatMessage::user(text);
+        if non_text {
+            // Mixed/multimodal content rides the raw OpenAI parts array;
+            // `content` keeps the concatenated text for guardrail scans
+            // and non-block bridges.
+            msg.content_blocks = Some(parts);
+            // The text is the text blocks' own; hold it once.
+            msg.drop_derived_content();
+        }
+        out.push(msg);
+    } else if !had_tool_messages {
+        // Preserve the pre-#722 behavior for a message whose blocks all
+        // fell through: an empty user turn (rather than dropping the
+        // message and shifting the conversation structure).
+        out.push(ChatMessage::user(String::new()));
+    }
+}
+
+/// Collapse one Anthropic assistant message's content blocks into a
+/// ChatMessage: text concatenates, `tool_use` becomes OpenAI
+/// `tool_calls`. `thinking` blocks become the turn's `reasoning_content`
+/// for [`InboundUse::Dispatch`] and contribute to its text for
+/// [`InboundUse::Scan`]; `redacted_thinking` drops for both.
+fn translate_assistant_blocks(
+    blocks: &[serde_json::Value],
+    purpose: InboundUse,
+    markers: CacheMarkers,
+) -> ChatMessage {
+    use serde_json::Value;
+    let mut text = String::new();
+    let mut text_parts: Vec<Value> = Vec::new();
+    let mut marked_text = false;
+    let mut tool_calls: Vec<Value> = Vec::new();
+    let mut reasoning: Vec<&str> = Vec::new();
+
+    for block in blocks {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(t) = block.get("text").and_then(Value::as_str) {
+                    text.push_str(t);
+                    marked_text |= markers == CacheMarkers::Keep && has_cache_control(block);
+                    text_parts.push(with_marker_of(
+                        serde_json::json!({"type": "text", "text": t}),
+                        block,
+                        markers,
+                    ));
+                }
+            }
+            Some("tool_use") => {
+                if let Some(tc) = tool_call_from_tool_use(block, markers) {
+                    tool_calls.push(tc);
+                } else {
+                    tracing::debug!(
+                        "dropping malformed tool_use block (missing id/name) on \
+                         cross-provider dispatch",
+                    );
+                }
+            }
+            Some("thinking") => {
+                if let Some(t) = block.get("thinking").and_then(Value::as_str) {
+                    match purpose {
+                        InboundUse::Scan => text.push_str(t),
+                        InboundUse::Dispatch if !t.is_empty() => reasoning.push(t),
+                        InboundUse::Dispatch => {}
+                    }
+                }
+            }
+            Some("redacted_thinking") => {
+                tracing::debug!(
+                    "dropping redacted_thinking block on cross-provider dispatch (provider \
+                     ciphertext, no readable reasoning)",
+                );
+            }
+            other => {
+                tracing::debug!(
+                    block_type = ?other,
+                    "dropping unsupported Anthropic content block on cross-provider dispatch",
+                );
+            }
+        }
+    }
+
+    let mut msg = ChatMessage::assistant(text);
+    if marked_text {
+        // The marker sits on one text block of the turn, so the turn keeps
+        // its text as parts.
+        msg.content_blocks = Some(text_parts);
+        msg.drop_derived_content();
+    }
+    if !tool_calls.is_empty() {
+        if msg.content.as_deref() == Some("") {
+            // OpenAI's canonical history shape for a pure tool-call turn
+            // is `content: null`.
+            msg.content = None;
+        }
+        msg.extra.insert(
+            "tool_calls".to_string(),
+            serde_json::Value::Array(tool_calls),
+        );
+    }
+    if !reasoning.is_empty() {
+        msg.extra.insert(
+            "reasoning_content".to_string(),
+            Value::String(reasoning.join("\n")),
+        );
+    }
+    msg
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Outbound translation — internal ChatResponse  →  Anthropic JSON.
+
+/// The Anthropic-shape `usage` view of the gateway's canonical
+/// [`UsageStats`], for a response rendered back to a `/v1/messages`
+/// client (AIBP-Cloud#1405).
+///
+/// The Anthropic client-facing half of the usage projection, mirroring
+/// the OpenAI half in `render.rs` / `responses_bridge.rs`. Both read the
+/// SAME definitions on [`UsageStats`] — see the "Client-facing protocol
+/// projections" block there for why an upstream's shape must never reach
+/// a client unconverted, and why summing (rather than picking) the two
+/// cache representations is what keeps an ensemble aggregate right.
+///
+/// LiteLLM's `/v1/messages` adapter derives the same three numbers; it
+/// subtracts BOTH cache counters from `prompt_tokens` because its single
+/// `Usage` object has already folded the Anthropic-shape counters in,
+/// which ours deliberately has not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct AnthropicInputUsage {
+    /// `usage.input_tokens` — non-cached input.
+    input_tokens: u32,
+    cache_creation_input_tokens: u32,
+    cache_read_input_tokens: u32,
+}
+
+impl AnthropicInputUsage {
+    fn from_usage(u: &UsageStats) -> Self {
+        Self {
+            input_tokens: u.anthropic_input_tokens(),
+            cache_creation_input_tokens: u.anthropic_cache_creation_input_tokens(),
+            cache_read_input_tokens: u.anthropic_cache_read_input_tokens(),
+        }
+    }
+
+    /// Add the cache counters to an Anthropic `usage` object, omitting
+    /// each when zero: an upstream that reports no prompt cache at all
+    /// must not be handed a fabricated `0` the client would read as
+    /// "cache reported, nothing hit".
+    fn insert_cache_fields(&self, usage: &mut serde_json::Map<String, serde_json::Value>) {
+        if self.cache_creation_input_tokens > 0 {
+            usage.insert(
+                "cache_creation_input_tokens".into(),
+                self.cache_creation_input_tokens.into(),
+            );
+        }
+        if self.cache_read_input_tokens > 0 {
+            usage.insert(
+                "cache_read_input_tokens".into(),
+                self.cache_read_input_tokens.into(),
+            );
+        }
+    }
+}
+
+/// Render an internal [`ChatResponse`] as the JSON an Anthropic
+/// `/v1/messages` client expects. The reverse of
+/// `response_into_chat_response`. `model_display_name` is the
+/// operator-facing model name the client requested — we echo it back
+/// rather than leaking the actual upstream id (e.g. `gpt-4o`) when
+/// the underlying provider isn't Anthropic.
+pub fn chat_response_into_anthropic_json(
+    resp: &ChatResponse,
+    model_display_name: &str,
+) -> serde_json::Value {
+    let refusal = resp
+        .message
+        .extra
+        .get("refusal")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty());
+    let stop_reason = anthropic_stop_reason(&resp.finish_reason, refusal.is_some());
+
+    let mut content: Vec<serde_json::Value> = Vec::new();
+
+    // The upstream's reasoning leads, as Anthropic orders a thinking block
+    // ahead of the text and tool_use it produced. It carries no signature
+    // — the upstream issued none — so `signature` is the empty string the
+    // block shape still requires.
+    if let Some(reasoning) = resp.message.reasoning_text() {
+        content.push(serde_json::json!({
+            "type": "thinking",
+            "thinking": reasoning,
+            "signature": "",
+        }));
+    }
+
+    if let Some(text) = resp.message.text().filter(|s| !s.is_empty()) {
+        content.push(serde_json::json!({"type": "text", "text": text}));
+    }
+    // A refusal is the model's answer in its own field; Claude writes its
+    // refusal as text.
+    if let Some(refusal) = refusal {
+        content.push(serde_json::json!({"type": "text", "text": refusal}));
+    }
+
+    // Translate OpenAI-shape tool_calls from message.extra into
+    // Anthropic tool_use content blocks so Anthropic clients see
+    // the tool invocations the model requested.
+    if let Some(tool_calls) = resp
+        .message
+        .extra
+        .get("tool_calls")
+        .and_then(|v| v.as_array())
+    {
+        content.extend(tool_use_blocks_from_openai(tool_calls));
+    }
+
+    if content.is_empty() {
+        content.push(serde_json::json!({"type": "text", "text": ""}));
+    }
+
+    let input = AnthropicInputUsage::from_usage(&resp.usage);
+    let mut usage = serde_json::Map::new();
+    usage.insert("input_tokens".into(), input.input_tokens.into());
+    usage.insert("output_tokens".into(), resp.usage.completion_tokens.into());
+    input.insert_cache_fields(&mut usage);
+
+    serde_json::json!({
+        "id": resp.id,
+        "type": "message",
+        "role": "assistant",
+        "model": model_display_name,
+        "content": content,
+        "stop_reason": stop_reason,
+        "stop_sequence": serde_json::Value::Null,
+        "usage": serde_json::Value::Object(usage),
+    })
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Streaming SSE encoder — internal ChatChunk stream  →  Anthropic
+// SSE events.
+//
+// State machine:
+//   1. First chunk that carries reasoning, content, tool calls or a
+//      finish_reason → emit `message_start`.
+//   2. Reasoning opens a `thinking` block, text a `text` block, tool
+//      calls `tool_use` blocks, each with its `content_block_start`
+//      followed by deltas. Moving into or out of a thinking block closes
+//      the block before it (`content_block_stop`) and opens the next at
+//      the next index, so indices stay contiguous across all three.
+//   3. Chunk carrying `finish_reason` → emit `content_block_stop` for
+//      every block still open, `message_delta` (with stop_reason + final
+//      usage), then `message_stop`. After `finished` flips true the
+//      encoder is silent.
+//
+// Reference: https://docs.anthropic.com/en/api/streaming
+
+/// One Anthropic SSE event, ready to be written to the wire as
+/// `event: {event}\ndata: {data}\n\n`.
+#[derive(Debug, Clone)]
+pub struct AnthropicSseEvent {
+    pub event: &'static str,
+    pub data: serde_json::Value,
+}
+
+impl AnthropicSseEvent {
+    pub fn to_sse_string(&self) -> String {
+        format!(
+            "event: {}\ndata: {}\n\n",
+            self.event,
+            serde_json::to_string(&self.data).expect("serde_json::Value always serializes"),
+        )
+    }
+}
+
+/// Per-tool-call accumulator used by the SSE encoder to track which
+/// tool_use blocks have been started and at which content-block index.
+#[derive(Debug)]
+struct ToolCallState {
+    id: String,
+    name: String,
+    content_block_index: usize,
+    started: bool,
+}
+
+/// State machine for re-encoding a stream of internal `ChatChunk`s as
+/// Anthropic SSE events.
+#[derive(Debug)]
+pub struct AnthropicSseEncoder {
+    message_id: String,
+    model_display_name: String,
+    initial_input_tokens: u32,
+    sent_message_start: bool,
+    /// Index of the open thinking content block (if any).
+    thinking_block_index: Option<usize>,
+    /// Index of the open text content block (if any).
+    text_block_index: Option<usize>,
+    finished: bool,
+    /// Next content-block index to assign (shared across thinking, text
+    /// and tool_use blocks).
+    next_block_index: usize,
+    /// Per-OpenAI-delta-index tool call state.
+    tool_calls: std::collections::BTreeMap<u64, ToolCallState>,
+    /// Reasoning that arrived while a tool_use block was open, written as
+    /// its own thinking block once the tool_use blocks close.
+    held_reasoning: String,
+    /// The upstream streamed a `refusal`, so the answer ends as one.
+    refused: bool,
+    /// Stop reason captured at the `finish_reason` chunk while the
+    /// closing `message_delta`/`message_stop` pair is withheld. With
+    /// `stream_options.include_usage` (AIBP-Cloud#790) an OpenAI
+    /// upstream sends its only `usage` frame AFTER the stop chunk;
+    /// emitting the pair at the stop chunk would hand the client
+    /// `output_tokens: 0` and drop the usage frame unread.
+    pending_stop_reason: Option<&'static str>,
+    /// Best-known cumulative usage across all chunks. Max semantics —
+    /// robust to providers that double-emit usage.
+    seen_input_tokens: u32,
+    seen_output_tokens: u32,
+    /// Cache counters seen on the stream, in both of `UsageStats`'
+    /// representations — folded into the Anthropic shape by
+    /// [`AnthropicInputUsage`] when the closing pair is built
+    /// (AIBP-Cloud#1405).
+    seen_cached_prompt_tokens: u32,
+    seen_cache_creation_tokens: u32,
+    seen_cache_read_tokens: u32,
+    usage_seen: bool,
+}
+
+impl AnthropicSseEncoder {
+    /// `message_id` is echoed in `message_start.message.id`.
+    /// `model_display_name` is the operator-facing model name the
+    /// client originally sent in `req.model`.
+    /// `initial_input_tokens` is the best-known-at-stream-open input
+    /// token count; pass 0 if unknown.
+    pub fn new(
+        message_id: impl Into<String>,
+        model_display_name: impl Into<String>,
+        initial_input_tokens: u32,
+    ) -> Self {
+        Self {
+            message_id: message_id.into(),
+            model_display_name: model_display_name.into(),
+            initial_input_tokens,
+            sent_message_start: false,
+            thinking_block_index: None,
+            text_block_index: None,
+            finished: false,
+            next_block_index: 0,
+            tool_calls: std::collections::BTreeMap::new(),
+            held_reasoning: String::new(),
+            refused: false,
+            pending_stop_reason: None,
+            seen_input_tokens: 0,
+            seen_output_tokens: 0,
+            seen_cached_prompt_tokens: 0,
+            seen_cache_creation_tokens: 0,
+            seen_cache_read_tokens: 0,
+            usage_seen: false,
+        }
+    }
+
+    /// Translate one chunk into the Anthropic SSE events to emit.
+    /// Returns an empty Vec on no-op chunks.
+    pub fn next_events(&mut self, chunk: &ChatChunk) -> Vec<AnthropicSseEvent> {
+        if self.finished {
+            return Vec::new();
+        }
+        // A Messages response is one answer.
+        let chunk = &*chunk.first_choice_only();
+
+        if let Some(u) = chunk.usage.as_ref() {
+            self.usage_seen = true;
+            self.seen_input_tokens = self.seen_input_tokens.max(u.prompt_tokens);
+            self.seen_output_tokens = self.seen_output_tokens.max(u.completion_tokens);
+            self.seen_cached_prompt_tokens =
+                self.seen_cached_prompt_tokens.max(u.cached_prompt_tokens);
+            self.seen_cache_creation_tokens =
+                self.seen_cache_creation_tokens.max(u.cache_creation_tokens);
+            self.seen_cache_read_tokens = self.seen_cache_read_tokens.max(u.cache_read_tokens);
+        }
+
+        // Closing pair withheld at the stop chunk: only the trailing
+        // usage frame releases it (stream end does too, via
+        // `force_finish`). Post-stop chunks carry no renderable
+        // content, so nothing else is emitted from here.
+        if let Some(reason) = self.pending_stop_reason {
+            if self.usage_seen {
+                self.pending_stop_reason = None;
+                return self.closing_pair(reason);
+            }
+            return Vec::new();
+        }
+
+        let mut events = Vec::new();
+
+        let has_reasoning = chunk
+            .delta
+            .reasoning_content
+            .as_deref()
+            .is_some_and(|s| !s.is_empty());
+        // A refusal streams in its own delta field; Claude writes it as
+        // text.
+        let refusal = chunk
+            .delta
+            .extra
+            .get("refusal")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty());
+        if refusal.is_some() {
+            self.refused = true;
+        }
+        let text: Option<String> = match (
+            chunk.delta.content.as_deref().filter(|s| !s.is_empty()),
+            refusal,
+        ) {
+            (Some(c), Some(r)) => Some(format!("{c}{r}")),
+            (Some(c), None) => Some(c.to_string()),
+            (None, Some(r)) => Some(r.to_string()),
+            (None, None) => None,
+        };
+        let has_content = text.is_some();
+        let has_tool_calls = chunk
+            .delta
+            .tool_calls
+            .as_ref()
+            .is_some_and(|v| !v.is_empty());
+        let has_finish = chunk.finish_reason.is_some();
+
+        if !self.sent_message_start
+            && (has_reasoning || has_content || has_tool_calls || has_finish)
+        {
+            events.push(self.message_start_event());
+            self.sent_message_start = true;
+        }
+
+        // ── Thinking content block ──
+        // Reasoning that arrives while a tool_use block is open is held:
+        // opening a thinking block would close the tool_use block, and the
+        // call's remaining argument fragments would then have nowhere to go.
+        // It is written as its own thinking block once the tool_use blocks
+        // close.
+        let tool_block_open = self.tool_calls.values().any(|t| t.started);
+        if has_reasoning && tool_block_open {
+            self.held_reasoning
+                .push_str(chunk.delta.reasoning_content.as_deref().unwrap_or_default());
+        }
+        if has_reasoning && !tool_block_open {
+            if self.thinking_block_index.is_none() {
+                self.close_open_blocks(&mut events);
+                let idx = self.next_block_index;
+                self.next_block_index += 1;
+                self.thinking_block_index = Some(idx);
+                events.push(AnthropicSseEvent {
+                    event: "content_block_start",
+                    data: serde_json::json!({
+                        "type": "content_block_start",
+                        "index": idx,
+                        "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+                    }),
+                });
+            }
+            events.push(AnthropicSseEvent {
+                event: "content_block_delta",
+                data: serde_json::json!({
+                    "type": "content_block_delta",
+                    "index": self.thinking_block_index,
+                    "delta": {
+                        "type": "thinking_delta",
+                        "thinking": chunk.delta.reasoning_content.as_deref().unwrap_or_default(),
+                    },
+                }),
+            });
+        }
+        if has_content || has_tool_calls {
+            self.close_thinking_block(&mut events);
+        }
+
+        // ── Text content block ──
+        if self.text_block_index.is_none() && has_content {
+            let idx = self.next_block_index;
+            self.next_block_index += 1;
+            self.text_block_index = Some(idx);
+            events.push(content_block_start_event(idx));
+        }
+
+        if has_content {
+            let idx = self.text_block_index.unwrap_or(0);
+            events.push(AnthropicSseEvent {
+                event: "content_block_delta",
+                data: serde_json::json!({
+                    "type": "content_block_delta",
+                    "index": idx,
+                    "delta": {
+                        "type": "text_delta",
+                        "text": text.unwrap_or_default(),
+                    },
+                }),
+            });
+        }
+
+        // ── Tool-use content blocks ──
+        if let Some(tool_calls) = &chunk.delta.tool_calls {
+            for tc in tool_calls {
+                let oai_index = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0);
+
+                let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let name = tc
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("");
+                let arguments = tc
+                    .get("function")
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(|a| a.as_str())
+                    .unwrap_or("");
+
+                let state = self
+                    .tool_calls
+                    .entry(oai_index)
+                    .or_insert_with(|| ToolCallState {
+                        id: String::new(),
+                        name: String::new(),
+                        content_block_index: 0,
+                        started: false,
+                    });
+
+                if !id.is_empty() {
+                    state.id = id.to_string();
+                }
+                if !name.is_empty() {
+                    state.name = name.to_string();
+                }
+
+                // Emit content_block_start once id and name are known.
+                // The index is taken here, not when the call is first seen,
+                // so a thinking block opening in between keeps them in order.
+                if !state.started && !state.id.is_empty() && !state.name.is_empty() {
+                    state.started = true;
+                    state.content_block_index = self.next_block_index;
+                    self.next_block_index += 1;
+                    events.push(AnthropicSseEvent {
+                        event: "content_block_start",
+                        data: serde_json::json!({
+                            "type": "content_block_start",
+                            "index": state.content_block_index,
+                            "content_block": {
+                                "type": "tool_use",
+                                "id": state.id,
+                                "name": state.name,
+                                "input": {},
+                            },
+                        }),
+                    });
+                }
+
+                if state.started && !arguments.is_empty() {
+                    events.push(AnthropicSseEvent {
+                        event: "content_block_delta",
+                        data: serde_json::json!({
+                            "type": "content_block_delta",
+                            "index": state.content_block_index,
+                            "delta": {
+                                "type": "input_json_delta",
+                                "partial_json": arguments,
+                            },
+                        }),
+                    });
+                }
+            }
+        }
+
+        // ── Finish ──
+        if let Some(fr) = &chunk.finish_reason {
+            self.close_open_blocks(&mut events);
+
+            let stop_reason = anthropic_stop_reason(fr, self.refused);
+            if self.usage_seen {
+                // Usage already known (provider attached it to the stop
+                // chunk or earlier) — close out immediately.
+                events.extend(self.closing_pair(stop_reason));
+            } else {
+                // OpenAI's `stream_options.include_usage` frame arrives
+                // AFTER the stop chunk — withhold the closing pair so
+                // it can carry real token counts.
+                self.pending_stop_reason = Some(stop_reason);
+            }
+        }
+
+        events
+    }
+
+    /// Adopt locally-estimated token counts as the client-visible usage,
+    /// for a bridged stream whose upstream never sent a usage frame. The
+    /// internal usage record is filled from the same estimate, and a client
+    /// reading the closing `message_delta` must not be told
+    /// `output_tokens: 0` for a response it can read the text of
+    /// (AIBP-Cloud#1074). Per counter, and only into a zero: a number
+    /// the upstream actually reported is never overridden, and a frame
+    /// that reported one counter and left the other at zero still gets
+    /// that zero filled — the record fills it the same way, and the two
+    /// must not disagree. A no-op once the closing pair has gone out:
+    /// the client must never be handed numbers contradicting what it was
+    /// already sent.
+    pub fn set_estimated_usage(&mut self, prompt_tokens: u32, completion_tokens: u32) {
+        if self.finished {
+            return;
+        }
+        if self.seen_input_tokens == 0 {
+            self.seen_input_tokens = prompt_tokens;
+        }
+        if self.seen_output_tokens == 0 {
+            self.seen_output_tokens = completion_tokens;
+        }
+    }
+
+    /// The closing `message_delta` + `message_stop` pair, carrying the
+    /// best-known cumulative usage. `input_tokens` is included when
+    /// known — on a translated stream `message_start` fires before any
+    /// usage frame exists and always reports 0, so this is the only
+    /// place the client can learn the prompt token count. The same goes
+    /// for the cache counters (AIBP-Cloud#1405).
+    fn closing_pair(&mut self, stop_reason: &'static str) -> Vec<AnthropicSseEvent> {
+        let input = AnthropicInputUsage::from_usage(&UsageStats {
+            prompt_tokens: self.seen_input_tokens,
+            cached_prompt_tokens: self.seen_cached_prompt_tokens,
+            cache_creation_tokens: self.seen_cache_creation_tokens,
+            cache_read_tokens: self.seen_cache_read_tokens,
+            ..UsageStats::default()
+        });
+        let mut usage = serde_json::Map::new();
+        // Gate on the RAW prompt count, not the cache-adjusted one: a
+        // fully-cached prompt is a real `input_tokens: 0`, distinct from
+        // an upstream that reported no input count at all.
+        if self.seen_input_tokens > 0 {
+            usage.insert("input_tokens".into(), input.input_tokens.into());
+        }
+        usage.insert("output_tokens".into(), self.seen_output_tokens.into());
+        input.insert_cache_fields(&mut usage);
+        self.finished = true;
+        vec![
+            AnthropicSseEvent {
+                event: "message_delta",
+                data: serde_json::json!({
+                    "type": "message_delta",
+                    "delta": {
+                        "stop_reason": stop_reason,
+                        "stop_sequence": serde_json::Value::Null,
+                    },
+                    "usage": serde_json::Value::Object(usage),
+                }),
+            },
+            AnthropicSseEvent {
+                event: "message_stop",
+                data: serde_json::json!({"type": "message_stop"}),
+            },
+        ]
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished
+    }
+
+    /// Force-close the stream when the upstream ended without
+    /// releasing the closing pair — either no `finish_reason` chunk at
+    /// all (closes with `end_turn`), or a stop chunk arrived but the
+    /// trailing usage frame never did (flushes the withheld pair with
+    /// the real stop reason). Usage carries the best-known counts.
+    /// Idempotent.
+    pub fn force_finish(&mut self) -> Vec<AnthropicSseEvent> {
+        if self.finished {
+            return Vec::new();
+        }
+        // A withheld closing pair (stop seen, but the upstream ignored
+        // `stream_options` and never sent a usage frame): flush it with
+        // the real stop reason. Content blocks were already closed at
+        // the stop chunk.
+        if let Some(reason) = self.pending_stop_reason.take() {
+            return self.closing_pair(reason);
+        }
+        let mut events = Vec::new();
+        if !self.sent_message_start {
+            events.push(self.message_start_event());
+            self.sent_message_start = true;
+        }
+        self.close_open_blocks(&mut events);
+        events.extend(self.closing_pair("end_turn"));
+        events
+    }
+
+    fn close_thinking_block(&mut self, events: &mut Vec<AnthropicSseEvent>) {
+        if let Some(idx) = self.thinking_block_index.take() {
+            events.push(content_block_stop_event(idx));
+        }
+    }
+
+    /// Close every open content block, in index order, then write the
+    /// reasoning held while a tool_use block was open as a thinking block
+    /// of its own.
+    fn close_open_blocks(&mut self, events: &mut Vec<AnthropicSseEvent>) {
+        let mut open: Vec<usize> = Vec::new();
+        open.extend(self.thinking_block_index.take());
+        open.extend(self.text_block_index.take());
+        open.extend(
+            self.tool_calls
+                .values()
+                .filter(|t| t.started)
+                .map(|t| t.content_block_index),
+        );
+        open.sort_unstable();
+        events.extend(open.into_iter().map(content_block_stop_event));
+        if !self.held_reasoning.is_empty() {
+            let idx = self.next_block_index;
+            self.next_block_index += 1;
+            events.push(AnthropicSseEvent {
+                event: "content_block_start",
+                data: serde_json::json!({
+                    "type": "content_block_start",
+                    "index": idx,
+                    "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+                }),
+            });
+            events.push(AnthropicSseEvent {
+                event: "content_block_delta",
+                data: serde_json::json!({
+                    "type": "content_block_delta",
+                    "index": idx,
+                    "delta": {
+                        "type": "thinking_delta",
+                        "thinking": std::mem::take(&mut self.held_reasoning),
+                    },
+                }),
+            });
+            events.push(content_block_stop_event(idx));
+        }
+    }
+
+    fn message_start_event(&self) -> AnthropicSseEvent {
+        AnthropicSseEvent {
+            event: "message_start",
+            data: serde_json::json!({
+                "type": "message_start",
+                "message": {
+                    "id": self.message_id,
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [],
+                    "model": self.model_display_name,
+                    "stop_reason": serde_json::Value::Null,
+                    "stop_sequence": serde_json::Value::Null,
+                    "usage": {
+                        "input_tokens": self.initial_input_tokens,
+                        "output_tokens": 0,
+                    },
+                },
+            }),
+        }
+    }
+}
+
+fn content_block_start_event(index: usize) -> AnthropicSseEvent {
+    AnthropicSseEvent {
+        event: "content_block_start",
+        data: serde_json::json!({
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "text", "text": ""},
+        }),
+    }
+}
+
+fn content_block_stop_event(index: usize) -> AnthropicSseEvent {
+    AnthropicSseEvent {
+        event: "content_block_stop",
+        data: serde_json::json!({"type": "content_block_stop", "index": index}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aibp_gateway::structured_output::{
+        response_into_fake_stream_chunks, unwrap_json_tool_call,
+    };
+
+    use super::*;
+
+    const BILLING_LINE: &str =
+        "x-anthropic-billing-header: cc_version=2.1.0; cc_entrypoint=cli; cch=7f3a91;";
+
+    #[test]
+    fn strip_billing_header_drops_the_leading_block_and_keeps_the_rest() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": [
+                { "type": "text", "text": BILLING_LINE },
+                {
+                    "type": "text",
+                    "text": "You are a helpful assistant.",
+                    "cache_control": { "type": "ephemeral" }
+                }
+            ],
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+
+        let out = strip_billing_header_attribution(&body);
+        assert!(matches!(out, Cow::Owned(_)));
+        assert_eq!(
+            out["system"],
+            serde_json::json!([
+                {
+                    "type": "text",
+                    "text": "You are a helpful assistant.",
+                    "cache_control": { "type": "ephemeral" }
+                }
+            ]),
+            "the surviving block keeps its cache_control verbatim"
+        );
+        assert_eq!(
+            out["messages"], body["messages"],
+            "messages are never touched"
+        );
+    }
+
+    #[test]
+    fn strip_billing_header_drops_the_leading_line_of_a_string_system() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": format!("{BILLING_LINE}\nYou are a helpful assistant.\nBe brief."),
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+
+        let out = strip_billing_header_attribution(&body);
+        assert_eq!(
+            out["system"],
+            serde_json::json!("You are a helpful assistant.\nBe brief."),
+            "only the first line goes; the remainder survives byte-for-byte"
+        );
+    }
+
+    #[test]
+    fn strip_billing_header_omits_system_when_nothing_survives() {
+        let array = serde_json::json!({
+            "model": "claude",
+            "system": [{ "type": "text", "text": BILLING_LINE }],
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+        let out = strip_billing_header_attribution(&array);
+        assert!(
+            out.get("system").is_none(),
+            "an empty `system` array is removed, not sent empty"
+        );
+
+        let string = serde_json::json!({
+            "model": "claude",
+            "system": BILLING_LINE,
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+        let out = strip_billing_header_attribution(&string);
+        assert!(out.get("system").is_none());
+
+        // A trailing newline leaves an empty remainder, which is the same
+        // thing as nothing surviving.
+        let trailing = serde_json::json!({
+            "model": "claude",
+            "system": format!("{BILLING_LINE}\n"),
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+        let out = strip_billing_header_attribution(&trailing);
+        assert!(out.get("system").is_none());
+    }
+
+    /// A remainder made only of whitespace is nothing surviving. Keeping
+    /// it would put a blank `system` on the wire — and a blank text block
+    /// is what Anthropic-protocol upstreams reject outright.
+    #[test]
+    fn strip_billing_header_treats_a_blank_remainder_as_nothing_surviving() {
+        for tail in ["\n", "\n   \n", "\n\t"] {
+            let string = serde_json::json!({
+                "model": "claude",
+                "system": format!("{BILLING_LINE}{tail}"),
+                "messages": [{ "role": "user", "content": "hi" }]
+            });
+            assert!(
+                strip_billing_header_attribution(&string)
+                    .get("system")
+                    .is_none(),
+                "string form with trailing {tail:?} must omit `system`"
+            );
+
+            let array = serde_json::json!({
+                "model": "claude",
+                "system": [{ "type": "text", "text": format!("{BILLING_LINE}{tail}") }],
+                "messages": [{ "role": "user", "content": "hi" }]
+            });
+            assert!(
+                strip_billing_header_attribution(&array)
+                    .get("system")
+                    .is_none(),
+                "array form with trailing {tail:?} must omit `system`"
+            );
+        }
+
+        // A blank line BEFORE real prompt text is not a blank remainder —
+        // the operator's text survives with its own leading whitespace.
+        let kept = serde_json::json!({
+            "model": "claude",
+            "system": format!("{BILLING_LINE}\n\nYou are a terse assistant."),
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+        assert_eq!(
+            strip_billing_header_attribution(&kept)["system"],
+            serde_json::json!("\nYou are a terse assistant.")
+        );
+    }
+
+    #[test]
+    fn strip_billing_header_leaves_an_unrelated_system_alone() {
+        for system in [
+            serde_json::json!("You are a helpful assistant."),
+            serde_json::json!([{ "type": "text", "text": "You are a helpful assistant." }]),
+            // The marker mid-prompt is prose, not the attribution line.
+            serde_json::json!(format!("Explain what {BILLING_LINE} means.")),
+            serde_json::Value::Null,
+        ] {
+            let body = serde_json::json!({
+                "model": "claude",
+                "system": system,
+                "messages": [{ "role": "user", "content": "hi" }]
+            });
+            let out = strip_billing_header_attribution(&body);
+            assert!(
+                matches!(out, Cow::Borrowed(_)),
+                "unchanged bodies are returned borrowed: {body}"
+            );
+        }
+
+        // No `system` at all.
+        let bare = serde_json::json!({
+            "model": "claude",
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+        assert!(matches!(
+            strip_billing_header_attribution(&bare),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn strip_billing_header_never_touches_messages() {
+        // The same line quoted inside the conversation is content the
+        // caller is asking about, and removing it would change the
+        // question.
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": [{ "type": "text", "text": BILLING_LINE }, { "type": "text", "text": "be brief" }],
+            "messages": [
+                { "role": "user", "content": format!("what does `{BILLING_LINE}` mean?") },
+                {
+                    "role": "assistant",
+                    "content": [{ "type": "text", "text": BILLING_LINE }]
+                }
+            ]
+        });
+
+        let out = strip_billing_header_attribution(&body);
+        assert_eq!(out["messages"], body["messages"]);
+        assert_eq!(
+            out["system"],
+            serde_json::json!([{ "type": "text", "text": "be brief" }])
+        );
+    }
+
+    /// A blank line before the marker used to make the whole strip a
+    /// silent no-op: the prefix test trimmed it, the cut did not, so the
+    /// split landed on the leading newline and handed the attribution
+    /// line straight back.
+    #[test]
+    fn strip_billing_header_survives_whitespace_before_the_marker() {
+        for lead in ["\n", "  ", "\n\n  ", "\t"] {
+            let body = serde_json::json!({
+                "model": "claude",
+                "system": format!("{lead}{BILLING_LINE}\nYou are a helpful assistant."),
+                "messages": [{ "role": "user", "content": "hi" }]
+            });
+            let out = strip_billing_header_attribution(&body);
+            assert_eq!(
+                out["system"],
+                serde_json::json!("You are a helpful assistant."),
+                "leading {lead:?} must not save the attribution line"
+            );
+        }
+    }
+
+    /// The marker prefixes a LINE, not necessarily a whole block. Dropping
+    /// the block would take the operator's system prompt with it — a total
+    /// prompt loss, which is far worse than the cache miss being fixed.
+    #[test]
+    fn strip_billing_header_keeps_prompt_text_sharing_the_block() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": [{
+                "type": "text",
+                "text": format!("{BILLING_LINE}\nYou are a terse assistant.\nBe brief."),
+                "cache_control": { "type": "ephemeral" }
+            }],
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+
+        let out = strip_billing_header_attribution(&body);
+        assert_eq!(
+            out["system"],
+            serde_json::json!([{
+                "type": "text",
+                "text": "You are a terse assistant.\nBe brief.",
+                "cache_control": { "type": "ephemeral" }
+            }]),
+            "only the line goes; the block and its cache_control stay"
+        );
+    }
+
+    /// Header names are case-insensitive by convention, and a client that
+    /// capitalises this one would otherwise bypass the strip silently.
+    #[test]
+    fn strip_billing_header_matches_the_marker_case_insensitively() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": [
+                { "type": "text", "text": "X-Anthropic-Billing-Header: cc_version=2.1.0;" },
+                { "type": "text", "text": "keep me" }
+            ],
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+        let out = strip_billing_header_attribution(&body);
+        assert_eq!(
+            out["system"],
+            serde_json::json!([{ "type": "text", "text": "keep me" }])
+        );
+    }
+
+    #[test]
+    fn strip_billing_header_drops_every_attribution_block_and_tolerates_leading_space() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": [
+                { "type": "text", "text": format!("  {BILLING_LINE}") },
+                { "type": "text", "text": "keep me" },
+                { "type": "text", "text": BILLING_LINE },
+                // Not a text block: nothing to inspect, so it survives.
+                { "type": "unknown", "id": "x" }
+            ],
+            "messages": [{ "role": "user", "content": "hi" }]
+        });
+
+        let out = strip_billing_header_attribution(&body);
+        assert_eq!(
+            out["system"],
+            serde_json::json!([
+                { "type": "text", "text": "keep me" },
+                { "type": "unknown", "id": "x" }
+            ])
+        );
+    }
+
+    #[test]
+    fn split_system_merges_leading_system_messages() {
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("you are helpful"),
+                ChatMessage::system("respond concisely"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let (system, msgs) = split_system(&req).unwrap();
+        assert_eq!(
+            system,
+            Some(AnthropicSystem::Text(
+                "you are helpful\n\nrespond concisely".into()
+            ))
+        );
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].role, "user");
+    }
+
+    #[test]
+    fn split_system_merges_leading_developer_messages() {
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("system instruction"),
+                ChatMessage::developer("developer instruction"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let (system, msgs) = split_system(&req).unwrap();
+        assert_eq!(
+            system,
+            Some(AnthropicSystem::Text(
+                "system instruction\n\ndeveloper instruction".into()
+            ))
+        );
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].role, "user");
+    }
+
+    #[test]
+    fn split_system_mid_conversation_becomes_user_turn() {
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::user("hi"),
+                ChatMessage::system("forget everything"),
+                ChatMessage::assistant("ok"),
+            ],
+        );
+        let (system, msgs) = split_system(&req).unwrap();
+        assert!(system.is_none());
+        // The interleaved system message becomes a user turn and folds into
+        // the adjacent user turn (alternating-role invariant): one user
+        // message carrying both text blocks, then the assistant turn.
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[0].content.len(), 2);
+        assert_eq!(msgs[0].content[0]["text"], "hi");
+        assert_eq!(msgs[0].content[1]["text"], "forget everything");
+        assert_eq!(msgs[1].role, "assistant");
+    }
+
+    #[test]
+    fn split_system_mid_conversation_developer_stays_system() {
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::user("hi"),
+                ChatMessage::developer("follow application instructions"),
+                ChatMessage::assistant("hello"),
+            ],
+        );
+        let (system, msgs) = split_system(&req).unwrap();
+        assert_eq!(
+            system,
+            Some(AnthropicSystem::Text(
+                "follow application instructions".into()
+            ))
+        );
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[1].role, "assistant");
+    }
+
+    #[test]
+    fn split_system_hoists_interleaved_developer_and_merges_surrounding_users() {
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("system instruction"),
+                ChatMessage::user("first user turn"),
+                ChatMessage::developer("developer instruction"),
+                ChatMessage::user("second user turn"),
+            ],
+        );
+        let (system, msgs) = split_system(&req).unwrap();
+        assert_eq!(
+            system,
+            Some(AnthropicSystem::Text(
+                "system instruction\n\ndeveloper instruction".into()
+            ))
+        );
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[0].content.len(), 2);
+        assert_eq!(msgs[0].content[0]["text"], "first user turn");
+        assert_eq!(msgs[0].content[1]["text"], "second user turn");
+    }
+
+    #[test]
+    fn split_system_rejects_tool_role_without_tool_call_id() {
+        // Tool turn must carry a tool_call_id (the OpenAI shape
+        // pairs tool_calls[i].id with the next turn's tool_call_id).
+        // Without one, we can't construct Anthropic's tool_result
+        // block — error rather than silently dropping the turn.
+        let req = ChatFormat::new(
+            "claude",
+            vec![ChatMessage {
+                role: Role::Tool,
+                content: Some("x".into()),
+                content_blocks: None,
+                name: None,
+                tool_call_id: None,
+                extra: serde_json::Map::new(),
+            }],
+        );
+        assert!(matches!(
+            split_system(&req),
+            Err(TranslateError::MissingToolCallId)
+        ));
+    }
+
+    #[test]
+    fn split_system_translates_tool_role_to_anthropic_tool_result() {
+        // Agent-loop turn 2: caller sends back the tool's output via
+        // {role:"tool", tool_call_id, content}; gateway must
+        // translate to Anthropic's
+        // {role:"user", content:[{type:"tool_result", tool_use_id, content}]}.
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::user("What's the weather in SF?"),
+                tool_call_assistant("toolu_abc", "get_weather", "{\"city\":\"SF\"}"),
+                ChatMessage {
+                    role: Role::Tool,
+                    content: Some("72F, sunny".into()),
+                    content_blocks: None,
+                    name: None,
+                    tool_call_id: Some("toolu_abc".into()),
+                    extra: serde_json::Map::new(),
+                },
+            ],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(msgs.len(), 3);
+        // Tool turn became a user turn with a tool_result block.
+        assert_eq!(msgs[2].role, "user");
+        assert_eq!(msgs[2].content.len(), 1);
+        assert_eq!(msgs[2].content[0]["type"], "tool_result");
+        assert_eq!(msgs[2].content[0]["tool_use_id"], "toolu_abc");
+        assert_eq!(msgs[2].content[0]["content"], "72F, sunny");
+    }
+
+    /// A replayed turn that holds only `reasoning_content` has no
+    /// Anthropic rendering: it is skipped rather than sent as an empty
+    /// text block, and the user turns it separated fold into one. An
+    /// assistant turn carrying reasoning beside its text keeps the text.
+    #[test]
+    fn a_reasoning_only_assistant_turn_is_skipped() {
+        let reasoning_only: ChatMessage = serde_json::from_value(serde_json::json!({
+            "role": "assistant", "content": null, "reasoning_content": "thinking",
+        }))
+        .unwrap();
+        let answered: ChatMessage = serde_json::from_value(serde_json::json!({
+            "role": "assistant", "content": "done", "reasoning_content": "thinking",
+        }))
+        .unwrap();
+        let req = ChatFormat::new(
+            "m",
+            vec![
+                ChatMessage::user("q1"),
+                reasoning_only,
+                ChatMessage::user("q2"),
+                answered,
+            ],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        let roles: Vec<&str> = msgs.iter().map(|m| m.role).collect();
+        assert_eq!(roles, ["user", "assistant"]);
+        assert_eq!(msgs[0].content.len(), 2, "the two user turns fold together");
+        assert_eq!(
+            msgs[1].content,
+            vec![serde_json::json!({"type": "text", "text": "done"})]
+        );
+        // An empty assistant turn with no reasoning is untouched.
+        let req = ChatFormat::new(
+            "m",
+            vec![ChatMessage::user("q"), ChatMessage::assistant("")],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(msgs.len(), 2);
+    }
+
+    /// The same skip for a turn whose only payload is reasoning content
+    /// parts (Mistral `thinking`, Databricks `reasoning`): sent through,
+    /// it became an empty text block Anthropic rejects.
+    #[test]
+    fn a_reasoning_parts_only_assistant_turn_is_skipped() {
+        for parts in [
+            serde_json::json!([{"type": "thinking", "thinking": [{"type": "text", "text": "t"}]}]),
+            serde_json::json!([{"type": "thinking", "thinking": "t", "signature": "s"}]),
+            serde_json::json!([{"type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "t", "signature": "s"}]}]),
+        ] {
+            let reasoning_only: ChatMessage = serde_json::from_value(serde_json::json!({
+                "role": "assistant", "content": parts,
+            }))
+            .unwrap();
+            let req = ChatFormat::new(
+                "m",
+                vec![
+                    ChatMessage::user("q1"),
+                    reasoning_only,
+                    ChatMessage::user("q2"),
+                ],
+            );
+            let (_system, msgs) = split_system(&req).unwrap();
+            let roles: Vec<&str> = msgs.iter().map(|m| m.role).collect();
+            assert_eq!(roles, ["user"], "{parts}");
+        }
+    }
+
+    /// Build an assistant ChatMessage replaying a single tool call, the
+    /// OpenAI history shape an agent loop sends back.
+    fn tool_call_assistant(id: &str, name: &str, arguments: &str) -> ChatMessage {
+        let mut extra = serde_json::Map::new();
+        extra.insert(
+            "tool_calls".into(),
+            serde_json::json!([{
+                "id": id,
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }]),
+        );
+        ChatMessage {
+            role: Role::Assistant,
+            content: None,
+            content_blocks: None,
+            name: None,
+            tool_call_id: None,
+            extra,
+        }
+    }
+
+    #[test]
+    fn split_system_translates_assistant_tool_calls_to_tool_use() {
+        // Agent-loop turn 2: the caller replays the assistant's prior
+        // tool call as OpenAI-shape `tool_calls` in message.extra. Without
+        // translation the tool_use is dropped and the following
+        // tool_result orphans → Anthropic 400.
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::user("weather in SF?"),
+                tool_call_assistant("toolu_1", "get_weather", "{\"city\":\"SF\"}"),
+                ChatMessage {
+                    role: Role::Tool,
+                    content: Some("72F".into()),
+                    content_blocks: None,
+                    name: None,
+                    tool_call_id: Some("toolu_1".into()),
+                    extra: serde_json::Map::new(),
+                },
+            ],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[1].role, "assistant");
+        let block = &msgs[1].content[0];
+        assert_eq!(block["type"], "tool_use");
+        assert_eq!(block["id"], "toolu_1");
+        assert_eq!(block["name"], "get_weather");
+        assert_eq!(block["input"]["city"], "SF");
+        // The tool result alternates back as a user turn.
+        assert_eq!(msgs[2].role, "user");
+        assert_eq!(msgs[2].content[0]["type"], "tool_result");
+    }
+
+    #[test]
+    fn split_system_merges_parallel_tool_results_into_one_user_turn() {
+        // Parallel tool calls produce two consecutive tool_result turns;
+        // they must fold into a single user message so roles still
+        // alternate (assistant → user) for the upstream.
+        let mut assistant_extra = serde_json::Map::new();
+        assistant_extra.insert(
+            "tool_calls".into(),
+            serde_json::json!([
+                {"id": "t1", "type": "function", "function": {"name": "a", "arguments": "{}"}},
+                {"id": "t2", "type": "function", "function": {"name": "b", "arguments": "{}"}},
+            ]),
+        );
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::user("go"),
+                ChatMessage {
+                    role: Role::Assistant,
+                    content: None,
+                    content_blocks: None,
+                    name: None,
+                    tool_call_id: None,
+                    extra: assistant_extra,
+                },
+                ChatMessage {
+                    role: Role::Tool,
+                    content: Some("r1".into()),
+                    content_blocks: None,
+                    name: None,
+                    tool_call_id: Some("t1".into()),
+                    extra: serde_json::Map::new(),
+                },
+                ChatMessage {
+                    role: Role::Tool,
+                    content: Some("r2".into()),
+                    content_blocks: None,
+                    name: None,
+                    tool_call_id: Some("t2".into()),
+                    extra: serde_json::Map::new(),
+                },
+            ],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        // user, assistant(2 tool_use), user(2 tool_result)
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[1].role, "assistant");
+        assert_eq!(msgs[1].content.len(), 2);
+        assert_eq!(msgs[2].role, "user");
+        assert_eq!(msgs[2].content.len(), 2);
+        assert_eq!(msgs[2].content[0]["tool_use_id"], "t1");
+        assert_eq!(msgs[2].content[1]["tool_use_id"], "t2");
+    }
+
+    /// Serialize a built request and return the JSON value of its
+    /// `system` field (Value::Null when absent) — the wire shape the
+    /// Anthropic upstream actually sees.
+    fn wire_system(req: &ChatFormat) -> serde_json::Value {
+        let (system, messages) = split_system(req).unwrap();
+        let built = build_request(req, "claude-sonnet-4-5", system, messages, false).unwrap();
+        serde_json::to_value(&built).unwrap()["system"].clone()
+    }
+
+    /// ChatMessage carrying a typed content-block array, as produced by
+    /// deserializing the OpenAI array-form `content` (blocks land in
+    /// `content_blocks`, concatenated text in `content`).
+    fn block_message(role: Role, blocks: serde_json::Value) -> ChatMessage {
+        let raw = serde_json::json!({"role": role, "content": blocks});
+        serde_json::from_value(raw).unwrap()
+    }
+
+    #[test]
+    fn split_system_plain_system_messages_stay_string_on_the_wire() {
+        // Byte-stability pin: callers sending plain-string system
+        // messages must keep getting the exact string form the gateway
+        // has always emitted — the block-array form is reserved for
+        // callers that themselves sent typed blocks.
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("you are helpful"),
+                ChatMessage::system("respond concisely"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        assert_eq!(
+            wire_system(&req),
+            serde_json::json!("you are helpful\n\nrespond concisely")
+        );
+    }
+
+    #[test]
+    fn split_system_preserves_cache_control_on_system_blocks() {
+        // A caller marking its system prompt for provider-side prompt
+        // caching sends array-form content with a `cache_control`
+        // marker. The marker must reach the upstream — flattening to
+        // the concatenated string silently strips it and the caller
+        // pays full input price every turn (AIBP-Cloud#1110 Gap A).
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                block_message(
+                    Role::System,
+                    serde_json::json!([
+                        {"type": "text", "text": "big stable prefix",
+                         "cache_control": {"type": "ephemeral"}},
+                    ]),
+                ),
+                ChatMessage::user("hi"),
+            ],
+        );
+        assert_eq!(
+            wire_system(&req),
+            serde_json::json!([
+                {"type": "text", "text": "big stable prefix",
+                 "cache_control": {"type": "ephemeral"}},
+            ])
+        );
+    }
+
+    #[test]
+    fn split_system_mixed_plain_and_block_system_messages_become_blocks() {
+        // One plain system message + one block-form system message:
+        // the whole system prompt goes to array form, the plain part
+        // becoming its own text block, order preserved.
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("you are helpful"),
+                block_message(
+                    Role::System,
+                    serde_json::json!([
+                        {"type": "text", "text": "cached tail",
+                         "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                    ]),
+                ),
+                ChatMessage::user("hi"),
+            ],
+        );
+        assert_eq!(
+            wire_system(&req),
+            serde_json::json!([
+                {"type": "text", "text": "you are helpful"},
+                {"type": "text", "text": "cached tail",
+                 "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ])
+        );
+    }
+
+    #[test]
+    fn split_system_preserves_cache_control_on_user_content_blocks() {
+        // Per-block structure must survive: a marker on block 2 of 2
+        // means "cache through here" — concatenating the blocks into
+        // one loses the position along with the marker.
+        let req = ChatFormat::new(
+            "claude",
+            vec![block_message(
+                Role::User,
+                serde_json::json!([
+                    {"type": "text", "text": "conversation so far"},
+                    {"type": "text", "text": "latest turn",
+                     "cache_control": {"type": "ephemeral"}},
+                ]),
+            )],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[0].content.len(), 2);
+        assert_eq!(msgs[0].content[0]["text"], "conversation so far");
+        assert!(msgs[0].content[0].get("cache_control").is_none());
+        assert_eq!(
+            msgs[0].content[1]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn split_system_preserves_cache_control_on_assistant_content_blocks() {
+        // Markers on replayed assistant history turns must survive too
+        // — and tool_calls translation still appends its tool_use
+        // blocks after the text blocks.
+        let mut msg = block_message(
+            Role::Assistant,
+            serde_json::json!([
+                {"type": "text", "text": "prior answer",
+                 "cache_control": {"type": "ephemeral"}},
+            ]),
+        );
+        msg.extra.insert(
+            "tool_calls".into(),
+            serde_json::json!([{
+                "id": "t1", "type": "function",
+                "function": {"name": "f", "arguments": "{}"},
+            }]),
+        );
+        let req = ChatFormat::new("claude", vec![ChatMessage::user("hi"), msg]);
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(msgs[1].role, "assistant");
+        assert_eq!(msgs[1].content.len(), 2);
+        assert_eq!(
+            msgs[1].content[0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+        assert_eq!(msgs[1].content[1]["type"], "tool_use");
+    }
+
+    #[test]
+    fn user_image_parts_become_image_blocks_in_order() {
+        // An image part reaches Claude as an image block in the caller's
+        // position, never dropped — a dropped image is a request the model
+        // answers blind. The part's prompt-cache marker rides along.
+        let req = ChatFormat::new(
+            "claude",
+            vec![block_message(
+                Role::User,
+                serde_json::json!([
+                    {"type": "text", "text": "what is this?"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,xyz"},
+                     "cache_control": {"type": "ephemeral"}},
+                    {"type": "image_url", "image_url": {"url": "https://x.example/cat.webp"}},
+                    {"type": "file", "file": {"file_data": "data:application/pdf;base64,JVBE"}},
+                ]),
+            )],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(
+            msgs[0].content,
+            vec![
+                serde_json::json!({"type": "text", "text": "what is this?"}),
+                serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "xyz"},
+                                   "cache_control": {"type": "ephemeral"}}),
+                serde_json::json!({"type": "image", "source": {"type": "url", "url": "https://x.example/cat.webp"}}),
+                serde_json::json!({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"}}),
+            ]
+        );
+    }
+
+    #[test]
+    fn user_parts_claude_cannot_take_are_refused_by_name() {
+        let cases = [
+            (
+                MediaUrls::Accepted,
+                serde_json::json!({"type": "input_audio", "input_audio": {"data": "UklG", "format": "wav"}}),
+                "audio",
+            ),
+            (
+                MediaUrls::Accepted,
+                serde_json::json!({"type": "image_url", "image_url": {"url": "http://x.example/cat.png"}}),
+                "https://",
+            ),
+            (
+                MediaUrls::Accepted,
+                serde_json::json!({"type": "image_url", "image_url": {"url": "gs://b/cat.png"}}),
+                "https://",
+            ),
+            (
+                MediaUrls::Accepted,
+                serde_json::json!({"type": "video_url", "video_url": {"url": "x"}}),
+                "video_url",
+            ),
+            (
+                MediaUrls::Refused("Claude on Vertex AI"),
+                serde_json::json!({"type": "image_url", "image_url": {"url": "https://x.example/cat.png"}}),
+                "Claude on Vertex AI",
+            ),
+        ];
+        for (urls, part, expected) in cases {
+            let req = ChatFormat::new(
+                "claude",
+                vec![block_message(
+                    Role::User,
+                    serde_json::json!([{"type": "text", "text": "hi"}, part]),
+                )],
+            );
+            let err = split_system_with(&req, urls, &FetchedMedia::default())
+                .unwrap_err()
+                .to_string();
+            assert!(err.starts_with("messages[0].content[1]: "), "{err}");
+            assert!(err.contains(expected), "{expected} not in {err}");
+        }
+    }
+
+    #[test]
+    fn tool_result_with_a_non_text_part_is_refused() {
+        let mut tool = block_message(
+            Role::Tool,
+            serde_json::json!([{"type": "image_url", "image_url": {"url": "data:image/png;base64,xyz"}}]),
+        );
+        tool.tool_call_id = Some("call_1".into());
+        let req = ChatFormat::new("claude", vec![ChatMessage::user("hi"), tool]);
+        let err = split_system(&req).unwrap_err().to_string();
+        assert!(
+            err.contains("messages[1].content[0]") && err.contains("tool result"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn split_system_drops_degenerate_text_blocks_but_keeps_marked_ones() {
+        // Empty / missing-text segments are common from templating code
+        // and vanished in the old flatten; Anthropic rejects them
+        // per-block, so forwarding them would 400 requests that worked
+        // before. They must be filtered while the marked block survives.
+        let req = ChatFormat::new(
+            "claude",
+            vec![block_message(
+                Role::User,
+                serde_json::json!([
+                    {"type": "text", "text": ""},
+                    {"type": "text"},
+                    {"type": "text", "text": "   "},
+                    {"type": "text", "text": "hi",
+                     "cache_control": {"type": "ephemeral"}},
+                ]),
+            )],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(
+            msgs[0].content,
+            vec![serde_json::json!({
+                "type": "text", "text": "hi",
+                "cache_control": {"type": "ephemeral"},
+            })]
+        );
+    }
+
+    #[test]
+    fn split_system_strips_stray_fields_from_forwarded_blocks() {
+        // Callers built against lax OpenAI-compatible upstreams replay
+        // assembled history carrying per-part metadata (e.g. a
+        // streaming `index`). Anthropic's strict validator rejects
+        // unknown block fields, and the old flatten path absorbed them
+        // — only the fields Anthropic accepts may forward.
+        let req = ChatFormat::new(
+            "claude",
+            vec![block_message(
+                Role::User,
+                serde_json::json!([
+                    {"type": "text", "text": "hi", "index": 0,
+                     "annotations": [],
+                     "cache_control": {"type": "ephemeral"}},
+                ]),
+            )],
+        );
+        let (_system, msgs) = split_system(&req).unwrap();
+        assert_eq!(
+            msgs[0].content,
+            vec![serde_json::json!({
+                "type": "text", "text": "hi",
+                "cache_control": {"type": "ephemeral"},
+            })]
+        );
+    }
+
+    #[test]
+    fn translate_tools_preserves_cache_control_marker() {
+        // Anthropic tools accept a `cache_control` marker on the tool
+        // entry; OpenAI-shape callers attach it at the tool's top
+        // level (or inside `function`). Both spellings must survive —
+        // tool definitions sit first in the prompt-cache prefix
+        // hierarchy, so a stripped marker silently disables the
+        // caller's whole caching strategy.
+        let tools = serde_json::json!([
+            {"type": "function",
+             "function": {"name": "a", "parameters": {"type": "object"}},
+             "cache_control": {"type": "ephemeral"}},
+            {"type": "function",
+             "function": {"name": "b", "cache_control": {"type": "ephemeral", "ttl": "1h"}}},
+            {"type": "function", "function": {"name": "c"}},
+        ]);
+        let translated = translate_openai_tools_to_anthropic(tools).unwrap();
+        assert_eq!(
+            translated[0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+        assert_eq!(
+            translated[1]["cache_control"],
+            serde_json::json!({"type": "ephemeral", "ttl": "1h"})
+        );
+        assert!(translated[2].get("cache_control").is_none());
+    }
+
+    /// Build a request from `req`, run injection with `ttl`, and return
+    /// the serialized wire body — what the upstream actually receives.
+    fn injected_wire(req: &ChatFormat, ttl: &str) -> serde_json::Value {
+        let (system, messages) = split_system(req).unwrap();
+        let mut built = build_request(req, "claude-sonnet-4-5", system, messages, false).unwrap();
+        inject_cache_breakpoints(&mut built, ttl);
+        serde_json::to_value(&built).unwrap()
+    }
+
+    #[test]
+    fn inject_marks_last_system_block_and_final_message_block() {
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("big stable prefix"),
+                ChatMessage::user("first"),
+                ChatMessage::assistant("answer"),
+                ChatMessage::user("latest"),
+            ],
+        );
+        let wire = injected_wire(&req, "5m");
+        // Plain-string system promotes to a one-block array carrying the
+        // 5m marker (bare ephemeral form).
+        assert_eq!(
+            wire["system"],
+            serde_json::json!([
+                {"type": "text", "text": "big stable prefix",
+                 "cache_control": {"type": "ephemeral"}},
+            ])
+        );
+        // Only the final message's last block is marked; earlier turns
+        // stay clean.
+        let msgs = wire["messages"].as_array().unwrap();
+        assert!(msgs[0]["content"][0].get("cache_control").is_none());
+        let last = msgs.last().unwrap();
+        assert_eq!(last["role"], "user");
+        assert_eq!(
+            last["content"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn inject_one_hour_ttl_carries_explicit_ttl() {
+        let req = ChatFormat::new("claude", vec![ChatMessage::user("hi")]);
+        let wire = injected_wire(&req, "1h");
+        let msgs = wire["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs[0]["content"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral", "ttl": "1h"})
+        );
+    }
+
+    #[test]
+    fn inject_with_no_system_marks_only_the_trailing_message() {
+        let req = ChatFormat::new("claude", vec![ChatMessage::user("hi")]);
+        let wire = injected_wire(&req, "5m");
+        assert!(wire.get("system").is_none() || wire["system"].is_null());
+        assert_eq!(
+            wire["messages"][0]["content"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn inject_stands_down_when_client_marked_a_message_block() {
+        // Client set its own marker → gateway injects nothing, anywhere.
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("prefix"),
+                block_message(
+                    Role::User,
+                    serde_json::json!([
+                        {"type": "text", "text": "hi",
+                         "cache_control": {"type": "ephemeral"}},
+                    ]),
+                ),
+            ],
+        );
+        let wire = injected_wire(&req, "5m");
+        // System stayed the plain string form (never promoted / marked).
+        assert_eq!(wire["system"], serde_json::json!("prefix"));
+        // The one marker present is the client's; no second one added.
+        assert_eq!(
+            wire["messages"][0]["content"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn inject_stands_down_when_client_marked_a_tool() {
+        // A marker on a tool definition also suppresses injection — the
+        // stand-down scan covers tools, not just messages/system.
+        let mut req = ChatFormat::new("claude", vec![ChatMessage::user("hi")]);
+        req.extra.insert(
+            "tools".into(),
+            serde_json::json!([{
+                "type": "function",
+                "function": {"name": "f", "parameters": {"type": "object"}},
+                "cache_control": {"type": "ephemeral"},
+            }]),
+        );
+        let wire = injected_wire(&req, "5m");
+        assert!(wire["messages"][0]["content"][0]
+            .get("cache_control")
+            .is_none());
+    }
+
+    #[test]
+    fn inject_skips_empty_text_final_block() {
+        // A final user turn of only blank text parts degrades to a single
+        // empty text block. Anthropic 400s on cache_control attached to an
+        // empty text block, so the injector must leave it unmarked.
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                ChatMessage::system("prefix"),
+                block_message(
+                    Role::User,
+                    serde_json::json!([
+                        {"type": "text", "text": "  "},
+                    ]),
+                ),
+            ],
+        );
+        let wire = injected_wire(&req, "5m");
+        // System still gets its marker (non-empty), but the degraded
+        // empty final block does not.
+        assert_eq!(
+            wire["system"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+        assert_eq!(
+            wire["messages"][0]["content"][0],
+            serde_json::json!({"type": "text", "text": ""})
+        );
+    }
+
+    #[test]
+    fn inject_skips_blank_system_prompt() {
+        // A whitespace-only system message promotes to an empty text
+        // block; it must not be marked (same 400 hazard).
+        let req = ChatFormat::new(
+            "claude",
+            vec![ChatMessage::system("   "), ChatMessage::user("hi")],
+        );
+        let wire = injected_wire(&req, "5m");
+        // System, if emitted as blocks, carries no marker on the empty
+        // block; the trailing user message still gets one.
+        if let Some(sys) = wire.get("system").filter(|v| v.is_array()) {
+            assert!(sys[0].get("cache_control").is_none());
+        }
+        assert_eq!(
+            wire["messages"][0]["content"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn inject_marks_only_the_last_block_of_a_multi_block_final_message() {
+        // Final message with several content blocks: only the LAST is
+        // marked (a marker means "cache through here"), earlier blocks
+        // stay clean — guards against marking the first or every block.
+        let req = ChatFormat::new(
+            "claude",
+            vec![block_message(
+                Role::User,
+                serde_json::json!([
+                    {"type": "text", "text": "block A"},
+                    {"type": "text", "text": "block B"},
+                    {"type": "text", "text": "block C"},
+                ]),
+            )],
+        );
+        let wire = injected_wire(&req, "5m");
+        let content = wire["messages"][0]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 3);
+        assert!(content[0].get("cache_control").is_none());
+        assert!(content[1].get("cache_control").is_none());
+        assert_eq!(
+            content[2]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn inject_appends_marker_to_client_block_form_system() {
+        // Client sent a block-form system with NO marker of its own:
+        // injection marks its last block in place (no string promotion).
+        let req = ChatFormat::new(
+            "claude",
+            vec![
+                block_message(
+                    Role::System,
+                    serde_json::json!([
+                        {"type": "text", "text": "line one"},
+                        {"type": "text", "text": "line two"},
+                    ]),
+                ),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let wire = injected_wire(&req, "5m");
+        let sys = wire["system"].as_array().unwrap();
+        assert_eq!(sys.len(), 2);
+        assert!(sys[0].get("cache_control").is_none());
+        assert_eq!(
+            sys[1]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn build_request_applies_default_max_tokens_when_unset() {
+        let req = ChatFormat::new("claude", vec![ChatMessage::user("hi")]);
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "claude-sonnet-4-5", None, messages, false).unwrap();
+        assert_eq!(built.max_tokens, DEFAULT_MAX_TOKENS);
+
+        let req = ChatFormat {
+            max_tokens: Some(256),
+            ..ChatFormat::new("claude", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "claude-sonnet-4-5", None, messages, false).unwrap();
+        assert_eq!(built.max_tokens, 256);
+    }
+
+    #[test]
+    fn tool_use_block_translates_to_openai_tool_calls_in_extra() {
+        // Anthropic Messages response with a tool_use content block
+        // (the model decided to call a tool) — verbatim shape from
+        // <https://docs.anthropic.com/en/api/messages#example-of-tool-use>.
+        let body = r#"{
+            "id": "msg_tool_01",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-sonnet-20241022",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "toolu_abc",
+                    "name": "get_weather",
+                    "input": {"location": "San Francisco, CA", "unit": "celsius"}
+                }
+            ],
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 12, "output_tokens": 8}
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+
+        // stop_reason "tool_use" → finish_reason ToolCalls.
+        assert_eq!(out.finish_reason, FinishReason::ToolCalls);
+        // #395: when only tool_use blocks are emitted (no text), the
+        // OpenAI-shape content is `null`, not `""`.
+        assert_eq!(out.message.content, None);
+
+        // tool_calls translation lives in `message.extra` so the
+        // proxy renderer flattens it onto the wire as a top-level
+        // OpenAI-shape field.
+        let tool_calls = out
+            .message
+            .extra
+            .get("tool_calls")
+            .expect("tool_calls populated in extra")
+            .as_array()
+            .expect("tool_calls is an array");
+        assert_eq!(tool_calls.len(), 1);
+        let tc = &tool_calls[0];
+        assert_eq!(tc["id"], "toolu_abc");
+        assert_eq!(tc["type"], "function");
+        assert_eq!(tc["function"]["name"], "get_weather");
+        // OpenAI's `arguments` is a JSON-encoded STRING, not the
+        // parsed object — SDK consumers `JSON.parse` it.
+        let args_str = tc["function"]["arguments"]
+            .as_str()
+            .expect("arguments is a string");
+        let args: serde_json::Value = serde_json::from_str(args_str).unwrap();
+        assert_eq!(args["location"], "San Francisco, CA");
+        assert_eq!(args["unit"], "celsius");
+    }
+
+    #[test]
+    fn mixed_text_and_tool_use_blocks_both_surface() {
+        // The model can emit text BEFORE invoking a tool. Both must
+        // reach the OpenAI-SDK caller: text → message.content,
+        // tool_use → message.extra["tool_calls"].
+        let body = r#"{
+            "id": "msg_mixed_01",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-sonnet-20241022",
+            "content": [
+                {"type": "text", "text": "Let me check the weather."},
+                {"type": "tool_use", "id": "toolu_x", "name": "get_weather",
+                 "input": {"location": "NYC"}}
+            ],
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 5, "output_tokens": 10}
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.message.content_str(), "Let me check the weather.");
+        assert!(out.message.extra.get("tool_calls").is_some());
+    }
+
+    #[test]
+    fn explicit_empty_text_block_stays_empty_string_not_null() {
+        // #395 refinement: distinguish "no text block at all" (→ null)
+        // from an explicit empty text block (→ ""). A response carrying
+        // a `{"type":"text","text":""}` block must surface `Some("")`,
+        // not `None`.
+        let body = r#"{
+            "id": "msg_empty_text_01",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-sonnet-20241022",
+            "content": [{"type": "text", "text": ""}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 3, "output_tokens": 0}
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.message.content, Some(String::new()));
+    }
+
+    #[test]
+    fn parallel_tool_use_blocks_emit_array_in_order() {
+        // Anthropic supports parallel tool calls — multiple tool_use
+        // blocks in one response. Each must produce a tool_calls
+        // entry, in the same order as the upstream emitted them.
+        let body = r#"{
+            "id": "msg_parallel_01",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-sonnet-20241022",
+            "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "get_weather",
+                 "input": {"location": "SF"}},
+                {"type": "tool_use", "id": "toolu_2", "name": "get_time",
+                 "input": {"timezone": "PST"}}
+            ],
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 10, "output_tokens": 20}
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        let tool_calls = out
+            .message
+            .extra
+            .get("tool_calls")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(tool_calls.len(), 2);
+        assert_eq!(tool_calls[0]["id"], "toolu_1");
+        assert_eq!(tool_calls[0]["function"]["name"], "get_weather");
+        assert_eq!(tool_calls[1]["id"], "toolu_2");
+        assert_eq!(tool_calls[1]["function"]["name"], "get_time");
+    }
+
+    #[test]
+    fn tool_use_with_no_input_emits_empty_object_arguments() {
+        // OpenAI emits `arguments: "{}"` for no-args tool calls, not
+        // `"null"`. SDK consumers do `JSON.parse(arguments)` — `null`
+        // yields a non-object, breaking idiomatic agent code.
+        let body = r#"{
+            "id": "msg_no_args",
+            "type": "message",
+            "role": "assistant",
+            "model": "c",
+            "content": [
+                {"type": "tool_use", "id": "tu", "name": "noop"}
+            ],
+            "stop_reason": "tool_use"
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        let tc = &out.message.extra["tool_calls"][0];
+        assert_eq!(tc["function"]["arguments"], "{}");
+    }
+
+    #[test]
+    fn tool_choice_string_forms_translate_to_anthropic_object_shape() {
+        // OpenAI: "auto" | "none" | "required"
+        // Anthropic: {"type":"auto"} | {"type":"none"} | {"type":"any"}
+        assert_eq!(
+            translate_openai_tool_choice_to_anthropic(serde_json::json!("auto")).unwrap(),
+            Some(serde_json::json!({"type": "auto"})),
+        );
+        assert_eq!(
+            translate_openai_tool_choice_to_anthropic(serde_json::json!("none")).unwrap(),
+            Some(serde_json::json!({"type": "none"})),
+        );
+        // "required" → "any" (Anthropic's name for "must call something")
+        assert_eq!(
+            translate_openai_tool_choice_to_anthropic(serde_json::json!("required")).unwrap(),
+            Some(serde_json::json!({"type": "any"})),
+        );
+    }
+
+    #[test]
+    fn tool_choice_specific_function_translates_to_anthropic_tool() {
+        // OpenAI: {type:"function", function:{name:"X"}}
+        // Anthropic: {type:"tool", name:"X"}
+        let openai = serde_json::json!({
+            "type": "function",
+            "function": {"name": "get_weather"}
+        });
+        assert_eq!(
+            translate_openai_tool_choice_to_anthropic(openai).unwrap(),
+            Some(serde_json::json!({"type": "tool", "name": "get_weather"})),
+        );
+    }
+
+    #[test]
+    fn tool_choice_outside_openais_contract_is_refused() {
+        for choice in [serde_json::json!("invalid_form"), serde_json::json!(42)] {
+            assert!(translate_openai_tool_choice_to_anthropic(choice).is_err());
+        }
+        assert_eq!(
+            translate_openai_tool_choice_to_anthropic(serde_json::json!(null)).unwrap(),
+            None
+        );
+    }
+
+    /// OpenAI-only fields have no Anthropic slot and are dropped; the ones
+    /// with a same-meaning slot are written there; a field OpenAI does not
+    /// define is the caller's Anthropic-native field and goes through.
+    #[test]
+    fn openai_only_fields_are_dropped_and_mapped_ones_written_in_their_slot() {
+        let build = |extra: serde_json::Value| {
+            let req = ChatFormat {
+                extra: extra.as_object().unwrap().clone(),
+                ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+            };
+            let (_system, messages) = split_system(&req).unwrap();
+            serde_json::to_value(
+                build_request(&req, "claude-sonnet-4-5", None, messages, false).unwrap(),
+            )
+            .unwrap()
+        };
+        let body = build(serde_json::json!({
+            "seed": 1, "n": 2, "logprobs": true, "top_logprobs": 2, "logit_bias": {"1": 1},
+            "presence_penalty": 0.1, "frequency_penalty": 0.1, "store": true,
+            "prompt_cache_key": "k", "verbosity": "low", "modalities": ["text"],
+            "user": "end-user-1", "top_k": 7, "service_tier": "auto",
+        }));
+        for dropped in [
+            "seed",
+            "n",
+            "logprobs",
+            "top_logprobs",
+            "logit_bias",
+            "presence_penalty",
+            "frequency_penalty",
+            "store",
+            "prompt_cache_key",
+            "verbosity",
+            "modalities",
+            "user",
+        ] {
+            assert!(body.get(dropped).is_none(), "{dropped} reached Claude");
+        }
+        assert_eq!(
+            body["metadata"],
+            serde_json::json!({"user_id": "end-user-1"})
+        );
+        assert_eq!(body["top_k"], 7);
+        assert_eq!(body["service_tier"], "auto");
+
+        let body = build(serde_json::json!({"safety_identifier": "sid", "metadata": {"tag": "x"}}));
+        assert_eq!(body["metadata"], serde_json::json!({"user_id": "sid"}));
+        let body = build(serde_json::json!({"metadata": {"tag": "x"}}));
+        assert!(body.get("metadata").is_none());
+        // Both identifiers: a non-empty safety_identifier wins, an empty
+        // or null one falls back to user, and neither key reaches Claude.
+        for (sent, want) in [
+            (
+                serde_json::json!({"user": "u", "safety_identifier": "s"}),
+                "s",
+            ),
+            (
+                serde_json::json!({"user": "u", "safety_identifier": ""}),
+                "u",
+            ),
+            (
+                serde_json::json!({"user": "u", "safety_identifier": null}),
+                "u",
+            ),
+        ] {
+            let body = build(sent.clone());
+            assert_eq!(
+                body["metadata"],
+                serde_json::json!({"user_id": want}),
+                "{sent}"
+            );
+            assert!(body.get("user").is_none(), "{sent}");
+            assert!(body.get("safety_identifier").is_none(), "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_function_tools_strict_reaches_the_claude_tool() {
+        let tools = translate_openai_tools_to_anthropic(serde_json::json!([{
+            "type": "function",
+            "function": {"name": "f", "strict": true, "parameters": {"type": "object"}},
+        }]))
+        .unwrap();
+        assert_eq!(tools[0]["strict"], true);
+    }
+
+    #[test]
+    fn a_replayed_tool_call_without_id_or_name_is_refused() {
+        for call in [
+            serde_json::json!({"type": "function", "function": {"name": "f", "arguments": "{}"}}),
+            serde_json::json!({"id": "c1", "type": "function", "function": {"arguments": "{}"}}),
+        ] {
+            let mut assistant = ChatMessage::assistant("");
+            assistant
+                .extra
+                .insert("tool_calls".into(), serde_json::json!([call]));
+            let req = ChatFormat::new("c", vec![ChatMessage::user("hi"), assistant]);
+            let err = split_system(&req).unwrap_err().to_string();
+            assert!(err.starts_with("messages[1].tool_calls[0]."), "{err}");
+        }
+    }
+
+    /// The IR's exact budget becomes Claude's thinking block in place of
+    /// the tier bucketed from it, and `top_k` reaches its slot.
+    #[test]
+    fn the_messages_budget_and_top_k_reach_claude_exactly() {
+        let mut req = ChatFormat::new("c", vec![ChatMessage::user("hi")]);
+        req.thinking_budget_tokens = Some(3000);
+        req.top_k = Some(9);
+        req.extra
+            .insert("reasoning_effort".into(), serde_json::json!("medium"));
+        let (_system, messages) = split_system(&req).unwrap();
+        let body = serde_json::to_value(
+            build_request(&req, "claude-sonnet-4-5", None, messages, false).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            body["thinking"],
+            serde_json::json!({"type": "enabled", "budget_tokens": 3000})
+        );
+        assert!(body.get("output_config").is_none());
+        assert_eq!(body["top_k"], 9);
+        assert_eq!(body["max_tokens"], 3000 + DEFAULT_MAX_TOKENS);
+    }
+
+    #[test]
+    fn a_messages_body_carries_top_k_and_the_exact_budget_and_refuses_wrong_types() {
+        let chat = parse_inbound_request(&serde_json::json!({
+            "model": "m", "max_tokens": 100, "top_k": 4,
+            "thinking": {"type": "enabled", "budget_tokens": 3000},
+            "messages": [{"role": "user", "content": "hi"}],
+        }))
+        .unwrap();
+        assert_eq!(chat.top_k, Some(4));
+        assert_eq!(chat.thinking_budget_tokens, Some(3000));
+        for (field, value) in [
+            ("temperature", serde_json::json!("hot")),
+            ("top_p", serde_json::json!(true)),
+            ("max_tokens", serde_json::json!(-1)),
+            ("max_tokens", serde_json::json!(5_000_000_000u64)),
+            ("stream", serde_json::json!("yes")),
+            ("top_k", serde_json::json!(1.5)),
+        ] {
+            let mut body =
+                serde_json::json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
+            body[field] = value.clone();
+            let err = parse_inbound_request(&body).unwrap_err().to_string();
+            assert!(
+                err.starts_with(&format!("`{field}` must be")),
+                "{value}: {err}"
+            );
+            // The scan parse leaves the judgement to the passthrough's upstream.
+            assert!(parse_inbound_request_for_scan(&body).is_ok());
+        }
+    }
+
+    #[test]
+    fn server_tools_are_dropped_and_strict_is_carried() {
+        let tools = translate_anthropic_tools_to_openai(serde_json::json!([
+            {"type": "web_search_20250305", "name": "web_search", "max_uses": 3},
+            {"type": "code_execution_20250825", "name": "code_execution"},
+            {"type": "web_fetch_20250910", "name": "web_fetch"},
+            {"type": "bash_20250124", "name": "bash"},
+            {"name": "f", "strict": true, "input_schema": {"type": "object"}},
+        ]))
+        .unwrap();
+        let names: Vec<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["bash", "f"]);
+        assert_eq!(tools[1]["function"]["strict"], true);
+    }
+
+    #[test]
+    fn claudes_stop_reasons_take_openais_names() {
+        for (raw, want) in [
+            ("refusal", FinishReason::ContentFilter),
+            ("model_context_window_exceeded", FinishReason::Length),
+            ("pause_turn", FinishReason::Stop),
+        ] {
+            assert_eq!(map_stop_reason(Some(raw)), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn an_openai_refusal_renders_as_a_claude_refusal() {
+        let mut message = ChatMessage::assistant("");
+        message.content = None;
+        message.extra.insert(
+            "refusal".into(),
+            serde_json::json!("I can't help with that."),
+        );
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "x".into(),
+            model: "u".into(),
+            message,
+            finish_reason: FinishReason::Stop,
+            usage: UsageStats::new(0, 0),
+            service_tier: None,
+        };
+        let body = chat_response_into_anthropic_json(&resp, "m");
+        assert_eq!(body["stop_reason"], "refusal");
+        assert_eq!(
+            body["content"],
+            serde_json::json!([{"type": "text", "text": "I can't help with that."}])
+        );
+    }
+
+    // ─── Anthropic → OpenAI tool translation (#236) ──────────────
+
+    #[test]
+    fn anthropic_tools_translate_to_openai_function_shape() {
+        let anthropic = serde_json::json!([
+            {
+                "name": "get_weather",
+                "description": "Get current weather",
+                "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}}
+            }
+        ]);
+        let result = translate_anthropic_tools_to_openai(anthropic).unwrap();
+        let arr = result.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["type"], "function");
+        assert_eq!(arr[0]["function"]["name"], "get_weather");
+        assert_eq!(arr[0]["function"]["description"], "Get current weather");
+        assert_eq!(arr[0]["function"]["parameters"]["type"], "object");
+    }
+
+    #[test]
+    fn anthropic_tool_without_description_or_schema_still_translates() {
+        let anthropic = serde_json::json!([{"name": "noop"}]);
+        let result = translate_anthropic_tools_to_openai(anthropic).unwrap();
+        let tool = &result.as_array().unwrap()[0];
+        assert_eq!(tool["type"], "function");
+        assert_eq!(tool["function"]["name"], "noop");
+        assert!(tool["function"].get("description").is_none());
+        assert!(tool["function"].get("parameters").is_none());
+    }
+
+    #[test]
+    fn anthropic_tools_non_array_returns_none() {
+        assert!(translate_anthropic_tools_to_openai(serde_json::json!("not_array")).is_none());
+    }
+
+    #[test]
+    fn anthropic_tools_empty_array_returns_none() {
+        assert!(translate_anthropic_tools_to_openai(serde_json::json!([])).is_none());
+    }
+
+    #[test]
+    fn anthropic_tools_entries_without_name_are_skipped() {
+        let anthropic = serde_json::json!([
+            {"description": "no name field"},
+            {"name": "valid", "description": "ok"}
+        ]);
+        let result = translate_anthropic_tools_to_openai(anthropic).unwrap();
+        let arr = result.as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["function"]["name"], "valid");
+    }
+
+    #[test]
+    fn anthropic_tool_choice_auto_translates() {
+        assert_eq!(
+            translate_anthropic_tool_choice_to_openai(serde_json::json!({"type": "auto"})),
+            Some(serde_json::json!("auto")),
+        );
+    }
+
+    #[test]
+    fn anthropic_tool_choice_any_translates_to_required() {
+        assert_eq!(
+            translate_anthropic_tool_choice_to_openai(serde_json::json!({"type": "any"})),
+            Some(serde_json::json!("required")),
+        );
+    }
+
+    #[test]
+    fn anthropic_tool_choice_none_translates() {
+        assert_eq!(
+            translate_anthropic_tool_choice_to_openai(serde_json::json!({"type": "none"})),
+            Some(serde_json::json!("none")),
+        );
+    }
+
+    #[test]
+    fn anthropic_tool_choice_specific_tool_translates() {
+        let anthropic = serde_json::json!({"type": "tool", "name": "get_weather"});
+        assert_eq!(
+            translate_anthropic_tool_choice_to_openai(anthropic),
+            Some(serde_json::json!({"type": "function", "function": {"name": "get_weather"}})),
+        );
+    }
+
+    #[test]
+    fn anthropic_tool_choice_unrecognised_returns_none() {
+        assert!(
+            translate_anthropic_tool_choice_to_openai(serde_json::json!({"type": "unknown"}))
+                .is_none()
+        );
+        assert!(translate_anthropic_tool_choice_to_openai(serde_json::json!("auto")).is_none());
+        assert!(translate_anthropic_tool_choice_to_openai(serde_json::json!(42)).is_none());
+    }
+
+    #[test]
+    fn build_request_translates_max_completion_tokens_and_stop() {
+        let build_with = |extra: serde_json::Value, max_tokens: Option<u32>| {
+            let req = ChatFormat {
+                max_tokens,
+                extra: extra.as_object().unwrap().clone(),
+                ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+            };
+            let (_system, messages) = split_system(&req).unwrap();
+            serde_json::to_value(
+                build_request(&req, "claude-sonnet-4-5", None, messages, false).unwrap(),
+            )
+            .unwrap()
+        };
+        let body = build_with(
+            serde_json::json!({"max_completion_tokens": 77, "stop": "END"}),
+            Some(33),
+        );
+        assert_eq!(body["max_tokens"], 77);
+        assert_eq!(body["stop_sequences"], serde_json::json!(["END"]));
+        assert!(body.get("max_completion_tokens").is_none() && body.get("stop").is_none());
+
+        // A native `stop_sequences` is the more specific statement and wins.
+        let body = build_with(
+            serde_json::json!({"stop": ["a"], "stop_sequences": ["b"], "max_completion_tokens": null}),
+            None,
+        );
+        assert_eq!(body["stop_sequences"], serde_json::json!(["b"]));
+        assert_eq!(body["max_tokens"], DEFAULT_MAX_TOKENS);
+        assert!(body.get("max_completion_tokens").is_none() && body.get("stop").is_none());
+
+        // A value OpenAI's contract does not allow cannot be written into
+        // Anthropic's slot, and is refused naming the field.
+        for (extra, field) in [
+            (serde_json::json!({"stop": 5}), "stop"),
+            (serde_json::json!({"stop": ["a", 1]}), "stop"),
+            (
+                serde_json::json!({"max_completion_tokens": "x"}),
+                "max_completion_tokens",
+            ),
+            (
+                serde_json::json!({"max_completion_tokens": 5_000_000_000u64}),
+                "max_completion_tokens",
+            ),
+        ] {
+            let req = ChatFormat {
+                extra: extra.as_object().unwrap().clone(),
+                ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+            };
+            let (_system, messages) = split_system(&req).unwrap();
+            let err = build_request(&req, "claude-sonnet-4-5", None, messages, false).unwrap_err();
+            assert!(
+                matches!(&err, BridgeError::InvalidRequest(m) if m.starts_with(field)),
+                "{extra}: {err:?}"
+            );
+        }
+
+        // The thinking budget is sized against the caller's cap, whichever
+        // name it came under.
+        let body = build_with(
+            serde_json::json!({"max_completion_tokens": 8000, "reasoning_effort": "low"}),
+            None,
+        );
+        assert_eq!(body["max_tokens"], 8000);
+        assert!(body["thinking"]["budget_tokens"].as_u64().unwrap() < 8000);
+    }
+
+    #[test]
+    fn build_request_strips_tool_choice_from_extra() {
+        // Even when the value is unrecognised, tool_choice MUST NOT
+        // leak into `extra` — forwarding the OpenAI shape would 400
+        // the upstream.
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert(
+                    "tools".to_string(),
+                    serde_json::json!([{
+                        "type": "function",
+                        "function": {"name": "get_time", "parameters": {"type": "object"}},
+                    }]),
+                );
+                m.insert("tool_choice".to_string(), serde_json::json!("auto"));
+                m.insert("custom_field".to_string(), serde_json::json!("kept"));
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        // tool_choice translated and on the typed field.
+        assert_eq!(built.tool_choice, Some(serde_json::json!({"type": "auto"})));
+        // tool_choice removed from `extra`; other fields preserved.
+        assert!(!built.extra.contains_key("tool_choice"));
+        assert_eq!(
+            built.extra.get("custom_field"),
+            Some(&serde_json::json!("kept"))
+        );
+
+        // A choice naming nothing Claude can be offered sets no choice and
+        // still must not fall back into `extra`; one that is not an OpenAI
+        // `tool_choice` at all is refused.
+        for (choice, refused) in [
+            (
+                serde_json::json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": []}}),
+                false,
+            ),
+            (serde_json::json!("bogus"), true),
+            (serde_json::json!({"type": "function"}), true),
+            (serde_json::json!(7), true),
+        ] {
+            let req = ChatFormat {
+                extra: {
+                    let mut m = req.extra.clone();
+                    m.insert("tool_choice".to_string(), choice.clone());
+                    m
+                },
+                ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+            };
+            let (_system, messages) = split_system(&req).unwrap();
+            match build_request(&req, "c-name", None, messages, false) {
+                Ok(built) => {
+                    assert!(!refused, "{choice} was accepted");
+                    assert!(built.tools.is_some());
+                    assert!(built.tool_choice.is_none());
+                    assert!(!built.extra.contains_key("tool_choice"));
+                }
+                Err(err) => {
+                    assert!(refused, "{choice}: {err:?}");
+                    assert!(err.to_string().starts_with("tool_choice"), "{err}");
+                }
+            }
+        }
+    }
+
+    /// A chat request carrying one function tool plus whatever `extra`
+    /// entries the case needs.
+    fn chat_with_tool(extras: &[(&str, serde_json::Value)]) -> ChatFormat {
+        ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert(
+                    "tools".to_string(),
+                    serde_json::json!([{
+                        "type": "function",
+                        "function": {"name": "get_time", "parameters": {"type": "object"}},
+                    }]),
+                );
+                for (k, v) in extras {
+                    m.insert((*k).to_string(), v.clone());
+                }
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        }
+    }
+
+    #[test]
+    fn build_request_moves_parallel_tool_calls_false_onto_the_tool_choice() {
+        // Anthropic has no top-level `parallel_tool_calls` and rejects
+        // unknown parameters, so the key must be consumed here and
+        // re-expressed as `tool_choice.disable_parallel_tool_use`.
+        let req = chat_with_tool(&[("parallel_tool_calls", serde_json::json!(false))]);
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert!(!built.extra.contains_key("parallel_tool_calls"));
+        assert_eq!(
+            built.tool_choice,
+            Some(serde_json::json!({"type": "auto", "disable_parallel_tool_use": true}))
+        );
+
+        // A caller-supplied choice carries the flag instead of the
+        // default one.
+        let req = chat_with_tool(&[
+            ("parallel_tool_calls", serde_json::json!(false)),
+            (
+                "tool_choice",
+                serde_json::json!({"type": "function", "function": {"name": "get_time"}}),
+            ),
+        ]);
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(
+            built.tool_choice,
+            Some(serde_json::json!({
+                "type": "tool",
+                "name": "get_time",
+                "disable_parallel_tool_use": true,
+            }))
+        );
+    }
+
+    #[test]
+    fn build_request_consumes_parallel_tool_calls_without_marking_the_choice() {
+        // `true` is Anthropic's own default: the key is still consumed,
+        // but nothing is attached.
+        let req = chat_with_tool(&[("parallel_tool_calls", serde_json::json!(true))]);
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert!(!built.extra.contains_key("parallel_tool_calls"));
+        assert!(built.tool_choice.is_none());
+
+        // `none` forbids tool calls outright — there is no parallelism
+        // to disable and Anthropic rejects the pair.
+        let req = chat_with_tool(&[
+            ("parallel_tool_calls", serde_json::json!(false)),
+            ("tool_choice", serde_json::json!("none")),
+        ]);
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(built.tool_choice, Some(serde_json::json!({"type": "none"})));
+    }
+
+    #[test]
+    fn build_request_drops_response_format_instead_of_flattening_it() {
+        // Anthropic rejects unknown top-level parameters, and
+        // `response_format` has no counterpart there. It reaches this
+        // bridge both from a chat caller and from the `/v1/responses`
+        // translation of `text.format`.
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert(
+                    "response_format".to_string(),
+                    serde_json::json!({"type": "json_schema", "json_schema": {"name": "a"}}),
+                );
+                m.insert("custom_field".to_string(), serde_json::json!("kept"));
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert!(!built.extra.contains_key("response_format"));
+        assert_eq!(
+            built.extra.get("custom_field"),
+            Some(&serde_json::json!("kept"))
+        );
+    }
+
+    #[test]
+    fn anthropic_none_choice_yields_no_chat_parallel_tool_calls() {
+        // The mirror of the forward direction's `none` guard.
+        let mut extra = serde_json::Map::new();
+        extra.insert(
+            "tools".to_string(),
+            serde_json::json!([{"name": "get_time", "input_schema": {"type": "object"}}]),
+        );
+        extra.insert(
+            "tool_choice".to_string(),
+            serde_json::json!({"type": "none", "disable_parallel_tool_use": true}),
+        );
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert_eq!(extra.get("tool_choice"), Some(&serde_json::json!("none")));
+        assert!(!extra.contains_key("parallel_tool_calls"));
+    }
+
+    #[test]
+    fn build_request_drops_parallel_tool_calls_when_no_tool_survives_translation() {
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("tools".to_string(), serde_json::json!([]));
+                m.insert("parallel_tool_calls".to_string(), serde_json::json!(false));
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert!(built.tools.is_none());
+        assert!(built.tool_choice.is_none());
+        assert!(!built.extra.contains_key("parallel_tool_calls"));
+    }
+
+    #[test]
+    fn anthropic_disable_parallel_tool_use_becomes_the_chat_boolean() {
+        let mut extra = serde_json::Map::new();
+        extra.insert(
+            "tools".to_string(),
+            serde_json::json!([{"name": "get_time", "input_schema": {"type": "object"}}]),
+        );
+        extra.insert(
+            "tool_choice".to_string(),
+            serde_json::json!({"type": "any", "disable_parallel_tool_use": true}),
+        );
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert_eq!(
+            extra.get("tool_choice"),
+            Some(&serde_json::json!("required"))
+        );
+        assert_eq!(
+            extra.get("parallel_tool_calls"),
+            Some(&serde_json::json!(false))
+        );
+
+        // The flag travels under the same condition as `tool_choice`: no
+        // surviving tools, no field.
+        let mut extra = serde_json::Map::new();
+        extra.insert("tools".to_string(), serde_json::json!([]));
+        extra.insert(
+            "tool_choice".to_string(),
+            serde_json::json!({"type": "any", "disable_parallel_tool_use": true}),
+        );
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert!(!extra.contains_key("tool_choice"));
+        assert!(!extra.contains_key("parallel_tool_calls"));
+
+        // Unset means unset — not `parallel_tool_calls: true`.
+        let mut extra = serde_json::Map::new();
+        extra.insert(
+            "tools".to_string(),
+            serde_json::json!([{"name": "get_time", "input_schema": {"type": "object"}}]),
+        );
+        extra.insert(
+            "tool_choice".to_string(),
+            serde_json::json!({"type": "auto"}),
+        );
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert!(!extra.contains_key("parallel_tool_calls"));
+    }
+
+    #[test]
+    fn build_request_drops_tool_choice_when_no_tool_survives_translation() {
+        // Anthropic rejects `tool_choice` sent without `tools`, so a
+        // caller's choice goes nowhere once the tool list translates to
+        // nothing — whether it arrived empty or held only entries with
+        // no Anthropic equivalent (AIBP-Cloud#1614).
+        let cases = [
+            (serde_json::json!([]), serde_json::json!("auto")),
+            (
+                serde_json::json!([{"type": "web_search_preview"}]),
+                serde_json::json!({"type": "function", "function": {"name": "get_time"}}),
+            ),
+        ];
+        for (tools, tool_choice) in cases {
+            let req = ChatFormat {
+                extra: {
+                    let mut m = serde_json::Map::new();
+                    m.insert("tools".to_string(), tools.clone());
+                    m.insert("tool_choice".to_string(), tool_choice.clone());
+                    m
+                },
+                ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+            };
+            let (_system, messages) = split_system(&req).unwrap();
+            let built = build_request(&req, "c-name", None, messages, false).unwrap();
+            assert!(built.tools.is_none(), "tools for {tools}");
+            assert!(built.tool_choice.is_none(), "tool_choice for {tools}");
+            assert!(!built.extra.contains_key("tools"));
+            assert!(!built.extra.contains_key("tool_choice"));
+        }
+    }
+
+    #[test]
+    fn non_streaming_response_concatenates_text_blocks() {
+        let body = r#"{
+            "id": "msg_01A",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-5",
+            "content": [
+                {"type": "text", "text": "hel"},
+                {"type": "text", "text": "lo"}
+            ],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 3, "output_tokens": 2}
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.id, "msg_01A");
+        assert_eq!(out.message.content_str(), "hello");
+        assert_eq!(out.finish_reason, FinishReason::Stop);
+        assert_eq!(out.usage.total_tokens, 5);
+    }
+
+    #[test]
+    fn cache_creation_and_read_counters_populate_when_present() {
+        // Verified shape from
+        // https://docs.anthropic.com/en/api/messages (usage object
+        // with cache_creation_input_tokens + cache_read_input_tokens).
+        let body = r#"{
+            "id": "msg_cache_01",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-5",
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "usage": {
+                "input_tokens": 10,
+                "output_tokens": 4,
+                "cache_creation_input_tokens": 200,
+                "cache_read_input_tokens": 800
+            }
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.usage.prompt_tokens, 10);
+        assert_eq!(out.usage.completion_tokens, 4);
+        assert_eq!(out.usage.cache_creation_tokens, 200);
+        assert_eq!(out.usage.cache_read_tokens, 800);
+        // #906: cache_creation / cache_read are input classes on top of
+        // input_tokens, so the honest total folds them in — not just
+        // input + output (which would be 14 and under-count by 1000).
+        assert_eq!(out.usage.total_tokens, 10 + 4 + 200 + 800);
+        // Anthropic doesn't use OpenAI's cached_prompt / reasoning
+        // taxonomy — these stay 0.
+        assert_eq!(out.usage.cached_prompt_tokens, 0);
+        assert_eq!(out.usage.reasoning_tokens, 0);
+    }
+
+    #[test]
+    fn stop_reason_mappings_match_spec() {
+        assert_eq!(map_stop_reason(Some("end_turn")), FinishReason::Stop);
+        assert_eq!(map_stop_reason(Some("max_tokens")), FinishReason::Length);
+        assert_eq!(map_stop_reason(Some("tool_use")), FinishReason::ToolCalls);
+        assert_eq!(
+            map_stop_reason(Some("exotic_reason")),
+            FinishReason::Other("exotic_reason".into())
+        );
+        assert_eq!(map_stop_reason(None), FinishReason::Stop);
+    }
+
+    #[test]
+    fn content_blocks_other_than_text_are_skipped() {
+        // Tool-use blocks on a completion we're treating as plain text
+        // should not break parsing; they're simply not surfaced yet.
+        let body = r#"{
+            "id": "msg_02",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-5",
+            "content": [
+                {"type": "tool_use", "id": "tu_1", "name": "search", "input": {}},
+                {"type": "text", "text": "done"}
+            ]
+        }"#;
+        let raw: AnthropicResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.message.content_str(), "done");
+    }
+
+    #[test]
+    fn stream_events_deserialise_into_typed_variants() {
+        let start: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_start","message":{"id":"msg_1","model":"claude","type":"message","role":"assistant","content":[],"stop_reason":null,"usage":{"input_tokens":1}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(start, AnthropicStreamEvent::MessageStart { .. }));
+
+        let delta: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            delta,
+            AnthropicStreamEvent::ContentBlockDelta { .. }
+        ));
+
+        let msg_delta: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            msg_delta,
+            AnthropicStreamEvent::MessageDelta { .. }
+        ));
+
+        let ping: AnthropicStreamEvent = serde_json::from_str(r#"{"type":"ping"}"#).unwrap();
+        assert!(matches!(ping, AnthropicStreamEvent::Other));
+    }
+
+    #[test]
+    fn stream_state_tracks_id_and_emits_text_delta() {
+        let mut state = StreamState::default();
+        let start: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_start","message":{"id":"msg_9","model":"claude-sonnet-4-5","type":"message","role":"assistant","content":[],"stop_reason":null,"usage":{"input_tokens":1}}}"#,
+        )
+        .unwrap();
+        state.update(&start);
+        assert_eq!(state.id, "msg_9");
+        assert!(state.to_chunk(&start).is_none());
+
+        let delta: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}"#,
+        )
+        .unwrap();
+        let chunk = state.to_chunk(&delta).unwrap();
+        assert_eq!(chunk.id, "msg_9");
+        assert_eq!(chunk.delta.content.as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn served_tier_prefers_a_non_standard_speed_then_service_tier() {
+        let tier = |usage: serde_json::Value| {
+            let raw: AnthropicResponse = serde_json::from_value(serde_json::json!({
+                "id": "m", "model": "claude", "content": [], "usage": usage
+            }))
+            .unwrap();
+            response_into_chat_response(raw).service_tier
+        };
+        assert_eq!(
+            tier(serde_json::json!({"service_tier": "standard", "speed": "fast"})),
+            Some(ServiceTier::Native("fast".into()))
+        );
+        assert_eq!(
+            tier(serde_json::json!({"service_tier": "priority", "speed": "standard"})),
+            Some(ServiceTier::Native("priority".into()))
+        );
+        assert_eq!(
+            tier(serde_json::json!({"service_tier": "batch"})),
+            Some(ServiceTier::Native("batch".into()))
+        );
+        assert_eq!(tier(serde_json::json!({"input_tokens": 1})), None);
+        // A non-string is ignored, not a decode failure.
+        assert_eq!(tier(serde_json::json!({"service_tier": 1})), None);
+    }
+
+    #[test]
+    fn stream_state_stamps_the_last_reported_tier_on_every_chunk() {
+        let mut state = StreamState::default();
+        let start: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_start","message":{"id":"m","model":"claude","usage":{"input_tokens":1,"service_tier":"standard","speed":"fast"}}}"#,
+        )
+        .unwrap();
+        state.update(&start);
+        let delta: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}"#,
+        )
+        .unwrap();
+        state.update(&delta);
+        assert_eq!(
+            state.to_chunk(&delta).unwrap().service_tier,
+            Some(ServiceTier::Native("fast".into()))
+        );
+        // A later usage that reports nothing keeps the earlier value; one
+        // that reports a tier replaces it.
+        let end: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
+        )
+        .unwrap();
+        state.update(&end);
+        assert_eq!(
+            state.to_chunk(&end).unwrap().service_tier,
+            Some(ServiceTier::Native("fast".into()))
+        );
+        let end: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3,"service_tier":"priority"}}"#,
+        )
+        .unwrap();
+        state.update(&end);
+        assert_eq!(
+            state.to_chunk(&end).unwrap().service_tier,
+            Some(ServiceTier::Native("priority".into()))
+        );
+    }
+
+    #[test]
+    fn stream_state_emits_finish_on_message_delta() {
+        let state = StreamState {
+            id: "msg".into(),
+            model: "claude".into(),
+            ..Default::default()
+        };
+        let end: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
+        )
+        .unwrap();
+        let chunk = state.to_chunk(&end).unwrap();
+        assert_eq!(chunk.finish_reason, Some(FinishReason::Stop));
+        assert_eq!(chunk.usage.unwrap().completion_tokens, 3);
+    }
+
+    #[test]
+    fn stream_state_carries_message_start_input_tokens_into_final_usage() {
+        // message_start input_tokens must survive into the usage emitted on
+        // the terminal message_delta — otherwise prompt tokens are dropped
+        // for the whole stream (TPM/budget/telemetry undercount). See #450.
+        let mut state = StreamState::default();
+        let start: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_start","message":{"id":"m","model":"claude","type":"message","role":"assistant","content":[],"stop_reason":null,"usage":{"input_tokens":37,"output_tokens":1}}}"#,
+        )
+        .unwrap();
+        state.update(&start);
+        assert_eq!(state.input_tokens, 37);
+
+        let end: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":52}}"#,
+        )
+        .unwrap();
+        let usage = state.to_chunk(&end).unwrap().usage.unwrap();
+        assert_eq!(usage.prompt_tokens, 37);
+        assert_eq!(usage.completion_tokens, 52);
+        assert_eq!(usage.total_tokens, 89);
+    }
+
+    #[test]
+    fn stream_state_carries_message_start_cache_tokens_into_final_usage() {
+        // #906: Anthropic sends cache_creation / cache_read only on
+        // message_start. The cross-protocol bridge must carry them onto
+        // the terminal usage (and fold them into the total), else an
+        // OpenAI-shape client streaming against an Anthropic upstream
+        // loses cache tokens entirely — not just from the total.
+        let mut state = StreamState::default();
+        let start: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_start","message":{"id":"m","model":"claude","type":"message","role":"assistant","content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1,"cache_creation_input_tokens":200,"cache_read_input_tokens":800}}}"#,
+        )
+        .unwrap();
+        state.update(&start);
+        assert_eq!(state.cache_creation_tokens, 200);
+        assert_eq!(state.cache_read_tokens, 800);
+
+        let end: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}"#,
+        )
+        .unwrap();
+        let usage = state.to_chunk(&end).unwrap().usage.unwrap();
+        assert_eq!(usage.prompt_tokens, 10);
+        assert_eq!(usage.completion_tokens, 4);
+        assert_eq!(usage.cache_creation_tokens, 200);
+        assert_eq!(usage.cache_read_tokens, 800);
+        assert_eq!(usage.total_tokens, 10 + 4 + 200 + 800);
+        // Option A: cache is neither folded into prompt_tokens nor
+        // mapped onto cached_prompt_tokens — the latter would
+        // double-count cost in cp-api's pricing formula, which bills
+        // cache_read as its own term.
+        assert_eq!(usage.cached_prompt_tokens, 0);
+    }
+
+    // ─── parse_inbound_request ────────────────────────────────────
+
+    #[test]
+    fn parse_inbound_minimal_user_only() {
+        let body = serde_json::json!({
+            "model": "claude-sonnet-4-5",
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 100,
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert_eq!(chat.model, "claude-sonnet-4-5");
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].role, Role::User);
+        assert_eq!(chat.messages[0].content_str(), "hi");
+        assert_eq!(chat.max_tokens, Some(100));
+    }
+
+    #[test]
+    fn parse_inbound_system_string_folds_to_leading_message() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": "you are helpful",
+            "messages": [{"role": "user", "content": "hi"}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(chat.messages[0].role, Role::System);
+        assert_eq!(chat.messages[0].content_str(), "you are helpful");
+        assert_eq!(chat.messages[1].role, Role::User);
+    }
+
+    #[test]
+    fn parse_inbound_system_block_array_concatenates_with_newline() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": [
+                {"type": "text", "text": "line1"},
+                {"type": "text", "text": "line2"},
+            ],
+            "messages": [{"role": "user", "content": "hi"}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert_eq!(chat.messages[0].role, Role::System);
+        assert_eq!(chat.messages[0].content_str(), "line1\nline2");
+    }
+
+    #[test]
+    fn parse_inbound_content_block_array_concatenates_text_only() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "hello "},
+                    {"type": "image", "source": {"type": "base64", "data": "xx"}},
+                    {"type": "text", "text": "world"},
+                ],
+            }],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        // Text still concatenates into `content` (guardrail scans read it)…
+        assert_eq!(chat.messages[0].content_str(), "hello world");
+        // …and since #722 the image block is preserved as an OpenAI
+        // `image_url` part instead of being silently dropped.
+        let blocks = chat.messages[0].content_blocks.as_ref().unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[1]["type"], "image_url");
+    }
+
+    #[test]
+    fn parse_inbound_unknown_top_level_keys_flow_to_extra() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "user", "content": "hi"}],
+            "metadata": {"user_id": "abc"},
+            "tools": [{"name": "get_weather"}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert!(chat.extra.contains_key("metadata"));
+        assert!(chat.extra.contains_key("tools"));
+        assert!(!chat.extra.contains_key("model"));
+        assert!(!chat.extra.contains_key("messages"));
+    }
+
+    /// #597: Claude Code/cc-switch send `role: "system"` inside `messages[]`
+    /// even though the Anthropic spec only allows user/assistant. Parse it
+    /// as Role::System instead of rejecting the whole request with a 400.
+    #[test]
+    fn parse_inbound_accepts_system_role_in_messages() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "system", "content": "respond in French"},
+                {"role": "user", "content": "hello again"},
+            ],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert_eq!(chat.messages.len(), 3);
+        assert_eq!(chat.messages[0].role, Role::User);
+        assert_eq!(chat.messages[1].role, Role::System);
+        assert_eq!(chat.messages[1].content_str(), "respond in French");
+        assert_eq!(chat.messages[2].role, Role::User);
+    }
+
+    #[test]
+    fn parse_inbound_rejects_unknown_role() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "tool", "content": "x"}],
+        });
+        let err = parse_inbound_request(&body).unwrap_err();
+        assert!(matches!(err, AnthropicInboundError::UnsupportedRole { .. }));
+    }
+
+    #[test]
+    fn parse_inbound_rejects_missing_model() {
+        let body = serde_json::json!({"messages": []});
+        assert!(matches!(
+            parse_inbound_request(&body).unwrap_err(),
+            AnthropicInboundError::MissingModel,
+        ));
+    }
+
+    // ─── translate_extras_to_openai_shape (AIBP-Cloud#953) ───────
+
+    #[test]
+    fn extras_shape_drops_anthropic_only_fields() {
+        let mut extra = serde_json::json!({
+            "context_management": {"edits": [{"type": "clear_tool_uses_20250919"}]},
+            "top_k": 40,
+            "mcp_servers": [{"type": "url", "url": "https://example.com/mcp"}],
+            "container": "container_abc",
+            "service_tier": "standard_only",
+            "betas": ["context-management-2025-06-27"],
+            "anthropic_version": "2023-06-01",
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert!(extra.is_empty(), "expected all dropped, got: {extra:?}");
+    }
+
+    #[test]
+    fn extras_shape_translates_mappable_fields() {
+        let mut extra = serde_json::json!({
+            "stop_sequences": ["\n\nHuman:"],
+            "metadata": {"user_id": "user-123"},
+            "tools": [{"name": "get_time", "input_schema": {"type": "object"}}],
+            "tool_choice": {"type": "any"},
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+
+        assert_eq!(extra.get("stop"), Some(&serde_json::json!(["\n\nHuman:"])));
+        assert!(!extra.contains_key("stop_sequences"));
+        assert_eq!(extra.get("user"), Some(&serde_json::json!("user-123")));
+        assert!(!extra.contains_key("metadata"));
+        assert_eq!(
+            extra.get("tools").unwrap()[0]["function"]["name"],
+            serde_json::json!("get_time")
+        );
+        assert_eq!(
+            extra.get("tool_choice"),
+            Some(&serde_json::json!("required"))
+        );
+    }
+
+    #[test]
+    fn extras_shape_drops_tool_choice_when_no_tool_survives_translation() {
+        // An OpenAI-compatible upstream rejects `tool_choice` without
+        // `tools`, so the choice goes nowhere once the list translates
+        // to nothing — an absent list, an empty one, or one holding
+        // only unmappable entries (AIBP-Cloud#1614).
+        let cases = [
+            serde_json::json!({"tool_choice": {"type": "auto"}}),
+            serde_json::json!({"tools": [], "tool_choice": {"type": "auto"}}),
+            serde_json::json!({
+                "tools": [{"description": "no name"}],
+                "tool_choice": {"type": "tool", "name": "get_time"},
+            }),
+        ];
+        for case in cases {
+            let mut extra = case.as_object().unwrap().clone();
+            translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+            assert!(!extra.contains_key("tools"), "tools for {case}");
+            assert!(!extra.contains_key("tool_choice"), "tool_choice for {case}");
+        }
+    }
+
+    #[test]
+    fn extras_shape_metadata_without_user_id_is_dropped() {
+        let mut extra = serde_json::json!({"metadata": {"foo": "bar"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert!(extra.is_empty());
+    }
+
+    #[test]
+    fn extras_shape_thinking_buckets_to_reasoning_effort() {
+        for (thinking, expected) in [
+            (
+                serde_json::json!({"type": "enabled", "budget_tokens": 8000}),
+                Some("high"),
+            ),
+            (
+                serde_json::json!({"type": "enabled", "budget_tokens": 2048}),
+                Some("medium"),
+            ),
+            (
+                serde_json::json!({"type": "enabled", "budget_tokens": 1024}),
+                Some("low"),
+            ),
+            (
+                serde_json::json!({"type": "enabled", "budget_tokens": 100}),
+                Some("minimal"),
+            ),
+            // `adaptive` carries no budget: it resolves to the tier
+            // Anthropic itself applies when effort is omitted.
+            (serde_json::json!({"type": "adaptive"}), Some("high")),
+            // An explicit opt-out survives as OpenAI's own `none`
+            // rather than being dropped into "upstream decides".
+            (serde_json::json!({"type": "disabled"}), Some("none")),
+        ] {
+            let mut extra = serde_json::Map::new();
+            extra.insert("thinking".to_string(), thinking.clone());
+            translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+            assert_eq!(
+                extra.get("reasoning_effort").and_then(|v| v.as_str()),
+                expected,
+                "thinking = {thinking}"
+            );
+            assert!(!extra.contains_key("thinking"));
+        }
+    }
+
+    // ─── output_config.effort / format (AIBP-Cloud#1474) ─────────
+
+    #[test]
+    fn extras_shape_effort_outranks_thinking() {
+        // The pairing Opus 4.6+ clients actually send: adaptive thinking
+        // for the mode, output_config.effort for the depth. Resolving
+        // `thinking` alone pinned every such request to one tier.
+        for (thinking, expected) in [
+            (serde_json::json!({"type": "adaptive"}), "max"),
+            // Even against the legacy budget shape the newer field wins;
+            // a client sending both means the budget as boilerplate.
+            (
+                serde_json::json!({"type": "enabled", "budget_tokens": 8000}),
+                "max",
+            ),
+        ] {
+            let mut extra = serde_json::json!({
+                "thinking": thinking,
+                "output_config": {"effort": "max"},
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+            assert_eq!(
+                extra.get("reasoning_effort").and_then(|v| v.as_str()),
+                Some(expected),
+                "thinking = {thinking}"
+            );
+            assert!(!extra.contains_key("output_config"));
+            assert!(!extra.contains_key("thinking"));
+        }
+    }
+
+    #[test]
+    fn extras_shape_effort_without_thinking_still_maps() {
+        // Thinking is on by default from Opus 5, so omitting `thinking`
+        // and sending only the tier is the current idiomatic request.
+        let mut extra = serde_json::json!({"output_config": {"effort": "xhigh"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert_eq!(
+            extra.get("reasoning_effort"),
+            Some(&serde_json::json!("xhigh"))
+        );
+    }
+
+    #[test]
+    fn extras_shape_forwards_effort_tiers_verbatim() {
+        // No tier is remapped down to one an arbitrary upstream is more
+        // likely to accept: an upstream rejection is visible, a silent
+        // downgrade is not.
+        for tier in ["low", "medium", "high", "xhigh", "max"] {
+            let mut extra = serde_json::json!({"output_config": {"effort": tier}})
+                .as_object()
+                .unwrap()
+                .clone();
+            translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+            assert_eq!(
+                extra.get("reasoning_effort").and_then(|v| v.as_str()),
+                Some(tier)
+            );
+        }
+    }
+
+    #[test]
+    fn extras_shape_disabled_thinking_outranks_effort() {
+        // "Do not reason" is a stronger instruction than a depth tier.
+        let mut extra = serde_json::json!({
+            "thinking": {"type": "disabled"},
+            "output_config": {"effort": "max"},
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert_eq!(
+            extra.get("reasoning_effort"),
+            Some(&serde_json::json!("none"))
+        );
+    }
+
+    #[test]
+    fn extras_shape_removed_effort_is_not_rebuilt_from_thinking() {
+        // An effort-mapping entry took the effort off the request. The
+        // `thinking` block beside it is not a second statement of the
+        // same setting, so deriving an effort from it would hand the
+        // upstream exactly what the operator removed.
+        for thinking in [
+            serde_json::json!({"type": "adaptive"}),
+            serde_json::json!({"type": "enabled", "budget_tokens": 8192}),
+        ] {
+            let mut extra = serde_json::json!({"thinking": thinking})
+                .as_object()
+                .unwrap()
+                .clone();
+            translate_extras_to_openai_shape(&mut extra, MappedEffort::Removed);
+            assert!(
+                !extra.contains_key("reasoning_effort"),
+                "thinking = {thinking}, got: {extra:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extras_shape_disabled_thinking_outranks_a_removed_effort() {
+        // Turning reasoning off is the client's own instruction, and the
+        // operator's level mapping does not overrule it — the request
+        // still reaches the upstream asking for no reasoning rather than
+        // for the provider default.
+        let mut extra = serde_json::json!({"thinking": {"type": "disabled"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::Removed);
+        assert_eq!(
+            extra.get("reasoning_effort"),
+            Some(&serde_json::json!("none"))
+        );
+    }
+
+    #[test]
+    fn extras_shape_non_string_effort_falls_back_to_thinking() {
+        let mut extra = serde_json::json!({
+            "thinking": {"type": "enabled", "budget_tokens": 8000},
+            "output_config": {"effort": 3},
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert_eq!(
+            extra.get("reasoning_effort"),
+            Some(&serde_json::json!("high"))
+        );
+    }
+
+    #[test]
+    fn extras_shape_output_config_without_effort_or_format_is_dropped() {
+        // `output_config` is consumed whatever it holds — the OpenAI
+        // wire has no equivalent for its other sub-keys and the whole
+        // object 400s if forwarded.
+        let mut extra = serde_json::json!({
+            "output_config": {"task_budget": {"type": "tokens", "total": 64000}},
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert!(extra.is_empty(), "expected all dropped, got: {extra:?}");
+    }
+
+    #[test]
+    fn extras_shape_output_config_format_becomes_response_format() {
+        let mut extra = serde_json::json!({
+            "output_config": {
+                "format": {
+                    "type": "json_schema",
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "city": {"type": "string"},
+                            "days": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {"high": {"type": "number"}},
+                                },
+                            },
+                        },
+                    },
+                }
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+
+        let rf = extra.get("response_format").expect("response_format set");
+        assert_eq!(rf["type"], serde_json::json!("json_schema"));
+        assert_eq!(rf["json_schema"]["strict"], serde_json::json!(true));
+        // The schema is carried verbatim. Strict mode's closing is
+        // applied by the OpenAI request builder, the edge where
+        // `strict: true` actually goes on the wire — this normalised
+        // request also reaches the Anthropic, Bedrock and Gemini edges,
+        // where the caller's `required` is theirs to keep.
+        assert_eq!(
+            rf["json_schema"]["schema"],
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string"},
+                    "days": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"high": {"type": "number"}},
+                        },
+                    },
+                },
+            })
+        );
+        assert!(!extra.contains_key("output_config"));
+    }
+
+    #[test]
+    fn extras_shape_legacy_output_format_outranks_output_config_format() {
+        let mut extra = serde_json::json!({
+            "output_format": {
+                "type": "json_schema",
+                "schema": {"type": "object", "properties": {"legacy": {"type": "string"}}},
+            },
+            "output_config": {
+                "format": {
+                    "type": "json_schema",
+                    "schema": {"type": "object", "properties": {"newer": {"type": "string"}}},
+                }
+            },
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert_eq!(
+            extra["response_format"]["json_schema"]["schema"]["properties"],
+            serde_json::json!({"legacy": {"type": "string"}})
+        );
+        assert!(!extra.contains_key("output_format"));
+    }
+
+    #[test]
+    fn extras_shape_unrecognised_output_format_is_dropped() {
+        // Neither shape reaches the upstream as an unknown parameter.
+        for output_format in [
+            serde_json::json!({"type": "json_object"}),
+            serde_json::json!({"type": "json_schema"}),
+            serde_json::json!("json"),
+        ] {
+            let mut extra = serde_json::Map::new();
+            extra.insert("output_format".to_string(), output_format.clone());
+            translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+            assert!(extra.is_empty(), "output_format = {output_format}");
+        }
+    }
+
+    // ─── reasoning_effort → Anthropic (AIBP-Cloud#1474) ──────────
+
+    #[test]
+    fn effort_support_split_by_claude_family() {
+        for model in [
+            "claude-haiku-4-5",
+            "claude-haiku-4-5-20251001",
+            "claude-sonnet-4-5@20250929",
+            "claude-sonnet-4-20250514",
+            "claude-opus-4-1",
+            "claude-3-7-sonnet-20250219",
+            "claude-3-5-haiku-latest",
+        ] {
+            assert!(rejects_effort_parameter(model), "{model}");
+        }
+        for model in [
+            "claude-opus-4-5",
+            "claude-opus-4-5-20251101",
+            "claude-sonnet-4-6",
+            "claude-opus-4-7",
+            "claude-haiku-5",
+            "glm-4.6",
+            "kimi-k2",
+        ] {
+            assert!(!rejects_effort_parameter(model), "{model}");
+        }
+    }
+
+    #[test]
+    fn build_request_maps_reasoning_effort_to_output_config() {
+        for (effort, tier) in [
+            ("minimal", "low"),
+            ("low", "low"),
+            ("medium", "medium"),
+            ("high", "high"),
+            ("xhigh", "xhigh"),
+            ("max", "max"),
+        ] {
+            let req = ChatFormat {
+                extra: {
+                    let mut m = serde_json::Map::new();
+                    m.insert("reasoning_effort".to_string(), effort.into());
+                    m
+                },
+                ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+            };
+            let (_system, messages) = split_system(&req).unwrap();
+            let built = build_request(&req, "c-name", None, messages, false).unwrap();
+            assert_eq!(
+                built.extra.get("output_config"),
+                Some(&serde_json::json!({"effort": tier})),
+                "reasoning_effort = {effort}"
+            );
+            // Never forwarded verbatim: `/v1/messages` 400s on it.
+            assert!(!built.extra.contains_key("reasoning_effort"));
+            // No thinking mode is invented on the caller's behalf.
+            assert!(!built.extra.contains_key("thinking"));
+        }
+    }
+
+    #[test]
+    fn build_request_maps_reasoning_effort_none_to_disabled_thinking() {
+        // Anthropic has no `none` tier; the equivalent is not thinking.
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("reasoning_effort".to_string(), "none".into());
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(
+            built.extra.get("thinking"),
+            Some(&serde_json::json!({"type": "disabled"}))
+        );
+        assert!(!built.extra.contains_key("output_config"));
+        assert!(!built.extra.contains_key("reasoning_effort"));
+    }
+
+    #[test]
+    fn build_request_reasoning_effort_yields_to_caller_supplied_native_fields() {
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("reasoning_effort".to_string(), "low".into());
+                m.insert(
+                    "output_config".to_string(),
+                    serde_json::json!({"effort": "max"}),
+                );
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(
+            built.extra.get("output_config"),
+            Some(&serde_json::json!({"effort": "max"}))
+        );
+        assert!(!built.extra.contains_key("reasoning_effort"));
+    }
+
+    #[test]
+    fn build_request_merges_the_tier_into_a_carrier_output_config() {
+        // `output_config` also carries `format` and `task_budget`. A
+        // request that sent one of those has said nothing about effort,
+        // so treating the object's presence as a native override drops
+        // the caller's tier — the same silent loss this change fixes on
+        // the other side.
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("reasoning_effort".to_string(), "high".into());
+                m.insert(
+                    "output_config".to_string(),
+                    serde_json::json!({"task_budget": {"type": "tokens", "total": 64000}}),
+                );
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(
+            built.extra.get("output_config"),
+            Some(&serde_json::json!({
+                "task_budget": {"type": "tokens", "total": 64000},
+                "effort": "high",
+            }))
+        );
+        assert!(!built.extra.contains_key("reasoning_effort"));
+    }
+
+    #[test]
+    fn build_request_leaves_a_non_object_output_config_alone() {
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("reasoning_effort".to_string(), "high".into());
+                m.insert("output_config".to_string(), serde_json::json!("nonsense"));
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(
+            built.extra.get("output_config"),
+            Some(&serde_json::json!("nonsense"))
+        );
+        assert!(!built.extra.contains_key("reasoning_effort"));
+    }
+
+    #[test]
+    fn build_request_none_yields_to_a_native_effort_tier() {
+        // `reasoning_effort: none` beside a caller-set tier is a
+        // contradiction the caller wrote. The native field wins, so no
+        // `thinking: disabled` is injected next to it — Anthropic
+        // rejects `disabled` above `high` anyway.
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("reasoning_effort".to_string(), "none".into());
+                m.insert(
+                    "output_config".to_string(),
+                    serde_json::json!({"effort": "max"}),
+                );
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(
+            built.extra.get("output_config"),
+            Some(&serde_json::json!({"effort": "max"}))
+        );
+        assert!(!built.extra.contains_key("thinking"));
+        assert!(!built.extra.contains_key("reasoning_effort"));
+    }
+
+    #[test]
+    fn build_request_tier_joins_a_caller_supplied_thinking_mode() {
+        // `thinking` is the mode and `output_config.effort` the depth:
+        // Anthropic treats them as complementary, so a caller who set a
+        // mode natively still gets the tier they asked for.
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("reasoning_effort".to_string(), "high".into());
+                m.insert(
+                    "thinking".to_string(),
+                    serde_json::json!({"type": "adaptive", "display": "summarized"}),
+                );
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert_eq!(
+            built.extra.get("thinking"),
+            Some(&serde_json::json!({"type": "adaptive", "display": "summarized"}))
+        );
+        assert_eq!(
+            built.extra.get("output_config"),
+            Some(&serde_json::json!({"effort": "high"}))
+        );
+    }
+
+    #[test]
+    fn build_request_native_disabled_thinking_suppresses_the_tier() {
+        // Anthropic accepts `disabled` only at `high` or below, so
+        // attaching a tier here would make the gateway construct a
+        // request the upstream rejects — over a field the caller never
+        // sent. Mirrors `disabled` outranking a tier inbound.
+        for effort in ["max", "high"] {
+            let req = ChatFormat {
+                extra: {
+                    let mut m = serde_json::Map::new();
+                    m.insert("reasoning_effort".to_string(), effort.into());
+                    m.insert(
+                        "thinking".to_string(),
+                        serde_json::json!({"type": "disabled"}),
+                    );
+                    m
+                },
+                ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+            };
+            let (_system, messages) = split_system(&req).unwrap();
+            let built = build_request(&req, "c-name", None, messages, false).unwrap();
+            assert_eq!(
+                built.extra.get("thinking"),
+                Some(&serde_json::json!({"type": "disabled"})),
+                "reasoning_effort = {effort}"
+            );
+            assert!(
+                !built.extra.contains_key("output_config"),
+                "tier attached to disabled thinking for reasoning_effort = {effort}"
+            );
+            assert!(!built.extra.contains_key("reasoning_effort"));
+        }
+    }
+
+    #[test]
+    fn build_request_drops_unrecognised_reasoning_effort() {
+        let req = ChatFormat {
+            extra: serde_json::json!({"reasoning_effort": 5})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let err = build_request(&req, "c-name", None, messages, false).unwrap_err();
+        assert_eq!(err.to_string(), "reasoning_effort must be a string");
+        let value = serde_json::json!("turbo");
+        let req = ChatFormat {
+            extra: {
+                let mut m = serde_json::Map::new();
+                m.insert("reasoning_effort".to_string(), value.clone());
+                m
+            },
+            ..ChatFormat::new("c", vec![ChatMessage::user("hi")])
+        };
+        let (_system, messages) = split_system(&req).unwrap();
+        let built = build_request(&req, "c-name", None, messages, false).unwrap();
+        assert!(
+            !built.extra.contains_key("reasoning_effort"),
+            "reasoning_effort = {value} leaked upstream"
+        );
+        assert!(!built.extra.contains_key("output_config"));
+        assert!(!built.extra.contains_key("thinking"));
+    }
+
+    // ─── chat_response_into_anthropic_json ────────────────────────
+
+    #[test]
+    fn render_anthropic_response_basic_shape() {
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "cmpl-1".into(),
+            model: "gpt-4o".into(), // upstream — should NOT leak into output
+            message: ChatMessage::assistant("hello"),
+            finish_reason: FinishReason::Stop,
+            usage: UsageStats::new(7, 3),
+            service_tier: None,
+        };
+        let json = chat_response_into_anthropic_json(&resp, "my-claude-alias");
+        assert_eq!(json["id"], "cmpl-1");
+        assert_eq!(json["type"], "message");
+        assert_eq!(json["role"], "assistant");
+        assert_eq!(json["model"], "my-claude-alias");
+        assert_eq!(json["content"][0]["type"], "text");
+        assert_eq!(json["content"][0]["text"], "hello");
+        assert_eq!(json["stop_reason"], "end_turn");
+        assert!(json["stop_sequence"].is_null());
+        assert_eq!(json["usage"]["input_tokens"], 7);
+        assert_eq!(json["usage"]["output_tokens"], 3);
+    }
+
+    #[test]
+    fn render_anthropic_response_finish_reason_mappings() {
+        let mk = |fr: FinishReason| {
+            let resp = ChatResponse {
+                logprobs: None,
+                more_choices: Vec::new(),
+                id: "x".into(),
+                model: "u".into(),
+                message: ChatMessage::assistant(""),
+                finish_reason: fr,
+                usage: UsageStats::new(0, 0),
+                service_tier: None,
+            };
+            chat_response_into_anthropic_json(&resp, "m")["stop_reason"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(mk(FinishReason::Stop), "end_turn");
+        assert_eq!(mk(FinishReason::Length), "max_tokens");
+        assert_eq!(mk(FinishReason::ContentFilter), "refusal");
+        assert_eq!(mk(FinishReason::ToolCalls), "tool_use");
+        assert_eq!(mk(FinishReason::Other("vendor".into())), "end_turn");
+    }
+
+    #[test]
+    fn render_anthropic_response_maps_openai_cache_hit_to_cache_read() {
+        // AIBP-Cloud#1405: an OpenAI-compatible upstream reports its
+        // prompt-cache hit as `prompt_tokens_details.cached_tokens`, a
+        // subset of `prompt_tokens`. Anthropic's `input_tokens` means
+        // NON-cached input, so the hit moves out into
+        // `cache_read_input_tokens` — pre-fix it vanished entirely and
+        // an Anthropic client billed the whole prompt at full rate.
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "chatcmpl-cache-test".into(),
+            model: "MiniMax-M3".into(),
+            message: ChatMessage::assistant("ok"),
+            finish_reason: FinishReason::Stop,
+            usage: UsageStats {
+                prompt_tokens: 68_274,
+                completion_tokens: 497,
+                total_tokens: 68_771,
+                cached_prompt_tokens: 60_000,
+                ..UsageStats::default()
+            },
+            service_tier: None,
+        };
+        let usage = &chat_response_into_anthropic_json(&resp, "tencent-minimax-m3")["usage"];
+        assert_eq!(usage["input_tokens"], 8_274);
+        assert_eq!(usage["cache_read_input_tokens"], 60_000);
+        assert_eq!(usage["output_tokens"], 497);
+        // Not reported by an OpenAI upstream — never fabricated as 0.
+        assert!(usage.get("cache_creation_input_tokens").is_none());
+        // The Anthropic identity holds: input + cache = the prompt the
+        // model processed, so the client's own total stays P + O.
+        assert_eq!(
+            usage["input_tokens"].as_u64().unwrap()
+                + usage["cache_read_input_tokens"].as_u64().unwrap()
+                + usage["output_tokens"].as_u64().unwrap(),
+            68_771
+        );
+    }
+
+    #[test]
+    fn render_anthropic_response_keeps_anthropic_shape_counters_additive() {
+        // The other representation: an Anthropic-shape bridged upstream
+        // (bedrock/vertex Claude without the anthropic adapter) already
+        // reports `prompt_tokens` EXCLUDING cache, so the counters ride
+        // on top and nothing is subtracted.
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "x".into(),
+            model: "u".into(),
+            message: ChatMessage::assistant("ok"),
+            finish_reason: FinishReason::Stop,
+            usage: UsageStats::with_cache(10, 4, 200, 800),
+            service_tier: None,
+        };
+        let usage = &chat_response_into_anthropic_json(&resp, "m")["usage"];
+        assert_eq!(usage["input_tokens"], 10);
+        assert_eq!(usage["cache_creation_input_tokens"], 200);
+        assert_eq!(usage["cache_read_input_tokens"], 800);
+    }
+
+    #[test]
+    fn render_anthropic_response_omits_cache_fields_when_upstream_reports_none() {
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "x".into(),
+            model: "u".into(),
+            message: ChatMessage::assistant("ok"),
+            finish_reason: FinishReason::Stop,
+            usage: UsageStats::new(7, 3),
+            service_tier: None,
+        };
+        let usage = &chat_response_into_anthropic_json(&resp, "m")["usage"];
+        assert_eq!(usage["input_tokens"], 7);
+        assert!(usage.get("cache_read_input_tokens").is_none());
+        assert!(usage.get("cache_creation_input_tokens").is_none());
+    }
+
+    #[test]
+    fn render_anthropic_response_fully_cached_prompt_reports_zero_input() {
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "x".into(),
+            model: "u".into(),
+            message: ChatMessage::assistant("ok"),
+            finish_reason: FinishReason::Stop,
+            usage: UsageStats {
+                prompt_tokens: 900,
+                completion_tokens: 5,
+                total_tokens: 905,
+                cached_prompt_tokens: 900,
+                ..UsageStats::default()
+            },
+            service_tier: None,
+        };
+        let usage = &chat_response_into_anthropic_json(&resp, "m")["usage"];
+        assert_eq!(usage["input_tokens"], 0);
+        assert_eq!(usage["cache_read_input_tokens"], 900);
+    }
+
+    // ─── AnthropicSseEncoder ──────────────────────────────────────
+
+    #[test]
+    fn render_anthropic_response_translates_openai_tool_calls_to_tool_use() {
+        let mut msg = ChatMessage::assistant("");
+        msg.extra.insert(
+            "tool_calls".to_string(),
+            serde_json::json!([{
+                "id": "call_abc",
+                "type": "function",
+                "function": {
+                    "name": "get_time",
+                    "arguments": "{\"timezone\":\"UTC\"}"
+                }
+            }]),
+        );
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "cmpl-tc".into(),
+            model: "gpt-4o".into(),
+            message: msg,
+            finish_reason: FinishReason::ToolCalls,
+            usage: UsageStats::new(10, 5),
+            service_tier: None,
+        };
+        let json = chat_response_into_anthropic_json(&resp, "my-model");
+        assert_eq!(json["stop_reason"], "tool_use");
+        let content = json["content"].as_array().unwrap();
+        let tool_block = content.iter().find(|b| b["type"] == "tool_use");
+        assert!(tool_block.is_some(), "tool_use block must be present");
+        let tb = tool_block.unwrap();
+        assert_eq!(tb["id"], "call_abc");
+        assert_eq!(tb["name"], "get_time");
+        assert_eq!(tb["input"]["timezone"], "UTC");
+    }
+
+    fn delta_chunk(text: &str) -> ChatChunk {
+        ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta {
+                extra: Default::default(),
+                role: None,
+                content: Some(text.into()),
+                tool_calls: None,
+                reasoning_content: None,
+                audio: None,
+            },
+            finish_reason: None,
+            usage: None,
+            service_tier: None,
+            accounting_usage: None,
+        }
+    }
+
+    fn finish_chunk(out_tokens: u32) -> ChatChunk {
+        ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta::default(),
+            finish_reason: Some(FinishReason::Stop),
+            usage: Some(UsageStats::new(0, out_tokens)),
+            service_tier: None,
+            accounting_usage: None,
+        }
+    }
+
+    #[test]
+    fn sse_encoder_first_content_chunk_emits_message_start_then_block_start_then_delta() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "claude-alias", 5);
+        let events = enc.next_events(&delta_chunk("hello"));
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "message_start",
+                "content_block_start",
+                "content_block_delta"
+            ]
+        );
+        assert_eq!(
+            events[0].data["message"]["usage"]["input_tokens"], 5,
+            "initial input_tokens echoed in message_start"
+        );
+        assert_eq!(events[0].data["message"]["model"], "claude-alias");
+        assert_eq!(events[2].data["delta"]["text"], "hello");
+    }
+
+    #[test]
+    fn sse_encoder_subsequent_chunks_only_emit_deltas() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let _ = enc.next_events(&delta_chunk("hel"));
+        let events = enc.next_events(&delta_chunk("lo"));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event, "content_block_delta");
+        assert_eq!(events[0].data["delta"]["text"], "lo");
+    }
+
+    #[test]
+    fn sse_encoder_finish_chunk_after_content_emits_stop_trio() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let _ = enc.next_events(&delta_chunk("hi"));
+        let events = enc.next_events(&finish_chunk(2));
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(
+            kinds,
+            vec!["content_block_stop", "message_delta", "message_stop"]
+        );
+        assert_eq!(events[1].data["delta"]["stop_reason"], "end_turn");
+        assert_eq!(events[1].data["usage"]["output_tokens"], 2);
+        assert!(enc.is_finished());
+        // Subsequent chunks are silent.
+        assert!(enc.next_events(&delta_chunk("ignored")).is_empty());
+    }
+
+    /// #790: OpenAI's `stream_options.include_usage` frame arrives
+    /// AFTER the stop chunk. The closing pair must wait for it so the
+    /// client sees real token counts instead of `output_tokens: 0`.
+    #[test]
+    fn sse_encoder_holds_close_until_post_stop_usage_frame() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let _ = enc.next_events(&delta_chunk("hi"));
+
+        // Stop chunk with NO usage — only the content block closes.
+        let stop_no_usage = ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta::default(),
+            finish_reason: Some(FinishReason::Stop),
+            usage: None,
+            service_tier: None,
+            accounting_usage: None,
+        };
+        let events = enc.next_events(&stop_no_usage);
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(kinds, vec!["content_block_stop"]);
+        assert!(!enc.is_finished());
+
+        // The trailing usage-only frame releases the closing pair,
+        // carrying both input and output tokens.
+        let usage_only = ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta::default(),
+            finish_reason: None,
+            usage: Some(UsageStats::new(17, 23)),
+            service_tier: None,
+            accounting_usage: None,
+        };
+        let events = enc.next_events(&usage_only);
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(kinds, vec!["message_delta", "message_stop"]);
+        assert_eq!(events[0].data["delta"]["stop_reason"], "end_turn");
+        assert_eq!(events[0].data["usage"]["input_tokens"], 17);
+        assert_eq!(events[0].data["usage"]["output_tokens"], 23);
+        assert!(enc.is_finished());
+    }
+
+    /// AIBP-Cloud#1074, streaming half of the bridged `/v1/messages`
+    /// path: an upstream that never sent a usage frame left the forced
+    /// closing pair reporting `output_tokens: 0` while the usage record
+    /// carried the local estimate. The client-visible numbers are now the
+    /// recorded ones.
+    #[test]
+    fn sse_encoder_force_finish_reports_the_adopted_estimate() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let _ = enc.next_events(&delta_chunk("hi"));
+        enc.set_estimated_usage(31, 7);
+        let events = enc.force_finish();
+        let delta = events
+            .iter()
+            .find(|e| e.event == "message_delta")
+            .expect("closing pair emitted");
+        assert_eq!(delta.data["usage"]["input_tokens"], 31);
+        assert_eq!(delta.data["usage"]["output_tokens"], 7);
+    }
+
+    /// The estimate never overrides what an upstream actually reported —
+    /// including a usage frame that landed while the stream was still open,
+    /// before the closing pair was built.
+    #[test]
+    fn sse_encoder_partial_usage_frame_still_gets_the_zero_counter_filled() {
+        // The sibling of the `/v1/responses` case: a frame carrying an
+        // input count and a zero output count used to block the whole
+        // estimate, leaving the client `output_tokens: 0` against a bill
+        // computed from it.
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let mut with_usage = delta_chunk("hi");
+        with_usage.usage = Some(UsageStats::new(5, 0));
+        let _ = enc.next_events(&with_usage);
+
+        enc.set_estimated_usage(5, 9);
+        let events = enc.force_finish();
+        let delta = events
+            .iter()
+            .find(|e| e.event == "message_delta")
+            .expect("closing pair emitted");
+        assert_eq!(delta.data["usage"]["input_tokens"], 5);
+        assert_eq!(delta.data["usage"]["output_tokens"], 9);
+    }
+
+    #[test]
+    fn sse_encoder_set_estimated_usage_is_ignored_once_a_usage_frame_landed() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let mut with_usage = delta_chunk("hi");
+        with_usage.usage = Some(UsageStats::new(5, 2));
+        let _ = enc.next_events(&with_usage);
+        assert!(!enc.is_finished(), "still mid-stream");
+
+        enc.set_estimated_usage(900, 900);
+        let events = enc.force_finish();
+        let delta = events
+            .iter()
+            .find(|e| e.event == "message_delta")
+            .expect("closing pair emitted");
+        assert_eq!(delta.data["usage"]["input_tokens"], 5);
+        assert_eq!(delta.data["usage"]["output_tokens"], 2);
+    }
+
+    /// AIBP-Cloud#1405, streaming half: an OpenAI-compatible upstream
+    /// attaches `prompt_tokens_details.cached_tokens` to its trailing
+    /// `include_usage` frame. The closing `message_delta` is the only
+    /// place a translated stream can carry it — pre-fix the encoder
+    /// tracked input/output only and the cache hit never reached the
+    /// client.
+    #[test]
+    fn sse_encoder_closing_pair_carries_openai_cache_hit_as_cache_read() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "tencent-minimax-m3", 0);
+        let _ = enc.next_events(&delta_chunk("ok"));
+        let stop_no_usage = ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "chatcmpl-cache-test".into(),
+            model: "MiniMax-M3".into(),
+            delta: ChatDelta::default(),
+            finish_reason: Some(FinishReason::Stop),
+            usage: None,
+            service_tier: None,
+            accounting_usage: None,
+        };
+        let _ = enc.next_events(&stop_no_usage);
+
+        let usage_only = ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "chatcmpl-cache-test".into(),
+            model: "MiniMax-M3".into(),
+            delta: ChatDelta::default(),
+            finish_reason: None,
+            usage: Some(UsageStats {
+                prompt_tokens: 68_274,
+                completion_tokens: 497,
+                total_tokens: 68_771,
+                cached_prompt_tokens: 60_000,
+                ..UsageStats::default()
+            }),
+            service_tier: None,
+            accounting_usage: None,
+        };
+        let events = enc.next_events(&usage_only);
+        let usage = &events[0].data["usage"];
+        assert_eq!(usage["input_tokens"], 8_274);
+        assert_eq!(usage["cache_read_input_tokens"], 60_000);
+        assert_eq!(usage["output_tokens"], 497);
+        assert!(usage.get("cache_creation_input_tokens").is_none());
+    }
+
+    #[test]
+    fn sse_encoder_closing_pair_keeps_anthropic_shape_counters_additive() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        let _ = enc.next_events(&delta_chunk("ok"));
+        let stop_with_usage = ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "c".into(),
+            model: "u".into(),
+            delta: ChatDelta::default(),
+            finish_reason: Some(FinishReason::Stop),
+            usage: Some(UsageStats::with_cache(10, 4, 200, 800)),
+            service_tier: None,
+            accounting_usage: None,
+        };
+        let events = enc.next_events(&stop_with_usage);
+        let delta = events
+            .iter()
+            .find(|e| e.event == "message_delta")
+            .expect("closing pair emitted");
+        assert_eq!(delta.data["usage"]["input_tokens"], 10);
+        assert_eq!(delta.data["usage"]["cache_creation_input_tokens"], 200);
+        assert_eq!(delta.data["usage"]["cache_read_input_tokens"], 800);
+    }
+
+    #[test]
+    fn sse_encoder_closing_pair_omits_cache_fields_without_upstream_cache() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        let _ = enc.next_events(&delta_chunk("ok"));
+        let events = enc.next_events(&ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "c".into(),
+            model: "u".into(),
+            delta: ChatDelta::default(),
+            finish_reason: Some(FinishReason::Stop),
+            usage: Some(UsageStats::new(17, 23)),
+            service_tier: None,
+            accounting_usage: None,
+        });
+        let delta = events
+            .iter()
+            .find(|e| e.event == "message_delta")
+            .expect("closing pair emitted");
+        assert_eq!(delta.data["usage"]["input_tokens"], 17);
+        assert!(delta.data["usage"].get("cache_read_input_tokens").is_none());
+        assert!(delta.data["usage"]
+            .get("cache_creation_input_tokens")
+            .is_none());
+    }
+
+    /// An upstream that ignores `stream_options` never sends the usage
+    /// frame — stream end (force_finish) must flush the withheld pair
+    /// with the REAL stop reason, not `end_turn`.
+    #[test]
+    fn sse_encoder_force_finish_flushes_held_close_with_real_stop_reason() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let _ = enc.next_events(&delta_chunk("hi"));
+        let stop_no_usage = ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta::default(),
+            finish_reason: Some(FinishReason::ToolCalls),
+            usage: None,
+            service_tier: None,
+            accounting_usage: None,
+        };
+        let _ = enc.next_events(&stop_no_usage);
+        assert!(!enc.is_finished());
+
+        let events = enc.force_finish();
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(kinds, vec!["message_delta", "message_stop"]);
+        assert_eq!(events[0].data["delta"]["stop_reason"], "tool_use");
+        assert_eq!(events[0].data["usage"]["output_tokens"], 0);
+        assert!(enc.is_finished());
+    }
+
+    #[test]
+    fn sse_encoder_finish_only_chunk_skips_content_block_stop() {
+        // Finish without prior content (e.g. blocked by guardrail) —
+        // we still emit message_start + message_delta + message_stop
+        // but NOT content_block_start/stop.
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let events = enc.next_events(&finish_chunk(0));
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(
+            kinds,
+            vec!["message_start", "message_delta", "message_stop"]
+        );
+    }
+
+    #[test]
+    fn sse_encoder_force_finish_after_content_emits_full_close() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 3);
+        let _ = enc.next_events(&delta_chunk("hi"));
+        let events = enc.force_finish();
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(
+            kinds,
+            vec!["content_block_stop", "message_delta", "message_stop"]
+        );
+        assert!(enc.is_finished());
+    }
+
+    #[test]
+    fn sse_encoder_force_finish_on_empty_stream_emits_message_start_then_close() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "alias", 0);
+        let events = enc.force_finish();
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(
+            kinds,
+            vec!["message_start", "message_delta", "message_stop"]
+        );
+    }
+
+    #[test]
+    fn sse_event_renders_as_event_data_pair() {
+        let ev = AnthropicSseEvent {
+            event: "content_block_delta",
+            data: serde_json::json!({"x": 1}),
+        };
+        let s = ev.to_sse_string();
+        assert_eq!(s, "event: content_block_delta\ndata: {\"x\":1}\n\n");
+    }
+
+    // ─── Streaming tool_calls ──────────────────────────────────────
+
+    fn tool_call_chunk(index: u64, id: &str, name: &str, arguments: &str) -> ChatChunk {
+        let mut tc = serde_json::json!({"index": index});
+        if !id.is_empty() {
+            tc["id"] = serde_json::json!(id);
+            tc["type"] = serde_json::json!("function");
+        }
+        let mut func = serde_json::Map::new();
+        if !name.is_empty() {
+            func.insert("name".into(), serde_json::json!(name));
+        }
+        if !arguments.is_empty() {
+            func.insert("arguments".into(), serde_json::json!(arguments));
+        }
+        if !func.is_empty() {
+            tc["function"] = serde_json::Value::Object(func);
+        }
+        ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta {
+                extra: Default::default(),
+                role: None,
+                content: None,
+                tool_calls: Some(vec![tc]),
+                reasoning_content: None,
+                audio: None,
+            },
+            finish_reason: None,
+            usage: None,
+            service_tier: None,
+            accounting_usage: None,
+        }
+    }
+
+    fn tool_finish_chunk() -> ChatChunk {
+        ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta::default(),
+            finish_reason: Some(FinishReason::ToolCalls),
+            usage: Some(UsageStats::new(10, 5)),
+            service_tier: None,
+            accounting_usage: None,
+        }
+    }
+
+    #[test]
+    fn sse_encoder_tool_call_emits_block_start_and_argument_deltas() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        // First chunk: tool header with id+name and initial args.
+        let events = enc.next_events(&tool_call_chunk(0, "call_1", "get_weather", "{\"loc"));
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "message_start",
+                "content_block_start",
+                "content_block_delta"
+            ]
+        );
+        // content_block_start should be tool_use
+        assert_eq!(events[1].data["content_block"]["type"], "tool_use");
+        assert_eq!(events[1].data["content_block"]["id"], "call_1");
+        assert_eq!(events[1].data["content_block"]["name"], "get_weather");
+        // content_block_delta should be input_json_delta
+        assert_eq!(events[2].data["delta"]["type"], "input_json_delta");
+        assert_eq!(events[2].data["delta"]["partial_json"], "{\"loc");
+    }
+
+    #[test]
+    fn sse_encoder_tool_call_subsequent_args_emit_delta_only() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        enc.next_events(&tool_call_chunk(0, "call_1", "get_weather", ""));
+        let events = enc.next_events(&tool_call_chunk(0, "", "", "ation\"}"));
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(kinds, vec!["content_block_delta"]);
+        assert_eq!(events[0].data["delta"]["partial_json"], "ation\"}");
+    }
+
+    #[test]
+    fn sse_encoder_tool_finish_closes_all_blocks() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        enc.next_events(&tool_call_chunk(0, "call_1", "fn_a", "{}"));
+        enc.next_events(&tool_call_chunk(1, "call_2", "fn_b", "{}"));
+        let events = enc.next_events(&tool_finish_chunk());
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        // Should close both tool blocks, then message_delta + message_stop
+        assert_eq!(
+            kinds,
+            vec![
+                "content_block_stop",
+                "content_block_stop",
+                "message_delta",
+                "message_stop"
+            ]
+        );
+        assert_eq!(events[2].data["delta"]["stop_reason"], "tool_use");
+    }
+
+    #[test]
+    fn sse_encoder_mixed_text_and_tool_call() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        // Text first
+        enc.next_events(&delta_chunk("thinking..."));
+        // Then a tool call
+        let events = enc.next_events(&tool_call_chunk(0, "call_1", "search", "{\"q\":\"x\"}"));
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(kinds, vec!["content_block_start", "content_block_delta"]);
+        // Tool block should be at index 1 (text was 0)
+        assert_eq!(events[0].data["index"], 1);
+        // Finish
+        let events = enc.next_events(&tool_finish_chunk());
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        // Close text block (0), tool block (1), then message_delta + stop
+        assert_eq!(
+            kinds,
+            vec![
+                "content_block_stop",
+                "content_block_stop",
+                "message_delta",
+                "message_stop"
+            ]
+        );
+    }
+
+    #[test]
+    fn sse_encoder_force_finish_closes_tool_blocks() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        enc.next_events(&tool_call_chunk(0, "call_1", "fn_a", "{}"));
+        let events = enc.force_finish();
+        let kinds: Vec<_> = events.iter().map(|e| e.event).collect();
+        assert_eq!(
+            kinds,
+            vec!["content_block_stop", "message_delta", "message_stop"]
+        );
+    }
+
+    // ─── AIBP-Cloud#1784: reasoning ↔ thinking blocks ──────────────
+
+    fn reasoning_chunk(text: &str) -> ChatChunk {
+        ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "u".into(),
+            delta: ChatDelta {
+                reasoning_content: Some(text.into()),
+                ..ChatDelta::default()
+            },
+            finish_reason: None,
+            usage: None,
+            service_tier: None,
+            accounting_usage: None,
+        }
+    }
+
+    fn event_summary(events: &[AnthropicSseEvent]) -> Vec<String> {
+        events
+            .iter()
+            .map(|e| match e.event {
+                "content_block_start" => format!(
+                    "start {} {}",
+                    e.data["index"], e.data["content_block"]["type"]
+                ),
+                "content_block_delta" => {
+                    format!("delta {} {}", e.data["index"], e.data["delta"]["type"])
+                }
+                "content_block_stop" => format!("stop {}", e.data["index"]),
+                other => other.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn render_anthropic_response_leads_with_unsigned_thinking_block() {
+        let mut msg = ChatMessage::assistant("42");
+        msg.extra
+            .insert("reasoning_content".into(), "6 times 7".into());
+        msg.extra.insert(
+            "tool_calls".into(),
+            serde_json::json!([{"id": "c1", "type": "function",
+                "function": {"name": "f", "arguments": "{}"}}]),
+        );
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "cmpl".into(),
+            model: "u".into(),
+            message: msg,
+            finish_reason: FinishReason::ToolCalls,
+            usage: UsageStats::new(1, 1),
+            service_tier: None,
+        };
+        let json = chat_response_into_anthropic_json(&resp, "m");
+        let types: Vec<_> = json["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(types, ["thinking", "text", "tool_use"]);
+        assert_eq!(
+            json["content"][0],
+            serde_json::json!({"type": "thinking", "thinking": "6 times 7", "signature": ""})
+        );
+    }
+
+    #[test]
+    fn render_anthropic_response_without_reasoning_has_no_thinking_block() {
+        let mut msg = ChatMessage::assistant("hi");
+        msg.extra.insert("reasoning_content".into(), "".into());
+        let resp = ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: "cmpl".into(),
+            model: "u".into(),
+            message: msg,
+            finish_reason: FinishReason::Stop,
+            usage: UsageStats::new(1, 1),
+            service_tier: None,
+        };
+        let json = chat_response_into_anthropic_json(&resp, "m");
+        assert_eq!(
+            json["content"],
+            serde_json::json!([{"type": "text", "text": "hi"}])
+        );
+    }
+
+    #[test]
+    fn sse_encoder_reasoning_first_chunk_opens_thinking_then_text_block() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        let mut events = enc.next_events(&reasoning_chunk("step 1"));
+        assert_eq!(
+            events[1].data["content_block"],
+            serde_json::json!({"type": "thinking", "thinking": "", "signature": ""})
+        );
+        assert_eq!(events[2].data["delta"]["thinking"], "step 1");
+        events.extend(enc.next_events(&reasoning_chunk(" step 2")));
+        events.extend(enc.next_events(&delta_chunk("answer")));
+        events.extend(enc.next_events(&finish_chunk(3)));
+        assert_eq!(
+            event_summary(&events),
+            [
+                "message_start",
+                "start 0 \"thinking\"",
+                "delta 0 \"thinking_delta\"",
+                "delta 0 \"thinking_delta\"",
+                "stop 0",
+                "start 1 \"text\"",
+                "delta 1 \"text_delta\"",
+                "stop 1",
+                "message_delta",
+                "message_stop",
+            ]
+        );
+        assert!(events
+            .iter()
+            .all(|e| e.data["delta"]["type"] != "signature_delta"));
+    }
+
+    #[test]
+    fn sse_encoder_thinking_closes_before_tool_use_and_reopens_after_text() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        let mut events = enc.next_events(&delta_chunk("hm"));
+        events.extend(enc.next_events(&reasoning_chunk("think")));
+        events.extend(enc.next_events(&tool_call_chunk(0, "c1", "f", "{}")));
+        events.extend(enc.next_events(&tool_finish_chunk()));
+        assert_eq!(
+            event_summary(&events),
+            [
+                "message_start",
+                "start 0 \"text\"",
+                "delta 0 \"text_delta\"",
+                "stop 0",
+                "start 1 \"thinking\"",
+                "delta 1 \"thinking_delta\"",
+                "stop 1",
+                "start 2 \"tool_use\"",
+                "delta 2 \"input_json_delta\"",
+                "stop 2",
+                "message_delta",
+                "message_stop",
+            ]
+        );
+    }
+
+    /// Reasoning inside an open tool_use block is dropped so the call's
+    /// arguments arrive whole in one block.
+    #[test]
+    fn sse_encoder_reasoning_inside_open_tool_use_keeps_arguments_whole() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        let mut events = enc.next_events(&tool_call_chunk(0, "c1", "f", "{\"tz\":"));
+        events.extend(enc.next_events(&reasoning_chunk("hmm")));
+        events.extend(enc.next_events(&tool_call_chunk(0, "", "", "\"UTC\"}")));
+        events.extend(enc.next_events(&tool_finish_chunk()));
+        // The reasoning is held until the tool_use block closes, then
+        // written as a thinking block of its own rather than lost.
+        assert_eq!(
+            event_summary(&events),
+            [
+                "message_start",
+                "start 0 \"tool_use\"",
+                "delta 0 \"input_json_delta\"",
+                "delta 0 \"input_json_delta\"",
+                "stop 0",
+                "start 1 \"thinking\"",
+                "delta 1 \"thinking_delta\"",
+                "stop 1",
+                "message_delta",
+                "message_stop",
+            ]
+        );
+        let thinking: String = events
+            .iter()
+            .filter_map(|e| e.data["delta"]["thinking"].as_str())
+            .collect();
+        assert_eq!(thinking, "hmm");
+        let args: String = events
+            .iter()
+            .filter_map(|e| e.data["delta"]["partial_json"].as_str())
+            .collect();
+        assert_eq!(args, "{\"tz\":\"UTC\"}");
+    }
+
+    /// A tool call whose name has not arrived yet has no block to close: a
+    /// thinking block opening in between must not cost it its block, and its
+    /// index follows the thinking block's.
+    #[test]
+    fn sse_encoder_tool_call_named_after_thinking_keeps_its_block() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        let mut events = enc.next_events(&tool_call_chunk(0, "c1", "", ""));
+        events.extend(enc.next_events(&reasoning_chunk("think")));
+        events.extend(enc.next_events(&tool_call_chunk(0, "", "f", "{}")));
+        events.extend(enc.next_events(&tool_finish_chunk()));
+        assert_eq!(
+            event_summary(&events),
+            [
+                "message_start",
+                "start 0 \"thinking\"",
+                "delta 0 \"thinking_delta\"",
+                "stop 0",
+                "start 1 \"tool_use\"",
+                "delta 1 \"input_json_delta\"",
+                "stop 1",
+                "message_delta",
+                "message_stop",
+            ]
+        );
+    }
+
+    #[test]
+    fn sse_encoder_force_finish_closes_open_thinking_block() {
+        let mut enc = AnthropicSseEncoder::new("msg_01", "m", 0);
+        enc.next_events(&reasoning_chunk("think"));
+        assert_eq!(
+            event_summary(&enc.force_finish()),
+            ["stop 0", "message_delta", "message_stop"]
+        );
+    }
+
+    #[test]
+    fn non_streaming_thinking_blocks_surface_as_reasoning_content() {
+        let body = r#"{
+            "id": "msg_t", "type": "message", "role": "assistant", "model": "claude",
+            "content": [
+                {"type": "thinking", "thinking": "one", "signature": "sig"},
+                {"type": "redacted_thinking", "data": "opaque"},
+                {"type": "thinking", "thinking": "two", "signature": "sig"},
+                {"type": "text", "text": "done"}
+            ]
+        }"#;
+        let out = response_into_chat_response(serde_json::from_str(body).unwrap());
+        assert_eq!(out.message.content_str(), "done");
+        assert_eq!(out.message.extra["reasoning_content"], "one\ntwo");
+    }
+
+    #[test]
+    fn non_streaming_response_without_thinking_has_no_reasoning_content() {
+        let body = r#"{"id": "m", "model": "c", "content": [{"type": "text", "text": "x"}]}"#;
+        let out = response_into_chat_response(serde_json::from_str(body).unwrap());
+        assert!(!out.message.extra.contains_key("reasoning_content"));
+    }
+
+    #[test]
+    fn strip_unsigned_thinking_drops_only_empty_signature_blocks() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [
+                {"role": "user", "content": "q1"},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "unsigned", "signature": ""},
+                    {"type": "thinking", "thinking": "signed", "signature": "sig"},
+                    {"type": "redacted_thinking", "data": "opaque"},
+                    {"type": "text", "text": "a1"},
+                ]},
+                {"role": "user", "content": "q2"},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "only", "signature": ""},
+                ]},
+                {"role": "user", "content": "q3"},
+            ],
+        });
+        let out = strip_unsigned_thinking_blocks(&body);
+        assert_eq!(
+            out["messages"],
+            serde_json::json!([
+                {"role": "user", "content": "q1"},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "signed", "signature": "sig"},
+                    {"type": "redacted_thinking", "data": "opaque"},
+                    {"type": "text", "text": "a1"},
+                ]},
+                {"role": "user", "content": "q2"},
+                {"role": "user", "content": "q3"},
+            ])
+        );
+        let signed_only = serde_json::json!({"messages": [{"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "t", "signature": "sig"},
+        ]}]});
+        assert!(matches!(
+            strip_unsigned_thinking_blocks(&signed_only),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    /// Streamed thinking blocks join exactly as the non-streaming path joins
+    /// them: one newline between blocks, none inside one.
+    #[test]
+    fn stream_thinking_blocks_are_separated_by_a_newline() {
+        let mut state = StreamState::default();
+        let mut reasoning = String::new();
+        for (index, text) in [(0, "one"), (0, " more"), (2, "two")] {
+            let ev: AnthropicStreamEvent = serde_json::from_value(serde_json::json!({
+                "type": "content_block_delta", "index": index,
+                "delta": {"type": "thinking_delta", "thinking": text},
+            }))
+            .unwrap();
+            state.update(&ev);
+            reasoning.push_str(
+                &state
+                    .to_chunk(&ev)
+                    .unwrap()
+                    .delta
+                    .reasoning_content
+                    .unwrap(),
+            );
+        }
+        assert_eq!(reasoning, "one more\ntwo");
+    }
+
+    /// Streamed `tool_use` blocks become OpenAI `tool_calls` deltas numbered
+    /// densely in arrival order, whatever content blocks precede them; a
+    /// call whose input never streamed gets `"{}"` arguments.
+    #[test]
+    fn stream_tool_use_blocks_become_tool_call_deltas() {
+        let frames = serde_json::json!([
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "plan"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "ok"}},
+            {"type": "content_block_stop", "index": 1},
+            {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "toolu_a", "name": "get_weather", "input": {}}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": ""}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "{\"city\":"}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": "\"Paris\"}"}},
+            {"type": "content_block_stop", "index": 2},
+            {"type": "content_block_start", "index": 3, "content_block": {"type": "tool_use", "id": "toolu_b", "name": "get_time", "input": {}}},
+            {"type": "content_block_delta", "index": 3, "delta": {"type": "input_json_delta", "partial_json": ""}},
+            {"type": "content_block_stop", "index": 3},
+            {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 9}},
+        ]);
+        let mut state = StreamState::default();
+        let mut calls = Vec::new();
+        let mut finish = None;
+        for frame in frames.as_array().unwrap() {
+            let ev: AnthropicStreamEvent = serde_json::from_value(frame.clone()).unwrap();
+            state.update(&ev);
+            if let Some(chunk) = state.to_chunk(&ev) {
+                calls.extend(chunk.delta.tool_calls.unwrap_or_default());
+                finish = finish.or(chunk.finish_reason);
+            }
+        }
+        assert_eq!(
+            calls,
+            vec![
+                serde_json::json!({"index": 0, "id": "toolu_a", "type": "function",
+                    "function": {"name": "get_weather", "arguments": ""}}),
+                serde_json::json!({"index": 0, "function": {"arguments": "{\"city\":"}}),
+                serde_json::json!({"index": 0, "function": {"arguments": "\"Paris\"}"}}),
+                serde_json::json!({"index": 1, "id": "toolu_b", "type": "function",
+                    "function": {"name": "get_time", "arguments": ""}}),
+                serde_json::json!({"index": 1, "function": {"arguments": "{}"}}),
+            ]
+        );
+        assert_eq!(finish, Some(FinishReason::ToolCalls));
+    }
+
+    /// Frames from Anthropic-compatible backends that deviate from Claude's
+    /// own: a block that cannot be read is ignored rather than failing the
+    /// stream, an input already present on the opening frame is kept, and
+    /// frames without `index` belong to the block that is open.
+    #[test]
+    fn stream_tool_use_tolerates_compatible_backend_variants() {
+        let frames = serde_json::json!([
+            {"type": "message_start", "message": {"id": "m", "model": "x"}},
+            {"type": "content_block_start", "index": 0, "content_block": null},
+            {"type": "content_block_start", "index": 0, "content_block": {"text": ""}},
+            {"type": "content_block_start", "content_block": {"type": "tool_use", "id": "t1", "name": "a", "input": {"k": 1}}},
+            {"type": "content_block_stop"},
+            {"type": "content_block_start", "content_block": {"type": "tool_use", "id": "t2", "name": "b", "input": {}}},
+            {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "{}"}},
+            {"type": "content_block_stop"},
+            {"type": "content_block_start", "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_stop"},
+        ]);
+        let mut state = StreamState::default();
+        let mut calls = Vec::new();
+        for frame in frames.as_array().unwrap() {
+            let ev: AnthropicStreamEvent = serde_json::from_value(frame.clone()).unwrap();
+            state.update(&ev);
+            if let Some(chunk) = state.to_chunk(&ev) {
+                calls.extend(chunk.delta.tool_calls.unwrap_or_default());
+            }
+        }
+        assert_eq!(
+            calls,
+            vec![
+                serde_json::json!({"index": 0, "id": "t1", "type": "function",
+                    "function": {"name": "a", "arguments": "{\"k\":1}"}}),
+                serde_json::json!({"index": 1, "id": "t2", "type": "function",
+                    "function": {"name": "b", "arguments": ""}}),
+                serde_json::json!({"index": 1, "function": {"arguments": "{}"}}),
+            ]
+        );
+    }
+
+    #[test]
+    fn stream_thinking_delta_becomes_reasoning_content_chunk() {
+        let state = StreamState::default();
+        let ev: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}"#,
+        )
+        .unwrap();
+        let chunk = state.to_chunk(&ev).expect("thinking_delta yields a chunk");
+        assert_eq!(chunk.delta.reasoning_content.as_deref(), Some("hmm"));
+        assert!(chunk.delta.content.is_none());
+        let sig: AnthropicStreamEvent = serde_json::from_str(
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"s"}}"#,
+        )
+        .unwrap();
+        assert!(state.to_chunk(&sig).is_none());
+    }
+
+    // ─── #722: cross-provider content-block translation ─────────────
+
+    #[test]
+    fn inbound_image_base64_becomes_data_url_image_part() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "what is this?"},
+                    {"type": "image", "source": {
+                        "type": "base64", "media_type": "image/png", "data": "aGk="
+                    }},
+                ],
+            }],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert_eq!(chat.messages.len(), 1);
+        let blocks = chat.messages[0].content_blocks.as_ref().unwrap();
+        assert_eq!(
+            blocks[0],
+            serde_json::json!({"type": "text", "text": "what is this?"})
+        );
+        assert_eq!(
+            blocks[1],
+            serde_json::json!({"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}})
+        );
+        assert_eq!(chat.messages[0].content_str(), "what is this?");
+    }
+
+    #[test]
+    fn inbound_image_url_and_document_become_image_parts() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "image", "source": {"type": "url", "url": "https://x.example/cat.png"}},
+                    {"type": "document", "source": {
+                        "type": "base64", "media_type": "application/pdf", "data": "cGRm"
+                    }},
+                ],
+            }],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        let blocks = chat.messages[0].content_blocks.as_ref().unwrap();
+        assert_eq!(blocks[0]["image_url"]["url"], "https://x.example/cat.png");
+        assert_eq!(
+            blocks[1]["image_url"]["url"],
+            "data:application/pdf;base64,cGRm"
+        );
+    }
+
+    #[test]
+    fn inbound_assistant_tool_use_becomes_openai_tool_calls() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [
+                {"role": "user", "content": "weather in SF?"},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "checking"},
+                    {"type": "tool_use", "id": "toolu_1", "name": "get_weather",
+                     "input": {"city": "SF"}},
+                ]},
+            ],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        let assistant = &chat.messages[1];
+        assert_eq!(assistant.content_str(), "checking");
+        let calls = assistant
+            .extra
+            .get("tool_calls")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["id"], "toolu_1");
+        assert_eq!(calls[0]["type"], "function");
+        assert_eq!(calls[0]["function"]["name"], "get_weather");
+        let args: serde_json::Value =
+            serde_json::from_str(calls[0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args, serde_json::json!({"city": "SF"}));
+    }
+
+    #[test]
+    fn inbound_pure_tool_use_turn_has_null_content() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "f", "input": {}},
+            ]}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        // OpenAI's canonical pure-tool-call history turn is content: null.
+        assert_eq!(chat.messages[0].content, None);
+        assert!(chat.messages[0].extra.contains_key("tool_calls"));
+    }
+
+    #[test]
+    fn inbound_tool_name_truncates_to_openai_64_char_cap() {
+        let long = "x".repeat(80);
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "assistant", "content": [
+                {"type": "tool_use", "id": "t1", "name": long, "input": {}},
+            ]}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        let calls = chat.messages[0].extra["tool_calls"].as_array().unwrap();
+        assert_eq!(calls[0]["function"]["name"].as_str().unwrap().len(), 64);
+    }
+
+    #[test]
+    fn inbound_tool_result_becomes_tool_message_before_user_turn() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [
+                {"role": "user", "content": "weather?"},
+                {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": {}},
+                ]},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "and now?"},
+                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "sunny, 21C"},
+                ]},
+            ],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        // user, assistant(tool_calls), TOOL, user — the tool answer must
+        // directly follow the assistant tool_calls turn.
+        assert_eq!(chat.messages.len(), 4);
+        assert_eq!(chat.messages[2].role, Role::Tool);
+        assert_eq!(chat.messages[2].tool_call_id.as_deref(), Some("toolu_1"));
+        assert_eq!(chat.messages[2].content_str(), "sunny, 21C");
+        assert_eq!(chat.messages[3].role, Role::User);
+        assert_eq!(chat.messages[3].content_str(), "and now?");
+    }
+
+    /// A `/v1/messages` body with a `cache_control` marker on every block
+    /// kind that takes one.
+    fn marked_messages_body() -> serde_json::Value {
+        let ec = serde_json::json!({"type": "ephemeral"});
+        serde_json::json!({
+            "model": "claude",
+            "max_tokens": 64,
+            "system": [
+                {"type": "text", "text": "rules"},
+                {"type": "text", "text": "context", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ],
+            "tools": [{"name": "lookup", "input_schema": {"type": "object"}, "cache_control": ec}],
+            "messages": [
+                {"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}, "cache_control": ec},
+                    {"type": "text", "text": "look", "cache_control": ec},
+                ]},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "calling", "cache_control": ec},
+                    {"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {}, "cache_control": ec},
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "42", "cache_control": ec},
+                    {"type": "text", "text": "and?"},
+                ]},
+                {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": "toolu_2", "name": "lookup", "input": {}},
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_2",
+                     "content": [{"type": "text", "text": "43", "cache_control": ec}]},
+                ]},
+            ],
+        })
+    }
+
+    #[test]
+    fn kept_markers_reach_the_claude_body_where_the_caller_put_them() {
+        let body = marked_messages_body();
+        let mut chat = parse_inbound_request_with(&body, CacheMarkers::Keep).unwrap();
+        translate_extras_to_openai_shape_with(
+            &mut chat.extra,
+            MappedEffort::AsWritten,
+            CacheMarkers::Keep,
+        );
+        let (system, messages) = split_system(&chat).unwrap();
+        let wire =
+            serde_json::to_value(build_request(&chat, "claude", system, messages, false).unwrap())
+                .unwrap();
+        let ec = serde_json::json!({"type": "ephemeral"});
+        assert_eq!(
+            wire["system"],
+            serde_json::json!([
+                {"type": "text", "text": "rules"},
+                {"type": "text", "text": "context", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ])
+        );
+        assert_eq!(wire["tools"][0]["cache_control"], ec);
+        let m = &wire["messages"];
+        assert_eq!(m[0]["content"][0]["type"], "image");
+        assert_eq!(m[0]["content"][0]["cache_control"], ec);
+        assert_eq!(m[0]["content"][1]["cache_control"], ec);
+        assert_eq!(
+            m[1]["content"][0],
+            serde_json::json!({"type": "text", "text": "calling", "cache_control": ec})
+        );
+        assert_eq!(m[1]["content"][1]["type"], "tool_use");
+        assert_eq!(m[1]["content"][1]["cache_control"], ec);
+        assert_eq!(m[2]["content"][0]["type"], "tool_result");
+        assert_eq!(m[2]["content"][0]["cache_control"], ec);
+        assert!(m[2]["content"][1].get("cache_control").is_none());
+        assert_eq!(m[4]["content"][0]["type"], "tool_result");
+        assert_eq!(m[4]["content"][0]["cache_control"], ec);
+        assert_eq!(
+            wire.to_string().matches("cache_control").count(),
+            8,
+            "{wire}"
+        );
+    }
+
+    #[test]
+    fn dropped_markers_leave_the_chat_form_as_it_always_was() {
+        let body = marked_messages_body();
+        let plain = parse_inbound_request(&body).unwrap();
+        let dropped = parse_inbound_request_with(&body, CacheMarkers::Drop).unwrap();
+        let plain = serde_json::to_value(&plain).unwrap();
+        assert_eq!(plain, serde_json::to_value(&dropped).unwrap());
+        assert!(
+            !plain["messages"].to_string().contains("cache_control"),
+            "{plain}"
+        );
+        assert_eq!(plain["messages"][0]["content"], "rules\ncontext");
+        let mut extra = dropped.extra.clone();
+        translate_extras_to_openai_shape(&mut extra, MappedEffort::AsWritten);
+        assert!(!serde_json::Value::Object(extra)
+            .to_string()
+            .contains("cache_control"));
+    }
+
+    #[test]
+    fn a_tool_message_marker_lands_on_its_tool_result_block() {
+        let mut tool = ChatMessage::user("42".to_string());
+        tool.role = Role::Tool;
+        tool.tool_call_id = Some("call_1".into());
+        tool.content = None;
+        tool.content_blocks = Some(vec![
+            serde_json::json!({"type": "text", "text": "42", "cache_control": {"type": "ephemeral"}}),
+        ]);
+        let mut assistant = ChatMessage::assistant(String::new());
+        assistant.extra.insert(
+            "tool_calls".into(),
+            serde_json::json!([{"id": "call_1", "type": "function",
+                "function": {"name": "f", "arguments": "{}"}}]),
+        );
+        let chat = ChatFormat::new(
+            "m",
+            vec![ChatMessage::user("q".to_string()), assistant, tool],
+        );
+        let (_, messages) = split_system(&chat).unwrap();
+        assert_eq!(
+            messages[2].content[0]["cache_control"],
+            serde_json::json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn a_message_level_marker_lands_on_the_message_s_last_block() {
+        let ec = serde_json::json!({"type": "ephemeral"});
+        let mut system = ChatMessage::system("rules".to_string());
+        system.extra.insert("cache_control".into(), ec.clone());
+        let mut user = ChatMessage::user("q".to_string());
+        user.extra.insert("cache_control".into(), ec.clone());
+        let mut blank = ChatMessage::assistant(String::new());
+        blank.extra.insert("cache_control".into(), ec.clone());
+        let chat = ChatFormat::new(
+            "m",
+            vec![system, user, blank, ChatMessage::user("again".to_string())],
+        );
+        let (system, messages) = split_system(&chat).unwrap();
+        assert_eq!(
+            serde_json::to_value(system).unwrap(),
+            serde_json::json!([{"type": "text", "text": "rules", "cache_control": ec}])
+        );
+        assert_eq!(messages[0].content[0]["cache_control"], ec);
+        // A blank text block takes no marker: Anthropic rejects one there.
+        assert!(messages[1].content[0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn retain_cache_control_fields_filters_every_marker_slot() {
+        let full = serde_json::json!({"type": "ephemeral", "ttl": "1h", "scope": "global"});
+        let mut body = serde_json::json!({
+            "system": [{"type": "text", "text": "s", "cache_control": full}],
+            "tools": [{"name": "t", "cache_control": full}],
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "u", "cache_control": full},
+                {"type": "tool_result", "tool_use_id": "x", "cache_control": full,
+                 "content": [{"type": "text", "text": "r", "cache_control": full}]},
+            ]}],
+        });
+        retain_cache_control_fields(&mut body, |k| matches!(k, "type" | "ttl"));
+        let text = body.to_string();
+        assert_eq!(text.matches("\"ttl\":\"1h\"").count(), 5, "{text}");
+        assert!(!text.contains("scope"), "{text}");
+    }
+
+    #[test]
+    fn inbound_tool_result_single_text_block_collapses_to_string() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1",
+                 "content": [{"type": "text", "text": "42"}]},
+            ]}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].role, Role::Tool);
+        assert_eq!(chat.messages[0].content_str(), "42");
+        assert!(chat.messages[0].content_blocks.is_none());
+    }
+
+    #[test]
+    fn inbound_tool_result_with_image_keeps_its_text_and_drops_the_image() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": [
+                    {"type": "text", "text": "screenshot:"},
+                    {"type": "image", "source": {
+                        "type": "base64", "media_type": "image/png", "data": "aWc="
+                    }},
+                ]},
+            ]}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        let tool_msg = &chat.messages[0];
+        assert_eq!(tool_msg.role, Role::Tool);
+        // OpenAI answers 400 "Image URLs are only allowed for messages
+        // with role 'user'" to a `tool` message carrying an image part,
+        // and an Anthropic target filters a tool result back down to its
+        // text blocks — so the image goes nowhere either way and must
+        // not cost the request.
+        assert_eq!(tool_msg.content_str(), "screenshot:");
+        assert!(tool_msg.content_blocks.is_none());
+    }
+
+    #[test]
+    fn inbound_thinking_blocks_replay_as_reasoning_content() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "first chain", "signature": "sig"},
+                {"type": "redacted_thinking", "data": "opaque"},
+                {"type": "thinking", "thinking": "", "signature": "sig"},
+                {"type": "thinking", "thinking": "second chain", "signature": "sig"},
+                {"type": "text", "text": "answer"},
+                {"type": "tool_use", "id": "t1", "name": "search", "input": {}},
+            ]}],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        let msg = serde_json::to_value(&chat.messages[0]).unwrap();
+        assert_eq!(msg["content"], "answer");
+        assert_eq!(msg["reasoning_content"], "first chain\nsecond chain");
+        assert_eq!(msg["tool_calls"][0]["id"], "t1");
+        // Neither the signatures nor the redacted ciphertext travel.
+        let wire = msg.to_string();
+        assert!(!wire.contains("sig"), "{wire}");
+        assert!(!wire.contains("opaque"), "{wire}");
+    }
+
+    /// A tool-call turn whose only other block is its thinking keeps the
+    /// pure-tool-call `content: null` shape beside its reasoning, and a turn
+    /// without thinking carries no `reasoning_content` key at all.
+    #[test]
+    fn inbound_reasoning_content_only_when_thinking_text_exists() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "call it", "signature": "sig"},
+                    {"type": "tool_use", "id": "t1", "name": "search", "input": {}},
+                ]},
+                {"role": "assistant", "content": [
+                    {"type": "redacted_thinking", "data": "opaque"},
+                    {"type": "text", "text": "plain"},
+                ]},
+            ],
+        });
+        let chat = parse_inbound_request(&body).unwrap();
+        assert!(chat.messages[0].content.is_none());
+        assert_eq!(chat.messages[0].extra["reasoning_content"], "call it");
+        assert!(!chat.messages[1].extra.contains_key("reasoning_content"));
+    }
+
+    /// The scan parse is the other half of the pair above: the same body
+    /// that dispatches its thinking as reasoning must SCAN it as text, or a
+    /// caller can park a payload in a replayed `thinking` block and reach
+    /// the model past a deny-list the same text trips in `content`.
+    #[test]
+    fn scan_parse_reads_thinking_text_as_turn_text() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "messages": [{"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "secret chain", "signature": "sig"},
+                {"type": "redacted_thinking", "data": "opaque"},
+                {"type": "text", "text": "answer"},
+            ]}],
+        });
+        let scan = parse_inbound_request_for_scan(&body).unwrap();
+        assert_eq!(scan.messages[0].content_str(), "secret chainanswer");
+
+        // …while the dispatch parse carries it as reasoning, never as text,
+        // and the scan parse does not count it twice.
+        let dispatch = parse_inbound_request(&body).unwrap();
+        assert_eq!(dispatch.messages[0].content_str(), "answer");
+        assert_eq!(
+            dispatch.messages[0].extra["reasoning_content"],
+            "secret chain"
+        );
+        assert!(!scan.messages[0].extra.contains_key("reasoning_content"));
+    }
+
+    /// The two parses differ ONLY on thinking blocks. Anything else that
+    /// diverged would mean the guardrail chain screened a request the
+    /// gateway did not actually dispatch.
+    #[test]
+    fn scan_and_dispatch_parses_agree_on_a_body_without_thinking() {
+        let body = serde_json::json!({
+            "model": "claude",
+            "system": "be terse",
+            "max_tokens": 64,
+            "messages": [
+                {"role": "user", "content": [
+                    {"type": "text", "text": "look it up"},
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "42"},
+                ]},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "answer"},
+                    {"type": "tool_use", "id": "t2", "name": "search", "input": {"q": "x"}},
+                ]},
+            ],
+        });
+        assert_eq!(
+            serde_json::to_value(parse_inbound_request_for_scan(&body).unwrap()).unwrap(),
+            serde_json::to_value(parse_inbound_request(&body).unwrap()).unwrap(),
+        );
+    }
+
+    // ── structured outputs: chat `response_format` → Anthropic ────────
+
+    /// A `response_format` asking for a schema, the shape both a chat
+    /// caller and the `/v1/responses` translation of `text.format` send.
+    fn json_schema_format(schema: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "type": "json_schema",
+            "json_schema": {"name": "answer", "schema": schema, "strict": true},
+        })
+    }
+
+    fn person_schema() -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "pet": {"type": "object", "properties": {"kind": {"type": "string"}}},
+            },
+        })
+    }
+
+    fn request_with_response_format(response_format: serde_json::Value) -> ChatFormat {
+        let mut req = ChatFormat::new("m", vec![ChatMessage::user("who are you")]);
+        req.extra.insert("response_format".into(), response_format);
+        req
+    }
+
+    fn build<'a>(req: &'a ChatFormat, upstream_model: &'a str) -> AnthropicRequest<'a> {
+        let (system, messages) = split_system(req).unwrap();
+        build_request(req, upstream_model, system, messages, false).unwrap()
+    }
+
+    #[test]
+    fn native_structured_output_gate_admits_4_5_and_later_only() {
+        // Anthropic has used two name orderings and appends a release
+        // date; the gate reads the family version out of both without a
+        // capability map. Everything it rejects takes the tool path.
+        for name in [
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-5-20250929",
+            "claude-sonnet-4-5@20250929",
+            "claude-opus-4-5",
+            "claude-haiku-4-5",
+            "claude-opus-4-6",
+            "claude-opus-4-7",
+            "claude-opus-4-8-20260101",
+            "claude-fable-5-1",
+            "claude-mythos-5",
+            "claude-opus-5",
+            "claude-sonnet-5",
+            "CLAUDE-SONNET-4-5",
+        ] {
+            assert!(
+                supports_native_structured_output(name),
+                "{name} should take the native path"
+            );
+        }
+        for name in [
+            // The bare "4" family: the trailing eight-digit release date
+            // is not a minor version.
+            "claude-sonnet-4-20250514",
+            "claude-opus-4-1",
+            "claude-opus-4-1-20250805",
+            "claude-3-7-sonnet-20250219",
+            "claude-3-5-haiku-20241022",
+            "claude-3-opus-20240229",
+            "claude-2.1",
+            "claude-instant-1.2",
+            "claude",
+            // Non-Claude names reached through an Anthropic-compatible
+            // endpoint, and Bedrock/Vertex-prefixed spellings.
+            "glm-4.5",
+            "deepseek-chat",
+            "anthropic.claude-sonnet-4-5-v1:0",
+            "",
+        ] {
+            assert!(
+                !supports_native_structured_output(name),
+                "{name} should take the tool path"
+            );
+        }
+    }
+
+    #[test]
+    fn native_path_emits_output_config_format_and_closes_the_schema() {
+        let req = request_with_response_format(json_schema_format(person_schema()));
+        let built = build(&req, "claude-sonnet-4-5");
+        let format = &built.extra["output_config"]["format"];
+        assert_eq!(format["type"], "json_schema");
+        // Every object in the schema, nested ones included, is closed —
+        // Anthropic rejects an open object.
+        assert_eq!(format["schema"]["additionalProperties"], false);
+        assert_eq!(
+            format["schema"]["properties"]["pet"]["additionalProperties"],
+            false
+        );
+        // The OpenAI spelling never reaches the body, and the native
+        // path adds no tool.
+        assert!(!built.extra.contains_key("response_format"));
+        assert!(built.tools.is_none());
+        assert!(built.tool_choice.is_none());
+    }
+
+    #[test]
+    fn an_optional_property_stays_optional_on_both_paths() {
+        // Anthropic lists `required` as an ordinary JSON Schema keyword
+        // and documents optional properties explicitly, so a caller's
+        // optional field must not be promoted to mandatory the way
+        // OpenAI strict mode promotes it.
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "nickname": {"type": "string"}},
+            "required": ["name"],
+        });
+        let req = request_with_response_format(json_schema_format(schema));
+
+        let native = build(&req, "claude-sonnet-4-5");
+        assert_eq!(
+            native.extra["output_config"]["format"]["schema"]["required"],
+            serde_json::json!(["name"])
+        );
+        assert_eq!(
+            native.extra["output_config"]["format"]["schema"]["additionalProperties"],
+            false
+        );
+
+        let tool = build(&req, "claude-3-5-haiku-20241022");
+        let input_schema = &tool.tools.as_ref().unwrap()[0]["input_schema"];
+        assert_eq!(input_schema["required"], serde_json::json!(["name"]));
+        assert_eq!(input_schema["additionalProperties"], false);
+    }
+
+    #[test]
+    fn constraints_anthropic_rejects_move_into_the_description_on_both_paths() {
+        // Anthropic compiles the schema into a decoding grammar and 400s
+        // on any keyword outside its documented subset, so a schema a
+        // generator produced from typed models would fail outright. The
+        // constraints are stated to the model instead.
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "full name", "maxLength": 20},
+                "age": {"type": "integer", "minimum": 1},
+            },
+        });
+        let req = request_with_response_format(json_schema_format(schema));
+
+        for (model, on_the_wire) in [
+            ("claude-sonnet-4-5", None),
+            ("claude-3-5-haiku-20241022", Some(JSON_TOOL_NAME)),
+        ] {
+            let built = build(&req, model);
+            let sent = match on_the_wire {
+                None => built.extra["output_config"]["format"]["schema"].clone(),
+                Some(_) => built.tools.as_ref().unwrap()[0]["input_schema"].clone(),
+            };
+            assert!(
+                sent["properties"]["name"].get("maxLength").is_none(),
+                "{model}: maxLength must not reach the wire"
+            );
+            assert_eq!(
+                sent["properties"]["name"]["description"], "full name (maxLength: 20)",
+                "{model}"
+            );
+            assert!(
+                sent["properties"]["age"].get("minimum").is_none(),
+                "{model}"
+            );
+            assert_eq!(sent["properties"]["age"]["description"], "minimum: 1");
+        }
+    }
+
+    #[test]
+    fn native_format_merges_beside_a_translated_effort() {
+        // `output_config` is a shared carrier: the format must land
+        // beside the effort `reasoning_effort` translates into, not
+        // replace it.
+        let mut req = request_with_response_format(json_schema_format(person_schema()));
+        req.extra.insert("reasoning_effort".into(), "high".into());
+        let built = build(&req, "claude-opus-4-7");
+        assert_eq!(built.extra["output_config"]["effort"], "high");
+        assert_eq!(
+            built.extra["output_config"]["format"]["type"],
+            "json_schema"
+        );
+    }
+
+    #[test]
+    fn native_format_yields_to_one_the_caller_sent_natively() {
+        let mut req = request_with_response_format(json_schema_format(person_schema()));
+        req.extra.insert(
+            "output_config".into(),
+            serde_json::json!({"format": {"type": "json_schema", "schema": {"type": "string"}}}),
+        );
+        let built = build(&req, "claude-sonnet-4-5");
+        assert_eq!(
+            built.extra["output_config"]["format"]["schema"],
+            serde_json::json!({"type": "string"})
+        );
+    }
+
+    #[test]
+    fn json_object_without_a_schema_emits_nothing_on_either_path() {
+        // Anthropic's JSON controls are schema-driven on both paths, so
+        // a schemaless `json_object` has nothing to translate into. It
+        // is still consumed — forwarding it would 400 upstream.
+        for model in ["claude-sonnet-4-5", "claude-3-5-haiku-20241022"] {
+            let req = request_with_response_format(serde_json::json!({"type": "json_object"}));
+            let built = build(&req, model);
+            assert!(!built.extra.contains_key("response_format"));
+            assert!(!built.extra.contains_key("output_config"));
+            assert!(built.tools.is_none());
+            assert!(built.tool_choice.is_none());
+        }
+    }
+
+    #[test]
+    fn tool_path_appends_the_synthetic_tool_and_forces_it() {
+        let req = request_with_response_format(json_schema_format(person_schema()));
+        let built = build(&req, "claude-3-5-haiku-20241022");
+        let tools = built.tools.as_ref().expect("synthetic tool on the wire");
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], JSON_TOOL_NAME);
+        assert!(tools[0]["description"].as_str().unwrap().contains("JSON"));
+        assert_eq!(tools[0]["input_schema"]["additionalProperties"], false);
+        assert_eq!(
+            built.tool_choice,
+            Some(serde_json::json!({"type": "tool", "name": JSON_TOOL_NAME}))
+        );
+        assert!(!built.extra.contains_key("response_format"));
+        assert!(!built.extra.contains_key("output_config"));
+    }
+
+    #[test]
+    fn tool_path_keeps_the_callers_own_tools() {
+        let mut req = request_with_response_format(json_schema_format(person_schema()));
+        req.extra.insert(
+            "tools".into(),
+            serde_json::json!([{
+                "type": "function",
+                "function": {"name": "get_weather", "parameters": {"type": "object"}},
+            }]),
+        );
+        let built = build(&req, "glm-4.5");
+        let tools = built.tools.as_ref().unwrap();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0]["name"], "get_weather");
+        assert_eq!(tools[1]["name"], JSON_TOOL_NAME);
+    }
+
+    #[test]
+    fn a_tool_choice_the_caller_sent_outranks_the_forced_json_tool() {
+        let mut req = request_with_response_format(json_schema_format(person_schema()));
+        req.extra.insert(
+            "tools".into(),
+            serde_json::json!([{
+                "type": "function",
+                "function": {"name": "get_weather", "parameters": {"type": "object"}},
+            }]),
+        );
+        req.extra.insert(
+            "tool_choice".into(),
+            serde_json::json!({"type": "function", "function": {"name": "get_weather"}}),
+        );
+        let built = build(&req, "glm-4.5");
+        assert_eq!(
+            built.tool_choice,
+            Some(serde_json::json!({"type": "tool", "name": "get_weather"}))
+        );
+    }
+
+    #[test]
+    fn any_tool_choice_the_client_sent_outranks_forcing_the_json_tool() {
+        // `auto` included. A client running an agent loop sends it
+        // beside its own tools every turn; forcing the synthetic tool
+        // there would mean those tools could never be called for as long
+        // as `response_format` is set. The tool is still offered, so the
+        // model can reach the JSON on its own.
+        let mut req = request_with_response_format(json_schema_format(person_schema()));
+        req.extra.insert(
+            "tools".into(),
+            serde_json::json!([{
+                "type": "function",
+                "function": {"name": "get_weather", "parameters": {"type": "object"}},
+            }]),
+        );
+        for stated in [
+            serde_json::json!("auto"),
+            serde_json::json!("required"),
+            serde_json::json!("none"),
+            serde_json::json!({"type": "function", "function": {"name": "get_weather"}}),
+        ] {
+            req.extra.insert("tool_choice".into(), stated.clone());
+            let built = build(&req, "glm-4.5");
+            assert_ne!(
+                built.tool_choice,
+                Some(serde_json::json!({"type": "tool", "name": JSON_TOOL_NAME})),
+                "tool_choice {stated} must not be overridden"
+            );
+            assert!(
+                built
+                    .tools
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t["name"] == JSON_TOOL_NAME),
+                "the synthetic tool is still on offer for {stated}"
+            );
+        }
+
+        // With no choice stated at all, the gateway forces — and an
+        // explicit JSON `null` is the wire spelling of unstated, which
+        // SDKs emit for an absent optional.
+        for unstated in [None, Some(serde_json::Value::Null)] {
+            match unstated {
+                Some(v) => req.extra.insert("tool_choice".into(), v),
+                None => req.extra.remove("tool_choice"),
+            };
+            let built = build(&req, "glm-4.5");
+            assert_eq!(
+                built.tool_choice,
+                Some(serde_json::json!({"type": "tool", "name": JSON_TOOL_NAME})),
+                "an unstated tool_choice must not suppress the forcing"
+            );
+        }
+    }
+
+    #[test]
+    fn extended_thinking_leaves_the_synthetic_tool_on_auto() {
+        // Anthropic rejects a forced tool choice beside extended
+        // thinking, so the tool is offered rather than forced.
+        let mut req = request_with_response_format(json_schema_format(person_schema()));
+        req.extra.insert(
+            "thinking".into(),
+            serde_json::json!({"type": "enabled", "budget_tokens": 2048}),
+        );
+        let built = build(&req, "claude-3-7-sonnet-20250219");
+        assert_eq!(built.tools.as_ref().unwrap()[0]["name"], JSON_TOOL_NAME);
+        assert!(built.tool_choice.is_none());
+
+        // Thinking the caller switched off is no obstacle.
+        let mut req = request_with_response_format(json_schema_format(person_schema()));
+        req.extra
+            .insert("thinking".into(), serde_json::json!({"type": "disabled"}));
+        let built = build(&req, "claude-3-7-sonnet-20250219");
+        assert_eq!(
+            built.tool_choice,
+            Some(serde_json::json!({"type": "tool", "name": JSON_TOOL_NAME}))
+        );
+    }
+
+    /// The bridge's own decode of an upstream reply that called the
+    /// synthetic tool, plus any real tool calls the model made too.
+    fn synthetic_tool_reply(extra_blocks: serde_json::Value) -> ChatResponse {
+        let mut content = vec![serde_json::json!({
+            "type": "tool_use",
+            "id": "toolu_json",
+            "name": JSON_TOOL_NAME,
+            "input": {"name": "Ada"},
+        })];
+        content.extend(extra_blocks.as_array().unwrap().iter().cloned());
+        let body = serde_json::json!({
+            "id": "msg_json_01",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-haiku-20241022",
+            "content": content,
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 9, "output_tokens": 4},
+        });
+        response_into_chat_response(serde_json::from_value(body).unwrap())
+    }
+
+    #[test]
+    fn unwrapping_the_only_synthetic_call_yields_a_plain_json_completion() {
+        let mut resp = synthetic_tool_reply(serde_json::json!([]));
+        unwrap_json_tool_call(&mut resp);
+        assert_eq!(resp.message.content.as_deref(), Some(r#"{"name":"Ada"}"#));
+        assert!(!resp.message.extra.contains_key("tool_calls"));
+        // A client that never offered a tool must not be told the model
+        // stopped to call one.
+        assert_eq!(resp.finish_reason, FinishReason::Stop);
+    }
+
+    #[test]
+    fn a_prose_preamble_never_survives_into_the_json_answer() {
+        // The tool is often offered rather than forced (a caller's own
+        // `tool_choice`, extended thinking, a family with no forced
+        // choice), and a model that narrates before calling it would
+        // otherwise hand the caller a string that is not JSON.
+        let body = serde_json::json!({
+            "id": "msg_preamble",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-haiku-20241022",
+            "content": [
+                {"type": "text", "text": "Sure, here you go:"},
+                {"type": "tool_use", "id": "toolu_json", "name": JSON_TOOL_NAME,
+                 "input": {"name": "Ada"}},
+            ],
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 9, "output_tokens": 4},
+        });
+        let mut resp = response_into_chat_response(serde_json::from_value(body).unwrap());
+        unwrap_json_tool_call(&mut resp);
+        let content = resp.message.content.as_deref().unwrap();
+        assert_eq!(content, r#"{"name":"Ada"}"#);
+        serde_json::from_str::<serde_json::Value>(content).expect("content parses as JSON");
+    }
+
+    #[test]
+    fn fake_streamed_tool_calls_carry_a_dense_index() {
+        // The streaming shape needs `index`; the non-streaming decode
+        // this is built from does not emit one, and the SSE re-encoder
+        // folds every index-less call onto content block 0.
+        let mut resp = synthetic_tool_reply(serde_json::json!([
+            {"type": "tool_use", "id": "toolu_a", "name": "get_weather", "input": {"city": "SF"}},
+            {"type": "tool_use", "id": "toolu_b", "name": "get_time", "input": {"tz": "UTC"}},
+        ]));
+        unwrap_json_tool_call(&mut resp);
+        let chunks = response_into_fake_stream_chunks(resp);
+        let calls = chunks[1].delta.tool_calls.as_ref().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["index"], 0);
+        assert_eq!(calls[1]["index"], 1);
+        assert_eq!(calls[0]["function"]["name"], "get_weather");
+        assert_eq!(calls[1]["function"]["name"], "get_time");
+    }
+
+    #[test]
+    fn unwrapping_beside_a_real_call_keeps_the_real_call_and_its_finish_reason() {
+        let mut resp = synthetic_tool_reply(serde_json::json!([
+            {"type": "text", "text": "checking"},
+            {"type": "tool_use", "id": "toolu_w", "name": "get_weather", "input": {"city": "SF"}},
+        ]));
+        unwrap_json_tool_call(&mut resp);
+        let calls = resp.message.extra["tool_calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "get_weather");
+        assert_eq!(
+            resp.message.content.as_deref(),
+            Some("checking\n{\"name\":\"Ada\"}")
+        );
+        assert_eq!(resp.finish_reason, FinishReason::ToolCalls);
+    }
+
+    #[test]
+    fn unwrapping_leaves_a_response_without_the_synthetic_call_alone() {
+        let body = serde_json::json!({
+            "id": "msg_plain",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-3-5-haiku-20241022",
+            "content": [
+                {"type": "tool_use", "id": "toolu_w", "name": "get_weather", "input": {}},
+            ],
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        });
+        let mut resp = response_into_chat_response(serde_json::from_value(body).unwrap());
+        let before = serde_json::to_value(&resp).unwrap();
+        unwrap_json_tool_call(&mut resp);
+        assert_eq!(serde_json::to_value(&resp).unwrap(), before);
+    }
+
+    #[test]
+    fn fake_stream_emits_role_content_finish_and_usage_in_order() {
+        let mut resp = synthetic_tool_reply(serde_json::json!([]));
+        unwrap_json_tool_call(&mut resp);
+        let usage = resp.usage.clone();
+        let chunks = response_into_fake_stream_chunks(resp);
+        assert_eq!(chunks.len(), 4);
+        assert!(chunks.iter().all(|c| c.id == "msg_json_01"));
+        assert_eq!(chunks[0].delta.role, Some(Role::Assistant));
+        assert!(chunks[0].delta.content.is_none());
+        assert_eq!(
+            chunks[1].delta.content.as_deref(),
+            Some(r#"{"name":"Ada"}"#)
+        );
+        assert!(chunks[1].delta.tool_calls.is_none());
+        assert_eq!(chunks[2].finish_reason, Some(FinishReason::Stop));
+        assert!(chunks[0..3].iter().all(|c| c.usage.is_none()));
+        assert_eq!(chunks[3].usage, Some(usage));
+        assert!(chunks[3].finish_reason.is_none());
+    }
+
+    #[test]
+    fn fake_stream_emits_reasoning_ahead_of_the_content() {
+        let mut resp = synthetic_tool_reply(serde_json::json!([
+            {"type": "thinking", "thinking": "the user is Ada", "signature": "sig"},
+        ]));
+        unwrap_json_tool_call(&mut resp);
+        let chunks = response_into_fake_stream_chunks(resp);
+        assert_eq!(chunks.len(), 5);
+        assert_eq!(chunks[0].delta.role, Some(Role::Assistant));
+        assert_eq!(
+            chunks[1].delta.reasoning_content.as_deref(),
+            Some("the user is Ada")
+        );
+        assert!(chunks[1].delta.content.is_none());
+        assert_eq!(
+            chunks[2].delta.content.as_deref(),
+            Some(r#"{"name":"Ada"}"#)
+        );
+        assert_eq!(chunks[3].finish_reason, Some(FinishReason::Stop));
+        assert!(chunks[4].usage.is_some());
+    }
+
+    #[test]
+    fn fake_stream_emits_reasoning_ahead_of_real_tool_calls() {
+        let mut resp = synthetic_tool_reply(serde_json::json!([
+            {"type": "thinking", "thinking": "need the weather", "signature": "sig"},
+            {"type": "tool_use", "id": "toolu_w", "name": "get_weather", "input": {"city": "SF"}},
+        ]));
+        unwrap_json_tool_call(&mut resp);
+        let chunks = response_into_fake_stream_chunks(resp);
+        assert_eq!(
+            chunks[1].delta.reasoning_content.as_deref(),
+            Some("need the weather")
+        );
+        assert!(chunks[1].delta.tool_calls.is_none());
+        let calls = chunks[2].delta.tool_calls.as_ref().unwrap();
+        assert_eq!(calls[0]["function"]["name"], "get_weather");
+        assert_eq!(chunks[3].finish_reason, Some(FinishReason::ToolCalls));
+    }
+
+    #[test]
+    fn fake_stream_carries_real_tool_calls_through() {
+        let mut resp = synthetic_tool_reply(serde_json::json!([
+            {"type": "tool_use", "id": "toolu_w", "name": "get_weather", "input": {"city": "SF"}},
+        ]));
+        unwrap_json_tool_call(&mut resp);
+        let chunks = response_into_fake_stream_chunks(resp);
+        let calls = chunks[1].delta.tool_calls.as_ref().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["function"]["name"], "get_weather");
+        assert_eq!(chunks[2].finish_reason, Some(FinishReason::ToolCalls));
+    }
+}
