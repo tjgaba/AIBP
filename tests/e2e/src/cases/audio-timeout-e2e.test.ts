@@ -53,3 +53,110 @@ describe("audio request timeout (#911 [22])", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    // Slow upstream (delays status + headers) behind the audio model, and a
+    // fast chat upstream used only to gate on config propagation.
+    slow = await startOpenAiUpstream({
+      responseDelayMs: SLOW_MS,
+      nonStreamBody: { text: "slow transcription" },
+    });
+    fast = await startOpenAiUpstream({ nonStreamBody: chatReply("ready") });
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const slowPk = (
+      await seed.createProviderKey({
+        display_name: "audio-slow-pk",
+        secret: "sk-mock",
+        api_base: `${slow.baseUrl}/v1`,
+      })
+    ).id;
+    const fastPk = (
+      await seed.createProviderKey({
+        display_name: "audio-gate-pk",
+        secret: "sk-mock",
+        api_base: `${fast.baseUrl}/v1`,
+      })
+    ).id;
+
+    await seed.createModel({
+      display_name: "audio-slow",
+      provider: "openai",
+      model_name: "whisper-1",
+      provider_key_id: slowPk,
+      timeout: TIMEOUT_MS,
+      // Disable cooldown so the slow primary isn't taken out of rotation
+      // between the propagation probe and the test call.
+      cooldown: { enabled: false },
+    });
+    await seed.createModel({
+      display_name: "gate-fast",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: fastPk,
+    });
+
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["audio-slow", "gate-fast"],
+    });
+
+    // Gate on the fast chat model resolving — all config above is written
+    // first, so once this loads the audio model is loaded too.
+    const gate = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+    await waitConfigPropagation(async () => {
+      try {
+        const probe = await gate.chat.completions.create({
+          model: "gate-fast",
+          messages: [{ role: "user", content: "ready" }],
+        });
+        return probe.choices[0]?.message.content === "ready";
+      } catch {
+        return false;
+      }
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all([slow?.close(), fast?.close()]);
+  });
+
+  test("transcription against a slow upstream is abandoned at the per-model timeout", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    const form = new FormData();
+    form.set("model", "audio-slow");
+    form.set(
+      "file",
+      new Blob([new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7])], { type: "audio/wav" }),
+      "clip.wav",
+    );
+
+    const started = Date.now();
+    const res = await fetch(`${app.proxyUrl}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      body: form,
+    });
+    const elapsed = Date.now() - started;
+
+    // The upstream stalls for SLOW_MS; the model timeout must abandon it
+    // before that. Before the fix no timeout was applied and this waited the
+    // full SLOW_MS, so the elapsed-time bound is what fails pre-fix — any
+    // bound under SLOW_MS discriminates, since the stall is a hard floor.
+    // Keep the margin over TIMEOUT_MS wide: a loaded CI runner has been
+    // seen adding ~1.8s of overhead on top of the 400ms timeout.
+    expect(res.ok).toBe(false);
+    expect(elapsed).toBeLessThan(SLOW_MS - 200);
+  }, 30_000);
+});
