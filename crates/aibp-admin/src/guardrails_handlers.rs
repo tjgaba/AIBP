@@ -17,3 +17,16 @@ pub async fn list_guardrails(
     let entries = state.store.list_guardrails().await?;
     Ok(Json(entries))
 }
+
+pub async fn get_guardrail(
+    _auth: AdminAuth,
+    Path(id): Path<String>,
+    State(state): State<AdminState>,
+) -> Result<Json<ResourceEntry<Guardrail>>, AdminError> {
+    let entry = state
+        .store
+        .get_guardrail(&id)
+        .await?
+        .ok_or(AdminError::NotFound)?;
+    Ok(Json(entry))
+}
