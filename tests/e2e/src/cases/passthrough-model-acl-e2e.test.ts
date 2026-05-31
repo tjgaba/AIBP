@@ -45,3 +45,49 @@ describe("passthrough route ACL (allowed_routes)", () => {
       target_url: upstream.baseUrl,
       provider_key_id: pk.id,
     });
+    // ALLOWED names the route; DENIED has every model but no route grant —
+    // model ACL must not leak into route authorization.
+    await seed.createApiKey({
+      key_hash: sha(ALLOWED),
+      allowed_models: [],
+      allowed_routes: ["ptr-acl-tunnel"],
+    });
+    await seed.createApiKey({
+      key_hash: sha(DENIED),
+      allowed_models: ["*"],
+      allowed_routes: ["unrelated-route"],
+    });
+    const proxy = new ProxyClient(app.proxyUrl, DENIED);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  const callRoute = (key: string) =>
+    fetch(`${app!.proxyUrl}/passthrough/openai/v1/files`, {
+      method: "GET",
+      headers: { authorization: `Bearer ${key}` },
+    });
+
+  test("key without the route grant is rejected; granted key passes", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await waitConfigPropagation(async () => (await callRoute(ALLOWED)).ok);
+
+    const denied = await callRoute(DENIED);
+    expect(
+      denied.status,
+      "a key whose allowed_routes does not name the route must not reach its upstream credential",
+    ).toBe(403);
+    const body = (await denied.json()) as { error?: { type?: unknown } };
+    expect(body.error?.type).toBe("permission_denied");
+
+    const allowed = await callRoute(ALLOWED);
+    expect(allowed.status, "the granted key may use the route").toBe(200);
+  });
+});

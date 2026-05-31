@@ -251,3 +251,776 @@ async function startUpstream(): Promise<{ baseUrl: string; close(): Promise<void
       }
       if (method === "GET" && /^\/files\/[^/]+\/content$/.test(path)) {
         res.statusCode = 200;
+        res.setHeader("content-type", "application/jsonl");
+        return res.end("{}\n");
+      }
+      if (method === "GET" && path.startsWith("/files/")) {
+        return json(200, { id: path.split("/")[2], object: "file", purpose: "batch", filename: "in.jsonl" });
+      }
+      if (method === "DELETE" && path.startsWith("/files/")) {
+        return json(200, { id: path.split("/")[2], object: "file", deleted: true });
+      }
+      if (method === "POST" && path === "/batches") {
+        return json(200, { id: "batch_par_1", object: "batch", status: "validating", endpoint: "/v1/chat/completions", input_file_id: body.input_file_id });
+      }
+      if (method === "GET" && path === "/batches") return json(200, { object: "list", data: [] });
+      if (method === "GET" && path === "/batches/batch_par_1") {
+        return json(200, { id: "batch_par_1", object: "batch", status: "completed", endpoint: "/v1/chat/completions", input_file_id: "file-par-in", output_file_id: "file-par-out" });
+      }
+      if (method === "POST" && path === "/batches/batch_par_1/cancel") {
+        return json(200, { id: "batch_par_1", object: "batch", status: "cancelling" });
+      }
+      if (method === "POST" && path === "/fine_tuning/jobs") {
+        return json(200, { id: "ftjob-par-1", object: "fine_tuning.job", model: body.model, training_file: body.training_file, status: "validating_files" });
+      }
+      if (method === "GET" && path === "/fine_tuning/jobs") return json(200, { object: "list", data: [] });
+      if (method === "GET" && path === "/fine_tuning/jobs/ftjob-par-1") {
+        return json(200, { id: "ftjob-par-1", object: "fine_tuning.job", status: "running" });
+      }
+      if (method === "POST" && path === "/fine_tuning/jobs/ftjob-par-1/cancel") {
+        return json(200, { id: "ftjob-par-1", object: "fine_tuning.job", status: "cancelled" });
+      }
+      // Passthrough routes.
+      if (path === "/agent/stream") {
+        return sse(res, [data({ step: 1 }), data({ step: 2 })]);
+      }
+      return json(404, { error: { message: `no mock for ${method} ${path}` } });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (addr === null || typeof addr === "string") throw new Error("no port");
+  return {
+    baseUrl: `http://127.0.0.1:${addr.port}`,
+    close: () => new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  };
+}
+
+/** Mock OpenAI Realtime upstream answering one usage-bearing frame. */
+async function startRealtimeUpstream() {
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  wss.on("connection", (socket: WsSocket) => {
+    socket.on("message", () => {
+      socket.send(
+        JSON.stringify({
+          type: "response.done",
+          response: { usage: { input_tokens: 9, output_tokens: 4, input_token_details: { cached_tokens: 0 } } },
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => wss.on("listening", resolve));
+  const addr = wss.address();
+  if (addr === null || typeof addr === "string") throw new Error("no port");
+  return {
+    port: addr.port,
+    close: () => new Promise<void>((resolve, reject) => wss.close((e) => (e ? reject(e) : resolve()))),
+  };
+}
+
+/** The `.route("…")` paths `build_router` registers, read from its source. */
+function registeredRoutes(): string[] {
+  const src = readFileSync(
+    join(process.cwd(), "..", "..", "crates", "aibp-proxy", "src", "lib.rs"),
+    "utf8",
+  );
+  const start = src.indexOf("pub fn build_router(");
+  const end = src.indexOf(".fallback(", start);
+  expect(start, "build_router not found").toBeGreaterThan(0);
+  const body = src.slice(start, end);
+  return [...body.matchAll(/\.route\(\s*"([^"]+)"/g)].map((m) => m[1]!);
+}
+
+// ── The spec ─────────────────────────────────────────────────────────────────
+
+describe("every proxy route emits every per-request metric family", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: Awaited<ReturnType<typeof startUpstream>> | undefined;
+  let realtime: Awaited<ReturnType<typeof startRealtimeUpstream>> | undefined;
+  let mcp: McpUpstream | undefined;
+  let a2a: A2aUpstream | undefined;
+  let etcdReachable = false;
+  /** Filled by the jobs rows as they run, in table order. */
+  const jobs = { fileId: "", batchId: "", ftId: "" };
+  let videoId = "";
+
+  const auth = (token = CALLER) => ({ authorization: `Bearer ${token}` });
+
+  async function call(path: string, init: RequestInit = {}, token = CALLER): Promise<Response> {
+    const res = await fetch(`${app!.proxyUrl}${path}`, {
+      ...init,
+      headers: { ...auth(token), ...(init.headers ?? {}) },
+    });
+    return res;
+  }
+
+  /** Drive one request and read its body to the end; require `status`. */
+  async function expectCall(
+    path: string,
+    init: RequestInit = {},
+    status = 200,
+  ): Promise<string> {
+    const res = await call(path, init);
+    const text = await res.text();
+    expect(res.status, `${init.method ?? "GET"} ${path}: ${text.slice(0, 300)}`).toBe(status);
+    return text;
+  }
+
+  const postJson = (path: string, body: unknown, extra: Record<string, string> = {}) =>
+    expectCall(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...extra },
+      body: JSON.stringify(body),
+    });
+
+  const form = (fields: Record<string, string>, file?: [string, string]) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(fields)) f.set(k, v);
+    if (file) f.set(file[0], new Blob([new Uint8Array([0x49, 0x44, 0x33])], { type: "audio/mpeg" }), file[1]);
+    return f;
+  };
+
+  const mcpRpc = (path: string, body: unknown) =>
+    expectCall(path, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify(body),
+    });
+  const mcpToolCall = async (path: string) => {
+    await mcpRpc(path, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "parity", version: "0.1" } },
+    });
+    await mcpRpc(path, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "alpha__echo", arguments: { text: "hi" } } });
+  };
+
+  const a2aMessage = (method: string) => ({
+    jsonrpc: "2.0",
+    id: "1",
+    method,
+    params: { message: { role: "user", parts: [{ kind: "text", text: "invoice 42" }], messageId: "m-1" } },
+  });
+
+  const jobsModel = { "x-aibp-model": "par-jobs" };
+
+  const ROWS: Row[] = [
+    { route: "/v1/models", name: "GET /v1/models", endpoint: "/v1/models", families: [...REQUEST], drive: async () => void (await expectCall("/v1/models")) },
+    {
+      route: "/v1/chat/completions",
+      name: "chat",
+      endpoint: "/v1/chat/completions",
+      model: "par-chat",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () => void (await postJson("/v1/chat/completions", { model: "par-chat", messages: [{ role: "user", content: "hi" }] })),
+    },
+    {
+      route: "/v1/chat/completions",
+      name: "chat stream",
+      endpoint: "/v1/chat/completions",
+      model: "par-chat",
+      families: [...MODEL_ROUTE, "tokens", "ttft"],
+      drive: async () =>
+        void (await postJson("/v1/chat/completions", { model: "par-chat", stream: true, stream_options: { include_usage: true }, messages: [{ role: "user", content: "hi" }] })),
+    },
+    {
+      route: "/v1/completions",
+      name: "completions",
+      endpoint: "/v1/completions",
+      model: "par-completions",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () => void (await postJson("/v1/completions", { model: "par-completions", prompt: "hi" })),
+    },
+    {
+      route: "/v1/embeddings",
+      name: "embeddings",
+      endpoint: "/v1/embeddings",
+      model: "par-embeddings",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () => void (await postJson("/v1/embeddings", { model: "par-embeddings", input: "hi" })),
+    },
+    {
+      route: "/v1/images/generations",
+      name: "images generations",
+      endpoint: "/v1/images/generations",
+      model: "par-images",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () => void (await postJson("/v1/images/generations", { model: "par-images", prompt: "a cat" })),
+    },
+    {
+      route: "/v1/images/edits",
+      name: "images edits",
+      endpoint: "/v1/images/edits",
+      model: "par-images",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () =>
+        void (await expectCall("/v1/images/edits", { method: "POST", body: form({ model: "par-images", prompt: "a hat" }, ["image", "a.png"]) })),
+    },
+    {
+      route: "/v1/messages",
+      name: "messages",
+      endpoint: "/v1/messages",
+      model: "par-claude",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () =>
+        void (await postJson("/v1/messages", { model: "par-claude", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }, { "anthropic-version": "2023-06-01" })),
+    },
+    {
+      route: "/v1/messages",
+      name: "messages stream",
+      endpoint: "/v1/messages",
+      model: "par-claude",
+      families: [...MODEL_ROUTE, "tokens", "ttft"],
+      drive: async () =>
+        void (await postJson("/v1/messages", { model: "par-claude", max_tokens: 16, stream: true, messages: [{ role: "user", content: "hi" }] }, { "anthropic-version": "2023-06-01" })),
+    },
+    {
+      // Counts a prompt; consumes no tokens.
+      route: "/v1/messages/count_tokens",
+      name: "count_tokens",
+      endpoint: "/v1/messages/count_tokens",
+      model: "par-claude",
+      families: [...MODEL_ROUTE],
+      drive: async () =>
+        void (await postJson("/v1/messages/count_tokens", { model: "par-claude", messages: [{ role: "user", content: "hi" }] }, { "anthropic-version": "2023-06-01" })),
+    },
+    {
+      route: "/v1/rerank",
+      name: "rerank",
+      endpoint: "/v1/rerank",
+      model: "par-rerank",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () => void (await postJson("/v1/rerank", { model: "par-rerank", query: "q", documents: ["a"] })),
+    },
+    {
+      route: "/v1/systemone",
+      name: "systemone",
+      endpoint: "/v1/systemone",
+      model: "par-systemone",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () =>
+        void (await postJson("/v1/systemone", {
+          model: "par-systemone",
+          state: "The API returns 500.",
+          questions: { is_bug: { type: "noul", instructions: "Is this a bug?", criteria: { true: "misbehaves", false: null } } },
+        })),
+    },
+    {
+      route: "/v1/decisions",
+      name: "decisions",
+      endpoint: "/v1/decisions",
+      model: "par-decisions",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () =>
+        void (await postJson("/v1/decisions", {
+          model: "par-decisions",
+          input: "The API returns 500.",
+          questions: [{ type: "predicate", name: "is_bug", instructions: "Is this a bug?" }],
+        })),
+    },
+    {
+      route: "/v1/responses",
+      name: "responses",
+      endpoint: "/v1/responses",
+      model: "par-responses",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () => void (await postJson("/v1/responses", { model: "par-responses", input: "hi" })),
+    },
+    {
+      route: "/v1/responses",
+      name: "responses stream",
+      endpoint: "/v1/responses",
+      model: "par-responses",
+      families: [...MODEL_ROUTE, "tokens", "ttft"],
+      drive: async () => void (await postJson("/v1/responses", { model: "par-responses", input: "hi", stream: true })),
+    },
+    {
+      route: "/v1/audio/transcriptions",
+      name: "transcriptions",
+      endpoint: "/v1/audio/transcriptions",
+      model: "par-transcribe",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () =>
+        void (await expectCall("/v1/audio/transcriptions", { method: "POST", body: form({ model: "par-transcribe" }, ["file", "a.mp3"]) })),
+    },
+    {
+      route: "/v1/audio/transcriptions",
+      name: "transcriptions stream",
+      endpoint: "/v1/audio/transcriptions",
+      model: "par-transcribe",
+      families: [...MODEL_ROUTE, "tokens", "ttft"],
+      drive: async () =>
+        void (await expectCall("/v1/audio/transcriptions", { method: "POST", body: form({ model: "par-transcribe", stream: "true" }, ["file", "a.mp3"]) })),
+    },
+    {
+      route: "/v1/audio/translations",
+      name: "translations",
+      endpoint: "/v1/audio/translations",
+      model: "par-transcribe",
+      families: [...MODEL_ROUTE, "tokens"],
+      drive: async () =>
+        void (await expectCall("/v1/audio/translations", { method: "POST", body: form({ model: "par-transcribe" }, ["file", "a.mp3"]) })),
+    },
+    {
+      // Billed per character, reports no tokens; a chunked binary body is
+      // not a stream of tokens, so no TTFT either.
+      route: "/v1/audio/speech",
+      name: "speech",
+      endpoint: "/v1/audio/speech",
+      model: "par-tts",
+      families: [...MODEL_ROUTE],
+      drive: async () => void (await postJson("/v1/audio/speech", { model: "par-tts", input: "hi", voice: "alloy" })),
+    },
+    {
+      // Billed per video: no tokens.
+      route: "/v1/videos",
+      name: "video submit",
+      endpoint: "/v1/videos",
+      model: "par-video",
+      families: [...MODEL_ROUTE],
+      drive: async () => {
+        const text = await postJson("/v1/videos", { model: "par-video", prompt: "a boat" });
+        videoId = JSON.parse(text).id;
+        expect(videoId).toBeTruthy();
+      },
+    },
+    {
+      // A poll files no usage event, so no upstream side; resolves no model
+      // for the quota gate, so no remaining-quota gauge.
+      route: "/v1/videos/:id",
+      name: "video poll",
+      endpoint: "/v1/videos/:id",
+      model: "par-video",
+      families: [...LLM, "deployment"],
+      drive: async () => void (await expectCall(`/v1/videos/${videoId}`)),
+    },
+    {
+      route: "/v1/videos/:id/content",
+      name: "video content",
+      endpoint: "/v1/videos/:id",
+      model: "par-video",
+      families: [...LLM, "deployment"],
+      drive: async () => expect(await expectCall(`/v1/videos/${videoId}/content`)).toBe(MP4),
+    },
+    {
+      // A WebSocket session: no request/response round trip to time and no
+      // first token of a response.
+      route: "/v1/realtime",
+      name: "realtime",
+      endpoint: "/v1/realtime",
+      model: "par-realtime",
+      families: ["proxy_requests", "llm_requests", "tokens", "deployment", "ratelimit_remaining"],
+      drive: async () => {
+        const ws = new WebSocket(`${app!.proxyUrl.replace("http", "ws")}/v1/realtime?model=par-realtime`, [
+          "realtime",
+          `openai-insecure-api-key.${CALLER}`,
+        ]);
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("realtime session timed out")), 15_000);
+          ws.addEventListener("open", () => ws.send(JSON.stringify({ type: "response.create" })));
+          ws.addEventListener("message", () => {
+            clearTimeout(timer);
+            ws.close();
+            resolve();
+          });
+          ws.addEventListener("error", (e) => {
+            clearTimeout(timer);
+            reject(new Error(`realtime session errored: ${String(e)}`));
+          });
+        });
+      },
+    },
+    // Files / batches / fine-tuning: management calls, outside the LLM tier.
+    {
+      route: "/v1/files",
+      name: "file upload",
+      endpoint: "/v1/files",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => {
+        const text = await expectCall("/v1/files", {
+          method: "POST",
+          headers: jobsModel,
+          body: (() => {
+            const f = new FormData();
+            f.set("purpose", "batch");
+            f.set("file", new Blob(['{"custom_id":"r1"}\n']), "in.jsonl");
+            return f;
+          })(),
+        });
+        jobs.fileId = JSON.parse(text).id;
+      },
+    },
+    {
+      route: "/v1/files",
+      name: "file list",
+      endpoint: "/v1/files",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall("/v1/files", { headers: jobsModel })),
+    },
+    {
+      route: "/v1/files/:id",
+      name: "file get",
+      endpoint: "/v1/files/:id",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall(`/v1/files/${jobs.fileId}`)),
+    },
+    {
+      route: "/v1/files/:id/content",
+      name: "file content",
+      endpoint: "/v1/files/:id",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall(`/v1/files/${jobs.fileId}/content`)),
+    },
+    {
+      route: "/v1/batches",
+      name: "batch create",
+      endpoint: "/v1/batches",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => {
+        const text = await postJson("/v1/batches", { input_file_id: jobs.fileId, endpoint: "/v1/chat/completions", completion_window: "24h" });
+        jobs.batchId = JSON.parse(text).id;
+      },
+    },
+    {
+      route: "/v1/batches",
+      name: "batch list",
+      endpoint: "/v1/batches",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall("/v1/batches", { headers: jobsModel })),
+    },
+    {
+      // Retrieving a completed batch files its usage events, but its tokens
+      // stay out of the token families: nothing makes that attribution
+      // exactly-once across gateway replicas or restarts.
+      route: "/v1/batches/:id",
+      name: "batch get (completed)",
+      endpoint: "/v1/batches/:id",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall(`/v1/batches/${jobs.batchId}`)),
+    },
+    {
+      route: "/v1/batches/:id/cancel",
+      name: "batch cancel",
+      endpoint: "/v1/batches/:id",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await postJson(`/v1/batches/${jobs.batchId}/cancel`, {})),
+    },
+    {
+      route: "/v1/fine_tuning/jobs",
+      name: "ft create",
+      endpoint: "/v1/fine_tuning/jobs",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => {
+        const text = await postJson("/v1/fine_tuning/jobs", { model: "par-jobs", training_file: jobs.fileId });
+        jobs.ftId = JSON.parse(text).id;
+      },
+    },
+    {
+      route: "/v1/fine_tuning/jobs",
+      name: "ft list",
+      endpoint: "/v1/fine_tuning/jobs",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall("/v1/fine_tuning/jobs", { headers: jobsModel })),
+    },
+    {
+      route: "/v1/fine_tuning/jobs/:id",
+      name: "ft get",
+      endpoint: "/v1/fine_tuning/jobs/:id",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall(`/v1/fine_tuning/jobs/${jobs.ftId}`)),
+    },
+    {
+      route: "/v1/fine_tuning/jobs/:id/cancel",
+      name: "ft cancel",
+      endpoint: "/v1/fine_tuning/jobs/:id",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await postJson(`/v1/fine_tuning/jobs/${jobs.ftId}/cancel`, {})),
+    },
+    {
+      route: "/v1/files/:id",
+      name: "file delete",
+      endpoint: "/v1/files/:id",
+      model: "par-jobs",
+      families: [...REQUEST, "e2e_upstream", "deployment", "ratelimit_remaining"],
+      drive: async () => void (await expectCall(`/v1/files/${jobs.fileId}`, { method: "DELETE" })),
+    },
+    // Discovery documents: no model call behind them.
+    {
+      route: "/.well-known/oauth-protected-resource",
+      name: "protected-resource metadata",
+      endpoint: "/.well-known/oauth-protected-resource",
+      families: [...REQUEST],
+      // Answered 404 while no MCP OAuth is configured — still a request.
+      drive: async () => void (await expectCall("/.well-known/oauth-protected-resource", {}, 404)),
+    },
+    {
+      route: "/.well-known/oauth-protected-resource/mcp",
+      name: "protected-resource metadata (mcp)",
+      endpoint: "/.well-known/oauth-protected-resource/mcp",
+      families: [...REQUEST],
+      drive: async () => void (await expectCall("/.well-known/oauth-protected-resource/mcp", {}, 404)),
+    },
+    // MCP: a tool call, no model and no token usage.
+    { route: "/mcp", name: "mcp tools/call", endpoint: "/mcp", families: [...REQUEST, "e2e_upstream"], drive: () => mcpToolCall("/mcp") },
+    { route: "/mcp/", name: "mcp/ tools/call", endpoint: "/mcp", families: [...REQUEST, "e2e_upstream"], drive: () => mcpToolCall("/mcp/") },
+    { route: "/mcp/:server", name: "scoped mcp tools/call", endpoint: "/mcp/{server}", families: [...REQUEST, "e2e_upstream"], drive: () => mcpToolCall("/mcp/alpha") },
+    // A2A: an agent call, no model; its tokens are the gateway's estimate.
+    {
+      route: "/a2a/:agent",
+      name: "a2a message/send",
+      endpoint: "/a2a",
+      model: "a2a",
+      families: [...REQUEST, "e2e_upstream", "tokens"],
+      drive: async () => void (await postJson("/a2a/par-agent", a2aMessage("message/send"))),
+    },
+    {
+      route: "/a2a/:agent",
+      name: "a2a message/stream",
+      endpoint: "/a2a",
+      model: "a2a",
+      families: [...REQUEST, "e2e_upstream", "tokens", "ttft"],
+      drive: async () => void (await postJson("/a2a/par-agent", a2aMessage("message/stream"), { accept: "text/event-stream" })),
+    },
+    {
+      route: "/a2a/:agent/.well-known/agent-card.json",
+      name: "a2a agent card",
+      endpoint: "/a2a/{agent}/.well-known/agent-card.json",
+      families: [...REQUEST],
+      drive: async () => void (await expectCall("/a2a/par-agent/.well-known/agent-card.json")),
+    },
+    // Passthrough routes (the router's fallback).
+    {
+      route: "<fallback>",
+      name: "passthrough identified chat",
+      endpoint: "/passthrough_route",
+      // A route resolves no Model: its model label is the body's alias,
+      // bounded to the configured names.
+      model: "par-chat",
+      families: [...LLM, "e2e_upstream", "tokens"],
+      drive: async () =>
+        void (await postJson("/passthrough/parity/chat/completions", { model: "par-chat", messages: [{ role: "user", content: "hi" }] })),
+    },
+    {
+      // An opaque relay: no protocol to read tokens from, not model inference.
+      route: "<fallback>",
+      name: "passthrough opaque stream",
+      endpoint: "/passthrough_route",
+      families: [...REQUEST, "e2e_upstream", "ttft"],
+      drive: async () => void (await postJson("/passthrough/parity/agent/stream", { payload: "opaque" })),
+    },
+  ];
+
+  /** Routes that authenticate through the `AuthenticatedKey` extractor. */
+  const AUTH_ROUTES: Array<[string, string, string]> = [
+    ["GET", "/v1/models", "/v1/models"],
+    ["POST", "/v1/chat/completions", "/v1/chat/completions"],
+    ["POST", "/v1/completions", "/v1/completions"],
+    ["POST", "/v1/embeddings", "/v1/embeddings"],
+    ["POST", "/v1/images/generations", "/v1/images/generations"],
+    ["POST", "/v1/images/edits", "/v1/images/edits"],
+    ["POST", "/v1/messages", "/v1/messages"],
+    ["POST", "/v1/messages/count_tokens", "/v1/messages/count_tokens"],
+    ["POST", "/v1/rerank", "/v1/rerank"],
+    ["POST", "/v1/systemone", "/v1/systemone"],
+    ["POST", "/v1/decisions", "/v1/decisions"],
+    ["POST", "/v1/responses", "/v1/responses"],
+    ["POST", "/v1/audio/transcriptions", "/v1/audio/transcriptions"],
+    ["POST", "/v1/audio/translations", "/v1/audio/translations"],
+    ["POST", "/v1/audio/speech", "/v1/audio/speech"],
+    ["POST", "/v1/videos", "/v1/videos"],
+    ["GET", "/v1/videos/x", "/v1/videos/:id"],
+    ["GET", "/v1/files", "/v1/files"],
+    ["GET", "/v1/files/x", "/v1/files/:id"],
+    ["GET", "/v1/batches", "/v1/batches"],
+    ["GET", "/v1/batches/x", "/v1/batches/:id"],
+    ["GET", "/v1/fine_tuning/jobs", "/v1/fine_tuning/jobs"],
+    ["GET", "/v1/fine_tuning/jobs/x", "/v1/fine_tuning/jobs/:id"],
+    ["POST", "/mcp", "/mcp"],
+    ["POST", "/mcp/alpha", "/mcp/{server}"],
+    ["POST", "/a2a/par-agent", "/a2a"],
+    ["GET", "/a2a/par-agent/.well-known/agent-card.json", "/a2a/{agent}/.well-known/agent-card.json"],
+  ];
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startUpstream();
+    realtime = await startRealtimeUpstream();
+    mcp = await startMcpUpstream("alpha");
+    a2a = await startA2aUpstream({ streamAnswer: true });
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const openaiPk = await seed.createProviderKey({ display_name: "par-openai-pk", secret: "sk-mock", api_base: `${upstream.baseUrl}/v1`, provider: "openai" });
+    const soraPk = await seed.createProviderKey({ display_name: "par-sora-pk", secret: "sk-mock", api_base: upstream.baseUrl, provider: "openai" });
+    const anthropicPk = await seed.createProviderKey({ display_name: "par-anthropic-pk", secret: "sk-ant", api_base: upstream.baseUrl });
+    const typesafePk = await seed.createProviderKey({ display_name: "par-typesafe-pk", provider: "typesafe", adapter: undefined, secret: "ts", api_base: upstream.baseUrl });
+    const realtimePk = await seed.createProviderKey({ display_name: "par-realtime-pk", secret: "sk-mock", api_base: `http://127.0.0.1:${realtime.port}/v1` });
+
+    const model = (display_name: string, model_name: string, provider_key_id: string, provider = "openai") =>
+      seed.createModel({ display_name, provider, model_name, provider_key_id });
+    await model("par-chat", "gpt-4o", openaiPk.id);
+    await model("par-completions", "gpt-3.5-turbo-instruct", openaiPk.id);
+    await model("par-embeddings", "text-embedding-3-small", openaiPk.id);
+    await model("par-images", "gpt-image-1", openaiPk.id);
+    await model("par-claude", "claude-x", anthropicPk.id, "anthropic");
+    await model("par-rerank", "rerank-1", openaiPk.id);
+    await model("par-systemone", "jev-latest", typesafePk.id, "typesafe");
+    await model("par-decisions", "gpt-6-luna", openaiPk.id);
+    await model("par-responses", "gpt-4o", openaiPk.id);
+    await model("par-transcribe", "gpt-4o-transcribe", openaiPk.id);
+    await model("par-tts", "tts-1", openaiPk.id);
+    await model("par-video", "sora-2", soraPk.id);
+    await model("par-realtime", "gpt-realtime-mock", realtimePk.id);
+    await model("par-jobs", "gpt-4o", openaiPk.id);
+
+    await seed.update("mcp_servers", randomUUID(), { display_name: "alpha", url: mcp.url, enabled: true });
+    await seed.update("a2a_agents", randomUUID(), { name: "par-agent", url: a2a.url, protocol_version: "1.0", auth_type: "none", enabled: true });
+    await seed.createPassthroughRoute({ name: "par-ptr", path_prefix: "/passthrough/parity", target_url: `${upstream.baseUrl}/v1`, provider_key_id: openaiPk.id });
+
+    // Seeded last: its authenticating implies everything above landed. A
+    // generous key-level limit makes the remaining-quota gauges exist.
+    await seed.createApiKey({
+      key_hash: sha256(CALLER),
+      allowed_models: ["*"],
+      allowed_agents: ["*"],
+      allowed_routes: ["par-ptr"],
+      mcp_access: { allow: ["*"] },
+      rate_limit: { rpm: 1_000_000 },
+    });
+    const probe = new ProxyClient(app.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await probe.listModels()).status === 200);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await realtime?.close();
+    await mcp?.close();
+    await a2a?.close();
+  });
+
+  const scrape = () => scrapeMetrics(app!.metricsUrl);
+
+  /** How far `family` moved for `row` between two scrapes. */
+  function moved(row: Row, family: Family, before: MetricSample[], after: MetricSample[]): number {
+    const d = (name: string, want: Record<string, string>) => metricDelta(before, after, name, want);
+    const ep = { endpoint: row.endpoint };
+    switch (family) {
+      case "proxy_requests":
+        return d("aibp_proxy_requests_total", ep);
+      case "llm_requests":
+        return d("aibp_llm_requests_total", ep);
+      case "e2e_downstream":
+        return d("aibp_request_e2e_latency_seconds_count", { ...ep, side: "downstream" });
+      case "e2e_upstream":
+        return d("aibp_request_e2e_latency_seconds_count", { ...ep, side: "upstream" });
+      case "ttft":
+        return Math.min(
+          d("aibp_request_ttft_seconds_count", { ...ep, side: "upstream" }),
+          d("aibp_llm_time_to_first_token_seconds_count", { ...ep, side: "upstream" }),
+        );
+      case "tokens": {
+        const model = { model: row.model ?? "" };
+        return Math.min(
+          d("aibp_llm_input_tokens_total", ep),
+          d("aibp_tokens_consumed_total", model),
+          d("aibp_llm_tokens_by_client_total", model),
+        );
+      }
+      case "deployment":
+        return d("aibp_deployment_requests_total", { model: row.model ?? "" });
+      case "ratelimit_remaining": {
+        // A gauge persists after its first write, and rows share models, so
+        // it counts only when this drive wrote it: new, or a different
+        // value (every reservation lowers the remaining count).
+        const gauge = (samples: MetricSample[]) =>
+          samples.find(
+            (s) => s.name === "aibp_ratelimit_remaining_requests" && s.labels.model === row.model,
+          )?.value;
+        const now = gauge(after);
+        return now !== undefined && now !== gauge(before) ? 1 : 0;
+      }
+    }
+  }
+
+  test("every registered route has a row", () => {
+    const covered = new Set(ROWS.map((r) => r.route));
+    // Platform probes are not client traffic; they are pinned below instead.
+    const probes = new Set(["/livez", "/readyz"]);
+    const missing = registeredRoutes().filter((r) => !covered.has(r) && !probes.has(r));
+    expect(missing, "routes without a row in the parity table").toEqual([]);
+  });
+
+  test("each route moves each family it must emit", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const failures: string[] = [];
+    for (const row of ROWS) {
+      const before = await scrape();
+      await row.drive();
+      // Streamed and detached emits land after the client's last read.
+      let after = await scrape();
+      const deadline = Date.now() + 5_000;
+      while (row.families.some((f) => moved(row, f, before, after) <= 0) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100));
+        after = await scrape();
+      }
+      for (const family of row.families) {
+        if (moved(row, family, before, after) <= 0) failures.push(`${row.name}: ${family}`);
+      }
+    }
+    expect(failures, "route × family cells that did not move").toEqual([]);
+  }, 180_000);
+
+  test("an authentication denial is counted on every extractor-authenticated route", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const failures: string[] = [];
+    for (const [method, path, endpoint] of AUTH_ROUTES) {
+      const before = await scrape();
+      const res = await call(
+        path,
+        method === "POST" ? { method, headers: { "content-type": "application/json" }, body: "{}" } : { method },
+        "sk-metric-parity-not-a-key",
+      );
+      await res.text();
+      expect(res.status, `${method} ${path}`).toBe(401);
+      const after = await scrape();
+      if (metricDelta(before, after, "aibp_proxy_requests_total", { endpoint, status: "401" }) <= 0) {
+        failures.push(`${method} ${path}`);
+      }
+    }
+    expect(failures, "401s missing from aibp_proxy_requests_total").toEqual([]);
+  }, 60_000);
+
+  test("platform probes are not counted as requests", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const before = await scrape();
+    for (const probe of ["/livez", "/readyz"]) {
+      const res = await fetch(`${app.proxyUrl}${probe}`);
+      await res.text();
+    }
+    const after = await scrape();
+    for (const endpoint of ["/livez", "/readyz"]) {
+      expect(metricDelta(before, after, "aibp_proxy_requests_total", { endpoint }), endpoint).toBe(0);
+      expect(
+        metricDelta(before, after, "aibp_request_e2e_latency_seconds_count", { endpoint }),
+        endpoint,
+      ).toBe(0);
+    }
+  });
+});

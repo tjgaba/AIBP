@@ -96,3 +96,182 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
       res.end("{}");
     });
   });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${port}/v1/traces`,
+    spans,
+    async close() {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    },
+  };
+}
+
+async function waitForSpan(
+  recv: OtlpReceiver,
+  requestId: string,
+  timeoutMs = 10_000,
+): Promise<Record<string, string>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    // Attempt carriers only: since AIBP-Cloud#1279 the export also ships
+    // the trace's structural SERVER / logical spans, which share
+    // `aibp.request_id` but carry no per-attempt usage attributes.
+    const hit = recv.spans.find(
+      (a) =>
+        a["aibp.request_id"] === requestId &&
+        a["aibp.attempt_index"] !== undefined,
+    );
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`no usage span for request_id=${requestId}`);
+}
+
+/** OpenAI-shape SSE chunks whose text is benign (nothing for the guardrail to mask). */
+function chatChunks(): string[] {
+  const events = Array.from({ length: CHUNK_COUNT }, (_, i) =>
+    JSON.stringify({
+      id: "chatcmpl-latency-split",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "gpt-4o-mini",
+      choices: [{ index: 0, delta: { content: `part${i} ` }, finish_reason: null }],
+    }),
+  );
+  events.push(
+    JSON.stringify({
+      id: "chatcmpl-latency-split",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "gpt-4o-mini",
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: 5, completion_tokens: 8, total_tokens: 13 },
+    }),
+    "[DONE]",
+  );
+  return events;
+}
+
+describe("streamed latency under a hold-back output guardrail", () => {
+  let etcdReachable = false;
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let otlp: OtlpReceiver | undefined;
+  const upstreams: OpenAiUpstream[] = [];
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    app = await spawnApp({ exposeDebugHeaders: true });
+    seed = new SeedClient(etcd, app.etcdPrefix);
+    otlp = await startOtlpReceiver();
+    await seed.createObservabilityExporter({
+      name: "latency-split-otlp",
+      enabled: true,
+      kind: "otlp_http",
+      endpoint: otlp.url,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+    await otlp?.close();
+  });
+
+  async function createModel(
+    displayName: string,
+    upstream: OpenAiUpstream,
+  ): Promise<void> {
+    if (!seed) throw new Error("seed client not initialized");
+    const pk = await seed.createProviderKey({
+      display_name: `${displayName}-pk`,
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: displayName,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+  }
+
+  /** Seed a throwaway key AFTER the config under test, then poll until it authenticates. */
+  async function awaitPropagation(tag: string): Promise<void> {
+    const canary = `sk-canary-${tag}-${Date.now()}`;
+    await seed!.createApiKey({
+      key_hash: createHash("sha256").update(canary).digest("hex"),
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${canary}` },
+      });
+      return res.status === 200;
+    });
+  }
+
+  test("a masking output guardrail holds the stream back, and only the downstream figure shows it", async (ctx) => {
+    if (!etcdReachable || !app || !seed || !otlp) {
+      ctx.skip();
+      return;
+    }
+
+    const upstream = await startOpenAiUpstream({
+      streamEvents: chatChunks(),
+      eventDelayMs: CHUNK_GAP_MS,
+    });
+    upstreams.push(upstream);
+    await createModel("latency-masked", upstream);
+    // A masking detector puts the streamed-output policy into whole-response
+    // hold-back: nothing reaches the client until the scan clears.
+    await seed.createGuardrail({
+      name: "latency-split-mask",
+      enabled: true,
+      hook_point: "output",
+      kind: "pii",
+      detectors: [{ type: "email", action: "mask" }],
+    });
+    await awaitPropagation("masked");
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "latency-masked",
+        messages: [{ role: "user", content: "stream please" }],
+        stream: true,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const requestId = res.headers.get("x-aibp-call-id");
+    expect(requestId).toBeTruthy();
+    await res.text();
+
+    const span = await waitForSpan(otlp, requestId!);
+    const upstreamTtft = Number(span["aibp.upstream_ttft_ms"]);
+    const downstream = Number(span["aibp.downstream_latency_ms"]);
+
+    // The upstream still delivered its first chunk promptly — the guardrail
+    // does not slow the upstream leg down.
+    expect(upstreamTtft).toBeLessThan(STREAM_TAIL_MS);
+    // But the caller waited for the entire stream plus the scan. Measuring
+    // this off the upstream chunk (as the pre-split telemetry did) would
+    // report the small figure above and hide the guardrail's cost.
+    expect(downstream).toBeGreaterThanOrEqual(STREAM_TAIL_MS);
+    expect(downstream).toBeGreaterThan(upstreamTtft);
+  });
+
+});
