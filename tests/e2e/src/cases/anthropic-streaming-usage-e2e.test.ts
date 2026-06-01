@@ -74,3 +74,154 @@ const STREAM_EVENTS = [
   }),
   JSON.stringify({ type: "content_block_stop", index: 0 }),
   JSON.stringify({
+    type: "message_delta",
+    delta: { stop_reason: "end_turn" },
+    usage: { output_tokens: OUTPUT_TOKENS },
+  }),
+  JSON.stringify({ type: "message_stop" }),
+];
+
+describe("anthropic /v1/messages streaming usage telemetry (#245)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    // Path-agnostic mock: the DP forwards /v1/messages to
+    // {api_base}/v1/messages; the mock streams STREAM_EVENTS back.
+    upstream = await startOpenAiUpstream({
+      streamEvents: STREAM_EVENTS,
+      // Small per-event delay so the request takes measurable time
+      // (TTFT > 0) and the stream is genuinely incremental.
+      eventDelayMs: 2,
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    // Anthropic-provider model → exercises the byte-passthrough
+    // streaming branch (the one #245 fixes), not the translated path.
+    const pk = await seed.createProviderKey({
+      display_name: "anth-stream-usage-pk",
+      secret: "sk-anth-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "anth-stream-usage",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["anth-stream-usage"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("streaming /v1/messages records non-zero token metrics (#245)", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    await waitConfigPropagation(async () => {
+      try {
+        const res = await fetch(`${app!.proxyUrl}/v1/messages`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": CALLER_PLAINTEXT,
+          },
+          body: JSON.stringify({
+            model: "anth-stream-usage",
+            max_tokens: 100,
+            stream: true,
+            messages: [{ role: "user", content: "probe" }],
+          }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": CALLER_PLAINTEXT,
+      },
+      body: JSON.stringify({
+        model: "anth-stream-usage",
+        max_tokens: 200,
+        stream: true,
+        messages: [{ role: "user", content: "What is the capital of France?" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+
+    // Bytes pass through verbatim — the client still sees the exact
+    // Anthropic SSE wire shape (message_start / message_delta / stop).
+    const body = await res.text();
+    expect(body).toContain("message_start");
+    expect(body).toContain("hello there");
+    expect(body).toContain("message_stop");
+
+    // The DP emits usage on stream completion asynchronously (Drop
+    // guard at end-of-stream). Poll /metrics until the token counters
+    // for /v1/messages appear non-zero, with a bounded timeout so a
+    // regression (counters stuck at 0) fails rather than hangs.
+    const deadline = Date.now() + 5_000;
+    let inTokens = 0;
+    let outTokens = 0;
+    while (Date.now() < deadline) {
+      const scrape = await fetch(`${app.metricsUrl}/metrics`).then((r) =>
+        r.text(),
+      );
+      inTokens = sumMetric(scrape, "aibp_llm_input_tokens_total", "/v1/messages");
+      outTokens = sumMetric(
+        scrape,
+        "aibp_llm_output_tokens_total",
+        "/v1/messages",
+      );
+      if (inTokens > 0 && outTokens > 0) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    expect(
+      inTokens,
+      "input_tokens metric must be non-zero — #245 (pre-fix it was 0)",
+    ).toBeGreaterThanOrEqual(INPUT_TOKENS);
+    expect(
+      outTokens,
+      "output_tokens metric must be non-zero — #245 (pre-fix it was 0)",
+    ).toBeGreaterThanOrEqual(OUTPUT_TOKENS);
+  });
+});
+
+/**
+ * Sum the values of all `<metric>{...endpoint="<endpoint>"...}` counter
+ * lines in a prometheus scrape. Counters accumulate across requests in
+ * the same process (the readiness probe + the asserted call), so we sum
+ * matching label sets rather than expecting a single line.
+ */
+function sumMetric(scrape: string, metric: string, endpoint: string): number {
+  let total = 0;
+  for (const line of scrape.split("\n")) {
+    if (!line.startsWith(`${metric}{`)) continue;
+    if (!line.includes(`endpoint="${endpoint}"`)) continue;
+    const valueStr = line.split("}").at(-1)?.trim() ?? "";
+    const v = Number.parseFloat(valueStr);
+    if (!Number.isNaN(v)) total += v;
+  }
+  return total;
+}
