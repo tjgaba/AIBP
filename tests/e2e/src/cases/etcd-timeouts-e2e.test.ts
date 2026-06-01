@@ -120,3 +120,174 @@ describe("etcd.dial_timeout_ms & etcd.request_timeout_ms", () => {
   });
 
   /** A model reachable through a mock upstream, written to the real etcd. */
+  async function seedModel(prefix: string, displayName: string): Promise<void> {
+    const seed = new SeedClient(etcd!, prefix);
+    const pk = await seed.createProviderKey({
+      display_name: `etcd-timeout-pk-${displayName}`,
+      secret: "sk-mock",
+      api_base: `${upstream!.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: displayName,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+  }
+
+  /** Everything a caller needs for a 200. One API key, both models allowed. */
+  async function seedFixtures(prefix: string): Promise<void> {
+    await seedModel(prefix, MODEL);
+    await new SeedClient(etcd!, prefix).createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [MODEL, SECOND_MODEL],
+    });
+  }
+
+  async function spawnAgainst(
+    endpoint: string,
+    prefix: string,
+    etcdExtra: Record<string, unknown>,
+    opts: { awaitProxyListener?: boolean } = {},
+  ): Promise<SpawnedApp> {
+    const app = await spawnApp({
+      etcdPrefix: prefix,
+      awaitProxyListener: opts.awaitProxyListener ?? true,
+      // The supervisor's backoff line is WARN, which this level keeps.
+      logLevel: "warn",
+      extra: { etcd: { endpoints: [endpoint], prefix, ...etcdExtra } },
+    });
+    apps.push(app);
+    return app;
+  }
+
+  test("aborts a black-holed read and retries it on the supervisor's backoff", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    const prefix = `/aibp-e2e-etcd-rt-bounded-${randomUUID()}`;
+    const relay = await startEtcdRelay();
+    relays.push(relay);
+    // Connection accepted, nothing forwarded: the range read is issued and
+    // never answered. Unbounded, it stays in flight forever.
+    await relay.hold();
+    await seedFixtures(prefix);
+
+    const app = await spawnAgainst(
+      relay.endpoint,
+      prefix,
+      { request_timeout_ms: 1000 },
+      { awaitProxyListener: false },
+    );
+
+    // Two occurrences, not one: a single abort would also be produced by a
+    // read that failed and then gave up. The retry loop is the subject.
+    expect(await waitForOutput(app, BACKOFF_LINE, 30_000, 2)).toBeGreaterThanOrEqual(2);
+    // …and the abort was the timeout, not some other transport failure.
+    expect(app.output()).toContain(TIMEOUT_LINE);
+
+    // The loop being live is what lets the gateway recover on its own once
+    // the read can complete: no restart, no operator action.
+    await relay.release();
+    expect(await waitForChat(app, MODEL, 60_000)).toBe(200);
+  }, 150_000);
+
+  test("leaves the read unbounded when unset", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    const prefix = `/aibp-e2e-etcd-rt-unset-${randomUUID()}`;
+    const relay = await startEtcdRelay();
+    relays.push(relay);
+    await relay.hold();
+    await seedFixtures(prefix);
+
+    // No `request_timeout_ms` — the shipped default, and what the example
+    // config files now leave commented out.
+    const app = await spawnAgainst(relay.endpoint, prefix, {}, { awaitProxyListener: false });
+
+    // Well past the 5000 ms this key was previously documented as
+    // defaulting to. Any implicit default reintroduced here would abort
+    // the read inside this window and log the backoff line; unbounded
+    // logs neither. A deployment whose range read simply takes a while —
+    // the reason the default is unset — depends on exactly this.
+    await sleep(12_000);
+    expect(app.output()).not.toContain(BACKOFF_LINE);
+    expect(app.output()).not.toContain(TIMEOUT_LINE);
+
+    // Still a live read rather than a wedged one: releasing it serves that
+    // very snapshot.
+    await relay.release();
+    expect(await waitForChat(app, MODEL, 60_000)).toBe(200);
+  }, 150_000);
+
+  test("reads 0 on both keys as unbounded, exactly like leaving them unset", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    const prefix = `/aibp-e2e-etcd-zero-${randomUUID()}`;
+    const relay = await startEtcdRelay();
+    relays.push(relay);
+    await relay.hold();
+    await seedFixtures(prefix);
+
+    // `0` used to brick the gateway silently in both directions: it
+    // reached hyper's connector as an already-expired connect deadline,
+    // so every dial aborted, and it aborted every range read the instant
+    // it was issued. Nothing ever applied, so the proxy listener never
+    // bound, and the only signal was a boot loop that named neither key.
+    const app = await spawnAgainst(
+      relay.endpoint,
+      prefix,
+      { dial_timeout_ms: 0, request_timeout_ms: 0 },
+      { awaitProxyListener: false },
+    );
+
+    // Same window the unset spec uses, for the same reason: an implicit
+    // bound of any size would have fired many times over by now.
+    await sleep(12_000);
+    expect(app.output()).not.toContain(BACKOFF_LINE);
+    expect(app.output()).not.toContain(TIMEOUT_LINE);
+
+    // And it is a live read, not a wedged one — the same end state the
+    // unset spec reaches.
+    await relay.release();
+    expect(await waitForChat(app, MODEL, 60_000)).toBe(200);
+  }, 150_000);
+
+  test("does not bound the watch: a quiet interval past the timeout keeps it live", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    // Straight at the real etcd — the subject is the watch surviving, not
+    // a controllable read. The regression this guards is a bound reaching
+    // the watch stream itself: the supervisor then treats every quiet
+    // interval as a failed cycle, logs the backoff line and reconnects,
+    // and a configuration that changes rarely never stops churning.
+    const prefix = `/aibp-e2e-etcd-rt-watch-${randomUUID()}`;
+    await seedFixtures(prefix);
+    const app = await spawnAgainst(etcdEndpoint(), prefix, { request_timeout_ms: 1000 });
+
+    expect(await waitForChat(app, MODEL, 30_000)).toBe(200);
+
+    // Assert on the log written during the idle window, not on the whole
+    // log. The boot range read is bounded by this same 1000 ms, and on a
+    // loaded runner a cold TCP + HTTP/2 handshake plus the read can
+    // exceed it once — the supervisor then retries and succeeds, and the
+    // spec still reaches this point. Reading the cumulative output would
+    // report that as the watch being torn down, which it is not.
+    const beforeIdle = app.output().length;
+
+    // Nothing written under the prefix for many multiples of the bound.
+    await sleep(6_000);
+    expect(app.output().slice(beforeIdle)).not.toContain(BACKOFF_LINE);
+
+    // The watch opened before that idle window must still deliver this.
+    await seedModel(prefix, SECOND_MODEL);
+    expect(await waitForChat(app, SECOND_MODEL, 30_000)).toBe(200);
+  }, 150_000);
+});
