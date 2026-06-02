@@ -67,3 +67,141 @@
           "request_e2e_latency": null,
           "request_ttft": null
         },
+        "client_type_rules": [],
+        "labels": {},
+        "prometheus": {
+          "addr": "0.0.0.0:9090",
+          "enabled": true,
+          "path": "/metrics"
+        }
+      },
+      "service_name": "aibp"
+    },
+    "outbound": {
+      "ssrf_protection": {
+        "allowed_hosts": [],
+        "enabled": true
+      }
+    },
+    "proxy": {
+      "addr": "0.0.0.0:3000",
+      "expose_debug_headers": false,
+      "listeners": [],
+      "real_ip": {
+        "header": "x-forwarded-for",
+        "recursive": false,
+        "trusted_proxies": []
+      },
+      "request_body_limit_bytes": 0,
+      "request_id": {
+        "accept_headers": [
+          "x-aibp-request-id"
+        ]
+      },
+      "thread_per_core": null,
+      "tls": null,
+      "url_rewrites": [],
+      "workers": null
+    },
+    "ratelimit": {
+      "backend": "memory",
+      "concurrency_ttl_secs": 300,
+      "redis": null
+    },
+    "resources_file": null,
+    "shutdown": {
+      "min_drain_secs": 30
+    },
+    "upstream": {
+      "bedrock": {
+        "mantle_endpoint": null
+      },
+      "connect_timeout_ms": 5000,
+      "media_fetch": {
+        "enabled": true,
+        "max_bytes": 52428800
+      },
+      "pool_idle_timeout_secs": 30,
+      "pool_max_idle_per_host": null,
+      "retries": 2,
+      "stream_timeout_ms": 0,
+      "tcp_keepalive_interval_secs": 30,
+      "tcp_keepalive_retries": 5,
+      "tcp_keepalive_secs": 60,
+      "timeout_ms": 6000000,
+      "tls": {
+        "ca_file": null,
+        "client_cert_file": null,
+        "client_key_file": null,
+        "verify": true
+      }
+    }
+  },
+  "optional_blocks": {
+    "admin.tls": {
+      "cert_file": null,
+      "key_file": null
+    },
+    "cache.redis": {
+      "database": null,
+      "master_name": null,
+      "mode": "single",
+      "nodes": [],
+      "password": null,
+      "sentinels": [],
+      "timeout_secs": 5,
+      "tls": {
+        "ca_file": null,
+        "client_cert_file": null,
+        "client_key_file": null,
+        "verify": true
+      },
+      "url": null,
+      "username": null
+    },
+    "etcd.tls": {
+      "ca_cert_file": null,
+      "client_cert_file": null,
+      "client_key_file": null,
+      "domain_name": null
+    },
+    "observability.metrics.client_type_rules[]": {
+      "client": null,
+      "pattern": null
+    },
+    "proxy.listeners[]": {
+      "addr": null,
+      "tls": {
+        "cert_file": null,
+        "key_file": null
+      }
+    },
+    "proxy.tls": {
+      "cert_file": null,
+      "key_file": null
+    },
+    "proxy.url_rewrites[]": {
+      "hosts": null,
+      "match": null,
+      "name": null,
+      "rewrite": null
+    },
+    "ratelimit.redis": {
+      "database": null,
+      "master_name": null,
+      "mode": "single",
+      "nodes": [],
+      "password": null,
+      "sentinels": [],
+      "timeout_secs": 5,
+      "tls": {
+        "ca_file": null,
+        "client_cert_file": null,
+        "client_key_file": null,
+        "verify": true
+      },
+      "url": null,
+      "username": null
+    }
+  }
+}

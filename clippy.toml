@@ -4,3 +4,4 @@ disallowed-methods = [
     # server this test is counting. `MockServer::builder().start()` gives
     # each test a server no other test has ever seen.
     { path = "wiremock::MockServer::start", reason = "pooled servers are shared across tests; use `MockServer::builder().start()`" },
+]
