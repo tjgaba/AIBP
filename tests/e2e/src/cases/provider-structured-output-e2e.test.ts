@@ -160,3 +160,4 @@ describe("chat response_format → Gemini and Bedrock", () => {
             stop_reason: "end_turn",
             usage: { input_tokens: 7, output_tokens: 11 },
           }
+        : {

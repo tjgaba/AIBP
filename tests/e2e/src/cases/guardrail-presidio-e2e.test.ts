@@ -121,3 +121,5 @@ async function startPresidioMock(): Promise<PresidioMock> {
         }>;
         // Apply spans end→start so earlier offsets stay valid.
         let out = text;
+        const items: Array<Record<string, unknown>> = [];
+        for (const r of [...results].sort((a, b) => b.start - a.start)) {

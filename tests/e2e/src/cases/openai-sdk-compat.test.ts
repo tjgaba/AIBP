@@ -67,3 +67,4 @@ describe("openai SDK compat: drive gateway through real client", () => {
     });
     await seed.createModel({
       display_name: "sdk-compat-sync",
+      provider: "openai",
