@@ -33,3 +33,31 @@ export class ProxyClient {
   }
 
   private async json(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<ProxyResponse> {
+    const res = await harnessRequest(`${this.baseUrl}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${this.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.body.text();
+    return {
+      status: res.statusCode,
+      body: text ? safeParse(text) : null,
+      requestId: res.headers["x-aibp-request-id"]?.toString() ?? "",
+    };
+  }
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
