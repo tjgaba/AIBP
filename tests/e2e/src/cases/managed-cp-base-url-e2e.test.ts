@@ -32,3 +32,23 @@ describe("managed.cp_base_url scheme handling", () => {
       });
       const res = await fetch(`${app.proxyUrl}/livez`);
       expect(res.status).toBe(200);
+    } finally {
+      await app?.exit();
+    }
+  });
+
+  test("a control-plane URL that is no http(s) URL stops the boot", async () => {
+    // A misspelt scheme is the shape that must NOT be silently prefixed
+    // into `https://htts://...` — the gateway reports the typo instead.
+    // Resolving means the gateway booted, so the successful spawn is
+    // shut down before the spec fails on it.
+    const outcome = await spawnApp({
+      extra: { managed: { cp_base_url: "htts://cp.example.com" } },
+    }).catch((err: unknown) => err as Error);
+    if (!(outcome instanceof Error)) {
+      await outcome.exit();
+      throw new Error("the gateway booted on a control-plane URL it cannot call");
+    }
+    expect(outcome.message).toMatch(/AIBP_MANAGED__CP_BASE_URL/);
+  });
+});

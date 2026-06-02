@@ -144,3 +144,407 @@ const UNTERMINATED_TAIL_STREAM = [
 // This malformed frame is fully terminated, so the SSE splitter returns it
 // without an overflow marker. Its raw bytes still exceed the hold-back cap
 // and must be rejected before any JSON parsing or guardrail extraction.
+const COMPLETE_FRAME_MARKER = "complete-frame-marker";
+const COMPLETE_FRAME_STREAM = [
+  `data: {"id":"${COMPLETE_FRAME_MARKER}-${"m".repeat(200_000)}\n\n`,
+];
+
+// These complete comment frames are each below the splitter's raw bound.
+// Together they remain held just below it; the malformed EOF tail is also
+// below that bound by itself, but makes the cumulative raw hold exceed it.
+// A preflight must therefore pick `output_buffer_exceeded` before attempting
+// to parse the incomplete JSON as a guardrail source carrier.
+const CUMULATIVE_TAIL_MARKER = "cumulative-tail-marker";
+const CUMULATIVE_TAIL_STREAM = [
+  ...Array.from({ length: 3 }, () => `: ${"c".repeat(40_000)}\n\n`),
+  `data: {"id":"${CUMULATIVE_TAIL_MARKER}-${"e".repeat(12_000)}`,
+];
+
+interface EnforcedHit {
+  guardrail_name: string;
+  hook: string;
+  action: string;
+  error_type?: string;
+  counts?: Record<string, number>;
+}
+
+describe("a stream refused by the hold-back cap names the row whose cap it outgrew (#1029)", () => {
+  let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  const upstreams: OpenAiUpstream[] = [];
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    sls = await startMockSls();
+    app = await spawnApp({
+      extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: "mock-akid",
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: "mock-secret",
+      },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "sls-buffer-cap",
+      enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: SLS_PROJECT,
+      logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,
+      content_mode: "metadata_only",
+    });
+
+    const pii = (name: string, cap: number, onExceeded = "fail_closed") =>
+      seed.createGuardrail(
+        {
+          name,
+          enabled: true,
+          hook_point: "output",
+          kind: "pii",
+          detectors: [{ type: "email", action: "mask" }],
+          max_buffer_bytes: cap,
+          on_buffer_exceeded: onExceeded,
+        },
+        { attach: false },
+      );
+    const loose = await pii(LOOSE, LOOSE_CAP);
+    const tight = await pii(TIGHT, TIGHT_CAP);
+    const open = await pii(OPEN_ROW, TIGHT_CAP, "fail_open");
+    const keyword = await seed.createGuardrail(
+      {
+        name: DEFAULT_CAP_ROW,
+        enabled: true,
+        hook_point: "output",
+        kind: "keyword",
+        patterns: [{ kind: "literal", value: "never-in-this-stream" }],
+      },
+      { attach: false },
+    );
+    // Priority decides chain order: the loose row runs first.
+    const attachBoth = async (scope_type: string, scope_id: string) => {
+      await seed.update("guardrail_attachments", randomUUID(), {
+        guardrail_id: loose.id,
+        scope_type,
+        scope_id,
+        priority: 200,
+      });
+      await seed.update("guardrail_attachments", randomUUID(), {
+        guardrail_id: tight.id,
+        scope_type,
+        scope_id,
+        priority: 100,
+      });
+    };
+
+    const model = async (
+      display: string,
+      provider: "openai" | "anthropic",
+      streamEvents: string[],
+      pkExtra: Record<string, unknown> = {},
+    ) => {
+      const upstream = await startOpenAiUpstream({ streamEvents });
+      upstreams.push(upstream);
+      const pk = await seed.createProviderKey({
+        display_name: `${display}-pk`,
+        secret: "sk-mock",
+        api_base: provider === "openai" ? `${upstream.baseUrl}/v1` : upstream.baseUrl,
+        ...(provider === "anthropic" ? { provider: "anthropic", adapter: "anthropic" } : {}),
+        ...pkExtra,
+      });
+      const m = await seed.createModel({
+        display_name: display,
+        provider,
+        model_name: provider === "openai" ? "gpt-4o-mini" : "claude-3-5-haiku-20241022",
+        provider_key_id: pk.id,
+      });
+      return { upstream, pk, model: m };
+    };
+
+    for (const [display, provider, events, extra] of [
+      ["cap-chat", "openai", chatStream(PIECES), {}],
+      ["cap-msg-native", "anthropic", ANTHROPIC_STREAM, {}],
+      ["cap-msg-bridge", "openai", chatStream(PIECES), {}],
+      ["cap-resp-native", "openai", RESPONSES_STREAM, {}],
+      // `apis: {}`: no `/v1/responses` on this endpoint, so the route
+      // reaches it through the chat bridge.
+      ["cap-resp-bridge", "openai", chatStream(PIECES), { apis: {} }],
+    ] as const) {
+      const { model: m } = await model(display, provider, [...events], extra);
+      await attachBoth("model", m.id);
+      const { model: o } = await model(`${display}-open`, provider, [...events], extra);
+      await seed.attachGuardrailToModel(open.id, o.id);
+    }
+    const big = await model("cap-default", "openai", chatStream(BIG_PIECES));
+    await seed.attachGuardrailToModel(keyword.id, big.model.id);
+
+    const routeUp = await model("cap-route-backing", "openai", chatStream(PIECES));
+    const route = await seed.createPassthroughRoute({
+      name: ROUTE,
+      path_prefix: "/passthrough/cap",
+      target_url: `${routeUp.upstream.baseUrl}/v1`,
+      provider_key_id: routeUp.pk.id,
+    });
+    await attachBoth("passthrough_route", route.id);
+
+    const tailUp = await startOpenAiUpstream({
+      rawStreamFrames: UNTERMINATED_TAIL_STREAM,
+      // Ensure the prefix is available to the relay before the closing
+      // bytes; it reproduces a live upstream that stalls mid-frame.
+      eventDelayMs: 25,
+    });
+    upstreams.push(tailUp);
+    const tailPk = await seed.createProviderKey({
+      display_name: "cap-tail-backing-pk",
+      secret: "sk-mock",
+      api_base: `${tailUp.baseUrl}/v1`,
+    });
+    const tailRoute = await seed.createPassthroughRoute({
+      name: TAIL_ROUTE,
+      path_prefix: "/passthrough/cap-tail",
+      target_url: `${tailUp.baseUrl}/v1`,
+      provider_key_id: tailPk.id,
+    });
+    await attachBoth("passthrough_route", tailRoute.id);
+    const openTailRoute = await seed.createPassthroughRoute({
+      name: OPEN_TAIL_ROUTE,
+      path_prefix: "/passthrough/cap-open-tail",
+      target_url: `${tailUp.baseUrl}/v1`,
+      provider_key_id: tailPk.id,
+    });
+    await seed.update("guardrail_attachments", randomUUID(), {
+      guardrail_id: open.id,
+      scope_type: "passthrough_route",
+      scope_id: openTailRoute.id,
+      priority: 100,
+    });
+    const completeFrameUp = await startOpenAiUpstream({ rawStreamFrames: COMPLETE_FRAME_STREAM });
+    upstreams.push(completeFrameUp);
+    const completeFramePk = await seed.createProviderKey({
+      display_name: "cap-complete-frame-backing-pk",
+      secret: "sk-mock",
+      api_base: `${completeFrameUp.baseUrl}/v1`,
+    });
+    const completeFrameRoute = await seed.createPassthroughRoute({
+      name: COMPLETE_FRAME_ROUTE,
+      path_prefix: "/passthrough/complete-frame",
+      target_url: `${completeFrameUp.baseUrl}/v1`,
+      provider_key_id: completeFramePk.id,
+    });
+    await attachBoth("passthrough_route", completeFrameRoute.id);
+    const cumulativeTailUp = await startOpenAiUpstream({ rawStreamFrames: CUMULATIVE_TAIL_STREAM });
+    upstreams.push(cumulativeTailUp);
+    const cumulativeTailPk = await seed.createProviderKey({
+      display_name: "cap-cumulative-tail-backing-pk",
+      secret: "sk-mock",
+      api_base: `${cumulativeTailUp.baseUrl}/v1`,
+    });
+    const cumulativeTailRoute = await seed.createPassthroughRoute({
+      name: CUMULATIVE_TAIL_ROUTE,
+      path_prefix: "/passthrough/cumulative-tail",
+      target_url: `${cumulativeTailUp.baseUrl}/v1`,
+      provider_key_id: cumulativeTailPk.id,
+    });
+    await attachBoth("passthrough_route", cumulativeTailRoute.id);
+    const openCumulativeTailRoute = await seed.createPassthroughRoute({
+      name: OPEN_CUMULATIVE_TAIL_ROUTE,
+      path_prefix: "/passthrough/open-cumulative-tail",
+      target_url: `${cumulativeTailUp.baseUrl}/v1`,
+      provider_key_id: cumulativeTailPk.id,
+    });
+    await seed.update("guardrail_attachments", randomUUID(), {
+      guardrail_id: open.id,
+      scope_type: "passthrough_route",
+      scope_id: openCumulativeTailRoute.id,
+      priority: 100,
+    });
+    const openRoute = await seed.createPassthroughRoute({
+      name: OPEN_ROUTE,
+      path_prefix: "/passthrough/cap-open",
+      target_url: `${routeUp.upstream.baseUrl}/v1`,
+      provider_key_id: routeUp.pk.id,
+    });
+    await seed.update("guardrail_attachments", randomUUID(), {
+      guardrail_id: open.id,
+      scope_type: "passthrough_route",
+      scope_id: openRoute.id,
+      priority: 100,
+    });
+
+    // Caller key LAST: it authenticating implies every row above is live.
+    await seed.createApiKey({
+      key_hash: sha256(KEY),
+      allowed_models: ["*"],
+      allowed_routes: ["*"],
+    });
+    const proxy = new ProxyClient(app.proxyUrl, KEY);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  }, 90_000);
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+    await sls?.close();
+  });
+
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const res = await fetch(`${app!.proxyUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${KEY}`,
+        "x-api-key": KEY,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({ ...body, stream: true }),
+    });
+    return res.text();
+  };
+  const chat = (model: string) => post("/v1/chat/completions", { model, messages: [{ role: "user", content: "go" }] });
+
+  const expectCapHit = async (what: string, pred: (log: Map<string, string>) => boolean, row: string) => {
+    const log = await waitForSlsLog(sls!, LOGSTORE, (l) => pred(l) && l.get("guardrail_blocked") === "true", what);
+    const hits = JSON.parse(log.get("guardrail_enforced_hits") ?? "[]") as EnforcedHit[];
+    expect(hits, `${what}: the refusal names no row, or the wrong one`).toEqual([
+      { guardrail_name: row, hook: "output", action: "blocked_buffer_exceeded" },
+    ]);
+  };
+  // Gated on the route's own row, not on the field under test, so a missing
+  // tag fails the assertion rather than the poll.
+  const expectBypass = async (what: string, pred: (log: Map<string, string>) => boolean) => {
+    const log = await waitForSlsLog(sls!, LOGSTORE, pred, what);
+    expect(log.get("guardrail_blocked") ?? "false", `${what}: fail_open refused nothing`).not.toBe("true");
+    expect(log.get("guardrail_bypassed_reason"), `${what}: the unscanned release is not recorded`).toBe(
+      "output_buffer_exceeded",
+    );
+    expect(JSON.parse(log.get("guardrail_enforced_hits") ?? "[]")).toEqual([]);
+  };
+  const byModel = (model: string) => (l: Map<string, string>) => l.get("requested_model") === model;
+
+  const msg = (model: string) =>
+    post("/v1/messages", { model, max_tokens: 256, messages: [{ role: "user", content: "go" }] });
+  const resp = (model: string) => post("/v1/responses", { model, input: "go" });
+  const cases: Array<{ route: string; model: string; send: (model: string) => Promise<string> }> = [
+    { route: "/v1/chat/completions", model: "cap-chat", send: chat },
+    { route: "/v1/messages (native)", model: "cap-msg-native", send: msg },
+    { route: "/v1/messages (bridged)", model: "cap-msg-bridge", send: msg },
+    { route: "/v1/responses (native)", model: "cap-resp-native", send: resp },
+    { route: "/v1/responses (bridged)", model: "cap-resp-bridge", send: resp },
+  ];
+
+  for (const c of cases) {
+    test(`${c.route}: names the row with the stricter cap, not the chain's first`, async (ctx) => {
+      if (!etcdReachable || !app || !sls) return ctx.skip();
+      const body = await c.send(c.model);
+      expect(body).toContain("output_buffer_exceeded");
+      expect(body).not.toContain(PIECES[29]);
+      await expectCapHit(c.route, byModel(c.model), TIGHT);
+    });
+
+    test(`${c.route}: a fail_open trip records the skipped output scan as a bypass`, async (ctx) => {
+      if (!etcdReachable || !app || !sls) return ctx.skip();
+      const model = `${c.model}-open`;
+      const body = await c.send(model);
+      expect(body, "fail_open releases what was held").toContain(PIECES[29]);
+      await expectBypass(c.route, byModel(model));
+    });
+  }
+
+  test("passthrough route: a fail_open trip records the skipped output scan as a bypass", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await post("/passthrough/cap-open/chat/completions", {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "go" }],
+    });
+    expect(body, "fail_open releases what was held").toContain(PIECES[29]);
+    await expectBypass("passthrough", (l) => l.get("passthrough_route_name") === OPEN_ROUTE);
+  });
+
+  test("passthrough route: names the row with the stricter cap, not the chain's first", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await post("/passthrough/cap/chat/completions", {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "go" }],
+    });
+    expect(body).toContain("output_buffer_exceeded");
+    expect(body).not.toContain(PIECES[29]);
+    await expectCapHit("passthrough", (l) => l.get("passthrough_route_name") === ROUTE, TIGHT);
+  });
+
+  test("passthrough route: an unterminated last frame past the raw bound fails closed", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await post("/passthrough/cap-tail/chat/completions", {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "go" }],
+    });
+    expect(body).toContain("output_buffer_exceeded");
+    expect(body).not.toContain(TAIL_MARKER);
+    await expectCapHit("passthrough tail", (l) => l.get("passthrough_route_name") === TAIL_ROUTE, TIGHT);
+  });
+
+  test("passthrough route: an unterminated last frame past the raw bound fails open as a bypass", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await post("/passthrough/cap-open-tail/chat/completions", {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "go" }],
+    });
+    expect(body, "fail_open releases the tail").toContain(TAIL_MARKER);
+    await expectBypass("passthrough tail", (l) => l.get("passthrough_route_name") === OPEN_TAIL_ROUTE);
+  });
+
+  test("passthrough route: a complete oversized frame hits the raw cap before parsing", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await post("/passthrough/complete-frame/chat/completions", {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "go" }],
+    });
+    expect(body).toContain("output_buffer_exceeded");
+    expect(body).not.toContain("unscannable_body");
+    expect(body).not.toContain(COMPLETE_FRAME_MARKER);
+    await expectCapHit(
+      "passthrough complete frame",
+      (l) => l.get("passthrough_route_name") === COMPLETE_FRAME_ROUTE,
+      TIGHT,
+    );
+  });
+
+  test("passthrough route: a cumulative unterminated EOF tail hits the raw cap before parsing", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await post("/passthrough/cumulative-tail/chat/completions", {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "go" }],
+    });
+    expect(body).toContain("output_buffer_exceeded");
+    expect(body).not.toContain("unscannable_body");
+    expect(body).not.toContain(CUMULATIVE_TAIL_MARKER);
+    await expectCapHit(
+      "passthrough cumulative tail",
+      (l) => l.get("passthrough_route_name") === CUMULATIVE_TAIL_ROUTE,
+      TIGHT,
+    );
+  });
+
+  test("passthrough route: a cumulative unterminated EOF tail fails open as a bypass", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await post("/passthrough/open-cumulative-tail/chat/completions", {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "go" }],
+    });
+    expect(body, "fail_open releases the malformed EOF tail").toContain(CUMULATIVE_TAIL_MARKER);
+    expect(body).not.toContain("unscannable_body");
+    await expectBypass(
+      "passthrough cumulative tail",
+      (l) => l.get("passthrough_route_name") === OPEN_CUMULATIVE_TAIL_ROUTE,
+    );
+  });
+
+  test("a kind with no max_buffer_bytes of its own is named when the default cap trips", async (ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const body = await chat("cap-default");
+    expect(body).toContain("output_buffer_exceeded");
+    await expectCapHit("default cap", byModel("cap-default"), DEFAULT_CAP_ROW);
+  });
+});
