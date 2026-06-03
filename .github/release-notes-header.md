@@ -22,3 +22,4 @@ __ROLLING_TAGS__
      comment. Full house style + examples: RELEASING.md §2.
 
      1. Headline (optional, one line) — the story of the release, if it has one.
+        e.g. "AIBP becomes a gateway for AI agents, not just LLM calls."

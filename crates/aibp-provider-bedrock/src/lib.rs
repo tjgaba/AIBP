@@ -45,3 +45,5 @@
 //! a `.` separator:
 //!
 //! - `anthropic.claude-3-5-sonnet-20241022-v2:0`
+//! - `meta.llama3-3-70b-instruct-v1:0`
+//! - `mistral.mixtral-8x7b-instruct-v0:1`
