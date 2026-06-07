@@ -10,3 +10,4 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd)"
+SHA7="$(git -C "$ROOT" rev-parse --short=7 HEAD)"

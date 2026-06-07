@@ -186,3 +186,4 @@ impl ObservabilitySink for AliyunSlsSink {
                     self.endpoint_url,
                     super::error_chain(&e)
                 )))
+            }
