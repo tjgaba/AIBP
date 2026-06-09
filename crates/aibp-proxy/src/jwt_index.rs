@@ -72,3 +72,5 @@ impl LiveJwtBindings {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use aibp_core::AibpSnapshot;
