@@ -344,3 +344,4 @@ impl ProviderKey {
     ///
     /// `None` for a base the gateway cannot parse as a URL, for one whose
     /// authority is an address literal, and for a key with no base at all:
+    /// none of them has a name to resolve, so the connection is left

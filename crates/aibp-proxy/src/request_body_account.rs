@@ -32,3 +32,5 @@ pub(crate) struct BodyAccount {
 
 impl BodyAccount {
     fn add(&self, n: usize) {
+        if n == 0 {
+            return;
