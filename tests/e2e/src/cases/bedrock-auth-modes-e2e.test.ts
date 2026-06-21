@@ -187,3 +187,4 @@ function bedrockReply(r: Received): { status?: number; headers?: Record<string, 
       },
     };
   }
+  if (r.path.endsWith("/converse-stream")) {

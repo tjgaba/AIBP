@@ -26,3 +26,5 @@ pub use bridge::{
     McpAuth, McpBridge, McpProtocol, McpTool, McpToolResult, McpUpstream, OAuthClientConfig,
     RmcpBridge,
 };
+pub use error::{McpError, TokenExchangeError, TokenExchangeFailure};
+pub use gateway::{
