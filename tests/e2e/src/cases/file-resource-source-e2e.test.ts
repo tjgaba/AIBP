@@ -181,3 +181,7 @@ describe("file resource source: smoke + read-only admin surface", () => {
 
     // GET list works and reflects the file.
     const listRes = await fetch(`${app.adminUrl}/admin/v1/models`, { headers: auth });
+    expect(listRes.status).toBe(200);
+    const listed = (await listRes.json()) as Array<{ value: { display_name: string } }>;
+    expect(listed.map((e) => e.value.display_name).sort()).toEqual([
+      "file-allowed",

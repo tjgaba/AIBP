@@ -432,3 +432,5 @@ struct EmbedDispatchSuccess {
     /// sentinel that real responses could also produce.
     upstream_called: bool,
 }
+
+#[allow(clippy::too_many_arguments)]
