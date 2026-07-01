@@ -44,3 +44,6 @@ pub fn demote_current_thread() {
         // PRIO_PROCESS with a thread id is per-thread on Linux.
         let _ = rustix::process::setpriority_process(
             Some(
+                rustix::process::Pid::from_raw(rustix::thread::gettid().as_raw_nonzero().get())
+                    .expect("gettid returns a live thread id"),
+            ),

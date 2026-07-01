@@ -61,3 +61,5 @@ describe("data plane identifies itself via Server header on every response", () 
   let app: SpawnedApp | undefined;
   let upstream: OpenAiUpstream | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {
