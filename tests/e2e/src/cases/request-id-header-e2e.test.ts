@@ -48,3 +48,6 @@ describe("data plane stamps x-aibp-request-id on every response", () => {
       api_base: `${upstream.baseUrl}/v1`,
     });
     await seed.createModel({
+      display_name: "request-id-model",
+      provider: "openai",
+      model_name: "gpt-4o-mini",

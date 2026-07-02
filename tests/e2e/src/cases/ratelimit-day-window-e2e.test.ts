@@ -62,3 +62,5 @@ describe("rate limit e2e: day window (#771)", () => {
     upstream = await startOpenAiUpstream({ nonStreamBody: CHAT_BODY });
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
