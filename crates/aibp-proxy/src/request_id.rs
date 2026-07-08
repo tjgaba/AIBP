@@ -173,3 +173,5 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// `provider call completed` line, and every diagnostic in between:
 ///
 /// - `peer`, the accepted socket's remote address INCLUDING its port — or,
+///   when a trusted peer opened the connection with a PROXY protocol
+///   header, the source address that header names. It
