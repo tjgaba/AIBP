@@ -288,3 +288,7 @@ function expectUnchangedParentUsage(row: Map<string, string>): void {
 }
 
 describe("gateway-initiated embedding usage on the real parent event (#1747)", () => {
+  let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  let embed: EmbeddingMock | undefined;
+  let upstream: OpenAiUpstream | undefined;

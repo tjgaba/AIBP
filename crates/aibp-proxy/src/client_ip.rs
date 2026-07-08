@@ -104,3 +104,5 @@ fn parse_forwarded_token(tok: &str) -> Option<IpAddr> {
     if let Some(rest) = tok.strip_prefix('[') {
         let inner = rest.split(']').next().unwrap_or("");
         return inner.parse().ok();
+    }
+    // Bare address first; fall back to stripping a single `:port` (IPv4
