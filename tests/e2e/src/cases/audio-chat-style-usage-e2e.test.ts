@@ -42,3 +42,148 @@ const SSE_BODY = [
 
 interface OtlpReceiver {
   url: string;
+  spanAttrs: Array<Record<string, string>>;
+  close(): Promise<void>;
+}
+
+async function startOtlpReceiver(): Promise<OtlpReceiver> {
+  const spanAttrs: Array<Record<string, string>> = [];
+  const server: Server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c: Buffer) => (raw += c.toString("utf8")));
+    req.on("end", () => {
+      try {
+        const body = JSON.parse(raw);
+        for (const rs of body.resourceSpans ?? []) {
+          for (const ss of rs.scopeSpans ?? []) {
+            for (const span of ss.spans ?? []) {
+              const attrs: Record<string, string> = {};
+              for (const a of span.attributes ?? []) {
+                const v = a.value ?? {};
+                attrs[a.key] =
+                  v.stringValue ?? String(v.intValue ?? v.boolValue ?? "");
+              }
+              spanAttrs.push(attrs);
+            }
+          }
+        }
+      } catch {
+        // ignore malformed bodies — assertions fail on missing spans
+      }
+      res.statusCode = 200;
+      res.end("{}");
+    });
+  });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${port}/v1/traces`,
+    spanAttrs,
+    async close() {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    },
+  };
+}
+
+async function waitUsageSpan(
+  recv: OtlpReceiver,
+  requestId: string,
+  timeoutMs = 10_000,
+): Promise<Record<string, string>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const hit = recv.spanAttrs.find(
+      (a) =>
+        a["aibp.request_id"] === requestId &&
+        a["gen_ai.usage.input_tokens"] !== undefined,
+    );
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`no usage span for request_id=${requestId}`);
+}
+
+describe("audio usage reported in chat-style fields", () => {
+  let app: SpawnedApp | undefined;
+  let otlp: OtlpReceiver | undefined;
+  let etcdReachable = false;
+  const up: Record<string, OpenAiUpstream> = {};
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    up.json = await startOpenAiUpstream({ rawBody: JSON_BODY, rawContentType: "application/json" });
+    up.sse = await startOpenAiUpstream({ rawBody: SSE_BODY, rawContentType: "text/event-stream" });
+    otlp = await startOtlpReceiver();
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "audio-chat-usage-otlp",
+      enabled: true,
+      kind: "otlp_http",
+      endpoint: otlp.url,
+    });
+    const model = async (name: string, upstream: OpenAiUpstream) => {
+      const pk = await seed.createProviderKey({
+        display_name: `${name}-pk`,
+        secret: "sk-mock",
+        api_base: `${upstream.baseUrl}/v1`,
+      });
+      await seed.createModel({
+        display_name: name,
+        provider: "openai",
+        model_name: "glm-asr-2512",
+        provider_key_id: pk.id,
+      });
+    };
+    await model("asr-json", up.json);
+    await model("asr-sse", up.sse);
+    // Seeded last: the key authenticating implies the whole seed set is live.
+    await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      const res = await fetch(`${app.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });
+      await res.arrayBuffer();
+      if (res.status === 200) break;
+      if (Date.now() > deadline) throw new Error(`caller key never authenticated: ${res.status}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await otlp?.close();
+    await Promise.all(Object.values(up).map((u) => u.close()));
+  });
+
+  test.for([
+    ["transcriptions", "asr-json", false],
+    ["transcriptions", "asr-sse", true],
+    ["translations", "asr-json", false],
+  ] as const)("/v1/audio/%s (%s) records the reported tokens", async ([route, model, stream], ctx) => {
+    if (!etcdReachable || !app || !otlp) return ctx.skip();
+    const form = new FormData();
+    form.set("model", model);
+    if (stream) form.set("stream", "true");
+    form.set("file", new Blob([new Uint8Array([0x49, 0x44, 0x33])], { type: "audio/mpeg" }), "a.mp3");
+    const res = await fetch(`${app.proxyUrl}/v1/audio/${route}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      body: form,
+    });
+    expect(res.status, await res.text()).toBe(200);
+    const requestId = res.headers.get("x-aibp-request-id") ?? "";
+    expect(requestId).not.toBe("");
+    const span = await waitUsageSpan(otlp, requestId);
+    expect(Number(span["gen_ai.usage.input_tokens"])).toBe(PROMPT_TOKENS);
+    expect(Number(span["gen_ai.usage.output_tokens"])).toBe(COMPLETION_TOKENS);
+    expect(Number(span["gen_ai.usage.audio.input_tokens"])).toBe(PROMPT_AUDIO_TOKENS);
+    expect(Number(span["gen_ai.usage.audio.output_tokens"])).toBe(COMPLETION_AUDIO_TOKENS);
+  });
+});
