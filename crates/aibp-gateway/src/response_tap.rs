@@ -96,3 +96,141 @@ impl UpstreamResponseCapture {
     pub fn is_empty(&self) -> bool {
         self.headers.is_empty() && self.request_id.is_empty()
     }
+}
+
+/// One request's response-header capture: the names its exporters asked
+/// for, and what the latest upstream response carried.
+#[derive(Debug, Default)]
+pub struct ResponseHeaderTap {
+    names: Vec<String>,
+    latest: Mutex<UpstreamResponseCapture>,
+}
+
+impl ResponseHeaderTap {
+    pub fn new(names: Vec<String>) -> Self {
+        Self {
+            names,
+            latest: Mutex::default(),
+        }
+    }
+
+    fn record(&self, headers: &http::HeaderMap) {
+        let captured = UpstreamResponseCapture {
+            headers: capture_header_values(headers, &self.names),
+            request_id: provider_request_id(headers),
+        };
+        *self.lock() = captured;
+    }
+
+    /// Move the latest capture out, leaving nothing behind.
+    pub fn take(&self) -> UpstreamResponseCapture {
+        std::mem::take(&mut *self.lock())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, UpstreamResponseCapture> {
+        self.latest
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+tokio::task_local! {
+    static TAP: Arc<ResponseHeaderTap>;
+}
+
+/// Install `tap` for everything `fut` does.
+pub fn scope<F: std::future::Future>(
+    tap: Arc<ResponseHeaderTap>,
+    fut: F,
+) -> impl std::future::Future<Output = F::Output> {
+    TAP.scope(tap, fut)
+}
+
+/// Install `tap` for one synchronous call (a polled response body).
+pub fn sync_scope<T>(tap: &Arc<ResponseHeaderTap>, f: impl FnOnce() -> T) -> T {
+    TAP.sync_scope(tap.clone(), f)
+}
+
+/// Record an upstream response head for the current request's exporters.
+/// Call it once per upstream HTTP response that answers a dispatched
+/// attempt, as soon as the head is in hand — success or failure.
+pub fn note_upstream_response(headers: &http::HeaderMap) {
+    let _ = TAP.try_with(|tap| tap.record(headers));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The value rules the e2e cannot drive through a real HTTP client:
+    /// non-UTF-8 bytes, a value that sanitises to nothing, and the cap.
+    #[test]
+    fn captured_header_values_follow_the_value_rules() {
+        let names: Vec<String> = ["x-a", "x-b", "x-c", "x-d", "x-absent"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut h = http::HeaderMap::new();
+        h.append("x-a", "one".parse().unwrap());
+        h.append("x-a", "two".parse().unwrap());
+        h.append(
+            "x-b",
+            http::HeaderValue::from_bytes(b"caf\xe9\tbar").unwrap(),
+        );
+        h.append("x-c", http::HeaderValue::from_bytes(b"\t").unwrap());
+        h.append("x-d", "y".repeat(300).parse().unwrap());
+        h.append("x-other", "not listed".parse().unwrap());
+        let got = capture_header_values(&h, &names);
+        assert_eq!(got.get("x-a").map(String::as_str), Some("one, two"));
+        assert_eq!(got.get("x-b").map(String::as_str), Some("caf\u{fffd}bar"));
+        assert!(
+            !got.contains_key("x-c"),
+            "a value sanitised to nothing has no key"
+        );
+        assert_eq!(got["x-d"].chars().count(), 256);
+        assert!(!got.contains_key("x-absent"));
+        assert!(!got.contains_key("x-other"));
+        assert_eq!(got.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_response_is_recorded_only_inside_a_scope() {
+        let mut h = http::HeaderMap::new();
+        h.insert("x-upstream-id", "u-1".parse().unwrap());
+        h.insert("request-id", "req_1".parse().unwrap());
+        note_upstream_response(&h);
+
+        let tap = Arc::new(ResponseHeaderTap::new(vec!["x-upstream-id".into()]));
+        scope(tap.clone(), async { note_upstream_response(&h) }).await;
+        let got = tap.take();
+        assert_eq!(
+            got.headers.get("x-upstream-id").map(String::as_str),
+            Some("u-1")
+        );
+        assert_eq!(got.request_id, "req_1");
+        assert!(tap.take().is_empty(), "take leaves nothing behind");
+
+        // No exporter asked for a header: the request id is still read.
+        let idle = Arc::new(ResponseHeaderTap::new(Vec::new()));
+        scope(idle.clone(), async { note_upstream_response(&h) }).await;
+        let got = idle.take();
+        assert!(got.headers.is_empty());
+        assert_eq!(got.request_id, "req_1");
+    }
+
+    #[test]
+    fn the_request_id_follows_the_header_preference_order() {
+        let mut h = http::HeaderMap::new();
+        h.insert("apim-request-id", "apim-1".parse().unwrap());
+        assert_eq!(provider_request_id(&h), "apim-1");
+        h.insert("x-request-id", "xr-1".parse().unwrap());
+        assert_eq!(provider_request_id(&h), "xr-1");
+        h.insert("x-request-id", http::HeaderValue::from_static(" "));
+        assert_eq!(
+            provider_request_id(&h),
+            "apim-1",
+            "a blank value is skipped"
+        );
+        assert_eq!(provider_request_id(&http::HeaderMap::new()), "");
+    }
+}
