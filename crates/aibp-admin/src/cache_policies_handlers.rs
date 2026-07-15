@@ -16,3 +16,17 @@ pub async fn list_cache_policies(
 ) -> Result<Json<Vec<ResourceEntry<CachePolicy>>>, AdminError> {
     let entries = state.store.list_cache_policies().await?;
     Ok(Json(entries))
+}
+
+pub async fn get_cache_policy(
+    _auth: AdminAuth,
+    Path(id): Path<String>,
+    State(state): State<AdminState>,
+) -> Result<Json<ResourceEntry<CachePolicy>>, AdminError> {
+    let entry = state
+        .store
+        .get_cache_policy(&id)
+        .await?
+        .ok_or(AdminError::NotFound)?;
+    Ok(Json(entry))
+}
