@@ -26,3 +26,36 @@ const GUARDRAIL_FROM_A_NEWER_CP: &[u8] = br#"{
         "regex": "version\\s*:\\s*(\\d+(?:\\.\\d+)+)",
         "action": "mask",
         "replacement": "***",
+        "future_knob": "written by a newer control plane"
+    }]
+}"#;
+
+#[test]
+fn guardrail_with_an_unknown_nested_field_loads_and_still_masks() {
+    let entries = vec![RawEntry {
+        key: "/aibp/guardrails/g-1".to_string(),
+        value: GUARDRAIL_FROM_A_NEWER_CP.to_vec(),
+        revision: 1,
+    }];
+    let (snapshot, stats) = build_snapshot(&aibp_etcd::PrefixSet::single("/aibp"), &entries);
+
+    assert_eq!(stats.accepted, 1, "rejections: {:?}", stats.rejections);
+    assert_eq!(snapshot.guardrails.len(), 1);
+    assert_eq!(
+        stats.partially_compatible,
+        vec![PartialCompatEntry {
+            kind: "guardrails".into(),
+            field: "custom_patterns.[].future_knob".into(),
+            count: 1,
+        }],
+        "the row loads, and the operator is told which field was ignored"
+    );
+
+    let chain =
+        build_chain_from_snapshot(&snapshot.guardrails, None, &GuardrailEmbedderSlot::none());
+    assert_eq!(chain.len(), 1, "the loaded row must reach the chain");
+    let redacted = chain
+        .redact_input_text("tool version: 12.1 done")
+        .expect("the guardrail still masks");
+    assert_eq!(redacted.text, "tool version: *** done");
+}
