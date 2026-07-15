@@ -40,3 +40,92 @@ function chatBody(content: string) {
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
   };
 }
+
+describe("model kind dead knobs e2e", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  const upstreams: OpenAiUpstream[] = [];
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+
+    const upstream = await startOpenAiUpstream({ nonStreamBody: chatBody("served-dk") });
+    upstreams.push(upstream);
+    const pk = await seed.createProviderKey({
+      display_name: "dk-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "dk-member",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    // A STORED group row carrying dead knobs — written by an older
+    // build / directly to etcd. It must keep serving, minus the knobs.
+    await seed.createModel({
+      display_name: "dk-group",
+      routing: { strategy: "failover", targets: [{ model: "dk-member" }] },
+      retries: 3,
+      cost: { input_per_1k: 0.5, output_per_1k: 1.5 },
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${CALLER_PLAINTEXT}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "dk-group",
+            messages: [{ role: "user", content: "hi" }],
+          }),
+        });
+        await res.text();
+        return res.status === 200;
+      } catch {
+        return false;
+      }
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
+
+  test("a stored group with dead knobs keeps serving and reports them partially compatible", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // The row served during readiness — the group did NOT get dropped
+    // on load. The dead knobs surface on the status report instead.
+    const res = await fetch(`${app.metricsUrl}/status/config`);
+    expect(res.status).toBe(200);
+    const cfg = (await res.json()) as {
+      partially_compatible: Array<{ resource_kind: string; field: string; count: number }>;
+    };
+    expect(cfg.partially_compatible).toContainEqual({
+      resource_kind: "models",
+      field: "inapplicable:cost",
+      count: 1,
+    });
+    expect(cfg.partially_compatible).toContainEqual({
+      resource_kind: "models",
+      field: "inapplicable:retries",
+      count: 1,
+    });
+  });
+
+});
