@@ -60,3 +60,80 @@ const routes = [
     body: (model: string) => ({ model, input: "hi" }),
   },
   {
+    route: "rerank",
+    path: "/v1/rerank",
+    upstreamPath: "/v2/rerank",
+    model: "rerank-v3.5",
+    body: (model: string) => ({ model, query: "q", documents: ["a", "b"] }),
+  },
+] as const;
+
+const cases = forms.flatMap((form) => routes.map((r) => ({ ...r, form, label: `${r.route}, ${form}` })));
+
+describe("Cohere Provider Key upstream URLs", () => {
+  let etcdReachable = false;
+  let app: SpawnedApp | undefined;
+  const upstreams = new Map<BaseForm, OpenAiUpstream>();
+
+  const alias = (c: (typeof cases)[number]) => `cohere-${c.route}-${c.form.replace(" ", "-")}`;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    for (const form of forms) {
+      const upstream = await startOpenAiUpstream({ nonStreamBody: BODY });
+      upstreams.set(form, upstream);
+      const pk = await seed.createProviderKey({
+        display_name: `cohere-${form}`,
+        secret: "cohere-mock-key",
+        provider: "cohere",
+        adapter: "openai",
+        api_base: apiBase(form, upstream.baseUrl),
+      });
+      for (const c of cases.filter((c) => c.form === form)) {
+        await seed.createModel({
+          display_name: alias(c),
+          provider: "cohere",
+          model_name: c.model,
+          provider_key_id: pk.id,
+        });
+      }
+    }
+    // Seeded last: the key authenticating implies the whole set is live.
+    await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, { headers: auth });
+      await res.arrayBuffer();
+      return res.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    for (const u of upstreams.values()) await u.close();
+  });
+
+  test.for(cases)("$label", { timeout: 30_000 }, async (c, ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const upstream = upstreams.get(c.form)!;
+    const before = upstream.receivedRequests.length;
+    const res = await fetch(`${app.proxyUrl}${c.path}`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify(c.body(alias(c))),
+    });
+    const text = await res.text();
+    expect(res.status, `${c.label}: ${text}`).toBe(200);
+
+    const sent = upstream.receivedRequests.slice(before);
+    expect(
+      sent.map((r) => r.path),
+      `${c.label}: the upstream paths requested`,
+    ).toEqual([c.upstreamPath]);
+    expect(sent[0].headers.authorization).toBe("Bearer cohere-mock-key");
+    expect((JSON.parse(sent[0].body) as { model?: string }).model).toBe(c.model);
+  });
+});
