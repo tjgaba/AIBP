@@ -109,3 +109,237 @@ pub fn decide_cooldown(
                 return None;
             }
             Some((default_ttl, reason_for_status(*status)))
+        }
+        BridgeError::UpstreamInBand { status: None, .. }
+            if cfg.trigger_on_transport_or_default() =>
+        {
+            Some((default_ttl, "upstream_in_band_error"))
+        }
+        BridgeError::Timeout { .. } if cfg.trigger_on_timeout_or_default() => {
+            Some((default_ttl, "request_timeout"))
+        }
+        BridgeError::Transport(_) | BridgeError::StreamAborted
+            if cfg.trigger_on_transport_or_default() =>
+        {
+            Some((default_ttl, "transport_error"))
+        }
+        // A 2xx whose body the gateway could not read says nothing about
+        // the upstream's health.
+        BridgeError::UpstreamDecode(_) => None,
+        // A credential exchange that answered unreadably served nothing.
+        BridgeError::TokenExchangeDecode(_) if cfg.trigger_on_transport_or_default() => {
+            Some((default_ttl, "upstream_decode_error"))
+        }
+        // Config errors mean WE are misconfigured (missing provider, bad
+        // bridge registration). Cooling down doesn't help; let it
+        // surface and operator fixes the snapshot.
+        BridgeError::Config(_) => None,
+        _ => None,
+    }
+}
+
+/// Record a failed dispatch attempt against `model_id`: run the
+/// cooldown decision and, if it fires, mark the runtime tracker.
+/// Returns the error unchanged so call sites can keep using `?`.
+///
+/// This is the right entry point for every `.map_err` on the proxy's
+/// upstream call paths — including the early `.send().await` and
+/// body-decode failures that bypass the `!status.is_success()` branch.
+/// The audit on PR #268 (round 2) caught exactly that gap:
+/// transport / decode errors were threading through `?` without ever
+/// hitting `mark_cooldown`, so a TCP-reset against Anthropic via
+/// `/v1/messages` would leave the target healthy in routing.
+pub fn note_failure(
+    tracker: &ModelRuntimeStatusTracker,
+    model_id: &str,
+    cfg: Option<&CooldownConfig>,
+    err: BridgeError,
+) -> BridgeError {
+    if let Some((ttl, reason)) = decide_cooldown(&err, cfg) {
+        tracker.mark_cooldown(model_id, ttl, reason);
+    }
+    err
+}
+
+/// Map an HTTP status to a stable `status_reason` token surfaced on
+/// `/admin/v1/models/status`. Kept narrow and operator-friendly —
+/// callers should not synthesize their own reason strings.
+pub fn reason_for_status(status: u16) -> &'static str {
+    match status {
+        401 => "upstream_auth_failure",
+        408 => "upstream_request_timeout",
+        429 => "upstream_rate_limited",
+        500..=599 => "upstream_server_error",
+        _ => "upstream_status_failure",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn upstream(status: u16) -> BridgeError {
+        BridgeError::upstream_status(status, "boom")
+    }
+
+    /// The minimum an operator writes to turn cooldown on. Cooldown is
+    /// opt-in, so passing `None` here would make every knob assertion
+    /// below pass for the wrong reason.
+    fn enabled() -> CooldownConfig {
+        CooldownConfig {
+            enabled: Some(true),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn in_band_errors_cool_down_by_embedded_status_or_transport_gate() {
+        let in_band = |status: Option<u16>| BridgeError::UpstreamInBand {
+            status,
+            message: "m".into(),
+            parsed: None,
+            wire: aibp_gateway::UpstreamWire::Anthropic,
+        };
+        // Embedded status follows the trigger-status list: 503 is in
+        // the default list, 400 is not.
+        let (ttl, reason) =
+            decide_cooldown(&in_band(Some(503)), Some(&enabled())).expect("cooldown");
+        assert_eq!(reason, "upstream_server_error");
+        assert!(ttl > Duration::ZERO);
+        assert!(decide_cooldown(&in_band(Some(400)), Some(&enabled())).is_none());
+        // Status-less in-band errors follow the transport gate.
+        let (_, reason) = decide_cooldown(&in_band(None), Some(&enabled())).expect("cooldown");
+        assert_eq!(reason, "upstream_in_band_error");
+        let cfg = CooldownConfig {
+            trigger_on_transport: Some(false),
+            ..enabled()
+        };
+        assert!(decide_cooldown(&in_band(None), Some(&cfg)).is_none());
+    }
+
+    #[test]
+    fn default_seconds_zero_disables_cooldown_entirely() {
+        // M-2 contract: 0 = off for any error category. Previously
+        // (pre-audit fix) 0 silently re-derived as the max_seconds
+        // cap, which surprised operators who expected disable.
+        let cfg = CooldownConfig {
+            default_seconds: Some(0),
+            ..enabled()
+        };
+        assert!(decide_cooldown(&upstream(429), Some(&cfg)).is_none());
+        assert!(decide_cooldown(&upstream(503), Some(&cfg)).is_none());
+        assert!(decide_cooldown(
+            &BridgeError::Timeout {
+                cause: String::new(),
+                elapsed_ms: 1
+            },
+            Some(&cfg)
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn config_disabled_skips_cooldown() {
+        let cfg = CooldownConfig {
+            enabled: Some(false),
+            ..Default::default()
+        };
+        assert!(decide_cooldown(&upstream(429), Some(&cfg)).is_none());
+    }
+
+    #[test]
+    fn note_failure_marks_cooldown_for_transport_errors() {
+        // Round-2 audit contract: a Transport error (TCP reset, DNS
+        // failure, …) must mark cooldown when trigger_on_transport
+        // is on (default). The non-status `?` paths in messages.rs /
+        // responses.rs / audio.rs / rerank.rs all route through here.
+        let tracker = ModelRuntimeStatusTracker::new();
+        let err = BridgeError::Transport("connection refused".into());
+        let cfg = enabled();
+        let returned = note_failure(&tracker, "m-1", Some(&cfg), err);
+        // Error returned unchanged.
+        assert!(matches!(returned, BridgeError::Transport(_)));
+        // Tracker now reports cooldown for this target.
+        assert_eq!(
+            tracker.status("m-1").status,
+            crate::health::RuntimeStatus::Cooldown
+        );
+        assert_eq!(
+            tracker.status("m-1").status_reason.as_deref(),
+            Some("transport_error")
+        );
+    }
+
+    #[test]
+    fn note_failure_leaves_a_decode_error_out_of_cooldown() {
+        let tracker = ModelRuntimeStatusTracker::new();
+        let err = BridgeError::UpstreamDecode("bad json".into());
+        let cfg = enabled();
+        let _ = note_failure(&tracker, "m-1", Some(&cfg), err);
+        assert_ne!(
+            tracker.status("m-1").status,
+            crate::health::RuntimeStatus::Cooldown
+        );
+    }
+
+    #[test]
+    fn note_failure_cools_down_on_an_unreadable_token_exchange() {
+        let tracker = ModelRuntimeStatusTracker::new();
+        let err = BridgeError::TokenExchangeDecode("bad token json".into());
+        let _ = note_failure(&tracker, "m-1", Some(&enabled()), err);
+        assert_eq!(
+            tracker.status("m-1").status,
+            crate::health::RuntimeStatus::Cooldown
+        );
+        assert_eq!(
+            tracker.status("m-1").status_reason.as_deref(),
+            Some("upstream_decode_error")
+        );
+    }
+
+    #[test]
+    fn note_failure_no_op_when_cooldown_disabled() {
+        let tracker = ModelRuntimeStatusTracker::new();
+        let cfg = CooldownConfig {
+            enabled: Some(false),
+            ..Default::default()
+        };
+        let err = BridgeError::Transport("nope".into());
+        let _ = note_failure(&tracker, "m-1", Some(&cfg), err);
+        assert_eq!(
+            tracker.status("m-1").status,
+            crate::health::RuntimeStatus::Healthy
+        );
+    }
+
+    #[test]
+    fn note_failure_no_op_when_no_cooldown_config() {
+        // AIBP-Cloud#1499: `None` — the shape every model gets when the
+        // operator never enabled cooldown — takes nothing out of
+        // rotation. This is the same guard as the test above, on the
+        // input the control plane actually projects.
+        let tracker = ModelRuntimeStatusTracker::new();
+        let err = BridgeError::upstream_status(503, "boom");
+        let _ = note_failure(&tracker, "m-1", None, err);
+        assert_eq!(
+            tracker.status("m-1").status,
+            crate::health::RuntimeStatus::Healthy
+        );
+    }
+
+    #[test]
+    fn honor_retry_after_clamps_to_max_seconds() {
+        let cfg = CooldownConfig {
+            max_seconds: Some(60),
+            ..enabled()
+        };
+        let err = BridgeError::upstream_status_with_retry_after(
+            429,
+            "rl",
+            Some(Duration::from_secs(100_000)),
+        );
+        let (ttl, _) = decide_cooldown(&err, Some(&cfg)).unwrap();
+        assert_eq!(ttl, Duration::from_secs(60));
+    }
+}

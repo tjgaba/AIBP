@@ -133,3 +133,349 @@ impl GuardrailAuditLog {
             .or_insert_with(|| GuardrailEnforcedHit {
                 guardrail_name: guardrail_name.to_owned(),
                 hook: hook.to_owned(),
+                action: action.to_owned(),
+                error_type: error_type.to_owned(),
+                ..Default::default()
+            });
+        for (detector, n) in counts {
+            let slot = entry.counts.entry(detector.clone()).or_insert(0);
+            *slot = slot.saturating_add(*n);
+        }
+        entry.duration_us = entry
+            .duration_us
+            .saturating_add(elapsed.as_micros().min(u32::MAX as u128) as u32);
+    }
+
+    /// Record one similarity-screening summary. Repeat calls for the same
+    /// `(guardrail_name, hook, direction)` — a `/mcp` tool result scanned
+    /// leaf by leaf, a response checked once from cache and once from the
+    /// upstream — keep the value CLOSEST to changing the verdict, which is
+    /// the maximum on `deny` and the minimum on `allow`. Keeping the last
+    /// one instead would make the reported number depend on scan order.
+    ///
+    /// A poisoned lock is swallowed for the same reason as [`Self::record`].
+    pub fn record_score(&self, score: GuardrailScore) {
+        let Ok(mut scores) = self.scores.lock() else {
+            return;
+        };
+        let key = (
+            score.guardrail_name.clone(),
+            hook_key(&score.hook),
+            direction_key(&score.direction),
+        );
+        match scores.entry(key) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(score);
+            }
+            std::collections::btree_map::Entry::Occupied(mut slot) => {
+                let keep = if score.direction == DIRECTION_ALLOW {
+                    score.score < slot.get().score
+                } else {
+                    score.score > slot.get().score
+                };
+                if keep {
+                    slot.insert(score);
+                }
+            }
+        }
+    }
+
+    /// Record that a guardrail was bypassed instead of enforced, under
+    /// the kind's bounded failure tag (`lakera_timeout`,
+    /// `unscannable_body`, `output_buffer_exceeded`, …).
+    ///
+    /// First one sticks, matching the chain folds and `chat.rs`: the
+    /// policy that failed FIRST is the one that explains the request, and
+    /// a later bypass on the same request is the same outage seen again.
+    ///
+    /// The tag is clamped by [`bounded_failure_tag`] on the way in. Every
+    /// producer already passes a constant, but the type cannot say so —
+    /// a decorator forwards whatever reason its inner guardrail's
+    /// `Bypass` carried — and this value lands on a wire field the
+    /// control plane stores as `varchar(64)`.
+    ///
+    /// A poisoned lock is swallowed for the same reason as
+    /// [`Self::record`].
+    pub fn record_bypass(&self, reason: &str) {
+        let Ok(mut bypass) = self.bypass.lock() else {
+            return;
+        };
+        if bypass.is_none() {
+            *bypass = Some(crate::bounded_failure_tag(reason));
+        }
+    }
+
+    /// The request's bypass tag, or `None` when nothing was bypassed.
+    /// Non-destructive, for the same reason as [`Self::snapshot`].
+    pub fn bypass_reason(&self) -> Option<String> {
+        self.bypass.lock().ok().and_then(|b| b.clone())
+    }
+
+    /// Snapshot the similarity scores recorded so far, in
+    /// `(name, hook, direction)` order. Non-destructive, for the same
+    /// reason as [`Self::snapshot`].
+    pub fn score_snapshot(&self) -> Vec<GuardrailScore> {
+        self.scores
+            .lock()
+            .map(|scores| scores.values().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Snapshot the hits recorded so far, in
+    /// `(name, hook, action, error_type)` order.
+    ///
+    /// Non-destructive on purpose: a handler that emits more than one
+    /// usage event per request (a per-attempt event plus the terminal
+    /// one) must not have the first read silently empty the log for the
+    /// second.
+    pub fn snapshot(&self) -> Vec<GuardrailEnforcedHit> {
+        self.hits
+            .lock()
+            .map(|hits| hits.values().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// `allow` refuses BELOW its threshold, so its coalescing keeps the
+/// minimum; every other direction keeps the maximum.
+const DIRECTION_ALLOW: &str = "allow";
+
+/// Intern the hook into the `&'static str` the key needs. An unrecognised
+/// value keys as `"other"` rather than being dropped: losing an entry is a
+/// worse failure than an odd key, and the entry still carries the string it
+/// was recorded with.
+fn hook_key(hook: &str) -> &'static str {
+    match hook {
+        "input" => "input",
+        "output" => "output",
+        _ => "other",
+    }
+}
+
+fn direction_key(direction: &str) -> &'static str {
+    match direction {
+        "deny" => "deny",
+        DIRECTION_ALLOW => "allow",
+        _ => "other",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counts(pairs: &[(&str, u32)]) -> BTreeMap<String, u32> {
+        pairs.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect()
+    }
+
+    #[test]
+    fn repeated_masks_by_the_same_guardrail_coalesce_into_one_entry() {
+        let log = GuardrailAuditLog::new();
+        log.record(
+            "pii-guard",
+            "output",
+            "masked",
+            None,
+            Duration::from_micros(40),
+            &counts(&[("email", 2)]),
+        );
+        log.record(
+            "pii-guard",
+            "output",
+            "masked",
+            None,
+            Duration::from_micros(60),
+            &counts(&[("email", 1), ("phone", 3)]),
+        );
+
+        let hits = log.snapshot();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].guardrail_name, "pii-guard");
+        assert_eq!(hits[0].hook, "output");
+        assert_eq!(hits[0].action, "masked");
+        assert_eq!(hits[0].counts, counts(&[("email", 3), ("phone", 3)]));
+        assert_eq!(hits[0].duration_us, 100);
+    }
+
+    #[test]
+    fn hook_and_action_split_entries_apart() {
+        let log = GuardrailAuditLog::new();
+        let none = BTreeMap::new();
+        log.record(
+            "g",
+            "input",
+            "masked",
+            None,
+            Duration::ZERO,
+            &counts(&[("ip", 1)]),
+        );
+        log.record(
+            "g",
+            "output",
+            "masked",
+            None,
+            Duration::ZERO,
+            &counts(&[("ip", 1)]),
+        );
+        log.record("g", "output", "blocked", None, Duration::ZERO, &none);
+        log.record(
+            "other",
+            "input",
+            "masked",
+            None,
+            Duration::ZERO,
+            &counts(&[("ip", 1)]),
+        );
+
+        let hits = log.snapshot();
+        assert_eq!(hits.len(), 4);
+        // BTreeMap order: ("g","input","masked"), ("g","output","blocked"),
+        // ("g","output","masked"), ("other","input","masked").
+        assert_eq!(
+            hits.iter()
+                .map(|h| (
+                    h.guardrail_name.as_str(),
+                    h.hook.as_str(),
+                    h.action.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("g", "input", "masked"),
+                ("g", "output", "blocked"),
+                ("g", "output", "masked"),
+                ("other", "input", "masked"),
+            ]
+        );
+    }
+
+    fn score(direction: &str, value: f32, index: u32) -> GuardrailScore {
+        GuardrailScore {
+            guardrail_name: "sem".into(),
+            hook: "input".into(),
+            direction: direction.into(),
+            score: value,
+            threshold: 0.75,
+            matched: value >= 0.75,
+            top_example_index: index,
+            embedding_model: "embed-1".into(),
+        }
+    }
+
+    #[test]
+    fn repeated_deny_scores_keep_the_highest_and_its_example() {
+        // The `/mcp` path scans a tool result leaf by leaf, so one hook can
+        // score many times. Keeping the last would make the reported number
+        // depend on scan order and routinely under-report the closest call.
+        let log = GuardrailAuditLog::new();
+        log.record_score(score("deny", 0.41, 0));
+        log.record_score(score("deny", 0.68, 3));
+        log.record_score(score("deny", 0.52, 1));
+
+        let scores = log.score_snapshot();
+        assert_eq!(scores.len(), 1);
+        assert_eq!(scores[0].score, 0.68);
+        assert_eq!(
+            scores[0].top_example_index, 3,
+            "the index must travel with the score it belongs to"
+        );
+    }
+
+    #[test]
+    fn repeated_allow_scores_keep_the_lowest() {
+        // `allow` refuses BELOW its threshold, so its closest call is the
+        // minimum. Folding both directions with `max` would report the
+        // safest text and hide the one that nearly failed.
+        let log = GuardrailAuditLog::new();
+        log.record_score(score("allow", 0.90, 0));
+        log.record_score(score("allow", 0.33, 2));
+        log.record_score(score("allow", 0.71, 1));
+
+        let scores = log.score_snapshot();
+        assert_eq!(scores.len(), 1);
+        assert_eq!(scores[0].score, 0.33);
+        assert_eq!(scores[0].top_example_index, 2);
+    }
+
+    #[test]
+    fn hook_and_direction_split_score_entries_apart() {
+        let log = GuardrailAuditLog::new();
+        log.record_score(score("deny", 0.4, 0));
+        log.record_score(score("allow", 0.4, 0));
+        let mut output = score("deny", 0.9, 0);
+        output.hook = "output".into();
+        log.record_score(output);
+        let mut other_row = score("deny", 0.4, 0);
+        other_row.guardrail_name = "sem-2".into();
+        log.record_score(other_row);
+
+        let scores = log.score_snapshot();
+        assert_eq!(
+            scores
+                .iter()
+                .map(|s| (
+                    s.guardrail_name.as_str(),
+                    s.hook.as_str(),
+                    s.direction.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                ("sem", "input", "allow"),
+                ("sem", "input", "deny"),
+                ("sem", "output", "deny"),
+                ("sem-2", "input", "deny"),
+            ]
+        );
+    }
+
+    #[test]
+    fn score_snapshot_does_not_drain() {
+        let log = GuardrailAuditLog::new();
+        log.record_score(score("deny", 0.4, 0));
+        assert_eq!(log.score_snapshot().len(), 1);
+        assert_eq!(log.score_snapshot().len(), 1);
+    }
+
+    #[test]
+    fn snapshot_does_not_drain() {
+        let log = GuardrailAuditLog::new();
+        log.record(
+            "g",
+            "input",
+            "blocked",
+            None,
+            Duration::ZERO,
+            &BTreeMap::new(),
+        );
+        assert_eq!(log.snapshot().len(), 1);
+        assert_eq!(log.snapshot().len(), 1);
+    }
+
+    /// First-wins, matching the chain folds and `chat.rs`: a later bypass
+    /// on the same request is the same outage seen again, and the policy
+    /// that failed FIRST is the one that explains why the request went
+    /// upstream unscreened.
+    #[test]
+    fn the_first_bypass_wins_and_reading_does_not_drain() {
+        let log = GuardrailAuditLog::new();
+        assert_eq!(log.bypass_reason(), None);
+        log.record_bypass("lakera_timeout");
+        log.record_bypass("bedrock_5xx");
+        assert_eq!(log.bypass_reason().as_deref(), Some("lakera_timeout"));
+        assert_eq!(log.bypass_reason().as_deref(), Some("lakera_timeout"));
+    }
+
+    /// The tag lands on a wire field the control plane stores as
+    /// `varchar(64)` and on an unsanitized metric label. Every producer
+    /// passes a constant, but the parameter is a `String` — a decorator can
+    /// forward whatever reason its inner guardrail carried.
+    #[test]
+    fn a_bypass_tag_is_clamped_to_what_the_wire_field_can_hold() {
+        let log = GuardrailAuditLog::new();
+        log.record_bypass("Lakera Timeout!! <script>");
+        assert_eq!(log.bypass_reason().as_deref(), Some("lakeratimeoutscript"));
+
+        let long = GuardrailAuditLog::new();
+        long.record_bypass(&"a".repeat(200));
+        assert_eq!(long.bypass_reason().map(|r| r.len()), Some(64));
+    }
+}
