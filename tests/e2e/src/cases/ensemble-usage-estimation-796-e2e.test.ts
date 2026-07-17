@@ -91,3 +91,224 @@ describe("ensemble usage estimation e2e (api7/aibp#796): every panel + judge sub
     });
     judgeStUp = await startOpenAiUpstream({
       streamEvents: JUDGE_STREAM_NO_USAGE,
+    });
+
+    app = await spawnApp({
+      extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: MOCK_AK_ID,
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: MOCK_AK_SECRET,
+      },
+    });
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    await seed.createObservabilityExporter({
+      name: "ens-est-sls-meta",
+      enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: SLS_PROJECT,
+      logstore: META_LOGSTORE,
+      credential_ref: CREDENTIAL_REF,
+      content_mode: "metadata_only",
+    });
+
+    // Direct sub-call models. All upstream model names are non-OpenAI on
+    // purpose so the estimator falls back to cl100k_base.
+    const seedModel = async (display: string, upstream: OpenAiUpstream) => {
+      const pk = await seed!.createProviderKey({
+        display_name: `${display}-pk`,
+        secret: "sk-mock",
+        api_base: `${upstream.baseUrl}/v1`,
+      });
+      await seed!.createModel({
+        display_name: display,
+        provider: "openai",
+        model_name: "relay-compat-x",
+        provider_key_id: pk.id,
+      });
+    };
+    await seedModel("est-ens-member-1", memberAUp);
+    await seedModel("est-ens-member-2", memberBUp);
+    await seedModel("est-ens-judge-ns", judgeNsUp);
+    await seedModel("est-ens-judge-st", judgeStUp);
+
+    // Two ensembles sharing the same panel; one judged non-streaming, one
+    // judged streaming — the two sub-call emit families #796 wires.
+    await seed.createModel({
+      display_name: "est-ens-nonstream",
+      ensemble: {
+        panel: [{ model: "est-ens-member-1" }, { model: "est-ens-member-2" }],
+        judge: { model: "est-ens-judge-ns" },
+        min_responses: 2,
+      },
+    });
+    await seed.createModel({
+      display_name: "est-ens-stream",
+      ensemble: {
+        panel: [{ model: "est-ens-member-1" }, { model: "est-ens-member-2" }],
+        judge: { model: "est-ens-judge-st" },
+        min_responses: 2,
+      },
+    });
+
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [
+        "est-ens-nonstream",
+        "est-ens-stream",
+        "est-ens-member-1",
+        "est-ens-member-2",
+        "est-ens-judge-ns",
+        "est-ens-judge-st",
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await sls?.close();
+    await memberAUp?.close();
+    await memberBUp?.close();
+    await judgeNsUp?.close();
+    await judgeStUp?.close();
+  });
+
+  function openai(): OpenAI {
+    return new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app!.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+  }
+
+  /** Decode only the SLS PutLogs bodies appended at/after `startIndex`, so a
+   * per-call assertion sees that call's sub-call records rather than the
+   * shared logstore's whole history. */
+  function decodedSince(startIndex: number): string {
+    return sls!.requests
+      .slice(startIndex)
+      .filter((r) => r.logstore === META_LOGSTORE && r.rawSize > 0 && r.body.length > 0)
+      .map((r) => lz4DecompressBlock(r.body, r.rawSize).toString("utf8"))
+      .join(" ");
+  }
+
+  /** Split the decoded metadata into per-record chunks on the `schema_version`
+   * anchor (SinkRecord serializes it once per record, ahead of the flattened
+   * usage fields), so each chunk holds exactly one sub-call event. */
+  function records(text: string): string[] {
+    return text.split("schema_version").slice(1);
+  }
+
+  /** True when some record for `attemptModel` ALSO carries `usage_estimated`
+   * (serialized only when the record was flagged). Checked per-record so an
+   * already-flagged judge (via #794) cannot stand in for an unflagged panel
+   * member — the exact gap #796 closes. */
+  function subcallFlagged(text: string, attemptModel: string): boolean {
+    return records(text).some(
+      (r) => r.includes(attemptModel) && r.includes("usage_estimated"),
+    );
+  }
+
+  /** Poll until every named sub-call has its own flagged record among the
+   * events appended after `mark`. Pre-fix the non-streaming sub-calls carry
+   * no flag at all, and the streaming panel members carry none (only the
+   * #794 judge is flagged), so this fails until #796 wires them. */
+  async function waitEnsembleFlagged(mark: number, attemptModels: string[]): Promise<void> {
+    const deadline = Date.now() + 15_000;
+    let text = "";
+    while (Date.now() < deadline) {
+      text = decodedSince(mark);
+      if (attemptModels.every((m) => subcallFlagged(text, m))) return;
+      await sleep(100);
+    }
+    const flagged = attemptModels.filter((m) => subcallFlagged(text, m));
+    throw new Error(
+      `ensemble sub-calls not all flagged within 15s: flagged [${flagged.join(",")}] ` +
+        `of [${attemptModels.join(",")}]`,
+    );
+  }
+
+  test("non-streaming ensemble: panel members + judge all estimated and flagged", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const client = openai();
+    await waitConfigPropagation(async () => {
+      try {
+        await client.chat.completions.create({
+          model: "est-ens-nonstream",
+          messages: [{ role: "user", content: "hi" }],
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    });
+
+    const mark = sls!.requests.length;
+    const resp = await client.chat.completions.create({
+      model: "est-ens-nonstream",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    // The client-facing answer is the judge's synthesis; the aggregate usage
+    // stays zero (no upstream reported any, and the gateway never fabricates
+    // client-visible usage — estimation feeds telemetry only).
+    expect(resp.choices[0]?.message?.content).toBe("Final synthesized answer");
+    expect(resp.usage?.prompt_tokens ?? 0).toBe(0);
+    expect(resp.usage?.completion_tokens ?? 0).toBe(0);
+
+    await waitEnsembleFlagged(mark, [
+      "est-ens-member-1",
+      "est-ens-member-2",
+      "est-ens-judge-ns",
+    ]);
+  }, 60_000);
+
+  test("streaming ensemble: buffered panel members estimated alongside the streamed judge", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const client = openai();
+    await waitConfigPropagation(async () => {
+      try {
+        const probe = await client.chat.completions.create({
+          model: "est-ens-stream",
+          messages: [{ role: "user", content: "hi" }],
+          stream: true,
+        });
+        for await (const _ of probe) {
+          /* drain */
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    });
+
+    const mark = sls!.requests.length;
+    const stream = await client.chat.completions.create({
+      model: "est-ens-stream",
+      messages: [{ role: "user", content: "hi" }],
+      stream: true,
+    });
+    let content = "";
+    for await (const chunk of stream) {
+      content += chunk.choices[0]?.delta?.content ?? "";
+      // Estimation must never fabricate a usage chunk on the client stream.
+      expect(chunk.usage ?? null).toBeNull();
+    }
+    // The streamed answer is the judge's synthesis, restamped with the
+    // ensemble model name.
+    expect(content).toBe("Hello world");
+
+    // Panel members (buffered, emitted on stream drop) are the #796 lockstep
+    // extension; the judge was already flagged by #794. All three flagged.
+    await waitEnsembleFlagged(mark, [
+      "est-ens-member-1",
+      "est-ens-member-2",
+      "est-ens-judge-st",
+    ]);
+  }, 60_000);
+});
