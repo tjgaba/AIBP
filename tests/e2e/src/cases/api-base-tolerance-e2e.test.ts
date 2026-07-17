@@ -57,3 +57,182 @@ describe("api_base tolerance e2e: endpoint suffix is stripped before dispatch", 
     seed = new SeedClient(etcd, app.etcdPrefix);
 
     await seed.createApiKey({
+      key_hash: OPENAI_CALLER_KEY_HASH,
+      allowed_models: ["openai-suffix-tolerance"],
+    });
+    await seed.createApiKey({
+      key_hash: ANTHROPIC_CALLER_KEY_HASH,
+      allowed_models: ["anthropic-suffix-tolerance"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
+
+  test("OpenAI bridge strips a `/chat/completions` suffix from api_base", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return;
+    }
+
+    // The mock returns 200 on every path, so a regression that
+    // forgot to strip would still produce 200. Path assertion below
+    // pins what we actually care about: the upstream URL the bridge
+    // constructed.
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-api-base-openai",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "tolerance ok" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      },
+    });
+    upstreams.push(upstream);
+
+    // Operator pastes the full upstream URL into api_base. Without
+    // suffix stripping, the bridge would dispatch to
+    //   `${baseUrl}/chat/completions/chat/completions`
+    // and `upstream.receivedRequests[*].path` would echo that.
+    const pk = await seed.createProviderKey({
+      display_name: "openai-suffix-tolerance-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/chat/completions`,
+    });
+    await seed.createModel({
+      display_name: "openai-suffix-tolerance",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const res = await fetch(`${app?.proxyUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${OPENAI_CALLER_PLAINTEXT}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "openai-suffix-tolerance",
+            messages: [{ role: "user", content: "ready" }],
+          }),
+        });
+        await res.text();
+        return res.status === 200;
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${OPENAI_CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "openai-suffix-tolerance",
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+
+    // The exactly-one new upstream request landed at the canonical
+    // endpoint path. A regression that doubled the suffix would record
+    // `/chat/completions/chat/completions` instead.
+    const newRequests = upstream.receivedRequests.slice(baseline);
+    expect(newRequests).toHaveLength(1);
+    expect(newRequests[0]?.path).toBe("/chat/completions");
+  });
+
+  test("Anthropic bridge strips a `/v1/messages` suffix from api_base", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return;
+    }
+
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "msg_api_base_anthropic",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "anthropic tolerance ok" }],
+        model: "claude-3-5-haiku-20241022",
+        stop_reason: "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      },
+    });
+    upstreams.push(upstream);
+
+    // Operator pastes the full Anthropic upstream URL. Without the
+    // strip, the bridge would dispatch to
+    //   `${baseUrl}/v1/messages/v1/messages`.
+    const pk = await seed.createProviderKey({
+      display_name: "anthropic-suffix-tolerance-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      api_base: `${upstream.baseUrl}/v1/messages`,
+    });
+    await seed.createModel({
+      display_name: "anthropic-suffix-tolerance",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const res = await fetch(`${app?.proxyUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${ANTHROPIC_CALLER_PLAINTEXT}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "anthropic-suffix-tolerance",
+            messages: [{ role: "user", content: "ready" }],
+          }),
+        });
+        await res.text();
+        return res.status === 200;
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${ANTHROPIC_CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "anthropic-suffix-tolerance",
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+
+    const newRequests = upstream.receivedRequests.slice(baseline);
+    expect(newRequests).toHaveLength(1);
+    expect(newRequests[0]?.path).toBe("/v1/messages");
+  });
+});
