@@ -17,3 +17,19 @@ pub async fn list_mcp_servers(
     _auth: AdminAuth,
     State(state): State<AdminState>,
 ) -> Result<Json<Vec<ResourceEntry<McpServer>>>, AdminError> {
+    let entries = state.store.list_mcp_servers().await?;
+    Ok(Json(entries))
+}
+
+pub async fn get_mcp_server(
+    _auth: AdminAuth,
+    Path(id): Path<String>,
+    State(state): State<AdminState>,
+) -> Result<Json<ResourceEntry<McpServer>>, AdminError> {
+    let entry = state
+        .store
+        .get_mcp_server(&id)
+        .await?
+        .ok_or(AdminError::NotFound)?;
+    Ok(Json(entry))
+}
