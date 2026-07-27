@@ -91,3 +91,5 @@ gh_read rate_limit --jq '.resources.core | "API rate limit: \(.remaining)/\(.lim
 package_of() { echo "orgs/${1%%/*}/packages/container/${1#*/}"; }
 
 # id, digest, created_at, comma-joined tags
+list_versions() {
+  gh_read --paginate "$(package_of "$1")/versions?per_page=100" \

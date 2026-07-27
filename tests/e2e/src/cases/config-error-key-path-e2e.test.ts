@@ -29,3 +29,4 @@ async function boot(
     await writeFile(
       cfgPath,
       yamlStringify({
+        etcd: { endpoints: ["http://127.0.0.1:1"], prefix: "/aibp" },
