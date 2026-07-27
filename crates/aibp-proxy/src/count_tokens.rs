@@ -413,3 +413,4 @@ async fn screen_input(
     // Mask-action rules rewrite the body that is about to be forwarded.
     // Merged, not discarded: `/v1/messages` merges the same pass into the
     // counts its event reports (#932), and the two routes screen the same
+    // body with the same chain — a mask this side under-reported would

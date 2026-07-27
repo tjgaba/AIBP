@@ -18,3 +18,4 @@
 #         -v aibp-mtls:/var/lib/aibp \
 #         ghcr.io/api7/aibp:dev
 # The volume preserves the materialized mTLS bundle and gateway identity across
+# container restarts.

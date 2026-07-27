@@ -445,3 +445,4 @@ describe("passthrough guardrail scan coverage", () => {
     await seed.createApiKey({
       key_hash: ERROR_STREAM_CALLER_HASH,
       allowed_models: [],
+      allowed_routes: ["pt-scan-delayed-sse-502"],
