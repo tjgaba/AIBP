@@ -192,3 +192,7 @@ pub struct RoutingTarget {
     /// orders targets within each tier; a lower tier is only tried when
     /// every higher-tier target failed or is unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
+    /// Tags for tag/metadata-conditional routing. When a request carries
+    /// routing tags, only targets whose tags intersect the request's are
+    /// eligible; a target tagged `"default"` is the fallback used when nothing
