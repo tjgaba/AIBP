@@ -124,3 +124,7 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
     let cfg: StatusConfig | undefined;
     await waitConfigPropagation(async () => {
       cfg = await getStatusConfig(app!);
+      return (cfg.applied?.resource_counts.api_keys ?? 0) >= 1;
+    });
+
+    // The credential WORKS — the user journey the strict reader broke:

@@ -20,3 +20,6 @@ pub async fn list_passthrough_routes(
     Ok(Json(entries))
 }
 
+pub async fn get_passthrough_route(
+    _auth: AdminAuth,
+    Path(id): Path<String>,

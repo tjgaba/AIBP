@@ -88,3 +88,7 @@ describe("images generations e2e: /v1/images/generations verbatim forward + mode
   test("OpenAI-shape images.generations: caller body verbatim + model translated, response byte-for-byte", async (ctx) => {
     if (!etcdReachable || !app || !upstream) {
       ctx.skip();
+      return;
+    }
+
+    const headers = {
