@@ -291,3 +291,7 @@ pub static METRIC_DEFINITIONS: &[MetricDefinition] = &[
         USAGE,
         extra = CALLER_NAMES
     ),
+    metric!(M_LLM_REQUESTS_TOTAL, REQUEST, extra = CALLER_NAMES),
+    metric!(
+        M_LLM_REQUEST_DURATION,
+        REQUEST_DURATION,

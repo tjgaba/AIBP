@@ -242,3 +242,7 @@ impl OpenApiBridge {
         Ok(forwarded.iter().fold(request, |req, (name, value)| {
             req.header(name.clone(), value.clone())
         }))
+    }
+
+    fn oauth_config(&self) -> OAuthClientConfig {
+        let server = self.server();
