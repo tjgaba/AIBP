@@ -270,3 +270,6 @@ describe("cooldown contract (M1) — 429 cools down even when retry_on_429=false
     // mark the target for backoff.
     await seed.createModel({
       display_name: "m1-router",
+      routing: {
+        strategy: "failover",
+        targets: [{ model: "m1-429-model" }, { model: "m1-stable-model" }],
