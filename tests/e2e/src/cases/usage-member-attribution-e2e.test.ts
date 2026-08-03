@@ -113,3 +113,6 @@ describe("usage member attribution e2e: a usage row names the org member (#1389)
     sls = await startMockSls();
     idp = await startMockIdp();
     upstream = await startOpenAiUpstream();
+    throttled = await startOpenAiUpstream({
+      status: 429,
+      errorBody: { error: { message: "slow down", type: "rate_limit_error" } },

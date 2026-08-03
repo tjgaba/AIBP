@@ -53,3 +53,6 @@ const MSG_STREAM = [
     choices: [],
     usage: {
       prompt_tokens: PROMPT_TOKENS,
+      completion_tokens: COMPLETION_TOKENS,
+      total_tokens: PROMPT_TOKENS + COMPLETION_TOKENS,
+    },

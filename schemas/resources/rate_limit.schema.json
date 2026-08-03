@@ -37,3 +37,6 @@
         "integer",
         "null"
       ]
+    },
+    "rps": {
+      "description": "Requests per 1-second window. There is no per-second token limit field.",

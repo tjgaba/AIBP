@@ -40,3 +40,7 @@ const EXPECTED_COMPLETION_TOKENS = 3;
 const EXPECTED_TOTAL_TOKENS = 8;
 
 describe("token usage e2e: upstream usage block reaches client byte-for-byte", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
