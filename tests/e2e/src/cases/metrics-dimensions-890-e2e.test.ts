@@ -81,3 +81,5 @@ describe("metrics dimensions #890 e2e", () => {
       provider_key_id: stPk.id,
     });
 
+    const errPk = await seed.createProviderKey({
+      display_name: `${PK_NAME}-error`,
