@@ -53,3 +53,7 @@ describe("Gemini OpenAI-compatible /v1/embeddings", () => {
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    // Consumed in test order: single input first, then batch.
+    upstream = await startOpenAiUpstream({
+      scriptedResponses: [{ nonStreamBody: SINGLE_RESPONSE }, { nonStreamBody: BATCH_RESPONSE }],
+    });
