@@ -34,3 +34,6 @@ pub struct ModelStatusView {
 }
 
 pub async fn get_models_status(
+    _auth: AdminAuth,
+    State(state): State<AdminState>,
+) -> Result<Json<Vec<ModelStatusView>>, AdminError> {
