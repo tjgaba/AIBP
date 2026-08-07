@@ -51,3 +51,5 @@ describe("etcdEndpoint", () => {
     });
     expect(offenders.map((f) => f.slice(srcDir.length + 1))).toEqual([]);
   });
+
+  // Restore the individual keys rather than reassigning process.env:
