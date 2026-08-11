@@ -295,3 +295,6 @@ where
 /// `RequestBuilder::header` — which APPENDS — is what keeps a slot both
 /// sides name single-valued on the wire.
 fn build_request_headers(
+    api_key_str: &str,
+    api_version: &'static str,
+    request_id: &str,

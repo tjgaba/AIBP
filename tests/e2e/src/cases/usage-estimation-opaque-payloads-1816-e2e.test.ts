@@ -80,3 +80,4 @@ describe("usage estimation (AIBP-Cloud#1816): images and opaque payloads are not
     if (!etcdReachable) return;
 
     sls = await startMockSls();
+    responsesUpstream = await startOpenAiUpstream({ streamEvents: RESPONSES_STREAM_NO_USAGE });

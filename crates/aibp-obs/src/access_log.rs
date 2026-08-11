@@ -237,3 +237,5 @@ pub struct CacheAccessLog<'a> {
     /// on every non-hit status.
     pub hit_layer: Option<&'a str>,
 }
+
+/// Why a request addressed to a semantic router was not served by a
