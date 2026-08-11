@@ -114,3 +114,6 @@ impl Shared {
         self.wake.notify_one();
     }
 
+    /// Nothing queued and nothing in flight.
+    fn drained(&self) -> bool {
+        self.queue.is_empty() && !self.writing.load(Ordering::Acquire)

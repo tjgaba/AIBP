@@ -136,3 +136,6 @@ describe("failed-request upstream attribution #1325 e2e", () => {
     await seed.createApiKey({
       key_hash: CALLER_KEY_HASH,
       allowed_models: [
+        OK_MODEL,
+        FAIL_MODEL,
+        FAIL2_MODEL,

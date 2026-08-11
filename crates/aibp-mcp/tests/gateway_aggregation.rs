@@ -218,3 +218,5 @@ async fn skips_failing_upstream_keeping_the_rest() {
     ]);
     let gw_addr = spawn_gateway(gateway).await;
     let client = ()
+        .serve(StreamableHttpClientTransport::from_uri(format!(
+            "http://{gw_addr}/mcp"

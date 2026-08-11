@@ -100,3 +100,4 @@ describe("tools cross-provider e2e: OpenAI tools → Anthropic upstream tool_use
       api_base: upstream.baseUrl,
     });
     await seed.createModel({
+      display_name: "tools-xprov",
