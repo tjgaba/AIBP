@@ -260,3 +260,4 @@ impl ModelCaller for ProxyModelCaller<'_> {
             model.upstream_model().unwrap_or(target),
             &response.usage,
             &crate::chat::estimation_output_text(&response),
+        );

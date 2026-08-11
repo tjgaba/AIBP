@@ -1570,3 +1570,6 @@ async fn responses_to_target(
                     upstream_ttft_ms = crate::attempt::measured_ms(attempt_started.elapsed());
                     crate::attribution::note_upstream_first_frame();
                 }
+                let end = counted_upto + crate::redact::last_frame_end(&buf[counted_upto..]);
+                held_content.hold(
+                    crate::held_content::responses_sse_held_frames(
