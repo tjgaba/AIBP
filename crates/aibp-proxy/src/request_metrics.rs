@@ -232,3 +232,6 @@ fn is_ensemble(snap: &AibpSnapshot, requested_model: &str) -> bool {
 /// and 100% for `unknown` (AIBP-Cloud#1325).
 ///
 /// Names the LAST target the request selected. Under retry / fallback that
+/// is the attempt whose error the caller was actually served, which is the
+/// same attempt the access log's routing telemetry ends on.
+///

@@ -51,3 +51,4 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 const TOTAL_REQUESTS = 80;
+const CONCURRENCY = 8;
