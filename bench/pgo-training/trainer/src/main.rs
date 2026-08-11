@@ -134,3 +134,6 @@ const SHAPES: &[Shape] = &[
         ),
         anthropic_headers: true,
     },
+    Shape {
+        name: "native-messages-stream",
+        path: "/v1/messages",
