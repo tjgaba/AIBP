@@ -44,3 +44,45 @@
       "minLength": 1,
       "type": "string"
     },
+    "identity_claim": {
+      "default": "sub",
+      "description": "Claim whose value selects the API key to act as: the request is bound to the key whose `jwt_subject` equals this claim's value. Dots traverse nested objects (e.g. `\"resource_access.account\"`). Defaults to `sub`.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "issuer": {
+      "description": "Expected `iss` claim, compared byte-for-byte against the token's issuer. A JWT carrying this issuer is verified against this provider and no other. Required unless `hmac_secret` is set; when a shared-secret provider omits it, the token's `iss` claim is not consulted at all.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "jwks_uri": {
+      "description": "JWKS endpoint URL the signing keys are fetched from. When omitted, the endpoint is resolved once from the issuer's OIDC discovery document (`<issuer>/.well-known/openid-configuration`) and cached. Must be absent when `hmac_secret` is set — a shared-secret provider fetches no keys.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "leeway_secs": {
+      "description": "Clock-skew allowance in seconds applied to time-based claims (`exp`, `nbf`). Defaults to 0.",
+      "format": "uint64",
+      "maximum": 300.0,
+      "minimum": 0.0,
+      "type": "integer"
+    },
+    "name": {
+      "description": "Human-readable provider name, unique within the environment (e.g. `\"corp-keycloak\"`).",
+      "minLength": 1,
+      "type": "string"
+    },
+    "required_scopes": {
+      "description": "Scopes that must all be present in the token's `scope` claim (a space-delimited string or an array of strings). An empty list requires nothing.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "OidcProvider",
+  "type": "object"
+}
