@@ -85,3 +85,7 @@ pub(crate) fn flac_duration_seconds(audio: &[u8]) -> Option<f64> {
             (min_block == max_block && min_block >= 16).then_some(u64::from(min_block));
         last_frame_end_sample(audio, fixed_block, max_frame)?
     };
+    let seconds = total as f64 / f64::from(sample_rate);
+    // The position comes off a caller-written frame header, so a forged one
+    // can claim any length. No real stream spends under a byte per second
+    // of audio; anything that would is not measured at all.
