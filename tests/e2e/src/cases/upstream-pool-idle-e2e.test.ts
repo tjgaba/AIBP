@@ -71,3 +71,114 @@ async function startCountingUpstream(): Promise<CountingUpstream> {
     connections: () => connections,
     close: () =>
       new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
+  };
+}
+
+async function seedInto(app: SpawnedApp, etcd: EtcdClient, apiBase: string): Promise<void> {
+  const seed = new SeedClient(etcd, app.etcdPrefix);
+  const pk = (
+    await seed.createProviderKey({
+      display_name: "pool-idle-pk",
+      secret: "sk-mock",
+      api_base: `${apiBase}/v1`,
+    })
+  ).id;
+  await seed.createModel({
+    display_name: "pool-idle-model",
+    provider: "openai",
+    model_name: "gpt-4o-mini",
+    provider_key_id: pk,
+  });
+  await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["pool-idle-model"] });
+  await waitConfigPropagation(async () => {
+    const res = await fetch(`${app.proxyUrl}/v1/models`, {
+      headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+    });
+    if (!res.ok) return false;
+    const body = (await res.json()) as { data?: Array<{ id: string }> };
+    return !!body.data?.some((m) => m.id === "pool-idle-model");
+  });
+}
+
+async function callOnce(app: SpawnedApp): Promise<void> {
+  const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "pool-idle-model",
+      messages: [{ role: "user", content: "hi" }],
+    }),
+  });
+  expect(res.status).toBe(200);
+  await res.json();
+}
+
+describe("upstream pool idle timeout", () => {
+  let expiring: SpawnedApp | undefined;
+  let holding: SpawnedApp | undefined;
+  let expiringUpstream: CountingUpstream | undefined;
+  let holdingUpstream: CountingUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    expiringUpstream = await startCountingUpstream();
+    holdingUpstream = await startCountingUpstream();
+
+    // One pool, so the connection counts below measure the idle deadline
+    // and nothing else. Under thread-per-core serving each worker keeps
+    // its own pool and the kernel decides which worker takes each
+    // connection, which would make "the second call reused the first
+    // call's connection" a question about that choice instead.
+    expiring = await spawnApp({
+      threadPerCore: false,
+      extra: { upstream: { pool_idle_timeout_secs: POOL_IDLE_S } },
+    });
+    // 0 switches the knob off, leaving reqwest's own 90s pool lifetime.
+    holding = await spawnApp({
+      threadPerCore: false,
+      extra: { upstream: { pool_idle_timeout_secs: 0 } },
+    });
+
+    await seedInto(expiring, etcd, expiringUpstream.baseUrl);
+    await seedInto(holding, etcd, holdingUpstream.baseUrl);
+  });
+
+  afterAll(async () => {
+    await Promise.all([expiring?.exit(), holding?.exit()]);
+    await Promise.all([expiringUpstream?.close(), holdingUpstream?.close()]);
+  });
+
+  test("a connection idle past the configured deadline is not reused", async (ctx) => {
+    if (!etcdReachable || !expiring || !expiringUpstream) {
+      ctx.skip();
+      return;
+    }
+    await callOnce(expiring);
+    expect(expiringUpstream.connections()).toBe(1);
+    await new Promise((r) => setTimeout(r, IDLE_GAP_MS));
+    await callOnce(expiring);
+    expect(expiringUpstream.connections()).toBe(2);
+  }, 30_000);
+
+  // The control: the same gap without the knob keeps the pooled
+  // connection, so the assertion above is measuring the setting and not
+  // something the upstream or the runtime does on its own.
+  test("with the knob off, the same gap reuses the pooled connection", async (ctx) => {
+    if (!etcdReachable || !holding || !holdingUpstream) {
+      ctx.skip();
+      return;
+    }
+    await callOnce(holding);
+    expect(holdingUpstream.connections()).toBe(1);
+    await new Promise((r) => setTimeout(r, IDLE_GAP_MS));
+    await callOnce(holding);
+    expect(holdingUpstream.connections()).toBe(1);
+  }, 30_000);
+});
