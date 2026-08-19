@@ -1065,3 +1065,4 @@ fn operation_span_name(record: &SinkRecord) -> String {
         let operation = genai_operation_name(event).unwrap_or("unknown");
         let target = if event.inbound_protocol == "passthrough" {
             event.passthrough_route_name.as_str()
+        } else {
