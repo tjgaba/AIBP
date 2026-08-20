@@ -5,3 +5,4 @@ proxy:
 
 admin:
   addr: "127.0.0.1:3001"
+  admin_keys: ["glama-image-local-admin"]

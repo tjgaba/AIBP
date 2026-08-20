@@ -63,3 +63,183 @@ Four top-level resources intentionally **omit**
   tagged union, so the loader takes this resource's unknown-field report
   from the strict schema instead (`unknown_field_paths`).
 
+Two write paths sit outside this enforcement: the AIBP Enterprise or AIBP Cloud control
+plane validates requests against its own API schema before writing
+etcd, and a **raw direct etcd put gets no synchronous validation** —
+the document is only checked on read, by the lenient loader below.
+Validate documents before putting them.
+
+The gateway's **etcd read path is deliberately more lenient** (#871): a
+stored document carrying fields outside these schemas still loads, with
+the unknown fields ignored and reported as partially compatible on
+`GET /status/config`, the heartbeat, and the
+`aibp_config_partially_compatible_resources` metric. This keeps an
+older gateway serving documents written by a newer control plane. Every
+other constraint in these files — types, required fields, ranges, closed
+enum value sets — applies on both paths.
+
+That read contract is published too, as `resources-lenient/` — see below.
+
+## `resources-lenient/`: what this build will LOAD
+
+`resources-lenient/` carries the same resources under the same file
+names, generated from the same producers with `strict: false` — the
+exact schemas the etcd snapshot loader compiles into `LENIENT_SCHEMAS`
+and validates every stored document against. A consumer that needs to
+know what a given gateway release will accept from etcd reads these
+files rather than deriving them from the strict ones.
+
+**Do not validate writes against these files.** They are deliberately
+open, and for several resources they relax more than that (below), so a
+consumer that swaps `resources/` for `resources-lenient/` in a
+vendoring script silently turns its input validation into an
+accept-almost-anything gate. `resources/` stays the schema for anything
+a user submits; `resources-lenient/` answers only "will this build load
+this stored document".
+
+### How the two sets differ
+
+For **every** resource, a lenient file carries no
+`additionalProperties: false`, at **any** depth — not on the root, not on
+a `definitions` entry, not on a `oneOf` branch, not on a nested property.
+That is the tolerance the split exists for: an optional field a newer
+control plane adds inside a nested config object is ignored and reported,
+instead of taking the whole row down.
+
+For **nine** resources the read contract relaxes a requirement as well,
+so a consumer that models the lenient set as "the strict set with
+`additionalProperties` stripped" is wrong about them:
+
+| resource | additionally relaxed on read |
+| --- | --- |
+| `api_key` | `McpAccess.allow` is not required; an `McpToolRef` entry needs neither half, and neither has to be non-empty; the write-path guards requiring `deny` beside `deny_ids` and `mcp_rate_limits` beside `mcp_rate_limits_by_id` are absent; the `tags` limits are absent (see `team`) |
+| `guardrail` | the `semantic` kind requires neither an embedding model (under either spelling) nor a threshold beside each example list; Bedrock `aws_credentials` may carry `external_id` or `role_session_name` without `role_arn` (unused without it) |
+| `mcp_policy` | `allow` is not required; the `McpToolRef` relaxations above apply here too, as does the absent `deny`-beside-`deny_ids` guard (its team-scope guard is on both sets) |
+| `mcp_server` | the label pattern (`name`, and its former spelling `display_name`) still forbids `__` and a trailing `_`, but not a `*` |
+| `observability_exporter` | `request_headers` / `upstream_response_headers` names are not checked (pattern, duplicates, refused credential and `set-cookie` names) — the gateway drops a refused name when capturing rather than the whole exporter |
+| `team`, `user` | `tags` is any object of strings, or `null` read as no tags: the key pattern, the 1–128-character value length and the 32-entry cap are write-path limits, so a stored row stays loadable if a later release relaxes them — for an `api_key` a row lost to one would stop the key authenticating |
+| `budget` | the per-scope shape is not checked — `tag` only and always for scope `tag`, `scope_ref` for every other scope, `exhausted_members` only for `team_member`: a row missing its target matches no request, which is no worse than not loading it |
+| `model` | the per-kind `not`/`anyOf` lists that forbid a knob a kind never resolves are shorter — a stored row keeps loading and `Model::strip_kind_inapplicable` drops the dead knob; and an `effort_mapping` target value may be empty, which the write path refuses |
+
+Three of those are worth spelling out. A half-written `McpToolRef` entry
+has to keep DESERIALIZING, not merely validating: the loader skips a row
+it cannot deserialize whole, and for an `api_key` that stops the key
+authenticating every kind of traffic rather than costing it MCP access.
+The malformed entry matches no server and no tool instead. And the
+name-form guards are a write contract only — a stored row that carries
+just the id spelling still loads, it is only new writes that must carry
+both, so that a gateway one release behind the control plane can still
+read the restriction. `mcp_server`'s label pattern is the same kind of
+write-only tightening: a `*` in a server name makes the `<server>__*`
+glob patterns every name-form grant, deny and anonymous ceiling is
+written as reach servers nobody named, so new names may not carry one —
+but a row that already does must keep loading, and closing the read
+pattern would drop the row rather than the character.
+
+Note what is NOT in that table: the `custom` guardrail's `script` is
+required on **both** sets. A scriptless `custom` row screens nothing
+either way, so rejecting it is what makes it visible in
+`GET /status/config`'s `rejected[]`.
+
+These come from the nine producers that take a `strict` flag in
+`crates/aibp-core/src/models/schema.rs` and are deliberate.
+
+One consequence is registered rather than fixed: the gateway's own Admin
+API embeds the **strict** files as its response schemas, so a resource
+whose stored row is legal on the read path but not on the write path —
+today an `mcp_server` whose name carries a `*`, and an `api_key` whose
+`mcp_access` omits `allow` — validates as non-conforming against the
+schema its own `GET` response is published under. Generate strict
+validators from `resources/` for what you SEND; read responses against
+`resources-lenient/`.
+
+Separately, the lenient files keep five `default` annotations the
+strict producer strips on purpose — `default: 0.75` on the `semantic`
+guardrail's `allow_threshold`/`deny_threshold`, and `default: ""` on the
+`custom` kind's `script` and on both halves of `McpToolRef`, each of
+which sits beside `minLength: 1`. They change
+nothing about what validates, but a form generator that honours them
+pre-fills a threshold the operator was deliberately asked to choose, or
+a script value the same branch refuses. Generate forms from
+`resources/`.
+
+The exact paths at which the two sets diverge are pinned by
+`published_sets_differ_only_where_registered` in
+`crates/aibp-core/tests/resource_schema_characterization.rs`, so a new
+divergence — or a change to one of these — has to be registered before
+the suite goes green. Everything else is identical: field names, types,
+ranges, enum value sets, the `$ref`/`definitions` layout, and the
+`if`/`then`/`oneOf` structure.
+
+### Two gates sit behind the lenient schema
+
+Passing a lenient file is necessary, not sufficient. After the schema
+gate the loader still deserialises the document into the Rust type, and
+a value the schema does not constrain (an integer past `u64`, say) fails
+there and takes the row; and `rate_limit_policy` runs a semantic pass
+(`validate_semantics`) for cross-field rules JSON Schema cannot express,
+which also rejects a row whole. Treat these files as the necessary
+condition for a row to load, not the complete one.
+
+### The five nested struct types are documentation, not a contract
+
+`ensemble`, `rate_limit`, `routing`, `semantic` and `embedding` have no
+standalone validator on either path — they are only ever validated as
+part of the resource that embeds them — so their standalone files, in
+**both** sets, document the struct's shape rather than anything that is
+enforced. They are also generated with schemars' default `Option<T>`
+rendering, which the embedding resources do not all use: `rate_limit`
+standalone renders `rpm` as `["integer", "null"]`, and
+`model.schema.json#/definitions/RateLimit` renders it as `"integer"`, so
+a `model` document writing an explicit `null` there is accepted by the
+standalone file and skipped by the loader. The authoritative copy of a
+nested type is always
+`<parent>.schema.json#/definitions/<Type>` — read it there. (Their key
+order also differs between the two sets, since only the lenient side
+round-trips through a sorted JSON map.)
+
+## Regenerating
+
+After modifying any resource struct in `crates/aibp-core/src/models/`,
+re-run:
+
+```bash
+cargo run -p aibp-core --bin dump-schema
+```
+
+After modifying Admin API routes, OpenAPI metadata, or the generated
+resource schemas, verify that the Admin API OpenAPI generator still
+emits a valid document:
+
+```bash
+cargo run -p aibp-admin --bin dump-openapi > /tmp/admin-api.openapi.json
+```
+
+CI runs the resource-schema drift check and the Admin API OpenAPI
+generation check.
+
+Release builds publish the Admin API OpenAPI document to
+`/ai-gateway/openapi-<version>.json` and `/ai-gateway/openapi-latest.json`
+on the configured `run.api7.ai` bucket. Main-branch builds publish
+`/ai-gateway/openapi-dev.json` when the S3 and CloudFront secrets are
+configured in the repository.
+
+## Downstream consumers
+
+- `crates/aibp-admin/src/openapi.rs` — DP admin OpenAPI 3.1 document.
+  Refactor target: replace inline schema objects with `$ref` into these
+  files. (Follow-up PR.)
+- Documentation sites can consume the hosted Admin API OpenAPI document
+  for the AIBP Admin API reference.
+- Control-plane services can pin `resources/` for REST input validation
+  against the same shape the data plane consumes from etcd, and pin
+  `resources-lenient/` to reason about what an already-deployed gateway
+  release will still load — never the other way round.
+- Dashboards can render forms from `resources/` with
+  [RJSF](https://github.com/rjsf-team/react-jsonschema-form) or
+  equivalent, instead of hand-coded validators — from `resources/` and
+  not its lenient twin, which keeps `default` annotations the write
+  contract deliberately drops (above).
+
+Refs api7/ai-gateway#304 item #1 (canonical JSON Schema as config
+source of truth).
