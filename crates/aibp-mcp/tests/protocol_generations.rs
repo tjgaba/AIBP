@@ -179,3 +179,360 @@ async fn discover_advertises_the_supported_list() {
     let addr = spawn_gateway().await;
     let (status, headers, body) = post_raw(
         addr,
+        &[
+            ("mcp-protocol-version", "2026-07-28"),
+            ("mcp-method", "server/discover"),
+        ],
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "server/discover",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientInfo": {
+                        "name": "generation-test", "version": "0.0.0"
+                    },
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "server/discover: {body}");
+    let advertised: Vec<&str> = body["result"]["supportedVersions"]
+        .as_array()
+        .unwrap_or_else(|| panic!("supportedVersions missing: {body}"))
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(
+        advertised,
+        aibp_mcp::SUPPORTED_PROTOCOL_VERSION_NAMES.to_vec(),
+        "discover must advertise the pinned list"
+    );
+    assert!(
+        headers.get("mcp-session-id").is_none(),
+        "discover is stateless"
+    );
+}
+
+/// The modern stateless flow, raw: no handshake, per-request metadata, the
+/// SEP-2243 mirrored headers. Pins the wire shape a `2026-07-28` client
+/// observes: `resultType: "complete"`, the do-not-cache hints on
+/// `tools/list`, and no session header anywhere.
+#[tokio::test]
+async fn modern_stateless_list_and_call_without_handshake() {
+    let addr = spawn_gateway().await;
+    let meta = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+            "name": "generation-test", "version": "0.0.0"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+
+    let (status, headers, body) = post_raw(
+        addr,
+        &[
+            ("mcp-protocol-version", "2026-07-28"),
+            ("mcp-method", "tools/list"),
+        ],
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": { "_meta": meta }
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "modern tools/list: {body}");
+    assert!(
+        headers.get("mcp-session-id").is_none(),
+        "modern tools/list is stateless"
+    );
+    let result = &body["result"];
+    assert_eq!(result["resultType"], "complete", "modern result: {body}");
+    assert_eq!(
+        result["ttlMs"], 0,
+        "the ACL-filtered list must not advertise cacheability: {body}"
+    );
+    assert_eq!(result["cacheScope"], "private", "caller-specific: {body}");
+    let names: Vec<&str> = result["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("tools missing: {body}"))
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(names, ["alpha__echo"], "namespaced tool list");
+
+    let (status, _headers, body) = post_raw(
+        addr,
+        &[
+            ("mcp-protocol-version", "2026-07-28"),
+            ("mcp-method", "tools/call"),
+            ("mcp-name", "alpha__echo"),
+        ],
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "alpha__echo",
+                "arguments": { "text": "hello-modern" },
+                "_meta": meta,
+            }
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "modern tools/call: {body}");
+    assert_eq!(body["result"]["resultType"], "complete", "{body}");
+    assert_eq!(
+        body["result"]["content"][0]["text"], "hello-modern",
+        "tool routed and executed: {body}"
+    );
+}
+
+/// SEP-2243: a mirrored header that contradicts the body is rejected before
+/// dispatch — the mirror is only trustworthy because mismatches are fatal.
+#[tokio::test]
+async fn modern_header_body_mismatch_is_rejected() {
+    let addr = spawn_gateway().await;
+    let (status, _headers, body) = post_raw(
+        addr,
+        &[
+            ("mcp-protocol-version", "2026-07-28"),
+            ("mcp-method", "tools/call"),
+            ("mcp-name", "alpha__echo"),
+        ],
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientInfo": {
+                        "name": "generation-test", "version": "0.0.0"
+                    },
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        status, 400,
+        "Mcp-Method header contradicting the body must be rejected: {body}"
+    );
+}
+
+/// Legacy responses keep their historical wire shape across EVERY legacy
+/// generation this endpoint serves, on both `tools/list` and `tools/call`:
+/// no `resultType` discriminator, and no `2026-07-28` cache-hint fields
+/// (rmcp strips only `resultType` for legacy peers, so the gateway
+/// version-gates the hints itself).
+#[tokio::test]
+async fn legacy_results_keep_their_wire_shape() {
+    let addr = spawn_gateway().await;
+    let client = ()
+        .serve(StreamableHttpClientTransport::from_uri(format!(
+            "http://{addr}/mcp"
+        )))
+        .await
+        .expect("legacy client connects");
+    let tools = client.list_all_tools().await.expect("list tools");
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name.as_ref(), "alpha__echo");
+
+    for version in ["2025-03-26", "2025-06-18", "2025-11-25"] {
+        let (status, _headers, body) = post_raw(
+            addr,
+            &[("mcp-protocol-version", version)],
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/list",
+                "params": {}
+            }),
+        )
+        .await;
+        assert_eq!(status, 200, "legacy {version} tools/list: {body}");
+        for field in ["resultType", "ttlMs", "cacheScope"] {
+            assert!(
+                body["result"].get(field).is_none(),
+                "no {field} on a legacy {version} tools/list response: {body}"
+            );
+        }
+
+        let (status, _headers, body) = post_raw(
+            addr,
+            &[("mcp-protocol-version", version)],
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": { "name": "alpha__echo", "arguments": { "text": "legacy" } }
+            }),
+        )
+        .await;
+        assert_eq!(status, 200, "legacy {version} tools/call: {body}");
+        assert_eq!(
+            body["result"]["content"][0]["text"], "legacy",
+            "legacy {version} call executes: {body}"
+        );
+        assert!(
+            body["result"].get("resultType").is_none(),
+            "no resultType on a legacy {version} tools/call response: {body}"
+        );
+    }
+}
+
+/// The end-to-end modern lifecycle through rmcp's own client: `Discover`
+/// startup (no initialize handshake), then list + call.
+#[tokio::test]
+async fn modern_rmcp_client_lifecycle_works_end_to_end() {
+    let addr = spawn_gateway().await;
+    let client = ClientInfo::default()
+        .serve_with_lifecycle(
+            StreamableHttpClientTransport::from_uri(format!("http://{addr}/mcp")),
+            ClientLifecycleMode::Discover {
+                preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            },
+        )
+        .await
+        .expect("modern client startup via server/discover");
+
+    let tools = client.list_all_tools().await.expect("list tools");
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name.as_ref(), "alpha__echo");
+
+    let mut params = CallToolRequestParams::new("alpha__echo".to_string());
+    params = params.with_arguments(
+        serde_json::json!({ "text": "modern-lifecycle" })
+            .as_object()
+            .expect("object")
+            .clone(),
+    );
+    let result = client.call_tool(params).await.expect("call tool");
+    let content = serde_json::to_value(&result.content).expect("encode");
+    assert_eq!(content[0]["text"], "modern-lifecycle");
+}
+
+/// A real MCP server for the full-chain test below: one `echo` tool served
+/// over actual Streamable HTTP.
+#[derive(Clone, Default)]
+struct UpstreamEcho;
+
+impl rmcp::ServerHandler for UpstreamEcho {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": { "text": { "type": "string" } },
+        });
+        let schema_obj = schema.as_object().expect("schema is an object").clone();
+        let tool = rmcp::model::Tool::new("echo", "Echo the text argument", schema_obj);
+        Ok(rmcp::model::ListToolsResult::with_all_items(vec![tool]))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let text = request
+            .arguments
+            .as_ref()
+            .and_then(|m| m.get("text"))
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        Ok(
+            rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(text)])
+                .into(),
+        )
+    }
+
+    fn get_info(&self) -> rmcp::model::ServerInfo {
+        let mut info = rmcp::model::ServerInfo::default();
+        info.capabilities = rmcp::model::ServerCapabilities::builder()
+            .enable_tools()
+            .build();
+        info
+    }
+}
+
+/// The full shipped chain under a modern client: `Discover`-lifecycle
+/// client → gateway → `EphemeralBridge` (real connect/list/call per
+/// operation, legacy handshake) → real upstream MCP server over HTTP. Pins
+/// that the modern downstream surface composes with the production bridge —
+/// not just with an in-process stub — including the cross-generation seam
+/// (modern downstream, legacy upstream session).
+#[tokio::test]
+async fn modern_client_through_real_bridge_and_upstream() {
+    use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+    use rmcp::transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService,
+    };
+
+    // Real upstream server on an ephemeral port.
+    let upstream_service = StreamableHttpService::new(
+        move || Ok(UpstreamEcho),
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream port");
+    let upstream_addr = listener.local_addr().expect("upstream addr");
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            axum::Router::new().nest_service("/mcp", upstream_service),
+        )
+        .await
+        .expect("serve upstream");
+    });
+
+    // Gateway fronting it through the production bridge type.
+    let bridge = aibp_mcp::EphemeralBridge::new(aibp_mcp::McpUpstream::new(format!(
+        "http://{upstream_addr}/mcp"
+    )));
+    let gateway = McpGateway::new([("alpha".to_string(), Arc::new(bridge) as Arc<dyn McpBridge>)]);
+    let app = axum::Router::new().nest_service("/mcp", streamable_http_service(gateway, 0));
+    let gw_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind gateway port");
+    let gw_addr = gw_listener.local_addr().expect("gateway addr");
+    tokio::spawn(async move {
+        axum::serve(gw_listener, app).await.expect("serve gateway");
+    });
+
+    let client = ClientInfo::default()
+        .serve_with_lifecycle(
+            StreamableHttpClientTransport::from_uri(format!("http://{gw_addr}/mcp")),
+            ClientLifecycleMode::Discover {
+                preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            },
+        )
+        .await
+        .expect("modern client startup against the real chain");
+
+    let tools = client.list_all_tools().await.expect("list tools");
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+    assert_eq!(names, ["alpha__echo"], "real upstream tool aggregated");
+
+    let mut params = CallToolRequestParams::new("alpha__echo".to_string());
+    params = params.with_arguments(
+        serde_json::json!({ "text": "through-the-real-chain" })
+            .as_object()
+            .expect("object")
+            .clone(),
+    );
+    let result = client.call_tool(params).await.expect("call tool");
+    let content = serde_json::to_value(&result.content).expect("encode");
+    assert_eq!(content[0]["text"], "through-the-real-chain");
+}

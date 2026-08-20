@@ -239,3 +239,784 @@ pub struct CacheAccessLog<'a> {
 }
 
 /// Why a request addressed to a semantic router was not served by a
+/// matched route. Rendered as `semantic_fallback`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticFallback {
+    /// Embedding decision: no route reached its threshold.
+    NoMatch,
+    /// Classifier decision: the model picked a route with a confidence
+    /// below `min_confidence`.
+    LowConfidence,
+    /// The request carried no user text to decide on.
+    EmptyPrompt,
+    /// The embedding or decision call failed or timed out, and the
+    /// router's failure policy applied.
+    DecisionFailed,
+    /// A route matched, but its target could not serve this caller (its
+    /// client-IP allowlist excluded the caller, or it was unavailable while
+    /// `default` was not), so `default` served instead.
+    TargetUnavailable,
+}
+
+impl SemanticFallback {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoMatch => "no_match",
+            Self::LowConfidence => "low_confidence",
+            Self::EmptyPrompt => "empty_prompt",
+            Self::DecisionFailed => "decision_failed",
+            Self::TargetUnavailable => "target_unavailable",
+        }
+    }
+}
+
+/// The semantic-router half of an access-log line: how the router the
+/// caller addressed decided. Present only on requests addressed to a
+/// semantic router, whichever way the request ended.
+///
+/// Owned rather than borrowed like the other halves, because it is not
+/// built with the line: the router decides long before the line exists,
+/// and publishes the decision where every writer of the request's line can
+/// read it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SemanticAccessLog {
+    /// `semantic_route`: the route that served the request. `None` when
+    /// `default` or a failure target served it.
+    pub route: Option<String>,
+    /// `semantic_score`: the deciding route's cosine similarity (embedding
+    /// routers) or the decision model's confidence in its pick (classifier
+    /// routers). Present whenever a decision was computed, including one
+    /// that fell back because the score was too low; `None` when no
+    /// decision was computed.
+    pub score: Option<f64>,
+    /// `semantic_fallback`: set only when no matched route served the
+    /// request.
+    pub fallback: Option<SemanticFallback>,
+}
+
+/// The `/mcp` half of an access-log line: which JSON-RPC method the single
+/// `POST` carried, and enough of its outcome to tell the three ways a
+/// `tools/list` can come back empty apart.
+#[derive(Debug, Clone, Default)]
+pub struct McpAccessLog<'a> {
+    /// JSON-RPC `method` — `initialize`, `tools/list`, `tools/call`, …
+    /// `None` when the body is not a single JSON-RPC message.
+    pub method: Option<&'a str>,
+    /// `tools/call` only: the tool name as the caller sent it.
+    pub tool: Option<&'a str>,
+    /// `tools/list` only: tools the upstreams returned, summed, before the
+    /// caller's ACL filtered them.
+    pub tools_total: Option<u32>,
+    /// `tools/list` only: tools left after ACL filtering — what the caller
+    /// actually received.
+    pub tools_returned: Option<u32>,
+}
+
+impl AccessLog<'_> {
+    /// Emit a single `tracing::info!` event carrying every field, unless
+    /// `observability.access_log` is off. When on, the line is filtered by
+    /// the log level like any other `info` event.
+    pub fn emit(&self) {
+        self.emit_with(None);
+    }
+
+    fn emit_with(&self, semantic: Option<&SemanticAccessLog>) {
+        if !ENABLED.load(Ordering::Relaxed) {
+            return;
+        }
+        let mcp = self.mcp.as_ref();
+        tracing::info!(
+            method = self.method,
+            path = self.path,
+            status_code = self.status,
+            downstream_latency_ms = self.latency.as_millis() as u64,
+            duration_ms = self.duration.as_millis() as u64,
+            provider = self.provider,
+            requested_model = self.model,
+            upstream_model = self.upstream_model,
+            provider_key_id = self.provider_key_id,
+            api_key_id = self.api_key_id,
+            prompt_tokens = self.prompt_tokens,
+            completion_tokens = self.completion_tokens,
+            total_tokens = self.total_tokens,
+            request_id = self.request_id,
+            provider_request_id = self.provider_request_id,
+            served_by_model = self.served_by_model,
+            routing_attempt_count = self.routing_attempt_count,
+            routing_fallback_count = self.routing_fallback_count,
+            error_class = self.error_kind,
+            error = self.error,
+            cache_status = self.cache.as_ref().map(|c| c.status),
+            cache_hit_layer = self.cache.as_ref().and_then(|c| c.hit_layer),
+            mcp_method = mcp.and_then(|m| m.method),
+            mcp_tool = mcp.and_then(|m| m.tool),
+            tools_total = mcp.and_then(|m| m.tools_total),
+            tools_returned = mcp.and_then(|m| m.tools_returned),
+            request_body_bytes = self.request_body_bytes,
+            response_body_bytes = self.response_body_bytes,
+            semantic_route = semantic.and_then(|s| s.route.as_deref()),
+            semantic_score = semantic.and_then(|s| s.score),
+            semantic_fallback = semantic.and_then(|s| s.fallback.map(SemanticFallback::as_str)),
+            "proxy request completed",
+        );
+    }
+
+    /// An owned copy, for a line whose body sizes are only known after the
+    /// code that built it has returned.
+    pub fn to_record(&self) -> AccessLogRecord {
+        let owned = |v: Option<&str>| v.map(str::to_owned);
+        AccessLogRecord {
+            method: self.method.to_owned(),
+            path: self.path.to_owned(),
+            status: self.status,
+            latency: self.latency,
+            duration: self.duration,
+            provider: owned(self.provider),
+            model: owned(self.model),
+            upstream_model: owned(self.upstream_model),
+            provider_key_id: owned(self.provider_key_id),
+            api_key_id: owned(self.api_key_id),
+            prompt_tokens: self.prompt_tokens,
+            completion_tokens: self.completion_tokens,
+            total_tokens: self.total_tokens,
+            request_id: self.request_id.to_owned(),
+            provider_request_id: owned(self.provider_request_id),
+            served_by_model: owned(self.served_by_model),
+            routing_attempt_count: self.routing_attempt_count,
+            routing_fallback_count: self.routing_fallback_count,
+            error_kind: owned(self.error_kind),
+            error: owned(self.error),
+            mcp: self.mcp.as_ref().map(|m| {
+                (
+                    owned(m.method),
+                    owned(m.tool),
+                    m.tools_total,
+                    m.tools_returned,
+                )
+            }),
+            cache: self
+                .cache
+                .as_ref()
+                .map(|c| (c.status.to_owned(), owned(c.hit_layer))),
+            request_body_bytes: self.request_body_bytes,
+            response_body_bytes: self.response_body_bytes,
+            semantic: None,
+        }
+    }
+}
+
+/// An owned [`AccessLog`]. The fields the writer completes after the fact
+/// are public; the rest are fixed when the copy is taken.
+#[derive(Debug, Clone)]
+pub struct AccessLogRecord {
+    method: String,
+    path: String,
+    status: u16,
+    latency: Duration,
+    pub duration: Duration,
+    provider: Option<String>,
+    model: Option<String>,
+    upstream_model: Option<String>,
+    provider_key_id: Option<String>,
+    api_key_id: Option<String>,
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+    total_tokens: Option<u64>,
+    request_id: String,
+    provider_request_id: Option<String>,
+    served_by_model: Option<String>,
+    routing_attempt_count: Option<u32>,
+    routing_fallback_count: Option<u32>,
+    error_kind: Option<String>,
+    error: Option<String>,
+    #[allow(clippy::type_complexity)]
+    mcp: Option<(Option<String>, Option<String>, Option<u32>, Option<u32>)>,
+    cache: Option<(String, Option<String>)>,
+    pub request_body_bytes: Option<u64>,
+    pub response_body_bytes: Option<u64>,
+    /// Completed by the writer from what the request published, never by
+    /// the code that built the line — see [`SemanticAccessLog`].
+    pub semantic: Option<SemanticAccessLog>,
+}
+
+impl AccessLogRecord {
+    /// Name the failure on a line whose writer had no typed error in hand,
+    /// from the request's terminal usage event with status `status`. A line
+    /// that already names an error keeps it, and a line reporting a
+    /// different status than the event describes another outcome — a
+    /// caller that left after the line was written — so it is left alone.
+    ///
+    /// The event's `provider_request_id` fills a failed request's line that
+    /// has none, whatever status either reports: the line is written by a
+    /// handler that never saw the upstream's response head, and the id names
+    /// that upstream response whichever status the caller was given.
+    pub fn fill_failure_if_absent(
+        &mut self,
+        status: u16,
+        error_kind: &str,
+        error: &str,
+        provider_request_id: &str,
+    ) {
+        if error_kind.is_empty() {
+            return;
+        }
+        self.fill_provider_request_id_if_absent(provider_request_id);
+        if self.error_kind.is_some() || self.error.is_some() || self.status != status {
+            return;
+        }
+        self.error_kind = Some(error_kind.to_string());
+        self.error = (!error.is_empty()).then(|| error.to_string());
+    }
+
+    /// Set the token columns on a line that carries none, from the
+    /// request's terminal usage event with status `status`. A line
+    /// reporting a different status describes another outcome — a caller
+    /// that left after the upstream answered — and is left alone.
+    pub fn fill_tokens_if_absent(&mut self, status: u16, prompt: u64, completion: u64, total: u64) {
+        let absent = self.prompt_tokens.is_none()
+            && self.completion_tokens.is_none()
+            && self.total_tokens.is_none();
+        if !absent || self.status != status {
+            return;
+        }
+        self.prompt_tokens = Some(prompt);
+        self.completion_tokens = Some(completion);
+        self.total_tokens = Some(total);
+    }
+
+    /// Set `provider_request_id` on a line that has none.
+    pub fn fill_provider_request_id_if_absent(&mut self, provider_request_id: &str) {
+        if self.provider_request_id.is_none() && !provider_request_id.is_empty() {
+            self.provider_request_id = Some(provider_request_id.to_string());
+        }
+    }
+
+    pub fn emit(&self) {
+        fn borrowed(v: &Option<String>) -> Option<&str> {
+            v.as_deref()
+        }
+        AccessLog {
+            method: &self.method,
+            path: &self.path,
+            status: self.status,
+            latency: self.latency,
+            duration: self.duration,
+            provider: borrowed(&self.provider),
+            model: borrowed(&self.model),
+            upstream_model: borrowed(&self.upstream_model),
+            provider_key_id: borrowed(&self.provider_key_id),
+            api_key_id: borrowed(&self.api_key_id),
+            prompt_tokens: self.prompt_tokens,
+            completion_tokens: self.completion_tokens,
+            total_tokens: self.total_tokens,
+            request_id: &self.request_id,
+            provider_request_id: borrowed(&self.provider_request_id),
+            served_by_model: borrowed(&self.served_by_model),
+            routing_attempt_count: self.routing_attempt_count,
+            routing_fallback_count: self.routing_fallback_count,
+            error_kind: borrowed(&self.error_kind),
+            error: borrowed(&self.error),
+            mcp: self
+                .mcp
+                .as_ref()
+                .map(|(method, tool, total, returned)| McpAccessLog {
+                    method: method.as_deref(),
+                    tool: tool.as_deref(),
+                    tools_total: *total,
+                    tools_returned: *returned,
+                }),
+            cache: self.cache.as_ref().map(|(status, layer)| CacheAccessLog {
+                status,
+                hit_layer: layer.as_deref(),
+            }),
+            request_body_bytes: self.request_body_bytes,
+            response_body_bytes: self.response_body_bytes,
+        }
+        .emit_with(self.semantic.as_ref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tracing::subscriber::with_default;
+    use tracing_subscriber::fmt::MakeWriter;
+    use tracing_subscriber::{fmt, EnvFilter};
+
+    /// Collect emitted log bytes into an in-memory buffer.
+    #[derive(Clone, Default)]
+    struct VecWriter {
+        buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+    impl VecWriter {
+        fn contents(&self) -> String {
+            String::from_utf8_lossy(&self.buf.lock().unwrap()).into_owned()
+        }
+    }
+    impl std::io::Write for VecWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.buf.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> MakeWriter<'a> for VecWriter {
+        type Writer = VecWriter;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn emit_writes_every_field_into_the_subscriber() {
+        let writer = VecWriter::default();
+        let subscriber = fmt()
+            .with_writer(writer.clone())
+            .with_ansi(false)
+            .with_target(false)
+            .with_env_filter(EnvFilter::new("info"))
+            .finish();
+
+        with_default(subscriber, || {
+            AccessLog {
+                method: "POST",
+                path: "/v1/chat/completions",
+                status: 200,
+                latency: Duration::from_millis(42),
+                duration: Duration::from_millis(9_000),
+                provider: Some("openai"),
+                model: Some("my-gpt4"),
+                upstream_model: Some("gpt-4o"),
+                provider_key_id: Some("pk-1"),
+                api_key_id: Some("key-id-1"),
+                prompt_tokens: Some(2),
+                completion_tokens: Some(1),
+                total_tokens: Some(3),
+                request_id: "req-abc",
+                provider_request_id: Some("chatcmpl-abc"),
+                served_by_model: Some("fallback-target"),
+                routing_attempt_count: Some(2),
+                routing_fallback_count: Some(1),
+                error_kind: None,
+                error: None,
+                mcp: None,
+                cache: None,
+                request_body_bytes: Some(123),
+                response_body_bytes: Some(4567),
+            }
+            .to_record()
+            .emit();
+        });
+
+        let out = writer.contents();
+        assert!(out.contains("proxy request completed"));
+        // Through the owned copy too, which is how a deferred line is
+        // written: the two sizes must survive it, and not be swapped.
+        assert!(out.contains("request_body_bytes=123"), "{out}");
+        assert!(out.contains("response_body_bytes=4567"), "{out}");
+        assert!(out.contains("method=\"POST\"") || out.contains("method=POST"));
+        assert!(out.contains("status_code=200"), "{out}");
+        assert!(out.contains("downstream_latency_ms=42"), "{out}");
+        assert!(
+            out.contains("requested_model=\"my-gpt4\"") || out.contains("requested_model=my-gpt4"),
+            "{out}"
+        );
+        // The UsageEvent's names only — the pre-rename keys are gone, not
+        // written beside them.
+        for old in [" status=", " latency_ms=", " model="] {
+            assert!(!out.contains(old), "{old} still on the line: {out}");
+        }
+        // AIBP-Cloud#1571: the two figures are separate fields because on
+        // a streamed line they are separate questions — what the caller
+        // waited for, and how long the request held the gateway. This one
+        // is deliberately the longer of the two, so transposing them at the
+        // emit site cannot pass.
+        assert!(out.contains("duration_ms=9000"), "{out}");
+        assert!(out.contains("provider=\"openai\"") || out.contains("provider=openai"));
+        assert!(out.contains("total_tokens=3"));
+        assert!(out.contains("request_id=\"req-abc\"") || out.contains("request_id=req-abc"));
+        // AIBP-Cloud#1289: the provider's own response id, next to — never
+        // instead of — the gateway's `request_id`.
+        assert!(
+            out.contains("provider_request_id=\"chatcmpl-abc\"")
+                || out.contains("provider_request_id=chatcmpl-abc"),
+            "{out}"
+        );
+        assert!(
+            out.contains("served_by_model=\"fallback-target\"")
+                || out.contains("served_by_model=fallback-target")
+        );
+        assert!(out.contains("routing_attempt_count=2"));
+        assert!(out.contains("routing_fallback_count=1"));
+        // AIBP-Cloud#1571: `requested_model` is what the caller addressed, so the
+        // target it actually dispatched to has to be named separately —
+        // otherwise a routing request's line says only the group, and a
+        // `499` line names no target at all.
+        assert!(
+            out.contains("upstream_model=\"gpt-4o\"") || out.contains("upstream_model=gpt-4o"),
+            "{out}"
+        );
+        assert!(
+            out.contains("provider_key_id=\"pk-1\"") || out.contains("provider_key_id=pk-1"),
+            "{out}"
+        );
+        // A success line must not carry failure fields at all — an
+        // always-present `error=""` would defeat filtering on it.
+        assert!(!out.contains("error_class"), "{out}");
+        assert!(!out.contains("error="), "{out}");
+    }
+
+    /// The gap this field closes: without it a failed request's only trace
+    /// is `status_code=502 downstream_latency_ms=…`, identical for every cause.
+    #[test]
+    fn emit_carries_the_failure_class_and_reason() {
+        let writer = VecWriter::default();
+        let subscriber = fmt()
+            .with_writer(writer.clone())
+            .with_ansi(false)
+            .with_target(false)
+            .with_env_filter(EnvFilter::new("info"))
+            .finish();
+
+        with_default(subscriber, || {
+            AccessLog {
+                method: "POST",
+                path: "/v1/messages",
+                status: 504,
+                latency: Duration::from_millis(7167),
+                duration: Duration::from_millis(7167),
+                provider: None,
+                model: Some("claude-sonnet-4"),
+                upstream_model: None,
+                provider_key_id: None,
+                api_key_id: Some("key-id-1"),
+                prompt_tokens: None,
+                completion_tokens: None,
+                total_tokens: None,
+                request_id: "req-fail",
+                provider_request_id: None,
+                served_by_model: None,
+                routing_attempt_count: Some(1),
+                routing_fallback_count: None,
+                error_kind: Some("timeout"),
+                error: Some("upstream request timed out after 7167ms"),
+                mcp: None,
+                cache: None,
+                request_body_bytes: None,
+                response_body_bytes: None,
+            }
+            .emit();
+        });
+
+        let out = writer.contents();
+        assert!(out.contains("status_code=504"), "{out}");
+        // A call that never got a provider response must not carry an empty
+        // `provider_request_id=""` — an always-present field defeats
+        // filtering on it, same rule as `error_class` above.
+        assert!(!out.contains("provider_request_id"), "{out}");
+        assert!(
+            out.contains("error_class=\"timeout\"") || out.contains("error_class=timeout"),
+            "{out}"
+        );
+        assert!(!out.contains("error_kind"), "{out}");
+        assert!(
+            out.contains("upstream request timed out after 7167ms"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn emit_handles_missing_optional_fields() {
+        let writer = VecWriter::default();
+        let subscriber = fmt()
+            .with_writer(writer.clone())
+            .with_ansi(false)
+            .with_target(false)
+            .with_env_filter(EnvFilter::new("info"))
+            .finish();
+
+        with_default(subscriber, || {
+            AccessLog {
+                method: "POST",
+                path: "/v1/chat/completions",
+                status: 401,
+                latency: Duration::from_millis(1),
+                duration: Duration::from_millis(1),
+                provider: None,
+                model: None,
+                upstream_model: None,
+                provider_key_id: None,
+                api_key_id: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                total_tokens: None,
+                request_id: "req-xyz",
+                provider_request_id: None,
+                served_by_model: None,
+                routing_attempt_count: None,
+                routing_fallback_count: None,
+                error_kind: None,
+                error: None,
+                mcp: None,
+                cache: None,
+                request_body_bytes: None,
+                response_body_bytes: None,
+            }
+            .emit();
+        });
+        let out = writer.contents();
+        assert!(out.contains("status_code=401"), "{out}");
+        assert!(out.contains("proxy request completed"));
+        // The fmt layer elides Option::None values; we should *not* see
+        // a concrete provider rendered when the caller supplied None.
+        assert!(!out.contains("provider=\"openai\""));
+        // Same for the target pair (AIBP-Cloud#1571): a line written
+        // before a target was selected must carry no target-derived field
+        // at all, not an empty one an operator would have to filter out.
+        assert!(!out.contains("upstream_model"), "{out}");
+        assert!(!out.contains("provider_key_id"), "{out}");
+        // An unknown body size is left off the line, never rendered as `0`,
+        // which is a real size.
+        assert!(!out.contains("body_bytes"), "{out}");
+        // And no cache verdict: a line with no cache decision must not
+        // claim one, since `cache_status` absent is how a reader tells
+        // "this surface has no cache" from "the cache missed".
+        assert!(!out.contains("cache_status"), "{out}");
+    }
+
+    /// AIBP-Cloud#1571: a response served out of the cache says so on the
+    /// line. Without a marker there, the only evidence is the ABSENCE of
+    /// target fields — which is also what a pre-dispatch failure looks
+    /// like, so an operator cannot tell a Redis-served answer from a
+    /// request that never reached a provider.
+    #[test]
+    fn emit_renders_the_cache_verdict() {
+        let writer = VecWriter::default();
+        let subscriber = fmt()
+            .with_writer(writer.clone())
+            .with_ansi(false)
+            .with_target(false)
+            .with_env_filter(EnvFilter::new("info"))
+            .finish();
+
+        with_default(subscriber, || {
+            AccessLog {
+                method: "POST",
+                path: "/v1/chat/completions",
+                status: 200,
+                latency: Duration::from_millis(1),
+                duration: Duration::from_millis(1),
+                provider: Some("unknown"),
+                model: Some("my-group"),
+                upstream_model: None,
+                provider_key_id: None,
+                api_key_id: Some("key-id-1"),
+                prompt_tokens: Some(2),
+                completion_tokens: Some(1),
+                total_tokens: Some(3),
+                request_id: "req-cached",
+                provider_request_id: None,
+                served_by_model: None,
+                routing_attempt_count: None,
+                routing_fallback_count: None,
+                error_kind: None,
+                error: None,
+                mcp: None,
+                cache: Some(CacheAccessLog {
+                    status: "hit",
+                    hit_layer: Some("semantic"),
+                }),
+                request_body_bytes: None,
+                response_body_bytes: None,
+            }
+            .emit();
+        });
+        let out = writer.contents();
+        assert!(
+            out.contains("cache_status=\"hit\"") || out.contains("cache_status=hit"),
+            "{out}"
+        );
+        assert!(
+            out.contains("cache_hit_layer=\"semantic\"")
+                || out.contains("cache_hit_layer=semantic"),
+            "{out}"
+        );
+    }
+
+    /// A non-hit reports its status and no layer — an always-present
+    /// `cache_hit_layer=""` would defeat filtering on it, the same rule
+    /// `error_class` and `provider_request_id` follow above.
+    #[test]
+    fn emit_omits_the_hit_layer_on_a_miss() {
+        let writer = VecWriter::default();
+        let subscriber = fmt()
+            .with_writer(writer.clone())
+            .with_ansi(false)
+            .with_target(false)
+            .with_env_filter(EnvFilter::new("info"))
+            .finish();
+
+        with_default(subscriber, || {
+            AccessLog {
+                method: "POST",
+                path: "/v1/chat/completions",
+                status: 200,
+                latency: Duration::from_millis(1),
+                duration: Duration::from_millis(1),
+                provider: Some("openai"),
+                model: Some("my-gpt4"),
+                upstream_model: Some("gpt-4o"),
+                provider_key_id: Some("pk-1"),
+                api_key_id: Some("key-id-1"),
+                prompt_tokens: Some(2),
+                completion_tokens: Some(1),
+                total_tokens: Some(3),
+                request_id: "req-miss",
+                provider_request_id: Some("chatcmpl-1"),
+                served_by_model: None,
+                routing_attempt_count: None,
+                routing_fallback_count: None,
+                error_kind: None,
+                error: None,
+                mcp: None,
+                cache: Some(CacheAccessLog {
+                    status: "miss",
+                    hit_layer: None,
+                }),
+                request_body_bytes: None,
+                response_body_bytes: None,
+            }
+            .emit();
+        });
+        let out = writer.contents();
+        assert!(
+            out.contains("cache_status=\"miss\"") || out.contains("cache_status=miss"),
+            "{out}"
+        );
+        assert!(!out.contains("cache_hit_layer"), "{out}");
+    }
+
+    fn tokenless(status: u16) -> AccessLogRecord {
+        AccessLog {
+            method: "POST",
+            path: "/v1/messages",
+            status,
+            latency: Duration::from_millis(1),
+            duration: Duration::from_millis(1),
+            provider: None,
+            model: None,
+            upstream_model: None,
+            provider_key_id: None,
+            api_key_id: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_tokens: None,
+            request_id: "req-tok",
+            provider_request_id: None,
+            served_by_model: None,
+            routing_attempt_count: None,
+            routing_fallback_count: None,
+            error_kind: None,
+            error: None,
+            mcp: None,
+            cache: None,
+            request_body_bytes: None,
+            response_body_bytes: None,
+        }
+        .to_record()
+    }
+
+    /// A line's token columns come from the terminal event only when the
+    /// line describes the same outcome and carries none of its own.
+    #[test]
+    fn fill_tokens_only_on_a_tokenless_line_of_the_same_status() {
+        let mut filled = tokenless(200);
+        filled.fill_tokens_if_absent(200, 5, 1, 6);
+        assert_eq!(
+            (
+                filled.prompt_tokens,
+                filled.completion_tokens,
+                filled.total_tokens
+            ),
+            (Some(5), Some(1), Some(6))
+        );
+        filled.fill_tokens_if_absent(200, 9, 9, 18);
+        assert_eq!(filled.total_tokens, Some(6), "never overwritten");
+
+        let mut cancelled = tokenless(499);
+        cancelled.fill_tokens_if_absent(200, 5, 1, 6);
+        assert_eq!(cancelled.total_tokens, None, "another outcome's counts");
+    }
+
+    /// The semantic half is completed on the owned record, after the line
+    /// was built — and only the halves the router actually decided are
+    /// written: a line with no decision carries none of the three keys.
+    #[test]
+    fn record_writes_the_semantic_decision_it_was_completed_with() {
+        let writer = VecWriter::default();
+        let subscriber = fmt()
+            .with_writer(writer.clone())
+            .with_ansi(false)
+            .with_target(false)
+            .with_env_filter(EnvFilter::new("info"))
+            .finish();
+        let line = AccessLog {
+            method: "POST",
+            path: "/v1/chat/completions",
+            status: 200,
+            latency: Duration::from_millis(1),
+            duration: Duration::from_millis(1),
+            provider: None,
+            model: Some("router"),
+            upstream_model: None,
+            provider_key_id: None,
+            api_key_id: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            total_tokens: None,
+            request_id: "req-sem",
+            provider_request_id: None,
+            served_by_model: None,
+            routing_attempt_count: None,
+            routing_fallback_count: None,
+            error_kind: None,
+            error: None,
+            mcp: None,
+            cache: None,
+            request_body_bytes: None,
+            response_body_bytes: None,
+        };
+        with_default(subscriber, || {
+            let mut matched = line.to_record();
+            matched.semantic = Some(SemanticAccessLog {
+                route: Some("code".into()),
+                score: Some(0.81),
+                fallback: None,
+            });
+            matched.emit();
+            let mut fell_back = line.to_record();
+            fell_back.semantic = Some(SemanticAccessLog {
+                route: None,
+                score: Some(0.2),
+                fallback: Some(SemanticFallback::LowConfidence),
+            });
+            fell_back.emit();
+            line.to_record().emit();
+        });
+        let out = writer.contents();
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 3, "{out}");
+        assert!(lines[0].contains("semantic_route=\"code\""), "{out}");
+        assert!(lines[0].contains("semantic_score=0.81"), "{out}");
+        assert!(!lines[0].contains("semantic_fallback"), "{out}");
+        assert!(!lines[1].contains("semantic_route"), "{out}");
+        assert!(lines[1].contains("semantic_score=0.2"), "{out}");
+        assert!(
+            lines[1].contains("semantic_fallback=\"low_confidence\""),
+            "{out}"
+        );
+        assert!(!lines[2].contains("semantic_"), "{out}");
+    }
+}
