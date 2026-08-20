@@ -35,3 +35,34 @@ describe("vertex provider key with a mistyped secret field", () => {
       api_base: "http://127.0.0.1:9",
     });
     await seed.createModel({
+      display_name: "vertex-secret-shape",
+      provider: "google",
+      model_name: "gemini-2.5-flash",
+      provider_key_id: pk.id,
+    });
+    // Seeded last: this key authenticating implies the whole seed set landed.
+    await seed.createApiKey({ key_hash: CALLER_HASH, allowed_models: ["vertex-secret-shape"] });
+    const probe = new ProxyClient(app.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await probe.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+  });
+
+  test("the error names service_account_json and the shape it must have", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: "vertex-secret-shape", messages: [{ role: "user", content: "hi" }] }),
+    });
+    const text = await res.text();
+    expect(res.status, text).toBe(401);
+    const message = JSON.parse(text).error.message as string;
+    expect(message).toContain("service_account_json must be a JSON object");
+    expect(message).not.toContain("must be valid JSON");
+    // No secret material is echoed back.
+    expect(message).not.toContain("BEGIN PRIVATE KEY");
+  });
+});

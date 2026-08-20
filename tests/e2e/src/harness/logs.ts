@@ -38,3 +38,41 @@ export function completeLines(app: SpawnedApp): string[] {
  */
 export async function waitForLogLine(
   app: SpawnedApp,
+  pred: (line: string) => boolean,
+  what: string,
+  timeoutMs = 5_000,
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const hit = completeLines(app).find(pred);
+    if (hit) return hit;
+    if (Date.now() >= deadline) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(
+    `timed out waiting for ${what}; gateway output was:\n${app.output()}`,
+  );
+}
+
+/**
+ * As [`waitForLogLine`], for a spec that needs every matching line rather
+ * than the first: waits until at least `count` of them have arrived.
+ */
+export async function waitForLogLines(
+  app: SpawnedApp,
+  pred: (line: string) => boolean,
+  count: number,
+  what: string,
+  timeoutMs = 5_000,
+): Promise<string[]> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const hits = completeLines(app).filter(pred);
+    if (hits.length >= count) return hits;
+    if (Date.now() >= deadline) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(
+    `timed out waiting for ${count} × ${what}; gateway output was:\n${app.output()}`,
+  );
+}
