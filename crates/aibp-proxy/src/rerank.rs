@@ -463,3 +463,1875 @@ async fn dispatch(
                 // Voyage AI is intentionally NOT in this set despite also
                 // having `/v1/rerank` — Voyage uses `top_k` (not `top_n`) on
                 // request and `data` (not `results`) on response, so it
+                // requires a request/response adapter that's out of scope
+                // for this phase. Tracked in the #213 follow-up.
+                let provider_allowed =
+                    matches!(provider_label.as_str(), "openai" | "cohere" | "jina");
+                if !provider_allowed {
+                    return Err(ProxyError::InvalidRequest(format!(
+                        "{} is not an OpenAI, Cohere, or Jina provider; \
+                     /v1/rerank requires OpenAI, Cohere, or Jina",
+                        crate::routing::refused_model_label(model_name, &target.model)
+                    )));
+                }
+
+                let pk_entry = crate::dispatch::resolve_provider_key(snapshot, model)?;
+                let api_key = crate::dispatch::require_api_key(&pk_entry.value, model)?.to_string();
+                let upstream_model = crate::dispatch::require_upstream_model(model)?.to_string();
+
+                // This attempt's body exists only as its wire bytes past this
+                // block (see `crate::util::outbound_json`).
+                let body = {
+                    let mut attempt_body = base_body.clone();
+                    let body = &mut attempt_body;
+                    // Rewrite model field.
+                    if let Some(m) = body.get_mut("model") {
+                        *m = Value::String(upstream_model.clone());
+                    }
+
+                    // Apply the PK's `request.*` body overrides, matching the OpenAI bridge's
+                    // chat() path and /v1/messages passthrough (AIBP-Cloud#867 follow-up). The
+                    // /v1/rerank path builds the request directly, so without this the override
+                    // pipeline silently no-ops here. No-op when the PK carries none.
+                    if let Some(r) = pk_entry.value.request.as_ref() {
+                        aibp_provider_openai::overrides::apply_param_renames(
+                            body,
+                            &r.param_renames,
+                        );
+                        if let Some(constraints) = &r.param_constraints {
+                            aibp_provider_openai::overrides::apply_param_constraints(
+                                body,
+                                constraints,
+                            );
+                        }
+                        aibp_provider_openai::overrides::apply_default_body_fields(
+                            body,
+                            &r.default_body_fields,
+                        );
+                    }
+                    crate::util::outbound_json(body)?
+                };
+
+                // The provider arm of `default_base_for_provider` is guaranteed to
+                // return `Some` here because the gate above already rejected any
+                // provider label outside `{"openai", "cohere", "jina"}` — all three
+                // have explicit arms in the helper. The `unwrap_or_else` is
+                // defensive against a future provider string that gets through the
+                // gate without an arm in the helper; the audit-trail-friendly
+                // default is OpenAI's host (it's a 4xx-from-OpenAI rather than
+                // dispatching to a stale legacy domain).
+                let url = aibp_gateway::url_cache::cached_endpoint_url(
+                    &pk_entry.id,
+                    "proxy/rerank",
+                    &[
+                        pk_entry.value.api_base.as_deref().unwrap_or(""),
+                        &provider_label,
+                    ],
+                    || {
+                        let base = match pk_entry.value.api_base.as_deref() {
+                            Some(b) if !b.trim().is_empty() => b.trim_end_matches('/').to_string(),
+                            _ => default_base_for_provider(&provider_label)
+                                .unwrap_or_else(|| "https://api.openai.com".to_string()),
+                        };
+                        // Cohere's OpenAI-compatible surface has no rerank;
+                        // its native one is under the host root.
+                        if aibp_provider_openai::cohere::is_cohere(&provider_label) {
+                            return Ok(format!(
+                                "{}/v2/rerank",
+                                aibp_provider_openai::cohere::api_root(&base)
+                            ));
+                        }
+                        Ok::<_, crate::error::ProxyError>(crate::dispatch::build_openai_url(
+                            &base, "/rerank",
+                        ))
+                    },
+                )?;
+
+                // Build headers explicitly so the PK's `request.default_headers` and
+                // `request.forward_client_headers` can inject operator/client headers
+                // (reserved auth headers are protected by the apply step).
+                let mut headers = axum::http::HeaderMap::new();
+                let auth_hv = HeaderValue::from_str(&format!("Bearer {api_key}")).map_err(|e| {
+                    ProxyError::Bridge(aibp_gateway::BridgeError::Config(format!(
+                        "api key contains invalid header chars: {e}"
+                    )))
+                })?;
+                headers.insert(axum::http::header::AUTHORIZATION, auth_hv);
+                headers.insert(
+                    axum::http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                );
+                let rid_hv = HeaderValue::from_str(request_id).map_err(|e| {
+                    ProxyError::Bridge(aibp_gateway::BridgeError::Config(format!(
+                        "request_id contains invalid header chars: {e}"
+                    )))
+                })?;
+                headers.insert(
+                    axum::http::header::HeaderName::from_static("x-aibp-request-id"),
+                    rid_hv,
+                );
+                aibp_gateway::apply_request_headers(
+                    &mut headers,
+                    &crate::dispatch::upstream_header_ctx(
+                        &pk_entry.value,
+                        &pk_entry.id,
+                        model,
+                        &target.id,
+                        client_ctx,
+                    ),
+                );
+
+                let client =
+                    crate::http_client::client_for(pk_entry.value.upstream_connection().as_ref());
+                // Send, check the status, and read the body as one retryable unit, so a
+                // transient fault anywhere in that sequence is retried rather than
+                // surfacing to the caller. `note_failure` runs per attempt, matching
+                // chat.rs: the cooldown decision is independent of the retry decision —
+                // a target that just failed should be deprioritised for the NEXT
+                // request even if this one recovers on retry.
+                let tracker = &state.runtime_status;
+                let model_id: &str = &target.id;
+                let cooldown_cfg = model.cooldown.as_ref();
+                let (upstream_headers, body_bytes) = match {
+                    let mut req = url
+                        .clone()
+                        .post_on(&client)
+                        .headers(headers.clone())
+                        .body(body.clone());
+                    // #554: rerank is non-streaming; apply the E2E request timeout.
+                    if let Some(d) = timeouts.request {
+                        req = req.timeout(d);
+                    }
+                    async move {
+                        let send_started = Instant::now();
+                        let upstream_resp = req.send().await.map_err(|e| {
+                            crate::cooldown::note_failure(
+                                tracker,
+                                model_id,
+                                cooldown_cfg,
+                                crate::dispatch::reqwest_error_to_bridge(&e, send_started),
+                            )
+                        })?;
+                        aibp_gateway::note_upstream_response(upstream_resp.headers());
+
+                        let status = upstream_resp.status();
+                        if !status.is_success() {
+                            let status_u16 = status.as_u16();
+                            let retry_after =
+                                aibp_gateway::parse_retry_after(upstream_resp.headers());
+                            let message = upstream_resp.text().await.unwrap_or_default();
+                            return Err(crate::cooldown::note_failure(
+                                tracker,
+                                model_id,
+                                cooldown_cfg,
+                                aibp_gateway::BridgeError::upstream_status_with_retry_after(
+                                    status_u16,
+                                    message.chars().take(1024).collect::<String>(),
+                                    retry_after,
+                                ),
+                            ));
+                        }
+
+                        let upstream_headers = upstream_resp.headers().clone();
+                        let body_bytes = upstream_resp.bytes().await.map_err(|e| {
+                            crate::cooldown::note_failure(
+                                tracker,
+                                model_id,
+                                cooldown_cfg,
+                                aibp_gateway::BridgeError::UpstreamDecode(e.to_string()),
+                            )
+                        })?;
+                        Ok((upstream_headers, body_bytes))
+                    }
+                }
+                .await
+                {
+                    Ok(v) => v,
+                    Err(err) => return Err(ProxyError::Bridge(err)),
+                };
+                Ok((
+                    upstream_headers,
+                    body_bytes,
+                    provider_label,
+                    pk_entry.id.to_string(),
+                    upstream_model,
+                ))
+            }
+        },
+    )
+    .await;
+    // Serialized once the upstream has answered, not before: a copy made
+    // up front would be alive for the whole upstream wait.
+    let captured_prompt = content_cap.map(|_| serde_json::to_string(&*body).unwrap_or_default());
+    let crate::routing::Dispatched {
+        value: (upstream_headers, body_bytes, provider_label, pk_id, upstream_model),
+        target,
+        member_reservation,
+        ..
+    } = match dispatched {
+        Ok(d) => d,
+        Err(e) => {
+            reservation.commit_tokens(0).await;
+            return Err(e);
+        }
+    };
+    // Fold the target's model-layer reservation in (AIBP-Cloud#1087) so
+    // one commit bills the member's TPM/TPD too.
+    let mut reservation = reservation;
+    if let Some(member) = member_reservation {
+        reservation.merge(member);
+    }
+
+    state.health.record_success(&target.model.display_name);
+    state.runtime_status.mark_healthy(&target.id);
+
+    // Extract usage from the upstream body BEFORE handing the bytes
+    // off to the response builder. We parse for telemetry but still
+    // forward raw bytes downstream — preserves any provider-specific
+    // fields (Cohere `meta.api_version`, Jina-specific fields, etc.)
+    // that the JSON round-trip would otherwise re-format. A parse
+    // failure here is non-fatal: the request still succeeds and still
+    // leaves a usage event, at zero tokens. Audit HIGH: log the parse
+    // failure so a silent billing gap is visible in operator
+    // dashboards (the upstream returned 200 + claimed JSON but the body
+    // was unparseable — this is upstream-malformed, not gateway-bug, but
+    // operators need to see it).
+    let (usage, provider_request_id) = match serde_json::from_slice::<Value>(&body_bytes) {
+        Ok(v) => (
+            rerank_usage(&v),
+            crate::usage_attr::provider_response_id(&v),
+        ),
+        Err(e) => {
+            tracing::warn!(
+                request_id = %request_id,
+                model = %model_name,
+                error = %e,
+                "rerank: upstream body parse failed; no usage counts to attribute"
+            );
+            (None, String::new())
+        }
+    };
+
+    // #1087: echo the model name the CALLER addressed, not the id the
+    // upstream answered with (the `model_echo` contract). The request half
+    // already rewrote `model` to the upstream id, so without this the
+    // response half handed that id straight back. Among the supported
+    // rerank shapes only Jina's response names a model — Cohere's and the
+    // OpenAI-compatible one carry none, so this is a no-op there rather
+    // than inventing the field. Spliced rather than re-serialised so every
+    // other byte the provider wrote (relevance-score spellings included)
+    // still reaches the caller exactly as written.
+    let body_bytes = match crate::model_echo::restamp_json_bytes(
+        &body_bytes,
+        &model_name,
+        crate::model_echo::top_level_model,
+    ) {
+        Some(rewritten) => bytes::Bytes::from(rewritten),
+        None => body_bytes,
+    };
+
+    // Content capture (#700): the relayed response bytes are the JSON the
+    // caller sees; non-UTF-8 (unexpected) degrades to lossy text.
+    let captured_content = match (&captured_prompt, content_cap) {
+        (Some(prompt), Some(cap)) => Some(CapturedContent::new(
+            prompt,
+            &String::from_utf8_lossy(&body_bytes),
+            cap as usize,
+        )),
+        _ => None,
+    };
+
+    let mut resp = axum::response::Response::new(axum::body::Body::from(body_bytes));
+
+    // Forward content-type from upstream.
+    if let Some(ct) = upstream_headers.get("content-type") {
+        if let Ok(hv) = HeaderValue::from_bytes(ct.as_bytes()) {
+            resp.headers_mut()
+                .insert(axum::http::header::CONTENT_TYPE, hv);
+        }
+    }
+    resp.headers_mut().insert(
+        axum::http::header::HeaderName::from_static("x-aibp-request-id"),
+        HeaderValue::from_str(request_id).unwrap_or_else(|_| HeaderValue::from_static("")),
+    );
+
+    // #911 [21]: commit the reserved layers with the actual token cost so
+    // TPM/TPD is enforced for /v1/rerank like chat + embeddings. Pre-fix the
+    // reservation dropped uncommitted and the token counter never moved.
+    let total_tokens = usage
+        .as_ref()
+        .map(|u| u64::from(u.prompt_tokens))
+        .unwrap_or(0);
+    reservation.commit_tokens(total_tokens).await;
+
+    Ok(RerankDispatchSuccess {
+        response: resp,
+        provider: provider_label,
+        model_id: target.id.clone(),
+        provider_key_id: pk_id,
+        upstream_model,
+        applied_guardrails: applied_guardrails.clone(),
+        usage,
+        provider_request_id,
+        redactions,
+        monitor_hits,
+        captured_content,
+    })
+}
+
+/// Pull the input token counter out of a rerank response body.
+/// Returns `None` when no recognisable usage field is present.
+///
+/// Three known wire shapes (per #213):
+/// - **OpenAI-compat** — `usage.prompt_tokens` (or `usage.input_tokens`)
+/// - **Cohere** — `meta.billed_units.input_tokens`, when present
+///   (<https://docs.cohere.com/reference/rerank>); its rerank models
+///   report only `search_units`, which yields `None`
+/// - **Jina** — `usage.total_tokens`
+///   (<https://api.jina.ai/v1/rerank>)
+///
+/// Rerank has no completion side — all three providers tokenise
+/// only the input (query + documents). The single counter is what
+/// cp-api multiplies by the model's per-token price for billing.
+///
+/// Shared with passthrough routes that relay a rerank body, so the typed
+/// endpoint and a route meter the same response identically.
+pub(crate) fn rerank_usage(body: &Value) -> Option<RerankUsage> {
+    rerank_prompt_tokens(body).map(|prompt_tokens| RerankUsage {
+        prompt_tokens,
+        upstream_total_tokens: crate::usage_attr::reported_total_tokens(body.get("usage")),
+    })
+}
+
+fn rerank_prompt_tokens(body: &Value) -> Option<u32> {
+    // OpenAI-compat / Jina shape: `usage` object at the top level.
+    if let Some(usage) = body.get("usage") {
+        let tokens = usage
+            .get("prompt_tokens")
+            .or_else(|| usage.get("input_tokens"))
+            .or_else(|| usage.get("total_tokens"))
+            .and_then(|v| v.as_u64());
+        if let Some(t) = tokens {
+            return Some(t as u32);
+        }
+    }
+    // Cohere shape: `meta.billed_units.input_tokens`.
+    if let Some(units) = body.get("meta").and_then(|m| m.get("billed_units")) {
+        if let Some(t) = units.get("input_tokens").and_then(|v| v.as_u64()) {
+            return Some(t as u32);
+        }
+    }
+    None
+}
+
+/// Issue #405: push one `UsageEvent` onto cp-api's telemetry sink
+/// and fan it out to per-env OTLP exporters. Mirrors the shape of
+/// `embeddings::emit_usage_event` (#402) — rerank, like embeddings,
+/// has no completion side, no streaming, no reasoning tokens.
+/// `inbound_protocol = "openai"` per chat.rs convention; rerank
+/// uses the OpenAI-compatible request shape regardless of upstream.
+#[allow(clippy::too_many_arguments)]
+fn emit_usage_event(
+    state: &ProxyState,
+    // The request's snapshot + its one ProviderKey observation, resolved
+    // by the handler (#941).
+    snap: &aibp_core::AibpSnapshot,
+    pk: &crate::usage_attr::ResolvedPk<'_>,
+    request_id: &str,
+    model_id: &str,
+    requested_model: &str,
+    api_key_id: &str,
+    // Metric labels the UsageEvent has no field for (AIBP-Cloud#1234
+    // follow-up): the wire struct is the CP contract, so they ride
+    // alongside rather than in it.
+    provider: &str,
+    upstream_model: &str,
+    applied_guardrails: &[AppliedGuardrail],
+    status_code: u16,
+    elapsed: Duration,
+    usage: &RerankUsage,
+    provider_request_id: &str,
+    client: &ClientContext,
+    // Per-detector PII mask counts (#932/#696). Empty = no redaction.
+    redacted_entity_counts: crate::redact::RedactionCounts,
+    // Monitor-mode guardrail observations (AIBP-Cloud#562).
+    guardrail_monitor_hits: Vec<aibp_core::GuardrailMonitorHit>,
+    // Captured request/response content (#700). Forwarded only to `fan_out`,
+    // never to the CP sink.
+    content: Option<&CapturedContent>,
+    // The request's enforced-guardrail audit handle (AIBP-Cloud#1330).
+    audit: &crate::usage_attr::GuardrailAudit,
+    // The attempt that answered (#655).
+    winner: Option<&crate::attempt::AttemptRecord>,
+) {
+    let mut event = UsageEvent {
+        request_id: request_id.to_string(),
+        occurred_at: aibp_obs::UsageEvent::occurred_at_now(),
+        model_id: model_id.to_string(),
+        api_key_id: api_key_id.to_string(),
+        requested_model: requested_model.to_string(),
+        prompt_tokens: usage.prompt_tokens,
+        total_tokens: usage.upstream_total_tokens.unwrap_or(0),
+        // Narrowed to the winning attempt's own latency below
+        // (`apply_winning_attempt`) once a failover put earlier attempts
+        // in front of it; they emitted their own events.
+        upstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        downstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        status_code,
+        provider_request_id: provider_request_id.to_string(),
+        inbound_protocol: "openai".to_string(),
+        applied_guardrails: applied_guardrails.to_vec(),
+        client_source_ip: client.source_ip.clone(),
+        client_user_agent: client.user_agent.clone(),
+        request_headers: client.request_headers.clone(),
+        redacted_entity_counts,
+        guardrail_monitor_hits,
+        guardrail_enforced_hits: crate::usage_attr::enforced_hits(audit),
+        guardrail_scores: crate::usage_attr::guardrail_scores(audit),
+        guardrail_bypassed_reason: crate::usage_attr::bypass_reason(audit),
+        ..Default::default()
+    };
+    // Per-PK attribution tags (provider_kind / provider_featured /
+    // branded_provider / pk_label / byo_label) ARE populated — same lookup as
+    // chat / messages / responses / embeddings (AIBP-Cloud#867 parity).
+    crate::usage_attr::apply_pk_telemetry(&mut event, pk);
+    crate::usage_attr::apply_winning_attempt(&mut event, winner);
+    crate::usage_attr::apply_caller_identity(&mut event, client.jwt.as_ref(), &client.caller);
+    let usage_model =
+        crate::usage_attr::usage_event_model_label(snap, &event.requested_model).into_owned();
+    crate::usage_attr::emit_usage(
+        state,
+        snap,
+        crate::operation::RERANK,
+        event,
+        crate::usage_attr::usage_event_labels(&usage_model, pk),
+        content,
+        client.trace.as_ref(),
+        /* terminal */ true,
+        /* dispatched */ true,
+    );
+    let owned_caller = crate::request_metrics::Caller::from_api_key_id(snap, api_key_id);
+    crate::request_metrics::record_usage(
+        state,
+        "/v1/rerank",
+        owned_caller.as_caller(),
+        crate::request_metrics::Upstream {
+            provider,
+            model: requested_model,
+            upstream_model,
+            pk: pk.labels(),
+            ..Default::default()
+        },
+        crate::request_metrics::Tokens {
+            input: usage.prompt_tokens,
+            output: 0,
+            total: usage.prompt_tokens,
+            // No upstream on this surface reports prompt-cache detail.
+            cached: 0,
+            cache_read: 0,
+            cache_creation: 0,
+            client_type: state.client_classifier.classify(&client.user_agent),
+        },
+    );
+}
+/// Default upstream host for the rerank-supporting providers,
+/// keyed by the lowercase `Model.provider` string. Per #302 Phase A
+/// this is a string-keyed match: the `Provider` enum has been
+/// replaced by `ProviderKey.adapter` (closed 5-value enum) +
+/// `ProviderKey.provider` (open string) for dispatch via
+/// `Hub::dispatch_two_tier`, but rerank's vendor-specific wire
+/// shapes (Cohere and Jina each have a native rerank surface) don't
+/// fit either of those, so this helper stays keyed on
+/// `Model.provider`. The `{"openai", "cohere", "jina"}` set mirrors
+/// the rerank gate in `dispatch`; any other string returns `None`
+/// and the caller falls back to OpenAI's host.
+fn default_base_for_provider(provider: &str) -> Option<String> {
+    match provider {
+        "openai" => Some("https://api.openai.com".to_string()),
+        // The caller turns this into `…/v2/rerank`
+        // (`aibp_provider_openai::cohere`).
+        "cohere" => Some("https://api.cohere.com".to_string()),
+        // Jina rerank is identity-mapped to the OpenAI-compat /
+        // Cohere wire shape on both request AND response — same
+        // body fields, same `results` array shape, Bearer auth.
+        "jina" => Some("https://api.jina.ai".to_string()),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_access_log(
+    model: &str,
+    provider: &str,
+    api_key_id: &str,
+    status: u16,
+    elapsed: Duration,
+    request_id: &str,
+    // Provider response id; `None`/empty when the call produced none.
+    provider_request_id: Option<&str>,
+    routing: &crate::attempt::RoutingTelemetry,
+    error: Option<&ProxyError>,
+) {
+    let (error_kind, error) = match error {
+        Some(e) => {
+            let (kind, msg) = crate::attempt::access_log_error(e);
+            (Some(kind), Some(msg))
+        }
+        None => (None, None),
+    };
+    let target = crate::attribution::AccessLogTarget::current();
+    let summary = routing.access_log_summary();
+    crate::attribution::emit_access_log(AccessLog {
+        method: "POST",
+        path: "/v1/rerank",
+        status,
+        latency: elapsed,
+        duration: elapsed,
+        provider: Some(provider),
+        model: Some(model),
+        upstream_model: target.upstream_model(),
+        provider_key_id: target.provider_key_id(),
+        api_key_id: Some(api_key_id),
+        prompt_tokens: None,
+        completion_tokens: None,
+        total_tokens: None,
+        request_id,
+        provider_request_id: provider_request_id.filter(|s| !s.is_empty()),
+        served_by_model: summary.served_by_model,
+        routing_attempt_count: summary.attempt_count,
+        routing_fallback_count: summary.fallback_count,
+        error_kind,
+        error: error.as_deref(),
+        mcp: None,
+        cache: None,
+        request_body_bytes: None,
+        response_body_bytes: None,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use aibp_core::resource::ResourceEntry;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AibpSnapshot, ApiKey, Model, ProxyConfig};
+    use aibp_gateway::Hub;
+    use aibp_provider_openai::OpenAiBridge;
+    use axum::body::to_bytes;
+    use axum::http::{Request, StatusCode};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn cfg() -> ProxyConfig {
+        ProxyConfig {
+            addr: "127.0.0.1:0".into(),
+            request_body_limit_bytes: 1_048_576,
+            real_ip: Default::default(),
+            request_id: Default::default(),
+            url_rewrites: Vec::new(),
+            expose_debug_headers: false,
+            tls: None,
+            listeners: Vec::new(),
+            thread_per_core: None,
+            workers: None,
+        }
+    }
+
+    const PK_ID: &str = "11111111-1111-1111-1111-111111111111";
+
+    fn openai_model(name: &str) -> ResourceEntry<Model> {
+        let json = format!(
+            r#"{{"display_name":"{name}","provider":"openai","model_name":"text-embedding-3-small","provider_key_id":"{PK_ID}"}}"#
+        );
+        let m: Model = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("m-1", m, 1)
+    }
+
+    fn anthropic_model(name: &str) -> ResourceEntry<Model> {
+        let json = format!(
+            r#"{{"display_name":"{name}","provider":"anthropic","model_name":"claude-3-5-haiku-20241022","provider_key_id":"{PK_ID}"}}"#
+        );
+        let m: Model = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("m-1", m, 1)
+    }
+
+    fn cohere_model(name: &str) -> ResourceEntry<Model> {
+        let json = format!(
+            r#"{{"display_name":"{name}","provider":"cohere","model_name":"rerank-english-v3.0","provider_key_id":"{PK_ID}"}}"#
+        );
+        let m: Model = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("m-1", m, 1)
+    }
+
+    fn jina_model(name: &str) -> ResourceEntry<Model> {
+        let json = format!(
+            r#"{{"display_name":"{name}","provider":"jina","model_name":"jina-reranker-v2-base-multilingual","provider_key_id":"{PK_ID}"}}"#
+        );
+        let m: Model = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("m-1", m, 1)
+    }
+
+    fn provider_key_entry(api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"openai-up","secret":"sk-test","api_base":"{api_base}","provider":"openai","adapter":"openai"}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(PK_ID, pk, 1)
+    }
+
+    fn new_snap(api_base: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(provider_key_entry(api_base));
+        snap
+    }
+
+    /// An OpenAI PK carrying per-PK telemetry attribution tags
+    /// (AIBP-Cloud#867) so an emitted /v1/rerank UsageEvent can be asserted
+    /// to surface the upstream vendor + PK label the dashboard's Logs detail
+    /// shows. Reuses `PK_ID` so the rerank model fixtures still reference it.
+    fn provider_key_entry_tagged(api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"openai-up","secret":"sk-test","api_base":"{api_base}","provider":"openai","adapter":"openai","telemetry_tags":{{"kind":"catalog","featured":true,"branded_provider":"openai","pk_label":"prod-rerank-key"}}}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(PK_ID, pk, 1)
+    }
+
+    fn new_snap_tagged(api_base: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(provider_key_entry_tagged(api_base));
+        snap
+    }
+
+    /// AIBP-Cloud#867: an OpenAI PK that carries `request.*` overrides
+    /// (`default_body_fields` + `default_headers`). Clones the plain openai PK
+    /// JSON and appends a `request` block; reuses `PK_ID` so the rerank model
+    /// fixtures still reference it. Used to prove the resolved PK's request
+    /// overrides reach the rerank upstream body + headers.
+    fn provider_key_entry_overrides(api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"openai-up","secret":"sk-test","api_base":"{api_base}","provider":"openai","adapter":"openai","request":{{"default_body_fields":{{"safe_flag":true}},"default_headers":{{"x-custom":"trace-on"}}}}}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(PK_ID, pk, 1)
+    }
+
+    fn new_snap_overrides(api_base: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(provider_key_entry_overrides(api_base));
+        snap
+    }
+
+    fn apikey_entry(allowed: &[&str]) -> ResourceEntry<ApiKey> {
+        let json = format!(
+            r#"{{"key_hash":"8b6712790a2089c67aa97a2d80022df18cc65c7814350e33baebe79aab508891","allowed_models":{}}}"#,
+            serde_json::to_string(&allowed).unwrap()
+        );
+        let k: ApiKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("k-1", k, 1)
+    }
+
+    fn build_app(snap: AibpSnapshot) -> axum::Router {
+        let hub = Arc::new(Hub::new());
+        let handle = SnapshotHandle::new(snap);
+        crate::build_router(crate::ProxyState::new(handle, hub, &cfg()).without_cache())
+    }
+
+    fn make_req(body: serde_json::Value) -> Request<axum::body::Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/rerank")
+            .header("authorization", "Bearer sk-caller")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    fn keyword_input_guardrail(literal: &str) -> ResourceEntry<aibp_core::Guardrail> {
+        let json = format!(
+            r#"{{"name":"t","enabled":true,"hook_point":"input","fail_open":false,"kind":"keyword","patterns":[{{"kind":"literal","value":"{literal}"}}]}}"#
+        );
+        let g: aibp_core::Guardrail = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("g-1", g, 1)
+    }
+
+    /// #545: a configured input guardrail must fire on /v1/rerank — a blocked
+    /// `query` returns 422 content_filter and the upstream is never contacted.
+    #[tokio::test]
+    async fn input_guardrail_blocks_query_returns_422() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"results": []})),
+            )
+            .expect(0)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(cohere_model("rr"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let app = build_app(snap);
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "rr", "query": "find BLOCKME", "documents": ["x", "y"]
+            })))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "content_filter");
+        assert!(!v["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("BLOCKME"));
+    }
+
+    /// #545: a blocked literal in `documents` (not the query) is also scanned.
+    #[tokio::test]
+    async fn input_guardrail_blocks_document_returns_422() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"results": []})),
+            )
+            .expect(0)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(cohere_model("rr"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let app = build_app(snap);
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "rr", "query": "fine query", "documents": ["clean", "has BLOCKME inside"]
+            })))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "content_filter");
+        assert!(!v["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("BLOCKME"));
+    }
+
+    /// #545 companion: a benign query/documents with a guardrail configured
+    /// still dispatches to the upstream (`expect(1)`) and returns 200 — the
+    /// guardrail must not block clean rerank traffic.
+    #[tokio::test]
+    async fn input_guardrail_allows_benign_rerank_forwards_200() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "rr-ok",
+                "results": [{"index": 0, "relevance_score": 0.9}],
+                "meta": {"billed_units": {"search_units": 1}}
+            })))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        let pk_json = format!(
+            r#"{{"display_name":"cohere-up","secret":"sk-cohere-mock","api_base":"{}","provider":"cohere","adapter":"openai"}}"#,
+            upstream.uri()
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&pk_json).unwrap();
+        snap.provider_keys.insert(ResourceEntry::new(PK_ID, pk, 1));
+        snap.models.insert(cohere_model("rr"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "rr", "query": "a fine query", "documents": ["clean a", "clean b"]
+            })))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_returns_401() {
+        let snap = new_snap("http://unused");
+        let app = build_app(snap);
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/rerank")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                r#"{"model":"m","query":"hi","documents":["a"]}"#,
+            ))
+            .unwrap();
+
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn unknown_model_returns_404() {
+        let snap = new_snap("http://unused");
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "no-such/model",
+                "query": "search",
+                "documents": ["doc1"]
+            })))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn forbidden_model_returns_403() {
+        let snap = new_snap("https://api.openai.com");
+        snap.models.insert(openai_model("rerank-model"));
+        snap.apikeys.insert(apikey_entry(&["other-model"]));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "rerank-model",
+                "query": "search",
+                "documents": ["doc1"]
+            })))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// Issue #168 regression: only OpenAI's API exposes the
+    /// documented `/v1/rerank` route + body shape. A non-OpenAI
+    /// Model configured here must be rejected at the gateway
+    /// boundary with 400 (parallel to /v1/responses §4.6) rather
+    /// than dispatched to an upstream that would 404.
+    #[tokio::test]
+    async fn non_openai_provider_returns_400_invalid_request() {
+        let snap = new_snap("https://api.anthropic.com");
+        snap.models.insert(anthropic_model("anthropic-rerank"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "anthropic-rerank",
+                "query": "search",
+                "documents": ["doc1"]
+            })))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "invalid_request_error");
+        let message = v["error"]["message"].as_str().unwrap();
+        // Per #213 Phases 1–2: the rejection message enumerates the
+        // accepted set `{OpenAI, Cohere, Jina}`. Pin each provider
+        // name individually so:
+        //   - a regression that drops a provider from the gate's
+        //     accepted set fails this assertion (the missing name
+        //     wouldn't appear in the error message);
+        //   - future Phase 2.5+ additions can reword the message
+        //     freely without breaking this test (substring-per-
+        //     provider is forward-compatible per audit LOW-2 on
+        //     PR #227).
+        assert!(message.contains("OpenAI"), "got {message:?}");
+        assert!(message.contains("Cohere"), "got {message:?}");
+        assert!(message.contains("Jina"), "got {message:?}");
+    }
+
+    /// Issue #213 Phase 2: a Model with `provider: "jina"` MUST
+    /// dispatch successfully on `/v1/rerank`. Jina's rerank
+    /// (https://api.jina.ai/v1/rerank) is identity-mapped to the
+    /// Cohere/OpenAI-compat wire shape — same body fields
+    /// (`{model, query, documents, top_n, ...}`), same Bearer
+    /// auth, same `results: [{index, relevance_score}]` response
+    /// shape — so the gateway forwards verbatim with only the
+    /// `model` field rewritten.
+    #[tokio::test]
+    async fn jina_provider_dispatches_to_upstream_with_bearer_auth() {
+        use wiremock::matchers::header;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .and(header("authorization", "Bearer jina_mock_secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "model": "jina-reranker-v2-base-multilingual",
+                "usage": {"total_tokens": 42},
+                "results": [
+                    {"index": 0, "relevance_score": 0.91},
+                    {"index": 1, "relevance_score": 0.27}
+                ]
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        // Operator-style configuration: bare host, no /v1 suffix.
+        // The gateway's `build_openai_url` produces `/v1/rerank` correctly
+        // for both `https://api.jina.ai` and `https://api.jina.ai/v1`.
+        let pk_json = format!(
+            r#"{{"display_name":"jina-up","secret":"jina_mock_secret","api_base":"{}","provider":"jina"}}"#,
+            upstream.uri()
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&pk_json).unwrap();
+        snap.provider_keys.insert(ResourceEntry::new(PK_ID, pk, 1));
+        snap.models.insert(jina_model("jina-rerank"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "jina-rerank",
+                "query": "search query",
+                "documents": ["doc one", "doc two"],
+                "top_n": 2
+            })))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "Jina provider must dispatch successfully on /v1/rerank per #213 Phase 2"
+        );
+
+        // Pin the EXACT field set forwarded to Jina (parallel to the
+        // Cohere case). Jina's documented body is
+        // `{model, query, documents, top_n, return_documents}`; the
+        // gateway forwards verbatim with only `model` rewritten. A
+        // regression injecting an OpenAI-only field would 400 against
+        // Jina without failing a happy-path 200 alone.
+        let received = upstream.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1);
+        let upstream_body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+        assert_eq!(
+            upstream_body["model"], "jina-reranker-v2-base-multilingual",
+            "model field MUST be rewritten to upstream model_name"
+        );
+        let upstream_obj = upstream_body.as_object().unwrap();
+        let mut keys: Vec<&str> = upstream_obj.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, vec!["documents", "model", "query", "top_n"]);
+    }
+
+    /// Issue #213 Phase 1: a Model with `provider: "cohere"` MUST
+    /// dispatch successfully on `/v1/rerank` (Cohere natively
+    /// implements the same body shape OpenAI-compat servers use).
+    /// Pre-#213 the gate only accepted OpenAI; this test pins the
+    /// expansion at the unit level.
+    #[tokio::test]
+    async fn cohere_provider_dispatches_to_upstream_with_bearer_auth() {
+        use wiremock::matchers::header;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/rerank"))
+            .and(header("authorization", "Bearer sk-cohere-mock"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "rerank-resp-cohere-01",
+                "results": [
+                    {"index": 1, "relevance_score": 0.95},
+                    {"index": 0, "relevance_score": 0.42},
+                ],
+                "meta": {
+                    "api_version": {"version": "1"},
+                    "billed_units": {"search_units": 1}
+                }
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        // Cohere's API base form: bare host. Rerank goes to the native
+        // `/v2/rerank` under it.
+        let pk_json = format!(
+            r#"{{"display_name":"cohere-up","secret":"sk-cohere-mock","api_base":"{}","provider":"cohere","adapter":"openai"}}"#,
+            upstream.uri()
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&pk_json).unwrap();
+        snap.provider_keys.insert(ResourceEntry::new(PK_ID, pk, 1));
+        snap.models.insert(cohere_model("cohere-rerank"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "cohere-rerank",
+                "query": "search query",
+                "documents": ["doc one", "doc two"],
+                "top_n": 2
+            })))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "Cohere provider must dispatch successfully on /v1/rerank per #213 Phase 1"
+        );
+
+        // Verify the upstream-side body: model rewritten to the
+        // `model_name` from the Cohere Model entry; everything else
+        // verbatim. wiremock's `matchers::header` already pinned the
+        // Bearer auth on the upstream request matcher.
+        let received = upstream.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1, "exactly one upstream call expected");
+        let upstream_body: serde_json::Value =
+            serde_json::from_slice(&received[0].body).expect("upstream body is valid JSON");
+        assert_eq!(
+            upstream_body["model"], "rerank-english-v3.0",
+            "model field MUST be rewritten to upstream model_name; got {}",
+            upstream_body["model"]
+        );
+        assert_eq!(upstream_body["query"], "search query");
+        assert_eq!(
+            upstream_body["documents"],
+            serde_json::json!(["doc one", "doc two"])
+        );
+        assert_eq!(upstream_body["top_n"], 2);
+
+        // Per #213 audit MEDIUM-2: pin the EXACT field set sent to
+        // Cohere. Cohere's `/v1/rerank` documents `{model, query,
+        // documents, top_n, return_documents, max_chunks_per_doc}`
+        // (https://docs.cohere.com/reference/rerank). The gateway
+        // forwards verbatim — but a future regression that injects
+        // an OpenAI-only field (e.g. `dimensions` from embeddings,
+        // or `stream` from chat) would break Cohere upstream
+        // without failing a "happy path 200" test. Pinning the
+        // exact key set catches that.
+        let upstream_obj = upstream_body
+            .as_object()
+            .expect("upstream body is a JSON object");
+        let mut keys: Vec<&str> = upstream_obj.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec!["documents", "model", "query", "top_n"],
+            "upstream body must contain ONLY the fields the caller sent (no gateway-injected extras)"
+        );
+    }
+
+    #[tokio::test]
+    async fn happy_path_forwards_to_upstream() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [{"index": 0, "relevance_score": 0.9}]
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("my-reranker"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "my-reranker",
+                "query": "search query",
+                "documents": ["doc1", "doc2"]
+            })))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        upstream.verify().await;
+    }
+
+    /// AIBP-Cloud#1289: a rerank response object carries an `id` (Cohere
+    /// sends one) and it must reach the UsageEvent — the handler recorded
+    /// none before. Fails before the fix (empty), passes after.
+    #[tokio::test]
+    async fn records_the_provider_response_id_1289() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "rerank_1289",
+                "results": [{"index": 0, "relevance_score": 0.9}],
+                "model": "rerank-multilingual-v3.0",
+                "usage": {"prompt_tokens": 12, "total_tokens": 12}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let state = crate::ProxyState::new(SnapshotHandle::new(snap), hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+
+        let resp = tower::ServiceExt::oneshot(
+            crate::build_router(state),
+            make_req(serde_json::json!({
+                "model": "rerank-openai",
+                "query": "q",
+                "documents": ["a", "b"]
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(event.provider_request_id, "rerank_1289");
+        assert_ne!(event.request_id, event.provider_request_id);
+    }
+
+    /// Issue #405: a successful /v1/rerank call must emit a
+    /// `UsageEvent` with the upstream-reported `prompt_tokens`,
+    /// `inbound_protocol = "openai"`, `model_id`, `api_key_id`.
+    /// Pre-#405 the rerank handler dropped the event entirely.
+    #[tokio::test]
+    async fn emits_usage_event_on_200_openai_compat_issue_405() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // OpenAI-compat rerank: `usage.prompt_tokens`.
+        let upstream_body = serde_json::json!({
+            "id": "rerank-1",
+            "results": [{"index": 0, "relevance_score": 0.9}],
+            "model": "rerank-multilingual-v3.0",
+            "usage": {"prompt_tokens": 31, "total_tokens": 31}
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rerank-openai",
+            "query": "what is the capital of France?",
+            "documents": ["Paris", "London", "Berlin"]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for /v1/rerank 200")
+            .expect("usage_sink sender dropped");
+
+        assert_eq!(event.prompt_tokens, 31);
+        assert_eq!(
+            event.completion_tokens, 0,
+            "rerank has no completion side — completion_tokens must be 0",
+        );
+        assert_eq!(event.status_code, 200);
+        assert_eq!(event.api_key_id, "k-1");
+        assert_eq!(event.model_id, "m-1");
+        assert_eq!(event.inbound_protocol, "openai");
+        assert!(!event.request_id.is_empty());
+        assert!(!event.occurred_at.is_empty());
+    }
+
+    /// #379 parity: a successful /v1/rerank 200 whose request was governed by a
+    /// configured guardrail must surface that guardrail's `{kind, hook}` on the
+    /// emitted UsageEvent — exactly like /v1/embeddings. An env-scoped keyword
+    /// guardrail (literal the benign request never matches) is attached so the
+    /// request passes (200) but the applied set is non-empty. Pre-fix the rerank
+    /// handler left `applied_guardrails` at Default (empty), so Logs couldn't
+    /// show which guardrails ran on rerank traffic.
+    #[tokio::test]
+    async fn applied_guardrails_recorded_on_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // OpenAI-compat rerank: `usage.prompt_tokens` so the handler reaches
+        // the emit path (emission is gated on a recognisable usage field).
+        let upstream_body = serde_json::json!({
+            "id": "rerank-guarded",
+            "results": [{"index": 0, "relevance_score": 0.9}],
+            "model": "rerank-multilingual-v3.0",
+            "usage": {"prompt_tokens": 23, "total_tokens": 23}
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        // ALLOW guardrail: a literal the benign request below never matches, so
+        // it governs the request (non-empty applied set) without blocking it.
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rerank-openai",
+            "query": "a perfectly fine query",
+            "documents": ["Paris", "London", "Berlin"]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for /v1/rerank 200")
+            .expect("usage_sink sender dropped");
+        assert!(
+            !ev.applied_guardrails.is_empty(),
+            "the configured guardrail must surface on the UsageEvent's applied set",
+        );
+        assert_eq!(
+            ev.applied_guardrails[0].kind, "keyword",
+            "applied entry kind must mirror the configured guardrail's kind",
+        );
+    }
+
+    /// Issue #405 audit MEDIUM: Jina's wire shape only puts
+    /// `total_tokens` in the usage block (no `prompt_tokens` or
+    /// `input_tokens` field). The extractor's precedence chain
+    /// must fall through correctly — without this test, a refactor
+    /// that broke the `total_tokens` arm would silently zero out
+    /// every Jina-backed billing row.
+    #[tokio::test]
+    async fn emits_usage_event_on_jina_total_tokens_only_shape_audit_m1() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // Jina wire shape: `usage.total_tokens` only (no prompt /
+        // input variant). Real Jina rerank responses look exactly
+        // like this.
+        let upstream_body = serde_json::json!({
+            "model": "jina-reranker-v1-base-en",
+            "results": [{"index": 0, "relevance_score": 0.87}],
+            "usage": {"total_tokens": 19}
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(jina_model("rerank-jina"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rerank-jina",
+            "query": "x",
+            "documents": ["a", "b"]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for Jina-shape rerank 200")
+            .expect("usage_sink sender dropped");
+
+        assert_eq!(
+            event.prompt_tokens, 19,
+            "Jina usage.total_tokens must be surfaced as prompt_tokens \
+             (rerank has no completion side; precedence chain must fall through)",
+        );
+        assert_eq!(event.completion_tokens, 0);
+        assert_eq!(event.inbound_protocol, "openai");
+    }
+
+    /// Issue #405: Cohere reports `meta.billed_units.search_units` and no
+    /// token count. The request must still reach the usage-event table,
+    /// which the console Logs and budgets read, at zero tokens.
+    #[tokio::test]
+    async fn emits_usage_event_on_cohere_wire_shape_issue_405() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // Cohere's live wire shape: search units only, no token count.
+        let upstream_body = serde_json::json!({
+            "id": "rerank-cohere",
+            "results": [{"index": 0, "relevance_score": 0.95}],
+            "meta": {
+                "api_version": {"version": "2"},
+                "billed_units": {"search_units": 1}
+            }
+        });
+        Mock::given(method("POST"))
+            .and(path("/v2/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(cohere_model("rerank-cohere"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rerank-cohere",
+            "query": "x",
+            "documents": ["a", "b"]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for Cohere-shape rerank 200")
+            .expect("usage_sink sender dropped");
+
+        assert_eq!(
+            event.prompt_tokens, 0,
+            "Cohere reports search units, not tokens: the event records zero tokens",
+        );
+        assert_eq!(event.status_code, 200);
+        assert_eq!(event.inbound_protocol, "openai");
+    }
+
+    /// An upstream 200 with no recognisable usage field (neither `usage`
+    /// nor `meta.billed_units`) still emits its usage event, at zero
+    /// tokens: every request is recorded.
+    #[tokio::test]
+    async fn emits_zero_token_usage_event_when_upstream_lacks_usage_fields() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let upstream_body = serde_json::json!({
+            "id": "rerank-bare",
+            "results": []
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rerank-openai",
+            "query": "x",
+            "documents": ["a"]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted when upstream lacks usage fields")
+            .expect("usage_sink sender dropped");
+        assert_eq!(event.prompt_tokens, 0);
+        assert_eq!(event.completion_tokens, 0);
+        assert_eq!(event.status_code, 200);
+    }
+
+    #[tokio::test]
+    async fn no_usage_response_still_emits_guardrail_attribution() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "rerank-bare",
+                "results": []
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, masking_input_guardrail());
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let state = crate::ProxyState::new(SnapshotHandle::new(snap), hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+
+        let resp = tower::ServiceExt::oneshot(
+            crate::build_router(state),
+            make_req(serde_json::json!({
+                "model": "rerank-openai",
+                "query": "build version: 9.9.9",
+                "documents": ["clean"]
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("a guardrail decision is not token-accounting noise")
+            .expect("usage sink remains open");
+        assert_eq!(ev.prompt_tokens, 0);
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "masked");
+        assert_eq!(ev.applied_guardrails.len(), 1);
+    }
+
+    /// Per #655 parity (was #405 negative pinning): an upstream 5xx now emits
+    /// ONE zero-token UsageEvent so the failed /v1/rerank request is visible in
+    /// Logs (status + error class), instead of being dropped. The 200-without-
+    /// usage-fields case (test above) still emits nothing.
+    #[tokio::test]
+    async fn upstream_5xx_emits_zero_token_error_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("Internal"))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rerank-openai",
+            "query": "x",
+            "documents": ["a"]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("a failed /v1/rerank must emit a zero-token UsageEvent")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.status_code, 502, "upstream 5xx maps to 502");
+        assert_eq!(ev.prompt_tokens, 0);
+        assert_eq!(ev.requested_model, "rerank-openai");
+        assert_eq!(ev.api_key_id, "k-1");
+        assert!(
+            !ev.error_class.is_empty(),
+            "error_class must classify the failure"
+        );
+        // One event per upstream attempt (#655): each of the direct
+        // model's own retries fails the same way and leaves its own row,
+        // none of them billed.
+        let mut events = vec![ev];
+        while let Ok(more) = rx.try_recv() {
+            events.push(more);
+        }
+        let hits = upstream.received_requests().await.unwrap_or_default().len();
+        assert!(
+            hits > 1,
+            "the direct model's retry budget should replay a 5xx"
+        );
+        assert_eq!(events.len(), hits, "exactly one event per upstream attempt");
+        for (i, ev) in events.iter().enumerate() {
+            assert_eq!(ev.attempt_index, i as u32);
+            assert_eq!(ev.attempt_kind, if i == 0 { "initial" } else { "retry" });
+            assert_eq!(ev.status_code, events[0].status_code);
+            assert_eq!((ev.prompt_tokens, ev.completion_tokens), (0, 0));
+            assert_eq!(ev.cost_usd, 0.0);
+        }
+    }
+
+    /// AIBP-Cloud#867 parity: a successful /v1/rerank 200 must stamp the
+    /// five per-PK telemetry attribution fields (provider_kind /
+    /// provider_featured / branded_provider / pk_label) from the resolved
+    /// ProviderKey's `telemetry_tags` — exactly like /v1/chat/completions,
+    /// /v1/messages, /v1/responses, and /v1/embeddings. Pre-fix the rerank
+    /// handler left these at Default (wire NULL), so the dashboard's Logs
+    /// detail couldn't show the upstream vendor + PK label for rerank spend.
+    #[tokio::test]
+    async fn emits_provider_telemetry_tags_issue_867() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // OpenAI-compat rerank: `usage.prompt_tokens` so the handler reaches
+        // the emit path (emission is gated on a recognisable usage field).
+        let upstream_body = serde_json::json!({
+            "id": "rerank-tagged",
+            "results": [{"index": 0, "relevance_score": 0.9}],
+            "model": "rerank-multilingual-v3.0",
+            "usage": {"prompt_tokens": 12, "total_tokens": 12}
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap_tagged(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rerank-openai",
+            "query": "what is the capital of France?",
+            "documents": ["Paris", "London", "Berlin"]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for /v1/rerank 200")
+            .expect("usage_sink sender dropped");
+        assert_eq!(
+            ev.provider_kind, "catalog",
+            "provider_kind must mirror the resolved PK's telemetry_tags.kind",
+        );
+        assert!(
+            ev.provider_featured,
+            "provider_featured must mirror telemetry_tags.featured",
+        );
+        assert_eq!(
+            ev.branded_provider, "openai",
+            "branded_provider must mirror telemetry_tags.branded_provider",
+        );
+        assert_eq!(
+            ev.pk_label, "prod-rerank-key",
+            "pk_label must mirror telemetry_tags.pk_label",
+        );
+    }
+
+    /// AIBP-Cloud#867: the resolved ProviderKey's `request.*` overrides
+    /// (`default_body_fields` + `default_headers`) must be applied to the
+    /// outbound /v1/rerank request — exactly like the other proxy passthrough
+    /// endpoints. The mock matcher ONLY accepts the request when BOTH the
+    /// injected body field (`safe_flag:true`) and the injected header
+    /// (`x-custom: trace-on`) are present, so a 200 proves the overrides were
+    /// applied. Pre-fix the rerank handler dropped them → mock unmatched →
+    /// non-200.
+    #[tokio::test]
+    async fn applies_pk_request_overrides_issue_867() {
+        use wiremock::matchers::{body_partial_json, header};
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .and(body_partial_json(serde_json::json!({"safe_flag": true})))
+            .and(header("x-custom", "trace-on"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "rerank-1",
+                "results": [{"index": 0, "relevance_score": 0.9}],
+                "model": "rerank-multilingual-v3.0",
+                "usage": {"prompt_tokens": 31, "total_tokens": 31}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap_overrides(&upstream.uri());
+        snap.models.insert(openai_model("rerank-openai"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(make_req(serde_json::json!({
+                "model": "rerank-openai",
+                "query": "what is the capital of France?",
+                "documents": ["Paris", "London", "Berlin"]
+            })))
+            .await
+            .unwrap();
+
+        // The mock only matches when both the injected body field and header
+        // are present — a 200 proves the PK request overrides were applied.
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    fn pii_mask_guardrail() -> ResourceEntry<aibp_core::Guardrail> {
+        let json = r#"{"name":"pii","enabled":true,"hook_point":"input","kind":"pii","detectors":[{"type":"email","action":"mask"}]}"#;
+        let g: aibp_core::Guardrail = serde_json::from_str(json).unwrap();
+        ResourceEntry::new("g-pii", g, 1)
+    }
+
+    /// #696: a mask-action PII detector must rewrite `query` + `documents[]`
+    /// (plain strings AND `{text}` objects) before the body reaches the
+    /// upstream. Pre-#696 the mask action was a silent no-op on /v1/rerank —
+    /// the raw text was forwarded. Also pins the counts on the UsageEvent.
+    #[tokio::test]
+    async fn pii_mask_rewrites_query_and_documents_before_upstream_issue_696() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [],
+                "usage": {"total_tokens": 3}
+            })))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rr"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, pii_mask_guardrail());
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(aibp_obs::UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({
+            "model": "rr",
+            "query": "who is a@x.com",
+            "documents": ["contact b@y.org now", {"text": "reach c@z.io"}]
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let reqs = upstream.received_requests().await.unwrap();
+        let sent = String::from_utf8_lossy(&reqs[0].body).into_owned();
+        assert!(sent.contains("[EMAIL_REDACTED]"), "sent: {sent}");
+        for raw in ["a@x.com", "b@y.org", "c@z.io"] {
+            assert!(!sent.contains(raw), "raw PII forwarded upstream: {sent}");
+        }
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(
+            event.redacted_entity_counts.get("email"),
+            Some(&3),
+            "mask counts must reach the UsageEvent"
+        );
+    }
+
+    /// AIBP-Cloud#1330 / #1024: a guardrail BLOCK leaves this handler
+    /// through `Err`, so the terminal usage event is the shared
+    /// zero-token error event. That branch is the one an auditor reads —
+    /// "which policy refused this request" — and a drain wired only into
+    /// the success path misses it silently.
+    #[tokio::test]
+    async fn blocked_request_names_the_policy_on_the_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-model"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let app = crate::build_router(
+            crate::ProxyState::new(handle, hub, &cfg())
+                .without_cache()
+                .with_usage_sink(UsageSink::new(tx)),
+        );
+
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({
+                "model": "rerank-model",
+                "query": "please BLOCKME",
+                "documents": ["a"]
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for the refusal")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].guardrail_name, "t");
+        assert_eq!(ev.guardrail_enforced_hits[0].hook, "input");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "blocked");
+        let wire = serde_json::to_string(&ev).unwrap();
+        assert!(!wire.contains("BLOCKME"), "{wire}");
+    }
+    /// A `kind: "pii"` row whose one custom pattern masks a version string
+    /// on input — the in-process rewrite this handler actually performs,
+    /// as opposed to the keyword BLOCK the sibling test drives.
+    fn masking_input_guardrail() -> ResourceEntry<aibp_core::Guardrail> {
+        let g: aibp_core::Guardrail = serde_json::from_str(
+            r#"{"name":"eda-mask","enabled":true,"hook_point":"input","kind":"pii","detectors":[],"custom_patterns":[{"name":"eda_version","regex":"version\\s*:\\s*(\\d+(?:\\.\\d+)+)","action":"mask","replacement":"***"}]}"#,
+        )
+        .unwrap();
+        ResourceEntry::new("g-mask", g, 1)
+    }
+
+    /// AIBP-Cloud#1330 / #1024: the SUCCESS emitter drains too.
+    ///
+    /// The sibling test drives a refusal, which leaves through the shared
+    /// error event — so on its own it would stay green if the drain were
+    /// deleted from the success path. An enforcing MASK is the case that
+    /// only the success emitter can report, and the case a masking
+    /// deployment lives on: the request is served, nothing errors, and
+    /// without the drain the /logs row is indistinguishable from one no
+    /// guardrail touched.
+    #[tokio::test]
+    async fn masked_request_names_the_policy_on_the_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/rerank"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [{"index": 0, "relevance_score": 0.9}],
+                "usage": {"prompt_tokens": 4, "total_tokens": 4}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(openai_model("rerank-model"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, masking_input_guardrail());
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let app = crate::build_router(
+            crate::ProxyState::new(handle, hub, &cfg())
+                .without_cache()
+                .with_usage_sink(UsageSink::new(tx)),
+        );
+
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({
+                "model": "rerank-model",
+                "query": "build version: 9.9.9 ok",
+                "documents": ["clean"]
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].guardrail_name, "eda-mask");
+        assert_eq!(ev.guardrail_enforced_hits[0].hook, "input");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "masked");
+        let wire = serde_json::to_string(&ev).unwrap();
+        assert!(!wire.contains("9.9.9"), "{wire}");
+    }
+}

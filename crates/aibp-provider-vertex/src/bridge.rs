@@ -2097,3 +2097,5566 @@ fn gemini_chunk_into_chat_chunks(
             .collect();
         if emit_role {
             chunks.push(chunk(index, role(), state));
+        }
+        // Content / terminal chunk — emit when there's text, a tool call,
+        // logprobs or a finishReason, so the terminal-state chunk lands
+        // even when its content is empty.
+        if !text.is_empty()
+            || !tool_calls.is_empty()
+            || logprobs.is_some()
+            || finish_reason.is_some()
+        {
+            let mut content = chunk(
+                index,
+                ChatDelta {
+                    content: (!text.is_empty()).then_some(text),
+                    tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
+                    ..Default::default()
+                },
+                state,
+            );
+            content.finish_reason = finish_reason;
+            content.logprobs = logprobs;
+            chunks.push(content);
+        }
+    }
+    if let Some(usage) = usage {
+        match chunks.last_mut() {
+            Some(last) => last.usage = Some(usage),
+            None => chunks.push(ChatChunk {
+                usage: Some(usage),
+                ..chunk(0, ChatDelta::default(), state)
+            }),
+        }
+    }
+    chunks
+}
+
+/// Keep only the `anthropic-beta` values Vertex AI takes in a Claude chat
+/// request's headers — the provider key's `default_headers` or a forwarded
+/// client header — under Vertex AI's names; an unknown one is a 400 there.
+fn retain_vertex_betas(headers: &mut http::HeaderMap) -> Result<(), BridgeError> {
+    use aibp_provider_anthropic::platform::{header_betas, platform_beta, Platform};
+    let beta_header = HeaderName::from_static("anthropic-beta");
+    let wanted = header_betas(Some(headers));
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let kept: std::collections::BTreeSet<&str> = wanted
+        .iter()
+        .filter_map(|b| platform_beta(Platform::Vertex, b))
+        .collect();
+    headers.remove(&beta_header);
+    if !kept.is_empty() {
+        let joined = kept.into_iter().collect::<Vec<_>>().join(",");
+        let value = HeaderValue::from_str(&joined)
+            .map_err(|e| BridgeError::Config(format!("anthropic-beta header: {e}")))?;
+        headers.insert(beta_header, value);
+    }
+    Ok(())
+}
+
+/// Build the outbound headers: `Authorization: Bearer <access_token>`,
+/// `Content-Type: application/json`, `x-aibp-request-id`. The Bearer
+/// token is the pre-minted GCP OAuth2 access token.
+///
+/// **Audit MEDIUM-1:** header-invalid errors deliberately drop the
+/// underlying `InvalidHeaderValue` Display output. The `http` crate's
+/// current Display impl is opaque, but it's an implementation detail
+/// — a future change could include the offending byte position, which
+/// for `access_token` would leak partial secret content. The bytes
+/// being validated ARE the customer's bearer token; the operator can
+/// reproduce locally without us echoing them back.
+///
+/// When the `ProviderKey` carries `request.default_headers`, they are
+/// applied last via [`apply_request_headers`], which refuses to overwrite
+/// any header already set here (the Bearer auth, content-type, and request
+/// id) and additionally drops reserved auth headers — so a misconfigured
+/// `default_headers` block can never clobber the Vertex OAuth Bearer.
+fn build_request_headers(
+    access_token: &str,
+    request_id: &str,
+    hdr: &UpstreamHeaderContext<'_>,
+) -> Result<HeaderMap, BridgeError> {
+    if access_token.is_empty() {
+        return Err(BridgeError::Config(
+            "vertex provider_key.api_key.access_token is empty".into(),
+        ));
+    }
+    let mut headers = HeaderMap::new();
+    let auth = HeaderValue::from_str(&format!("Bearer {access_token}")).map_err(|_| {
+        BridgeError::Config("access_token contains invalid header characters".into())
+    })?;
+    headers.insert(header::AUTHORIZATION, auth);
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let rid = HeaderValue::from_str(request_id)
+        .map_err(|_| BridgeError::Config("request_id contains invalid header characters".into()))?;
+    headers.insert(HeaderName::from_static("x-aibp-request-id"), rid);
+    apply_request_headers(&mut headers, hdr);
+    Ok(headers)
+}
+
+/// OpenAI's `service_tier` as the Vertex header that picks a PayGo tier:
+/// `flex` and `priority` are its `X-Vertex-AI-LLM-Shared-Request-Type`
+/// values, per
+/// <https://cloud.google.com/vertex-ai/generative-ai/docs/flex-paygo> and
+/// <https://cloud.google.com/vertex-ai/generative-ai/docs/priority-paygo>.
+/// Vertex has no request setting for `auto`, `default` or `scale`.
+fn gemini_shared_request_type(req: &ChatFormat) -> Result<Option<&'static str>, BridgeError> {
+    match req.extra.get("service_tier") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(tier)) => Ok(match tier.as_str() {
+            "flex" => Some("flex"),
+            "priority" => Some("priority"),
+            _ => None,
+        }),
+        Some(_) => Err(BridgeError::InvalidRequest(
+            "service_tier must be a string".into(),
+        )),
+    }
+}
+
+/// Set the tier header, unless the provider key's `default_headers` or a
+/// forwarded client header already names one.
+fn with_shared_request_type(headers: &mut HeaderMap, tier: Option<&'static str>) {
+    if let Some(tier) = tier {
+        headers
+            .entry(HeaderName::from_static(
+                "x-vertex-ai-llm-shared-request-type",
+            ))
+            .or_insert(HeaderValue::from_static(tier));
+    }
+}
+
+/// The wire bytes of an outbound body. Called where the `Value` is a
+/// temporary, so it is gone before the upstream is awaited — see
+/// [`aibp_gateway::json_body`].
+fn outbound_bytes(body: &serde_json::Value) -> Result<bytes::Bytes, BridgeError> {
+    aibp_gateway::json_body(body)
+        .map_err(|e| BridgeError::Config(format!("serialize request body: {e}")))
+}
+
+/// Apply the per-`ProviderKey` request/response override pipeline to an
+/// already-serialized outbound body, mirroring
+/// `OpenAiBridge::prepare_outbound_body` step-for-step:
+/// `param_renames` → `param_constraints` → `default_body_fields` →
+/// (`content_list_to_string`, when the response override sets it).
+///
+/// Called on every publisher rail immediately after the wire body is
+/// serialized to a [`serde_json::Value`] and **before** any Vertex-specific
+/// shaping (e.g. the Anthropic `model`/`stream` strip), so the rail-invariant
+/// shaping always has the final say and the override block can never
+/// reintroduce a URL-borne `model` into a `:rawPredict` body.
+fn apply_body_overrides(body: &mut serde_json::Value, ctx: &BridgeContext) {
+    if let Some(r) = ctx.provider_key.request.as_ref() {
+        apply_param_renames(body, &r.param_renames);
+        if let Some(constraints) = &r.param_constraints {
+            apply_param_constraints(body, constraints);
+        }
+        apply_default_body_fields(body, &r.default_body_fields);
+    }
+    if ctx
+        .provider_key
+        .response
+        .as_ref()
+        .is_some_and(|r| r.content_list_to_string)
+    {
+        apply_content_list_to_string(body);
+    }
+}
+
+// ─── Gemini wire shapes ────────────────────────────────────────────────
+
+/// The only `responseMimeType` this bridge sets: Gemini's structured
+/// output is gated on it, and both schema fields are inert without it.
+const GEMINI_JSON_MIME_TYPE: &str = "application/json";
+
+/// Gemini's `generateContent` request body per
+/// <https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/gemini>.
+///
+/// Note `system_instruction` is OPTIONAL and only emitted when
+/// the caller's ChatFormat has system-role turns; sending an empty
+/// one would 400 upstream. Same goes for `generation_config`, `tools`
+/// and `tool_config`.
+#[derive(Debug, Serialize)]
+struct GeminiGenerateContentRequest {
+    contents: Vec<GeminiContent>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "systemInstruction")]
+    system_instruction: Option<GeminiContent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "toolConfig")]
+    tool_config: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "generationConfig")]
+    generation_config: Option<GeminiGenerationConfig>,
+}
+
+#[derive(Debug, Serialize)]
+struct GeminiContent {
+    /// Gemini accepts `"user"` and `"model"` (no `"assistant"`).
+    /// System messages are NOT in `contents` — they go in the
+    /// top-level `systemInstruction` field.
+    role: &'static str,
+    parts: Vec<GeminiPart>,
+}
+
+/// One `parts[]` entry: a text part, or a raw part — a media part from
+/// [`gemini_media_part`], or one built by [`crate::gemini_tools`]
+/// (`functionCall` / `functionResponse`, with its `thoughtSignature`).
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum GeminiPart {
+    Text { text: String },
+    Raw(serde_json::Value),
+}
+
+impl GeminiPart {
+    fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+}
+
+/// Gemini's `GenerationConfig`, per
+/// <https://cloud.google.com/vertex-ai/generative-ai/docs/reference/rest/v1/GenerationConfig>.
+/// The caller's values go in as sent; Vertex answers for the ones it
+/// refuses.
+#[derive(Debug, Serialize, Default, PartialEq)]
+struct GeminiGenerationConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "topP")]
+    top_p: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "topK")]
+    top_k: Option<u64>,
+    /// `max_completion_tokens`, else `max_tokens`.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "maxOutputTokens")]
+    max_output_tokens: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "stopSequences")]
+    stop_sequences: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "presencePenalty")]
+    presence_penalty: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "frequencyPenalty")]
+    frequency_penalty: Option<serde_json::Value>,
+    /// OpenAI `n`.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "candidateCount")]
+    candidate_count: Option<serde_json::Value>,
+    /// OpenAI `logprobs`.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "responseLogprobs")]
+    response_logprobs: Option<serde_json::Value>,
+    /// OpenAI `top_logprobs`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logprobs: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "thinkingConfig")]
+    thinking_config: Option<serde_json::Value>,
+    /// Gemini's constrained-decoding switch. `"application/json"` is the
+    /// only value this bridge sets; without it neither schema field has
+    /// any effect.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "responseMimeType")]
+    response_mime_type: Option<&'static str>,
+    /// Gemini 2 and later: a standard JSON Schema, sent as the caller
+    /// wrote it.
+    #[serde(skip_serializing_if = "Option::is_none", rename = "responseJsonSchema")]
+    response_json_schema: Option<serde_json::Value>,
+    /// Gemini 1.x: the older OpenAPI-flavoured schema dialect. See
+    /// [`gemini_openapi_schema`].
+    #[serde(skip_serializing_if = "Option::is_none", rename = "responseSchema")]
+    response_schema: Option<serde_json::Value>,
+}
+
+/// What a caller's OpenAI `response_format` becomes in Gemini's
+/// `generationConfig`.
+///
+/// Gemini has no tool-call fallback here — the constrained decoding is
+/// native, so there is no synthetic tool to force — and no prompt
+/// injection: a model that cannot constrain its decoding is left to
+/// answer as it would have.
+#[derive(Debug, PartialEq, Eq)]
+enum GeminiJsonOutput {
+    /// No `response_format`, or `{"type":"text"}`: nothing to emit.
+    None,
+    /// `{"type":"json_object"}` — JSON, but no schema to constrain it to.
+    MimeOnly,
+    /// Gemini 2+: `responseJsonSchema`, standard JSON Schema.
+    JsonSchema(serde_json::Value),
+    /// Gemini 1.x: `responseSchema`, the OpenAPI-flavoured dialect.
+    OpenApiSchema(serde_json::Value),
+}
+
+/// Decide what `response_format` becomes for `upstream_model`.
+///
+/// Both schema fields carry the same document; which one Gemini reads it
+/// out of is a generation thing. `responseJsonSchema` takes ordinary
+/// JSON Schema and only exists from Gemini 2 onwards; `responseSchema`
+/// is the older OpenAPI-derived subset every generation accepts. An
+/// unrecognisable model name therefore falls back to `responseSchema`,
+/// the one that works everywhere.
+///
+/// A `response_format` that is not an OpenAI one — not an object, or a
+/// `type` other than `text` / `json_object` / `json_schema` — is refused.
+fn gemini_json_output(
+    req: &ChatFormat,
+    upstream_model: &str,
+) -> Result<GeminiJsonOutput, BridgeError> {
+    let response_format = match req.extra.get("response_format") {
+        None | Some(serde_json::Value::Null) => return Ok(GeminiJsonOutput::None),
+        Some(rf @ serde_json::Value::Object(_)) => rf,
+        Some(_) => {
+            return Err(BridgeError::InvalidRequest(
+                "response_format must be an object".into(),
+            ))
+        }
+    };
+    match response_format.get("type").and_then(|t| t.as_str()) {
+        Some("text") => return Ok(GeminiJsonOutput::None),
+        Some("json_object") => return Ok(GeminiJsonOutput::MimeOnly),
+        Some("json_schema") => {}
+        _ => {
+            return Err(BridgeError::InvalidRequest(
+                "response_format.type must be \"text\", \"json_object\" or \"json_schema\"".into(),
+            ))
+        }
+    }
+    let Some(schema) = json_schema_from_response_format(response_format) else {
+        return Ok(GeminiJsonOutput::None);
+    };
+    Ok(
+        if gemini_major_version(upstream_model).is_some_and(|major| major >= 2) {
+            GeminiJsonOutput::JsonSchema(schema)
+        } else {
+            GeminiJsonOutput::OpenApiSchema(gemini_openapi_schema(&schema))
+        },
+    )
+}
+
+/// OpenAI's `stop` (a string or an array of strings) as Gemini's
+/// `stopSequences`, which takes an array only.
+fn gemini_stop_sequences(req: &ChatFormat) -> Result<Option<serde_json::Value>, BridgeError> {
+    match req.extra.get("stop") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(s)) => Ok(Some(serde_json::json!([s]))),
+        Some(serde_json::Value::Array(items)) if items.iter().all(|i| i.is_string()) => {
+            Ok(Some(serde_json::Value::Array(items.clone())))
+        }
+        Some(_) => Err(BridgeError::InvalidRequest(
+            "stop must be a string or an array of strings".into(),
+        )),
+    }
+}
+
+/// `reasoning_effort` (and a `/v1/messages` caller's exact thinking
+/// budget) as Gemini's `thinkingConfig`.
+///
+/// Gemini 3 and later take a `thinkingLevel`; `minimal` / `low` / `medium` /
+/// `high` go there as sent, and a model that lacks the level answers for
+/// it. Gemini 2.5 takes a `thinkingBudget`: the caller's exact budget when
+/// there is one, else the tier through the table Google publishes for its
+/// OpenAI-compatible endpoint
+/// (<https://ai.google.dev/gemini-api/docs/openai#thinking>: minimal and low
+/// 1,024, medium 8,192, high 24,576), and `none` as a budget of 0 on the
+/// models that can turn thinking off — 2.5 Flash and Flash-Lite, not 2.5 Pro
+/// (<https://cloud.google.com/vertex-ai/generative-ai/docs/thinking>).
+/// A tier the model has no setting for, and every tier on an older model,
+/// is dropped.
+fn gemini_thinking_config(
+    req: &ChatFormat,
+    upstream_model: &str,
+) -> Result<Option<serde_json::Value>, BridgeError> {
+    let effort = match req.extra.get("reasoning_effort") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(effort)) => Some(effort.as_str()),
+        Some(_) => {
+            return Err(BridgeError::InvalidRequest(
+                "reasoning_effort must be a string".into(),
+            ))
+        }
+    };
+    if gemini_3_or_newer(upstream_model) {
+        let level = match effort {
+            Some("minimal") => "MINIMAL",
+            Some("low") => "LOW",
+            Some("medium") => "MEDIUM",
+            Some("high") => "HIGH",
+            _ => return Ok(None),
+        };
+        return Ok(Some(serde_json::json!({ "thinkingLevel": level })));
+    }
+    if !gemini_2_5(upstream_model) {
+        return Ok(None);
+    }
+    let budget = match (req.thinking_budget_tokens, effort) {
+        (Some(budget), _) => budget,
+        (None, Some("minimal" | "low")) => 1024,
+        (None, Some("medium")) => 8192,
+        (None, Some("high")) => 24576,
+        (None, Some("none")) if !gemini_model_name(upstream_model).contains("-pro") => 0,
+        _ => return Ok(None),
+    };
+    Ok(Some(serde_json::json!({ "thinkingBudget": budget })))
+}
+
+/// Read the generation off a Gemini model name: `2` from
+/// `gemini-2.5-flash`, `3` from `gemini-3-pro-preview`. The gateway
+/// holds no capability map, so the name is all there is.
+///
+/// `None` for anything that is not a `gemini-<digits>` name — including
+/// the undated experimental aliases (`gemini-exp-1206`) — which lands on
+/// the older schema field, the one every generation accepts.
+fn gemini_major_version(model: &str) -> Option<u32> {
+    let lowered = model.trim().to_ascii_lowercase();
+    // Vertex accepts both the bare id and the `models/<id>` spelling.
+    let name = lowered.rsplit('/').next().unwrap_or(&lowered);
+    let rest = name.strip_prefix("gemini")?.trim_start_matches(['-', '_']);
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// Rewrite a JSON Schema into the OpenAPI-derived dialect Gemini 1.x
+/// reads out of `responseSchema`:
+///
+///   * `type` is an upper-case OpenAPI type name (`OBJECT`, `STRING`),
+///   * members outside the `Schema` type — `additionalProperties`
+///     among them — do not exist and are rejected by name, which
+///     [`apply_schema_limits`] has already dealt with,
+///   * `propertyOrdering` fixes the order the model emits an object's
+///     members in — omitted, the order is unspecified.
+///
+/// Run after [`apply_schema_limits`], which has already removed the
+/// keywords the dialect has no member for and inlined its `$ref`s.
+///
+/// The ordering emitted is the order the properties appear in the schema
+/// as this gateway serialises it, so the request is self-consistent.
+fn gemini_openapi_schema(schema: &serde_json::Value) -> serde_json::Value {
+    let mut out = schema.clone();
+    // First narrow the schema to the dialect's vocabulary — this is
+    // also what inlines `$ref`, which the dialect has no spelling for —
+    // then rewrite what survives into the dialect's own shape.
+    apply_schema_limits(&mut out, &GEMINI_OPENAPI_SCHEMA_LIMITS);
+    rewrite_gemini_openapi_schema(&mut out);
+    out
+}
+
+fn rewrite_gemini_openapi_schema(schema: &mut serde_json::Value) {
+    let Some(obj) = schema.as_object_mut() else {
+        return;
+    };
+    match obj.get_mut("type") {
+        Some(serde_json::Value::String(ty)) => *ty = ty.to_ascii_uppercase(),
+        // A union type (`["string","null"]`, how strict mode spells an
+        // optional field) would otherwise reach the wire with lower-case
+        // names Vertex does not recognise.
+        Some(serde_json::Value::Array(types)) => {
+            for ty in types.iter_mut() {
+                if let serde_json::Value::String(ty) = ty {
+                    *ty = ty.to_ascii_uppercase();
+                }
+            }
+        }
+        _ => {}
+    }
+    if let Some(properties) = obj.get("properties").and_then(|p| p.as_object()) {
+        let ordering: Vec<serde_json::Value> =
+            properties.keys().map(|k| k.as_str().into()).collect();
+        if !ordering.is_empty() {
+            obj.insert("propertyOrdering".to_string(), ordering.into());
+        }
+    }
+    if let Some(properties) = obj.get_mut("properties").and_then(|p| p.as_object_mut()) {
+        for property in properties.values_mut() {
+            rewrite_gemini_openapi_schema(property);
+        }
+    }
+    // `items` also has the draft-07 tuple form. Gemini's `Schema.items`
+    // is a single schema, so a tuple array is a shape this dialect
+    // cannot express at all and Vertex rejects it — the same standing
+    // as an unresolvable `$ref`. The elements are still rewritten, so
+    // the two walkers agree about where schemas live and the request
+    // that goes up is the caller's own, not a half-converted one.
+    match obj.get_mut("items") {
+        Some(serde_json::Value::Array(items)) => {
+            for item in items {
+                rewrite_gemini_openapi_schema(item);
+            }
+        }
+        Some(items) => rewrite_gemini_openapi_schema(items),
+        None => {}
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if let Some(branches) = obj.get_mut(key).and_then(|b| b.as_array_mut()) {
+            for branch in branches {
+                rewrite_gemini_openapi_schema(branch);
+            }
+        }
+    }
+}
+
+/// A user turn's `parts[]`, in the caller's order: text, then media as
+/// `inlineData` (base64 in the request, or downloaded by the gateway) or
+/// `fileData` (a `gs://` or `https://` reference Gemini resolves itself).
+fn gemini_user_parts(
+    m: &ChatMessage,
+    index: usize,
+    fetched: &FetchedMedia,
+) -> Result<Vec<GeminiPart>, BridgeError> {
+    let Some(blocks) = m.content_blocks.as_deref() else {
+        return Ok(vec![GeminiPart::text(m.content_str())]);
+    };
+    translate_user_parts(blocks, index, "Gemini", GeminiPart::text, |media, _| {
+        gemini_media_part(media, fetched).map(GeminiPart::Raw)
+    })
+    .map_err(BridgeError::InvalidRequest)
+}
+
+/// Gemini reads `gs://` and `https://` URLs itself, but only with a media
+/// type; an `http://` URL, or an `https://` one whose type neither the
+/// caller nor the extension gives, is downloaded by the gateway.
+fn gemini_needs_fetch(media: &Media<'_>) -> bool {
+    match &media.source {
+        MediaSource::Inline { .. } => false,
+        MediaSource::Uri { mime_type, .. } => match media.source.scheme().as_deref() {
+            Some("http") => true,
+            Some("https") => mime_type.is_none(),
+            _ => false,
+        },
+    }
+}
+
+/// One media part on the Gemini wire: a URL the gateway downloaded goes up
+/// as `inlineData`; a `gs://` or `https://` URL as `fileData` for Gemini
+/// to read, which needs the media type — the caller's `format` or the
+/// URL's extension.
+fn gemini_media_part(
+    media: &Media<'_>,
+    fetched: &FetchedMedia,
+) -> Result<serde_json::Value, String> {
+    if let MediaSource::Uri { uri, .. } = &media.source {
+        if let Some(download) = fetched.take(uri) {
+            return Ok(serde_json::json!({
+                "inlineData": {
+                    "mimeType": download.mime_type,
+                    "data": download.data.into_base64(),
+                }
+            }));
+        }
+    }
+    match &media.source {
+        MediaSource::Inline { mime_type, data } => Ok(serde_json::json!({
+            "inlineData": {"mimeType": mime_type, "data": data}
+        })),
+        MediaSource::Uri { uri, mime_type, .. } => {
+            match media.source.scheme().as_deref() {
+                Some("gs" | "https") => {}
+                _ => {
+                    return Err(format!(
+                        "Gemini models read only gs:// and https:// URLs, and the gateway did \
+                         not download {}; send the content inline as a base64 data: URL",
+                        display_uri(uri)
+                    ));
+                }
+            }
+            let mime_type = mime_type.as_deref().ok_or_else(|| {
+                format!(
+                    "the media type of {} cannot be told from its extension; \
+                     set it in image_url.format (or file.format), for example \"image/png\"",
+                    display_uri(uri)
+                )
+            })?;
+            Ok(serde_json::json!({
+                "fileData": {"mimeType": mime_type, "fileUri": uri}
+            }))
+        }
+    }
+}
+
+#[cfg(test)]
+fn build_gemini_request(
+    req: &ChatFormat,
+    upstream_model: &str,
+) -> Result<GeminiGenerateContentRequest, BridgeError> {
+    build_gemini_request_with(req, upstream_model, &FetchedMedia::default())
+}
+
+/// Translate the gateway's [`ChatFormat`] into Gemini's
+/// `generateContent` body.
+///
+/// Translation rules:
+/// - System and developer messages → top-level `systemInstruction`
+///   (concatenated with `\n\n` if multiple). They do NOT appear in
+///   `contents`.
+/// - User messages → `{"role":"user","parts":[{"text":...}]}`
+/// - Assistant messages → `{"role":"model","parts":[{"text":...}]}`
+///   (Gemini uses `"model"` not `"assistant"`)
+/// - Assistant `tool_calls` → `functionCall` parts after the turn's
+///   text (if it has any); consecutive tool results → ONE `user` turn of
+///   `functionResponse` parts, as Gemini pairs a turn's calls with the
+///   next turn's responses — see [`crate::gemini_tools`]
+/// - `tools` → `tools[].functionDeclarations`, `tool_choice` →
+///   `toolConfig.functionCallingConfig` (the legacy `functions` /
+///   `function_call` arrive here already rewritten as tools, by
+///   [`aibp_gateway::tool_calls::legacy_functions_as_tools`])
+/// - `temperature`, `top_p`, `top_k`, `max_completion_tokens` /
+///   `max_tokens`, `stop`, `seed`, the penalties, `n`, `logprobs` /
+///   `top_logprobs` and `reasoning_effort` → their `generationConfig`
+///   slots (see [`GeminiGenerationConfig`], [`gemini_thinking_config`])
+/// - `response_format` → `generationConfig.responseMimeType` plus the
+///   schema field this model's generation reads — see
+///   [`gemini_json_output`]. Every other `extra` field has no slot in this
+///   body and is dropped.
+///
+/// Fails (400) on a value OpenAI's own contract forbids, naming the field,
+/// and on what this translation cannot express: a hosted tool, a tool
+/// result with no call to answer, or call arguments that are not JSON.
+///
+/// `fetched` holds the media URLs the gateway downloaded for Gemini.
+fn build_gemini_request_with(
+    req: &ChatFormat,
+    upstream_model: &str,
+    fetched: &FetchedMedia,
+) -> Result<GeminiGenerateContentRequest, BridgeError> {
+    let mut system_parts: Vec<String> = Vec::new();
+    let mut contents: Vec<GeminiContent> = Vec::new();
+    let mut tool_responses: Vec<GeminiPart> = Vec::new();
+    let mut prior_tool_calls: Vec<&serde_json::Value> = Vec::new();
+    for (index, m) in req.messages.iter().enumerate() {
+        // `generateContent` has no slot for replayed reasoning; a turn that
+        // holds only that would become an empty `model` turn.
+        if m.is_reasoning_only() {
+            continue;
+        }
+        if matches!(m.role, Role::User | Role::Assistant) && !tool_responses.is_empty() {
+            contents.push(GeminiContent {
+                role: "user",
+                parts: std::mem::take(&mut tool_responses),
+            });
+        }
+        match m.role {
+            Role::System | Role::Developer => system_parts.push(m.content_str().to_string()),
+            Role::User => contents.push(GeminiContent {
+                role: "user",
+                parts: gemini_user_parts(m, index, fetched)?,
+            }),
+            Role::Tool | Role::Function => {
+                check_tool_result_parts(m, index).map_err(BridgeError::InvalidRequest)?;
+                tool_responses.push(GeminiPart::Raw(function_response_part(
+                    m,
+                    &prior_tool_calls,
+                )?))
+            }
+            Role::Assistant => {
+                let tool_calls = m
+                    .extra
+                    .get("tool_calls")
+                    .and_then(serde_json::Value::as_array)
+                    .filter(|calls| !calls.is_empty());
+                let parts = match tool_calls {
+                    None => vec![GeminiPart::text(m.content_str())],
+                    Some(calls) => {
+                        prior_tool_calls.extend(calls);
+                        // A pure tool-call turn has `content: null` and
+                        // no text part.
+                        m.text()
+                            .map(GeminiPart::text)
+                            .into_iter()
+                            .chain(
+                                function_call_parts(calls, upstream_model)?
+                                    .into_iter()
+                                    .map(GeminiPart::Raw),
+                            )
+                            .collect()
+                    }
+                };
+                contents.push(GeminiContent {
+                    role: "model",
+                    parts,
+                });
+            }
+        }
+    }
+    if !tool_responses.is_empty() {
+        contents.push(GeminiContent {
+            role: "user",
+            parts: tool_responses,
+        });
+    }
+    // Gemini rejects an empty `contents`, which is what a request holding
+    // only system / developer turns leaves once they are lifted into
+    // `systemInstruction`. A single blank user turn lets the model answer
+    // the instructions alone.
+    if contents.is_empty() {
+        contents.push(GeminiContent {
+            role: "user",
+            parts: vec![GeminiPart::text(" ")],
+        });
+    }
+    let system_instruction = if system_parts.is_empty() {
+        None
+    } else {
+        Some(GeminiContent {
+            role: "user", // Gemini ignores `role` inside systemInstruction; "user" is the convention.
+            parts: vec![GeminiPart::text(system_parts.join("\n\n"))],
+        })
+    };
+    let tools = match req.extra.get("tools") {
+        Some(tools) => gemini_tools(tools, upstream_model)?,
+        None => None,
+    };
+    // Checked even when no tool is sent, so an illegal choice is refused
+    // the same way on every request. A calling mode with nothing to call
+    // is meaningless; the choice is dropped with the (absent) tools.
+    let tool_config = match req.extra.get("tool_choice") {
+        Some(choice) => gemini_tool_config(choice)?,
+        None => None,
+    }
+    .filter(|_| tools.is_some());
+    let (response_mime_type, response_json_schema, response_schema) =
+        match gemini_json_output(req, upstream_model)? {
+            GeminiJsonOutput::None => (None, None, None),
+            GeminiJsonOutput::MimeOnly => (Some(GEMINI_JSON_MIME_TYPE), None, None),
+            GeminiJsonOutput::JsonSchema(schema) => {
+                (Some(GEMINI_JSON_MIME_TYPE), Some(schema), None)
+            }
+            GeminiJsonOutput::OpenApiSchema(schema) => {
+                (Some(GEMINI_JSON_MIME_TYPE), None, Some(schema))
+            }
+        };
+    let extra = |key: &str| req.extra.get(key).filter(|v| !v.is_null()).cloned();
+    let config = GeminiGenerationConfig {
+        temperature: req.temperature,
+        top_p: req.top_p,
+        top_k: req.top_k,
+        max_output_tokens: extra("max_completion_tokens")
+            .or_else(|| req.max_tokens.map(Into::into)),
+        stop_sequences: gemini_stop_sequences(req)?,
+        seed: extra("seed"),
+        presence_penalty: extra("presence_penalty"),
+        frequency_penalty: extra("frequency_penalty"),
+        candidate_count: extra("n"),
+        response_logprobs: extra("logprobs"),
+        logprobs: extra("top_logprobs"),
+        thinking_config: gemini_thinking_config(req, upstream_model)?,
+        response_mime_type,
+        response_json_schema,
+        response_schema,
+    };
+    let generation_config = (config != GeminiGenerationConfig::default()).then_some(config);
+    Ok(GeminiGenerateContentRequest {
+        contents,
+        system_instruction,
+        tools,
+        tool_config,
+        generation_config,
+    })
+}
+
+/// Gemini's `generateContent` response shape.
+#[derive(Debug, Deserialize)]
+struct GeminiGenerateContentResponse {
+    #[serde(default)]
+    candidates: Vec<GeminiCandidate>,
+    #[serde(default, rename = "usageMetadata")]
+    usage_metadata: Option<GeminiUsageMetadata>,
+    /// Set, with no candidates, when the prompt itself was blocked.
+    #[serde(default, rename = "promptFeedback")]
+    prompt_feedback: Option<GeminiPromptFeedback>,
+}
+
+impl GeminiGenerateContentResponse {
+    fn prompt_blocked(&self) -> bool {
+        self.prompt_feedback
+            .as_ref()
+            .is_some_and(|f| f.block_reason.is_some())
+    }
+
+    /// The candidates keyed by their `index`, in choice order.
+    fn indexed_candidates(&mut self) -> Vec<(u32, GeminiCandidate)> {
+        // Proto3 JSON omits a zero `index`, so where any candidate names
+        // one, an unnamed candidate is choice 0.
+        let indexed = self.candidates.iter().any(|c| c.index.is_some());
+        let mut candidates: Vec<(u32, GeminiCandidate)> = std::mem::take(&mut self.candidates)
+            .into_iter()
+            .enumerate()
+            .map(|(position, c)| {
+                let fallback = if indexed { 0 } else { position as u32 };
+                (c.index.unwrap_or(fallback), c)
+            })
+            .collect();
+        candidates.sort_by_key(|(index, _)| *index);
+        candidates
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiPromptFeedback {
+    #[serde(default, rename = "blockReason")]
+    block_reason: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiCandidate {
+    #[serde(default)]
+    index: Option<u32>,
+    content: Option<GeminiResponseContent>,
+    #[serde(default, rename = "finishReason")]
+    finish_reason: Option<String>,
+    #[serde(default, rename = "logprobsResult")]
+    logprobs_result: Option<serde_json::Value>,
+}
+
+/// Gemini's `logprobsResult` in OpenAI's `logprobs` shape: one `content`
+/// entry per chosen token, carrying that position's top candidates.
+fn gemini_logprobs(result: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    fn entry(candidate: &serde_json::Value) -> serde_json::Value {
+        let token = candidate
+            .get("token")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        serde_json::json!({
+            "token": token,
+            // Proto3 JSON omits a zero float: a certain token has no
+            // `logProbability`.
+            "logprob": candidate.get("logProbability").cloned().unwrap_or(0.0.into()),
+            "bytes": token.as_bytes(),
+        })
+    }
+    let result = result?;
+    let chosen = result.get("chosenCandidates")?.as_array()?;
+    let top = result
+        .get("topCandidates")
+        .and_then(serde_json::Value::as_array);
+    let content: Vec<serde_json::Value> = chosen
+        .iter()
+        .enumerate()
+        .map(|(i, candidate)| {
+            let mut out = entry(candidate);
+            let top_logprobs: Vec<serde_json::Value> = top
+                .and_then(|top| top.get(i))
+                .and_then(|t| t.get("candidates"))
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(entry)
+                .collect();
+            out["top_logprobs"] = top_logprobs.into();
+            out
+        })
+        .collect();
+    Some(serde_json::json!({ "content": content }))
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiResponseContent {
+    #[serde(default)]
+    parts: Vec<GeminiResponsePart>,
+    // role is always "model" — ignored.
+}
+
+#[derive(Debug, Deserialize)]
+struct GeminiResponsePart {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default, rename = "functionCall")]
+    function_call: Option<GeminiFunctionCall>,
+    #[serde(default, rename = "thoughtSignature")]
+    thought_signature: Option<String>,
+}
+
+/// A candidate's parts → the turn's text and its OpenAI-shape
+/// `tool_calls` (no `index`), in part order.
+fn gemini_parts_into_message(content: GeminiResponseContent) -> (String, Vec<serde_json::Value>) {
+    let mut text = String::new();
+    let mut tool_calls = Vec::new();
+    for part in content.parts {
+        if let Some(t) = part.text {
+            text.push_str(&t);
+        }
+        if let Some(call) = part.function_call {
+            tool_calls.push(tool_call_from_function_call(
+                &call,
+                part.thought_signature.as_deref(),
+            ));
+        }
+    }
+    (text, tool_calls)
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GeminiUsageMetadata {
+    #[serde(default, rename = "promptTokenCount")]
+    prompt_token_count: u32,
+    #[serde(default, rename = "candidatesTokenCount")]
+    candidates_token_count: u32,
+    #[serde(default, rename = "totalTokenCount")]
+    total_token_count: u32,
+    /// Context-cache hits, which Gemini reports as a SUBSET of
+    /// `promptTokenCount` — the OpenAI accounting shape, so it maps onto
+    /// `UsageStats::cached_prompt_tokens` and must not be added to the
+    /// prompt total (AIBP-Cloud#1404).
+    #[serde(default, rename = "cachedContentTokenCount")]
+    cached_content_token_count: u32,
+    /// Thinking tokens. Gemini bills these as output but reports them
+    /// in their own counter, and — depending on model version — either
+    /// inside `candidatesTokenCount` or beside it. OpenAI accounting has
+    /// no third bucket: reasoning is a SUBSET of `completion_tokens`.
+    /// See [`GeminiUsageMetadata::into_usage_stats`].
+    #[serde(default, rename = "thoughtsTokenCount")]
+    thoughts_token_count: u32,
+    /// Tokens fed back to the model from tool results — INPUT that
+    /// `promptTokenCount` does not include. It is also a term in
+    /// Gemini's own `totalTokenCount` identity, which is what decides
+    /// whether `candidatesTokenCount` already contains the thoughts; a
+    /// version of this code that assumed the term away would
+    /// double-count thinking tokens on tool-calling turns.
+    #[serde(default, rename = "toolUsePromptTokenCount")]
+    tool_use_prompt_token_count: u32,
+    /// Per-modality breakdowns, `[{modality, tokenCount}]`.
+    #[serde(default, rename = "promptTokensDetails")]
+    prompt_tokens_details: Option<serde_json::Value>,
+    #[serde(default, rename = "candidatesTokensDetails")]
+    candidates_tokens_details: Option<serde_json::Value>,
+    /// The tier that served the request. Raw, so an unexpected type cannot
+    /// fail the decode.
+    #[serde(default, rename = "serviceTier")]
+    service_tier: Option<serde_json::Value>,
+}
+
+impl GeminiUsageMetadata {
+    fn service_tier(&self) -> Option<ServiceTier> {
+        aibp_gateway::chat::gemini_usage_service_tier(
+            self.service_tier
+                .as_ref()
+                .and_then(serde_json::Value::as_str),
+        )
+    }
+
+    fn reports_counts(&self) -> bool {
+        self.prompt_token_count > 0
+            || self.candidates_token_count > 0
+            || self.total_token_count > 0
+            || self.cached_content_token_count > 0
+            || self.thoughts_token_count > 0
+            || self.tool_use_prompt_token_count > 0
+    }
+
+    /// Project Gemini's counters onto [`UsageStats`]' OpenAI accounting
+    /// shape. Shared by the streaming and non-streaming decoders so the
+    /// two cannot report a different completion total for the same call.
+    ///
+    /// `thoughtsTokenCount` is the subtle one. Gemini changed its mind
+    /// about whether `candidatesTokenCount` includes it, so neither
+    /// answer can be hard-coded; `totalTokenCount` settles it, exactly
+    /// as LiteLLM's adapter decides the same question. Left unmapped
+    /// (the pre-fix behaviour) a thinking model reported
+    /// `reasoning_tokens: 0` and a `completion_tokens` short of what
+    /// Google billed, which every client-facing protocol then inherited
+    /// (AIBP-Cloud#1447).
+    fn into_usage_stats(self) -> UsageStats {
+        // Gemini's identity is
+        //   total = prompt + candidates + toolUsePrompt + thoughts
+        // so `candidates` still summing to the total means it has
+        // already absorbed the thoughts, and adding them again would
+        // bill the thinking twice.
+        let prompt_tokens = self
+            .prompt_token_count
+            .saturating_add(self.tool_use_prompt_token_count);
+        //
+        // `thoughts <= candidates` is part of the test, not a safety
+        // clamp: "the candidates already contain the thoughts" cannot be
+        // true of a count smaller than the thoughts it supposedly
+        // contains. A streaming frame mid-thinking hits exactly that —
+        // thoughts accrue while `candidatesTokenCount` is still 0, and a
+        // `totalTokenCount` that has not caught up satisfies the sum. On
+        // the inclusive reading that frame yields
+        // `reasoning_tokens > completion_tokens`, which cp-api rejects
+        // outright, dropping the request from Logs and billing with only
+        // a warning. Reading it as exclusive is also simply correct.
+        let candidates_inclusive = self.total_token_count > 0
+            && prompt_tokens.saturating_add(self.candidates_token_count) == self.total_token_count
+            && self.thoughts_token_count <= self.candidates_token_count;
+        //
+        // The fold is client-facing accounting only. The UsageEvent records
+        // Gemini's own counters — `candidatesTokenCount` as the completion
+        // and `totalTokenCount` as the total — by subtracting
+        // `reasoning_folded_into_completion` back out; cp-api reads the
+        // total identity itself.
+        let reasoning_folded_into_completion = if candidates_inclusive {
+            0
+        } else {
+            self.thoughts_token_count
+        };
+        let completion_tokens = self
+            .candidates_token_count
+            .saturating_add(reasoning_folded_into_completion);
+        UsageStats {
+            prompt_tokens,
+            completion_tokens,
+            total_tokens: prompt_tokens.saturating_add(completion_tokens),
+            cached_prompt_tokens: self.cached_content_token_count,
+            reasoning_tokens: self.thoughts_token_count,
+            upstream_total_tokens: self.total_token_count,
+            reasoning_folded_into_completion,
+            modality: aibp_gateway::ModalityTokens::from_gemini_details(
+                self.prompt_tokens_details.as_ref(),
+                self.candidates_tokens_details.as_ref(),
+            ),
+            ..Default::default()
+        }
+    }
+}
+
+/// Translate Gemini's response into the gateway's [`ChatResponse`]: the
+/// first candidate is the message, every other one a further choice.
+fn gemini_response_into_chat_response(
+    mut raw: GeminiGenerateContentResponse,
+    upstream_id: &str,
+) -> ChatResponse {
+    let mut choices = raw
+        .indexed_candidates()
+        .into_iter()
+        .map(|(index, c)| gemini_candidate_into_choice(index, c))
+        .peekable();
+    let first = choices.next_if(|c| c.index == 0).unwrap_or_else(|| {
+        // A blocked prompt is answered with feedback and no candidate.
+        let mut message = ChatMessage::assistant("");
+        let finish_reason = if raw.prompt_blocked() {
+            message.content = None;
+            FinishReason::ContentFilter
+        } else {
+            FinishReason::Stop
+        };
+        ChatChoice {
+            index: 0,
+            message,
+            finish_reason,
+            logprobs: None,
+        }
+    });
+    let more_choices = choices.collect();
+    let service_tier = raw
+        .usage_metadata
+        .as_ref()
+        .and_then(GeminiUsageMetadata::service_tier);
+    let usage = raw
+        .usage_metadata
+        .map(GeminiUsageMetadata::into_usage_stats)
+        .unwrap_or_default();
+    ChatResponse {
+        logprobs: first.logprobs,
+        more_choices,
+        id: String::new(), // Gemini doesn't return a request id in the body
+        model: upstream_id.to_string(),
+        message: first.message,
+        finish_reason: first.finish_reason,
+        usage,
+        service_tier,
+    }
+}
+
+fn gemini_candidate_into_choice(index: u32, c: GeminiCandidate) -> ChatChoice {
+    let logprobs = gemini_logprobs(c.logprobs_result.as_ref());
+    let (text, tool_calls) = c.content.map(gemini_parts_into_message).unwrap_or_default();
+    let mut message = ChatMessage::assistant(text);
+    let finish_reason = if tool_calls.is_empty() {
+        map_gemini_finish_reason(c.finish_reason.as_deref())
+    } else {
+        if message.content.as_deref() == Some("") {
+            message.content = None;
+        }
+        message
+            .extra
+            .insert("tool_calls".into(), serde_json::Value::Array(tool_calls));
+        finish_with_tool_calls(c.finish_reason.as_deref())
+    };
+    ChatChoice {
+        index,
+        message,
+        finish_reason,
+        logprobs,
+    }
+}
+
+/// The finish reason of a turn that called tools. Gemini reports `STOP`
+/// for one, which the OpenAI shape spells `tool_calls`; a turn cut short
+/// by the token limit or a block keeps saying so.
+fn finish_with_tool_calls(reason: Option<&str>) -> FinishReason {
+    match reason {
+        None | Some("STOP") => FinishReason::ToolCalls,
+        other => map_gemini_finish_reason(other),
+    }
+}
+
+/// Map Gemini's `finishReason` strings to the gateway's enum. Per
+/// <https://ai.google.dev/api/generate-content#FinishReason>:
+///
+/// - `STOP` → `FinishReason::Stop`
+/// - `MAX_TOKENS` → `FinishReason::Length`
+/// - `SAFETY` / `RECITATION` / `BLOCKLIST` / `PROHIBITED_CONTENT` /
+///   `SPII` / `IMAGE_SAFETY` / `LANGUAGE` → `FinishReason::ContentFilter`
+/// - `MALFORMED_FUNCTION_CALL` / `UNEXPECTED_TOOL_CALL` / `OTHER` /
+///   `FINISH_REASON_UNSPECIFIED` / unknown → `FinishReason::Stop`
+///
+/// **Audit LOW-3:** `IMAGE_SAFETY` and `LANGUAGE` previously fell
+/// through to `Stop` — misleading for tracing, because a customer
+/// would see a successful "stop" when Google in fact filtered the
+/// response.
+fn map_gemini_finish_reason(reason: Option<&str>) -> FinishReason {
+    match reason {
+        Some("STOP") => FinishReason::Stop,
+        Some("MAX_TOKENS") => FinishReason::Length,
+        Some("SAFETY")
+        | Some("RECITATION")
+        | Some("BLOCKLIST")
+        | Some("PROHIBITED_CONTENT")
+        | Some("SPII")
+        | Some("IMAGE_SAFETY")
+        | Some("LANGUAGE") => FinishReason::ContentFilter,
+        _ => FinishReason::Stop,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl GeminiPart {
+        fn as_text(&self) -> &str {
+            match self {
+                GeminiPart::Text { text } => text,
+                GeminiPart::Raw(v) => panic!("not a text part: {v}"),
+            }
+        }
+    }
+
+    // ─── Publisher resolution (preserved from skeleton) ──────────────
+
+    #[test]
+    fn publisher_resolves_gemini_prefix() {
+        assert_eq!(
+            VertexPublisher::from_upstream_id("gemini-1.5-pro"),
+            Some(VertexPublisher::Google),
+        );
+        assert_eq!(
+            VertexPublisher::from_upstream_id("gemini-2.0-flash-exp"),
+            Some(VertexPublisher::Google),
+        );
+    }
+
+    #[test]
+    fn publisher_resolves_anthropic_prefix() {
+        assert_eq!(
+            VertexPublisher::from_upstream_id("claude-3-5-sonnet@20241022"),
+            Some(VertexPublisher::Anthropic),
+        );
+        assert_eq!(
+            VertexPublisher::from_upstream_id("claude-3-haiku@20240307"),
+            Some(VertexPublisher::Anthropic),
+        );
+    }
+
+    #[test]
+    fn publisher_resolves_openai_shim_family_and_rawpredict_publishers() {
+        // The OpenAI-shim MaaS family — Llama + DeepSeek / Qwen /
+        // gpt-oss / MiniMax / Moonshot / Z.ai — all resolve to the one
+        // OpenAiCompat variant (one shim wire). Adding a vendor is a
+        // resolver-prefix add, nothing else.
+        for id in [
+            "meta/llama-3.3-70b-instruct-maas",
+            "llama3-405b-instruct-maas",
+            "deepseek-ai/deepseek-r1-0528-maas",
+            "qwen/qwen3-235b-a22b-instruct-maas",
+            "openai/gpt-oss-120b-maas",
+            "minimaxai/minimax-m2-maas",
+            "moonshotai/kimi-k2-instruct-maas",
+            "zai-org/glm-4.6-maas",
+        ] {
+            assert_eq!(
+                VertexPublisher::from_upstream_id(id),
+                Some(VertexPublisher::OpenAiCompat),
+                "{id} should resolve to the OpenAI-shim family",
+            );
+        }
+        // Mistral + AI21 are NOT part of the shim family — they use
+        // `:rawPredict` and resolve to their own (still-deferred) arms.
+        assert_eq!(
+            VertexPublisher::from_upstream_id("mistral-large-2411"),
+            Some(VertexPublisher::Mistral),
+        );
+        assert_eq!(
+            VertexPublisher::from_upstream_id("codestral-2501"),
+            Some(VertexPublisher::Mistral),
+        );
+        assert_eq!(
+            VertexPublisher::from_upstream_id("jamba-1.5-large"),
+            Some(VertexPublisher::Ai21),
+        );
+    }
+
+    // ─── resolve_api_base precedence ─────────────────────────────────
+    //
+    // Fixes api7/ai-gateway#391-companion (ai-gateway#390): pre-fix
+    // production builds hardcoded `https://<region>-aiplatform.googleapis.com`
+    // and silently ignored `ProviderKey.api_base`. The fix adds a
+    // `ctx_api_base: Option<&str>` arg with precedence:
+    //   #[cfg(test)] override > ctx_api_base > canonical region URL.
+
+    #[test]
+    fn resolve_api_base_honors_ctx_api_base_in_production_path() {
+        // Constructed without `with_api_base_override` so the test
+        // seam is None — exercises the production code path that
+        // pre-fix would have hit the canonical URL.
+        let bridge = VertexBridge::new();
+        let resolved = bridge
+            .resolve_api_base("us-central1", Some("http://mock-vertex:8001"))
+            .unwrap();
+        assert_eq!(resolved, "http://mock-vertex:8001");
+    }
+
+    #[test]
+    fn resolve_api_base_trims_trailing_slash_on_ctx_override() {
+        let bridge = VertexBridge::new();
+        let resolved = bridge
+            .resolve_api_base("us-central1", Some("http://x.example.internal/"))
+            .unwrap();
+        assert_eq!(
+            resolved, "http://x.example.internal",
+            "trailing slash must be stripped so URL stitching produces a single separator",
+        );
+    }
+
+    #[test]
+    fn resolve_api_base_falls_back_to_canonical_on_empty_ctx_value() {
+        let bridge = VertexBridge::new();
+        // Empty string and whitespace-only values are treated as "no
+        // override" — fall through to the canonical region URL.
+        assert_eq!(
+            bridge.resolve_api_base("us-central1", Some("")).unwrap(),
+            "https://us-central1-aiplatform.googleapis.com",
+        );
+        assert_eq!(
+            bridge.resolve_api_base("us-central1", Some("   ")).unwrap(),
+            "https://us-central1-aiplatform.googleapis.com",
+        );
+        assert_eq!(
+            bridge.resolve_api_base("us-central1", None).unwrap(),
+            "https://us-central1-aiplatform.googleapis.com",
+        );
+    }
+
+    #[test]
+    fn non_regional_locations_resolve_to_their_own_host() {
+        let bridge = VertexBridge::new();
+        assert_eq!(
+            bridge.resolve_api_base("global", None).unwrap(),
+            "https://aiplatform.googleapis.com",
+        );
+        assert_eq!(
+            bridge.resolve_api_base("us", None).unwrap(),
+            "https://aiplatform.us.rep.googleapis.com",
+        );
+        assert_eq!(
+            bridge.resolve_api_base("eu", None).unwrap(),
+            "https://aiplatform.eu.rep.googleapis.com",
+        );
+        let creds =
+            VertexSecret::parse(r#"{"access_token":"t","project":"my-proj","region":"global"}"#)
+                .unwrap();
+        assert_eq!(
+            bridge.openai_shim_url(&creds, None).unwrap(),
+            "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/endpoints/openapi/chat/completions",
+        );
+        assert_eq!(
+            bridge
+                .partner_rawpredict_url(&creds, None, "publishers/mistralai", "mistral-medium-3", "rawPredict")
+                .unwrap(),
+            "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global/publishers/mistralai/models/mistral-medium-3:rawPredict",
+        );
+    }
+
+    #[test]
+    fn resolve_api_base_cfg_test_override_takes_precedence_over_ctx() {
+        // The test-only `with_api_base_override` seam shadows
+        // `ctx_api_base` so existing tests that pin against a
+        // wiremock URI keep working unchanged.
+        let bridge = VertexBridge::new().with_api_base_override("http://wiremock:9999");
+        let resolved = bridge
+            .resolve_api_base("us-central1", Some("http://ignored-ctx:8001"))
+            .unwrap();
+        assert_eq!(resolved, "http://wiremock:9999");
+    }
+
+    // ─── SSRF / credential-embed validation of api_base (PR #392 audit M1) ──
+    //
+    // The operator-supplied api_base is interpolated directly into
+    // `format!("{base}/v1/projects/...")`. The bridge rejects classes
+    // of input that would silently corrupt the URL stitching (`?` / `#`).
+    // Mirrors the Azure-OpenAI sibling fix (#391) which rejects the same
+    // shapes.
+
+    #[test]
+    fn resolve_api_base_rejects_non_http_scheme() {
+        let bridge = VertexBridge::new();
+        for bad in [
+            "file:///etc/passwd",
+            "gs://my-bucket/path",
+            "ftp://internal.example",
+            // bare host without scheme — operator might paste this
+            // expecting the bridge to add https://, but it won't.
+            "mock-vertex:8001",
+            "//mock-vertex:8001",
+        ] {
+            let err = bridge
+                .resolve_api_base("us-central1", Some(bad))
+                .err()
+                .unwrap_or_else(|| panic!("expected error for api_base={bad:?}"));
+            match err {
+                BridgeError::InvalidUpstreamConfig(msg) => {
+                    assert!(
+                        msg.contains("http"),
+                        "error message should name the http(s) requirement; got: {msg}"
+                    );
+                }
+                other => panic!(
+                    "expected InvalidUpstreamConfig error for api_base={bad:?}, got {other:?}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_api_base_passes_userinfo_through_verbatim() {
+        let bridge = VertexBridge::new();
+        let resolved = bridge
+            .resolve_api_base("us-central1", Some("https://user:secret@proxy.internal"))
+            .unwrap();
+        assert!(
+            resolved.starts_with("https://user:secret@proxy.internal"),
+            "{resolved}"
+        );
+    }
+
+    #[test]
+    fn resolve_api_base_rejects_query_string() {
+        let bridge = VertexBridge::new();
+        // Streaming path appends `?alt=sse`; an operator query would
+        // silently merge with that and produce a broken URL.
+        let err = bridge
+            .resolve_api_base(
+                "us-central1",
+                Some("https://proxy.internal?api-version=oops"),
+            )
+            .err()
+            .unwrap();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(msg.contains("query") || msg.contains('?'));
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_api_base_rejects_fragment() {
+        let bridge = VertexBridge::new();
+        let err = bridge
+            .resolve_api_base("us-central1", Some("https://proxy.internal#fragment"))
+            .err()
+            .unwrap();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(msg.contains("fragment") || msg.contains('#'));
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_api_base_rejects_embedded_path() {
+        // #435: an api_base with a real path segment would silently redirect
+        // every upstream call onto the wrong path — reject it with a clear
+        // Config error rather than 404-ing the operator later.
+        let bridge = VertexBridge::new();
+        let err = bridge
+            .resolve_api_base("us-central1", Some("https://proxy.internal/evil"))
+            .err()
+            .unwrap();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(
+                    msg.contains("bare origin") && msg.contains("no path"),
+                    "expected a bare-origin/no-path rejection; got {msg}"
+                );
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_api_base_allows_bare_origin_with_port() {
+        // The path rejection must not false-positive on a `:port` origin —
+        // `host:port` has no `/` after the scheme.
+        let bridge = VertexBridge::new();
+        let resolved = bridge
+            .resolve_api_base("us-central1", Some("https://proxy.internal:8443"))
+            .unwrap();
+        assert_eq!(resolved, "https://proxy.internal:8443");
+    }
+
+    #[test]
+    fn resolve_api_base_rejects_backslash_path() {
+        // #464 audit: the WHATWG URL parser the HTTP client uses normalizes
+        // `\` to `/` on http(s) URLs, so `host\evil` injects a path just like
+        // `host/evil` — it must be rejected the same way.
+        let bridge = VertexBridge::new();
+        let err = bridge
+            .resolve_api_base("us-central1", Some("https://proxy.internal\\evil"))
+            .err()
+            .unwrap();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(
+                    msg.contains("bare origin") && msg.contains("no path"),
+                    "expected a bare-origin/no-path rejection; got {msg}"
+                );
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn publisher_case_insensitive_on_model_name() {
+        assert_eq!(
+            VertexPublisher::from_upstream_id("Gemini-1.5-Pro"),
+            Some(VertexPublisher::Google),
+        );
+    }
+
+    #[test]
+    fn publisher_unknown_prefix_returns_none() {
+        assert_eq!(VertexPublisher::from_upstream_id("gpt-4o"), None);
+        assert_eq!(VertexPublisher::from_upstream_id(""), None);
+    }
+
+    #[test]
+    fn publisher_url_segment_matches_vertex_api_path() {
+        assert_eq!(
+            VertexPublisher::Google.url_segment(),
+            Some("publishers/google"),
+        );
+        assert_eq!(
+            VertexPublisher::Anthropic.url_segment(),
+            Some("publishers/anthropic"),
+        );
+        assert_eq!(
+            VertexPublisher::Mistral.url_segment(),
+            Some("publishers/mistralai"),
+        );
+        assert_eq!(VertexPublisher::Ai21.url_segment(), Some("publishers/ai21"));
+        // The OpenAI-shim family has no `publishers/<vendor>` segment.
+        assert_eq!(VertexPublisher::OpenAiCompat.url_segment(), None);
+    }
+
+    #[test]
+    fn bridge_name_is_stable() {
+        assert_eq!(VertexBridge::new().name(), "vertex");
+    }
+
+    // ─── VertexSecret parsing ─────────────────────────────────────────
+
+    #[test]
+    fn vertex_secret_parses_full_form() {
+        let json = r#"{"access_token":"ya29.test","project":"my-proj","region":"us-central1"}"#;
+        let s = VertexSecret::parse(json).unwrap();
+        assert_eq!(s.access_token.as_deref(), Some("ya29.test"));
+        assert!(s.service_account_json.is_none());
+        assert_eq!(s.project, "my-proj");
+        assert_eq!(s.region, "us-central1");
+    }
+
+    #[test]
+    fn vertex_secret_rejects_empty() {
+        let err = VertexSecret::parse("").unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(msg.contains("api_key is empty"));
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vertex_secret_names_a_mistyped_field() {
+        let cases = [
+            (
+                r#"{"project":"p","region":"r","service_account_json":"{\"type\":\"service_account\"}"}"#,
+                "service_account_json must be a JSON object",
+            ),
+            (
+                r#"{"project":7,"region":"r","access_token":"t"}"#,
+                "project must be a string",
+            ),
+            (r#"{"project":"p","access_token":"t"}"#, "region is missing"),
+            (
+                r#"{"project":"p","region":"r","service_account_json":{"type":"service_account"}}"#,
+                "service_account_json must be a service-account key object",
+            ),
+        ];
+        for (secret, want) in cases {
+            match VertexSecret::parse(secret).unwrap_err() {
+                BridgeError::InvalidUpstreamCredentials(msg) => {
+                    assert!(msg.contains(want), "{secret}: {msg}");
+                    assert!(!msg.contains("must be valid JSON"), "{secret}: {msg}");
+                }
+                other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn vertex_secret_rejects_non_json() {
+        let err = VertexSecret::parse("ya29.justatoken").unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(msg.contains("must be valid JSON"));
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    /// Audit-aware: the error message must NOT echo raw secret bytes
+    /// (serde error messages can leak partial content).
+    #[test]
+    fn vertex_secret_error_does_not_leak_secret_content() {
+        let leaky = "X-DISTINCTIVE-LEAK-MARKER-Y";
+        let err = VertexSecret::parse(leaky).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(
+                    !msg.contains("DISTINCTIVE") && !msg.contains("LEAK-MARKER"),
+                    "must NOT leak raw secret bytes; got {msg}"
+                );
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vertex_secret_accepts_service_account_json_path() {
+        let json = serde_json::json!({
+            "service_account_json": {
+                "type": "service_account",
+                "private_key": "-----BEGIN PRIVATE KEY-----\nFAKE_PEM_BUT_VALID_HEADER\n-----END PRIVATE KEY-----",
+                "client_email": "tester@my-proj.iam.gserviceaccount.com",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            },
+            "project": "my-proj",
+            "region": "us-central1"
+        });
+        let s = VertexSecret::parse(&json.to_string()).unwrap();
+        assert!(s.access_token.is_none());
+        let sa = s.service_account_json.as_ref().unwrap();
+        assert_eq!(sa.client_email, "tester@my-proj.iam.gserviceaccount.com");
+        assert_eq!(sa.token_uri, "https://oauth2.googleapis.com/token");
+    }
+
+    #[test]
+    fn vertex_secret_rejects_both_credential_modes_set() {
+        let json = serde_json::json!({
+            "access_token": "ya29.foo",
+            "service_account_json": {
+                "type": "service_account",
+                "private_key": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----",
+                "client_email": "x@y.z",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            },
+            "project": "my-proj",
+            "region": "us-central1"
+        });
+        let err = VertexSecret::parse(&json.to_string()).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(
+                    msg.contains("exactly one of access_token or service_account_json"),
+                    "got: {msg}"
+                );
+                assert!(msg.contains("both were provided"));
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vertex_secret_rejects_neither_credential_mode_set() {
+        let json = r#"{"project":"my-proj","region":"us-central1"}"#;
+        let err = VertexSecret::parse(json).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(
+                    msg.contains("either access_token or service_account_json"),
+                    "got: {msg}"
+                );
+                assert!(msg.contains("neither was provided"));
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn vertex_secret_rejects_empty_access_token_string() {
+        // Edge case: operator pastes an empty string into access_token
+        // rather than omitting the field entirely. The pre-mint path
+        // would build an Authorization header of "Bearer " which would
+        // 401 upstream — better to fail at parse time.
+        let json = r#"{"access_token":"","project":"my-proj","region":"us-central1"}"#;
+        let err = VertexSecret::parse(json).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(msg.contains("access_token is empty"), "got: {msg}");
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    // ─── URL token validation ──────────────────────────────────────────
+
+    #[test]
+    fn validate_url_token_accepts_canonical_ids() {
+        validate_url_token("project", "my-proj-prod-123").unwrap();
+        validate_url_token("region", "us-central1").unwrap();
+        validate_url_token("region", "europe-west4").unwrap();
+        validate_url_token("upstream_id", "gemini-1.5-pro").unwrap();
+        validate_url_token("upstream_id", "gemini-2.0-flash-exp").unwrap();
+        // Vertex Claude model ids carry an `@<version>` suffix
+        // (e.g. `claude-3-5-sonnet@20241022`). The `@` is a legitimate
+        // path char and MUST pass validation — a future tightening of
+        // the reject set that banned `@` would break real Claude-on-
+        // Vertex dispatch, so pin it here.
+        validate_url_token("upstream_id", "claude-3-5-sonnet@20241022").unwrap();
+    }
+
+    #[test]
+    fn validate_url_token_rejects_url_injection() {
+        // Each of these would allow path/query injection if not blocked.
+        assert!(matches!(
+            validate_url_token("project", "/etc/passwd"),
+            Err(BridgeError::Config(_))
+        ));
+        assert!(matches!(
+            validate_url_token("region", "us-central1?alt=evil"),
+            Err(BridgeError::Config(_))
+        ));
+        assert!(matches!(
+            validate_url_token("upstream_id", "gemini-1.5-pro#evil"),
+            Err(BridgeError::Config(_))
+        ));
+        assert!(matches!(
+            validate_url_token("upstream_id", "gemini-1.5-pro\nfoo"),
+            Err(BridgeError::Config(_))
+        ));
+        assert!(matches!(
+            validate_url_token("upstream_id", "gemini/../admin"),
+            Err(BridgeError::Config(_))
+        ));
+    }
+
+    #[test]
+    fn validate_url_token_rejects_empty() {
+        assert!(matches!(
+            validate_url_token("project", ""),
+            Err(BridgeError::Config(_))
+        ));
+    }
+
+    // ─── Gemini request body translation ───────────────────────────────
+
+    #[test]
+    fn build_gemini_request_translates_user_turn() {
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+        assert_eq!(body.contents.len(), 1);
+        assert_eq!(body.contents[0].role, "user");
+        assert_eq!(body.contents[0].parts[0].as_text(), "hi");
+        assert!(body.system_instruction.is_none());
+        assert!(body.generation_config.is_none());
+    }
+
+    #[test]
+    fn build_gemini_request_translates_assistant_to_model_role() {
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![
+                ChatMessage::user("hi"),
+                ChatMessage::assistant("hello back"),
+            ],
+        );
+        let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+        assert_eq!(body.contents.len(), 2);
+        assert_eq!(body.contents[0].role, "user");
+        // Gemini uses `model`, NOT `assistant`.
+        assert_eq!(body.contents[1].role, "model");
+    }
+
+    /// A replayed turn that holds only `reasoning_content` is skipped
+    /// rather than sent as an empty `model` turn.
+    #[test]
+    fn build_gemini_request_skips_a_reasoning_only_assistant_turn() {
+        let reasoning_only: ChatMessage = serde_json::from_value(serde_json::json!({
+            "role": "assistant", "content": null, "reasoning_content": "thinking",
+        }))
+        .unwrap();
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![
+                ChatMessage::user("q1"),
+                reasoning_only,
+                ChatMessage::user("q2"),
+                ChatMessage::assistant("a"),
+            ],
+        );
+        let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+        let roles: Vec<&str> = body.contents.iter().map(|c| c.role).collect();
+        assert_eq!(roles, ["user", "user", "model"]);
+        assert!(body
+            .contents
+            .iter()
+            .all(|c| !c.parts[0].as_text().is_empty()));
+    }
+
+    /// The same skip for a turn whose only payload is reasoning content
+    /// parts (Mistral `thinking`, Databricks `reasoning`).
+    #[test]
+    fn build_gemini_request_skips_a_reasoning_parts_only_assistant_turn() {
+        for parts in [
+            serde_json::json!([{"type": "thinking", "thinking": [{"type": "text", "text": "t"}]}]),
+            serde_json::json!([{"type": "thinking", "thinking": "t", "signature": "s"}]),
+            serde_json::json!([{"type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "t", "signature": "s"}]}]),
+        ] {
+            let reasoning_only: ChatMessage = serde_json::from_value(serde_json::json!({
+                "role": "assistant", "content": parts,
+            }))
+            .unwrap();
+            let req = ChatFormat::new(
+                "my-gemini",
+                vec![
+                    ChatMessage::user("q1"),
+                    reasoning_only,
+                    ChatMessage::user("q2"),
+                    ChatMessage::assistant("a"),
+                ],
+            );
+            let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+            let roles: Vec<&str> = body.contents.iter().map(|c| c.role).collect();
+            assert_eq!(roles, ["user", "user", "model"], "{parts}");
+        }
+    }
+
+    #[test]
+    fn build_gemini_request_lifts_system_to_top_level() {
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![
+                ChatMessage::system("you are helpful"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+        // System NOT in contents[].
+        assert_eq!(body.contents.len(), 1);
+        assert_eq!(body.contents[0].role, "user");
+        // System lifted to systemInstruction.
+        let sys = body.system_instruction.as_ref().unwrap();
+        assert_eq!(sys.parts[0].as_text(), "you are helpful");
+    }
+
+    #[test]
+    fn build_gemini_request_lifts_developer_to_system_instruction() {
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![
+                ChatMessage::developer("follow application instructions"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+        assert_eq!(body.contents.len(), 1);
+        let sys = body.system_instruction.as_ref().unwrap();
+        assert_eq!(sys.parts[0].as_text(), "follow application instructions");
+    }
+
+    #[test]
+    fn build_gemini_request_concatenates_multiple_system_messages() {
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![
+                ChatMessage::system("rule 1"),
+                ChatMessage::system("rule 2"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+        let sys = body.system_instruction.as_ref().unwrap();
+        assert_eq!(sys.parts[0].as_text(), "rule 1\n\nrule 2");
+    }
+
+    #[test]
+    fn build_gemini_request_emits_generation_config_only_when_set() {
+        let mut req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        req.temperature = Some(0.7);
+        req.top_p = Some(0.9);
+        req.max_tokens = Some(100);
+        let body = build_gemini_request(&req, "gemini-2.0-flash").unwrap();
+        let gc = body.generation_config.as_ref().unwrap();
+        assert_eq!(gc.temperature, Some(0.7));
+        assert_eq!(gc.top_p, Some(0.9));
+        assert_eq!(gc.max_output_tokens, Some(100.into()));
+    }
+
+    fn gemini_body(extra: serde_json::Value, model: &str) -> serde_json::Value {
+        let mut req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        req.extra = extra.as_object().unwrap().clone();
+        serde_json::to_value(build_gemini_request(&req, model).unwrap()).unwrap()
+    }
+
+    fn gemini_refusal(extra: serde_json::Value) -> String {
+        let mut req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        req.extra = extra.as_object().unwrap().clone();
+        match build_gemini_request(&req, "gemini-2.5-flash") {
+            Err(BridgeError::InvalidRequest(m)) => m,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn openai_sampling_fields_reach_their_generation_config_slots() {
+        let body = gemini_body(
+            serde_json::json!({
+                "max_tokens": 10, "max_completion_tokens": 20, "stop": "END", "seed": 7,
+                "presence_penalty": 0.5, "frequency_penalty": -0.25, "n": 2,
+                "logprobs": true, "top_logprobs": 3, "top_k": 9,
+            }),
+            "gemini-2.5-flash",
+        );
+        assert_eq!(
+            body["generationConfig"],
+            serde_json::json!({
+                "maxOutputTokens": 20, "stopSequences": ["END"], "seed": 7,
+                "presencePenalty": 0.5, "frequencyPenalty": -0.25, "candidateCount": 2,
+                "responseLogprobs": true, "logprobs": 3,
+            })
+        );
+        assert_eq!(
+            gemini_body(serde_json::json!({"stop": ["a", "b"]}), "gemini-2.5-flash")
+                ["generationConfig"]["stopSequences"],
+            serde_json::json!(["a", "b"])
+        );
+        // `top_k` reaches Gemini from a `/v1/messages` caller.
+        let mut req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        req.top_k = Some(40);
+        let body =
+            serde_json::to_value(build_gemini_request(&req, "gemini-2.5-flash").unwrap()).unwrap();
+        assert_eq!(body["generationConfig"], serde_json::json!({"topK": 40}));
+    }
+
+    #[test]
+    fn reasoning_effort_becomes_each_generation_s_thinking_setting() {
+        let thinking = |effort: &str, model: &str| {
+            gemini_body(serde_json::json!({"reasoning_effort": effort}), model)
+                .pointer("/generationConfig/thinkingConfig")
+                .cloned()
+        };
+        for (effort, level) in [
+            ("minimal", "MINIMAL"),
+            ("low", "LOW"),
+            ("medium", "MEDIUM"),
+            ("high", "HIGH"),
+        ] {
+            assert_eq!(
+                thinking(effort, "gemini-3-flash-preview"),
+                Some(serde_json::json!({"thinkingLevel": level}))
+            );
+        }
+        assert_eq!(thinking("none", "gemini-3-pro-preview"), None);
+        for (effort, budget) in [
+            ("minimal", 1024),
+            ("low", 1024),
+            ("medium", 8192),
+            ("high", 24576),
+        ] {
+            assert_eq!(
+                thinking(effort, "gemini-2.5-pro"),
+                Some(serde_json::json!({"thinkingBudget": budget}))
+            );
+        }
+        assert_eq!(
+            thinking("none", "gemini-2.5-flash"),
+            Some(serde_json::json!({"thinkingBudget": 0}))
+        );
+        assert_eq!(
+            thinking("none", "gemini-2.5-flash-lite"),
+            Some(serde_json::json!({"thinkingBudget": 0}))
+        );
+        // 2.5 Pro cannot turn thinking off.
+        assert_eq!(thinking("none", "gemini-2.5-pro"), None);
+        assert_eq!(thinking("high", "gemini-2.0-flash"), None);
+
+        // A `/v1/messages` caller's exact budget wins over its bucketed tier.
+        let mut req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        req.extra
+            .insert("reasoning_effort".into(), serde_json::json!("medium"));
+        req.thinking_budget_tokens = Some(3000);
+        let body =
+            serde_json::to_value(build_gemini_request(&req, "gemini-2.5-flash").unwrap()).unwrap();
+        assert_eq!(
+            body["generationConfig"]["thinkingConfig"],
+            serde_json::json!({"thinkingBudget": 3000})
+        );
+    }
+
+    #[test]
+    fn values_openai_forbids_are_refused_naming_the_field() {
+        assert_eq!(
+            gemini_refusal(serde_json::json!({"stop": 3})),
+            "stop must be a string or an array of strings"
+        );
+        assert_eq!(
+            gemini_refusal(serde_json::json!({"reasoning_effort": 1})),
+            "reasoning_effort must be a string"
+        );
+        assert_eq!(
+            gemini_refusal(serde_json::json!({"response_format": "json"})),
+            "response_format must be an object"
+        );
+        assert_eq!(
+            gemini_refusal(serde_json::json!({"response_format": {"type": "yaml"}})),
+            "response_format.type must be \"text\", \"json_object\" or \"json_schema\""
+        );
+        assert_eq!(
+            gemini_refusal(serde_json::json!({"tools": {"type": "function"}})),
+            "tools must be an array"
+        );
+        // Refused even with no tools to choose from.
+        assert!(gemini_refusal(serde_json::json!({"tool_choice": false}))
+            .starts_with("tool_choice must be"));
+        let mut req = ChatFormat::new("m", vec![]);
+        req.extra
+            .insert("service_tier".into(), serde_json::json!(1));
+        assert!(matches!(
+            gemini_shared_request_type(&req),
+            Err(BridgeError::InvalidRequest(m)) if m == "service_tier must be a string"
+        ));
+    }
+
+    #[test]
+    fn service_tier_flex_and_priority_pick_the_paygo_header() {
+        let tier = |t: serde_json::Value| {
+            let mut req = ChatFormat::new("m", vec![]);
+            req.extra.insert("service_tier".into(), t);
+            gemini_shared_request_type(&req).unwrap()
+        };
+        assert_eq!(tier(serde_json::json!("flex")), Some("flex"));
+        assert_eq!(tier(serde_json::json!("priority")), Some("priority"));
+        for none in ["auto", "default", "scale"] {
+            assert_eq!(tier(serde_json::json!(none)), None);
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-vertex-ai-llm-shared-request-type",
+            HeaderValue::from_static("priority"),
+        );
+        with_shared_request_type(&mut headers, Some("flex"));
+        assert_eq!(headers["x-vertex-ai-llm-shared-request-type"], "priority");
+    }
+
+    #[test]
+    fn a_blocked_prompt_finishes_as_content_filter() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_value(serde_json::json!({
+            "promptFeedback": {"blockReason": "PROHIBITED_CONTENT"},
+            "usageMetadata": {"promptTokenCount": 8, "totalTokenCount": 8},
+        }))
+        .unwrap();
+        let resp = gemini_response_into_chat_response(raw, "gemini-2.5-flash");
+        assert_eq!(resp.finish_reason, FinishReason::ContentFilter);
+        assert_eq!(resp.message.content, None);
+        assert_eq!(resp.usage.prompt_tokens, 8);
+
+        let raw: GeminiGenerateContentResponse = serde_json::from_value(serde_json::json!({
+            "promptFeedback": {"blockReason": "SAFETY"},
+            "usageMetadata": {"promptTokenCount": 8, "totalTokenCount": 8},
+        }))
+        .unwrap();
+        let chunks =
+            gemini_chunk_into_chat_chunks(raw, "gemini-2.5-flash", &mut Default::default());
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].delta.role, Some(Role::Assistant));
+        assert_eq!(chunks[0].finish_reason, Some(FinishReason::ContentFilter));
+        assert!(chunks[0].usage.is_some());
+    }
+
+    fn logprobs_result(token: &str) -> serde_json::Value {
+        serde_json::json!({
+            "chosenCandidates": [{"token": token, "logProbability": -0.5}],
+            "topCandidates": [{"candidates": [
+                {"token": token, "logProbability": -0.5},
+                {"token": "x", "logProbability": -2.0}
+            ]}]
+        })
+    }
+
+    fn openai_logprobs(token: &str) -> serde_json::Value {
+        serde_json::json!({"content": [{
+            "token": token, "logprob": -0.5, "bytes": token.as_bytes(),
+            "top_logprobs": [
+                {"token": token, "logprob": -0.5, "bytes": token.as_bytes()},
+                {"token": "x", "logprob": -2.0, "bytes": [120]}
+            ]
+        }]})
+    }
+
+    #[test]
+    fn every_candidate_comes_back_as_a_choice_with_its_logprobs() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_value(serde_json::json!({
+            "candidates": [
+                {"index": 1, "content": {"parts": [{"text": "B"}]}, "finishReason": "MAX_TOKENS",
+                 "logprobsResult": logprobs_result("B")},
+                {"content": {"parts": [{"text": "A"}]}, "finishReason": "STOP",
+                 "logprobsResult": logprobs_result("A")}
+            ],
+            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2, "totalTokenCount": 5},
+        }))
+        .unwrap();
+        let resp = gemini_response_into_chat_response(raw, "gemini-2.5-flash");
+        assert_eq!(resp.message.content.as_deref(), Some("A"));
+        assert_eq!(resp.finish_reason, FinishReason::Stop);
+        assert_eq!(resp.logprobs, Some(openai_logprobs("A")));
+        assert_eq!(resp.more_choices.len(), 1);
+        assert_eq!(resp.more_choices[0].index, 1);
+        assert_eq!(resp.more_choices[0].message.content.as_deref(), Some("B"));
+        assert_eq!(resp.more_choices[0].finish_reason, FinishReason::Length);
+        assert_eq!(resp.more_choices[0].logprobs, Some(openai_logprobs("B")));
+    }
+
+    #[test]
+    fn a_certain_token_and_a_missing_first_candidate_keep_their_place() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_value(serde_json::json!({
+            "candidates": [{"index": 1, "content": {"parts": [{"text": "B"}]}, "finishReason": "STOP",
+                            "logprobsResult": {"chosenCandidates": [{"token": "B"}]}}],
+        }))
+        .unwrap();
+        let resp = gemini_response_into_chat_response(raw, "gemini-2.5-flash");
+        assert_eq!(resp.message.content.as_deref(), Some(""));
+        assert_eq!(resp.more_choices.len(), 1);
+        assert_eq!(resp.more_choices[0].index, 1);
+        // Proto3 JSON omits a zero `logProbability`.
+        assert_eq!(
+            resp.more_choices[0].logprobs.as_ref().unwrap()["content"][0]["logprob"],
+            0.0
+        );
+    }
+
+    #[test]
+    fn a_stream_keys_every_candidate_by_its_choice() {
+        let mut state = GeminiStreamState::default();
+        let frame = |v: serde_json::Value| serde_json::from_value(v).unwrap();
+        let first = gemini_chunk_into_chat_chunks(
+            frame(serde_json::json!({"candidates": [
+                {"index": 0, "content": {"parts": [{"text": "A"}]}, "logprobsResult": logprobs_result("A")},
+                {"index": 1, "content": {"parts": [{"text": "B"}]}}
+            ]})),
+            "gemini-2.5-flash",
+            &mut state,
+        );
+        let shape: Vec<(u32, Option<Role>, Option<String>)> = first
+            .iter()
+            .map(|c| (c.choice_index, c.delta.role, c.delta.content.clone()))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (0, Some(Role::Assistant), None),
+                (0, None, Some("A".into())),
+                (1, Some(Role::Assistant), None),
+                (1, None, Some("B".into())),
+            ]
+        );
+        assert_eq!(first[1].logprobs, Some(openai_logprobs("A")));
+        let last = gemini_chunk_into_chat_chunks(
+            frame(serde_json::json!({
+                "candidates": [
+                    {"index": 0, "finishReason": "STOP"},
+                    {"index": 1, "finishReason": "STOP"}
+                ],
+                "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2, "totalTokenCount": 5}
+            })),
+            "gemini-2.5-flash",
+            &mut state,
+        );
+        assert_eq!(last.len(), 2);
+        assert_eq!(
+            last.iter().map(|c| c.choice_index).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert!(last
+            .iter()
+            .all(|c| c.finish_reason == Some(FinishReason::Stop)));
+        assert!(last[0].usage.is_none() && last[1].usage.is_some());
+    }
+
+    // ─── Gemini structured outputs ─────────────────────────────────────
+
+    fn gemini_request_with_response_format(response_format: serde_json::Value) -> ChatFormat {
+        let mut req = ChatFormat::new("my-gemini", vec![ChatMessage::user("who are you")]);
+        req.extra.insert("response_format".into(), response_format);
+        req
+    }
+
+    fn json_schema_format(schema: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "type": "json_schema",
+            "json_schema": {"name": "answer", "schema": schema, "strict": true},
+        })
+    }
+
+    fn person_schema() -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "pet": {"type": "object", "properties": {"kind": {"type": "string"}}},
+            },
+            "required": ["name"],
+            "additionalProperties": false,
+        })
+    }
+
+    #[test]
+    fn gemini_generation_gate_reads_the_major_off_the_model_name() {
+        for (name, major) in [
+            ("gemini-2.0-flash", Some(2)),
+            ("gemini-2.5-flash", Some(2)),
+            ("gemini-2.5-pro-preview-05-06", Some(2)),
+            ("gemini-3-pro-preview", Some(3)),
+            ("gemini-3", Some(3)),
+            ("gemini-10-ultra", Some(10)),
+            ("GEMINI-2.5-FLASH", Some(2)),
+            ("models/gemini-2.5-flash", Some(2)),
+            ("gemini-1.5-pro", Some(1)),
+            ("gemini-1.0-pro-002", Some(1)),
+            // Not a `gemini-<digits>` name: no generation to read.
+            ("gemini-exp-1206", None),
+            ("gemini", None),
+            ("text-embedding-005", None),
+            ("claude-sonnet-4-5", None),
+        ] {
+            assert_eq!(gemini_major_version(name), major, "{name}");
+        }
+    }
+
+    #[test]
+    fn gemini_2_and_later_carry_the_schema_in_response_json_schema() {
+        let req = gemini_request_with_response_format(json_schema_format(person_schema()));
+        let body = build_gemini_request(&req, "gemini-2.5-flash").unwrap();
+        let gc = body.generation_config.as_ref().unwrap();
+        assert_eq!(gc.response_mime_type, Some("application/json"));
+        // Standard JSON Schema, forwarded as the caller wrote it.
+        assert_eq!(gc.response_json_schema.as_ref(), Some(&person_schema()));
+        assert!(gc.response_schema.is_none());
+    }
+
+    #[test]
+    fn gemini_1_x_carries_the_schema_in_the_openapi_dialect() {
+        let req = gemini_request_with_response_format(json_schema_format(person_schema()));
+        let body = build_gemini_request(&req, "gemini-1.5-pro").unwrap();
+        let gc = body.generation_config.as_ref().unwrap();
+        assert_eq!(gc.response_mime_type, Some("application/json"));
+        assert!(gc.response_json_schema.is_none());
+        let schema = gc.response_schema.as_ref().unwrap();
+        // Upper-case OpenAPI type names, no `additionalProperties`
+        // (Gemini rejects it), and an explicit member ordering.
+        assert_eq!(schema["type"], "OBJECT");
+        assert_eq!(schema["properties"]["name"]["type"], "STRING");
+        assert_eq!(schema["properties"]["pet"]["type"], "OBJECT");
+        assert_eq!(
+            schema["properties"]["pet"]["properties"]["kind"]["type"],
+            "STRING"
+        );
+        assert!(schema.get("additionalProperties").is_none());
+        assert_eq!(
+            schema["propertyOrdering"],
+            serde_json::json!(["name", "pet"])
+        );
+        assert_eq!(
+            schema["properties"]["pet"]["propertyOrdering"],
+            serde_json::json!(["kind"])
+        );
+        // `required` is the caller's own statement on both dialects.
+        assert_eq!(schema["required"], serde_json::json!(["name"]));
+    }
+
+    #[test]
+    fn gemini_openapi_dialect_reaches_arrays_and_branches() {
+        let req = gemini_request_with_response_format(json_schema_format(serde_json::json!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "integer"}},
+                "additionalProperties": false,
+            },
+            "anyOf": [{"type": "string"}],
+        })));
+        let body = build_gemini_request(&req, "gemini-1.5-flash").unwrap();
+        let schema = body.generation_config.unwrap().response_schema.unwrap();
+        assert_eq!(schema["type"], "ARRAY");
+        assert_eq!(schema["items"]["type"], "OBJECT");
+        assert_eq!(schema["items"]["properties"]["id"]["type"], "INTEGER");
+        assert!(schema["items"].get("additionalProperties").is_none());
+        assert_eq!(schema["anyOf"][0]["type"], "STRING");
+    }
+
+    #[test]
+    fn gemini_property_ordering_matches_the_schema_as_it_goes_on_the_wire() {
+        // `propertyOrdering` is only useful if it names the properties
+        // in the order the request itself presents them; a list that
+        // disagrees with the accompanying `properties` object would fix
+        // an order the schema does not show.
+        let req = gemini_request_with_response_format(json_schema_format(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "zeta": {"type": "string"},
+                "alpha": {"type": "string"},
+                "mid": {"type": "string"},
+            },
+        })));
+        let body =
+            serde_json::to_value(build_gemini_request(&req, "gemini-1.5-pro").unwrap()).unwrap();
+        let schema = &body["generationConfig"]["responseSchema"];
+        let on_the_wire: Vec<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let ordering: Vec<&str> = schema["propertyOrdering"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(ordering, on_the_wire);
+    }
+
+    #[test]
+    fn gemini_openapi_dialect_inlines_definitions_and_uppercases_union_types() {
+        // The dialect is an OpenAPI `Schema` object: it rejects members
+        // by name, so `$defs` cannot ride along and `$ref` has no
+        // spelling. The definitions are inlined and the blocks removed
+        // before the dialect rewrite, so what `$ref` pointed at gets the
+        // same upper-casing as everything else.
+        let req = gemini_request_with_response_format(json_schema_format(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "pet": {"$ref": "#/$defs/Pet"},
+                "nickname": {"type": ["string", "null"]},
+            },
+            "$defs": {
+                "Pet": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "additionalProperties": false,
+                },
+            },
+        })));
+        let schema = build_gemini_request(&req, "gemini-1.5-pro")
+            .unwrap()
+            .generation_config
+            .unwrap()
+            .response_schema
+            .unwrap();
+        assert!(schema.get("$defs").is_none(), "{schema}");
+        let pet = &schema["properties"]["pet"];
+        assert!(pet.get("$ref").is_none(), "{schema}");
+        assert_eq!(pet["type"], "OBJECT");
+        assert_eq!(pet["properties"]["kind"]["type"], "STRING");
+        assert!(pet.get("additionalProperties").is_none());
+        assert_eq!(
+            schema["properties"]["nickname"]["type"],
+            serde_json::json!(["STRING", "NULL"])
+        );
+    }
+
+    #[test]
+    fn gemini_json_object_asks_for_json_without_a_schema() {
+        for model in ["gemini-2.5-flash", "gemini-1.5-pro"] {
+            let req =
+                gemini_request_with_response_format(serde_json::json!({"type": "json_object"}));
+            let gc = build_gemini_request(&req, model)
+                .unwrap()
+                .generation_config
+                .unwrap();
+            assert_eq!(gc.response_mime_type, Some("application/json"));
+            assert!(gc.response_json_schema.is_none());
+            assert!(gc.response_schema.is_none());
+        }
+    }
+
+    #[test]
+    fn gemini_response_format_text_emits_no_generation_config_at_all() {
+        let req = gemini_request_with_response_format(serde_json::json!({"type": "text"}));
+        assert!(build_gemini_request(&req, "gemini-2.5-flash")
+            .unwrap()
+            .generation_config
+            .is_none());
+    }
+
+    #[test]
+    fn gemini_response_format_never_reaches_the_wire_verbatim() {
+        // It has no top-level Gemini counterpart; forwarding it 400s.
+        let req = gemini_request_with_response_format(json_schema_format(person_schema()));
+        let body =
+            serde_json::to_value(build_gemini_request(&req, "gemini-2.5-flash").unwrap()).unwrap();
+        assert!(body.get("response_format").is_none());
+        assert_eq!(
+            body["generationConfig"]["responseMimeType"],
+            "application/json"
+        );
+        assert_eq!(
+            body["generationConfig"]["responseJsonSchema"],
+            person_schema()
+        );
+    }
+
+    // ─── Gemini response translation ───────────────────────────────────
+
+    #[test]
+    fn gemini_response_translates_text_into_chat_response() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_str(
+            r#"{
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": "hello"}]},
+                    "finishReason": "STOP"
+                }],
+                "usageMetadata": {
+                    "promptTokenCount": 5,
+                    "candidatesTokenCount": 1,
+                    "totalTokenCount": 6
+                }
+            }"#,
+        )
+        .unwrap();
+        let chat = gemini_response_into_chat_response(raw, "gemini-1.5-pro");
+        assert_eq!(chat.message.content_str(), "hello");
+        assert_eq!(chat.message.role, Role::Assistant);
+        assert_eq!(chat.finish_reason, FinishReason::Stop);
+        assert_eq!(chat.usage.total_tokens, 6);
+    }
+
+    /// AIBP-Cloud#1404: Gemini reports context-cache hits in
+    /// `cachedContentTokenCount`, which is a SUBSET of
+    /// `promptTokenCount` — the OpenAI accounting shape. It therefore
+    /// maps onto `cached_prompt_tokens` and must NOT be added to the
+    /// prompt or total counts, which already contain it.
+    #[test]
+    fn gemini_response_maps_cached_content_tokens_as_a_prompt_subset() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_str(
+            r#"{
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": "hello"}]},
+                    "finishReason": "STOP"
+                }],
+                "usageMetadata": {
+                    "promptTokenCount": 100,
+                    "candidatesTokenCount": 10,
+                    "totalTokenCount": 110,
+                    "cachedContentTokenCount": 80
+                }
+            }"#,
+        )
+        .unwrap();
+        let chat = gemini_response_into_chat_response(raw, "gemini-1.5-pro");
+        assert_eq!(chat.usage.cached_prompt_tokens, 80);
+        assert_eq!(chat.usage.prompt_tokens, 100);
+        assert_eq!(chat.usage.total_tokens, 110);
+        // The Anthropic-shape counters stay empty: Gemini reports no
+        // cache tokens outside its prompt count.
+        assert_eq!(chat.usage.cache_read_tokens, 0);
+        assert_eq!(chat.usage.cache_creation_tokens, 0);
+    }
+
+    /// An upstream that omits the field reports no cache hit, rather
+    /// than one inferred from the prompt size.
+    #[test]
+    fn gemini_response_without_cached_content_reports_no_cache_hit() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_str(
+            r#"{
+                "candidates": [{"content": {"parts": [{"text": "hi"}]}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 1, "totalTokenCount": 6}
+            }"#,
+        )
+        .unwrap();
+        let chat = gemini_response_into_chat_response(raw, "gemini-1.5-pro");
+        assert_eq!(chat.usage.cached_prompt_tokens, 0);
+    }
+
+    #[test]
+    fn gemini_response_maps_max_tokens_finish_reason() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_str(
+            r#"{"candidates": [{"content": {"parts": [{"text": "truncated"}]}, "finishReason": "MAX_TOKENS"}]}"#,
+        )
+        .unwrap();
+        let chat = gemini_response_into_chat_response(raw, "gemini-1.5-pro");
+        assert_eq!(chat.finish_reason, FinishReason::Length);
+    }
+
+    #[test]
+    fn gemini_response_maps_safety_finish_reasons_to_content_filter() {
+        // Audit LOW-3: IMAGE_SAFETY and LANGUAGE are content-filter
+        // semantics. Mapping them to Stop would mislead tracing — a
+        // customer's dashboard would show a successful "stop" when
+        // Google in fact filtered the response.
+        for r in &[
+            "SAFETY",
+            "RECITATION",
+            "BLOCKLIST",
+            "PROHIBITED_CONTENT",
+            "SPII",
+            "IMAGE_SAFETY",
+            "LANGUAGE",
+        ] {
+            let body = format!(
+                r#"{{"candidates": [{{"content": {{"parts": [{{"text": ""}}]}}, "finishReason": {r:?}}}]}}"#
+            );
+            let raw: GeminiGenerateContentResponse = serde_json::from_str(&body).unwrap();
+            let chat = gemini_response_into_chat_response(raw, "gemini-1.5-pro");
+            assert_eq!(
+                chat.finish_reason,
+                FinishReason::ContentFilter,
+                "finishReason {r:?} must map to ContentFilter"
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_response_handles_missing_usage_metadata() {
+        let raw: GeminiGenerateContentResponse = serde_json::from_str(
+            r#"{"candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}]}"#,
+        )
+        .unwrap();
+        let chat = gemini_response_into_chat_response(raw, "gemini-1.5-pro");
+        assert_eq!(chat.usage.total_tokens, 0);
+    }
+
+    fn gemini_usage(json: &str) -> UsageStats {
+        serde_json::from_str::<GeminiUsageMetadata>(json)
+            .unwrap()
+            .into_usage_stats()
+    }
+
+    /// A thinking model whose `candidatesTokenCount` EXCLUDES the
+    /// thoughts: `totalTokenCount` is the giveaway (100 + 20 != 150).
+    /// Google bills thoughts as output, and OpenAI accounting has no
+    /// third bucket, so they fold into `completion_tokens` with
+    /// `reasoning_tokens` naming the subset. Left unmapped they vanished
+    /// from every client-facing protocol (AIBP-Cloud#1447).
+    #[test]
+    fn gemini_thoughts_fold_into_completion_when_reported_beside_candidates() {
+        let u = gemini_usage(
+            r#"{"promptTokenCount":100,"candidatesTokenCount":20,
+                "thoughtsTokenCount":30,"totalTokenCount":150}"#,
+        );
+        assert_eq!(u.prompt_tokens, 100);
+        assert_eq!(u.completion_tokens, 50);
+        assert_eq!(u.reasoning_tokens, 30);
+        assert_eq!(u.total_tokens, 150, "matches Gemini's own totalTokenCount");
+        assert_eq!(u.openai_total_tokens(), 150);
+        // The recorded event keeps Gemini's own counters.
+        assert_eq!(u.upstream_total_tokens, 150);
+        assert_eq!(u.reasoning_folded_into_completion, 30);
+        assert_eq!(
+            aibp_gateway::chat::recorded_completion_tokens(
+                u.prompt_tokens,
+                u.completion_tokens,
+                u.reasoning_tokens,
+                u.reasoning_folded_into_completion,
+                u.upstream_total_tokens
+            ),
+            20
+        );
+    }
+
+    /// Without `totalTokenCount` there is nothing to say the candidates
+    /// already hold the thoughts, so the client-facing fold stays as it
+    /// was — and the recorded total stays unreported rather than becoming
+    /// a sum computed here.
+    #[test]
+    fn gemini_missing_total_folds_for_clients_and_records_no_total() {
+        let u = gemini_usage(
+            r#"{"promptTokenCount":100,"candidatesTokenCount":20,"thoughtsTokenCount":30}"#,
+        );
+        assert_eq!(u.completion_tokens, 50);
+        assert_eq!(u.total_tokens, 150);
+        assert_eq!(u.upstream_total_tokens, 0);
+        assert_eq!(u.reasoning_folded_into_completion, 30);
+    }
+
+    /// Other Gemini versions already count thoughts INSIDE
+    /// `candidatesTokenCount` — here 50 covers both, and
+    /// `100 + 50 == 150` says so. Adding them again would bill the
+    /// thinking twice, so the total settles which reading applies.
+    #[test]
+    fn gemini_thoughts_are_not_double_counted_when_already_inclusive() {
+        let u = gemini_usage(
+            r#"{"promptTokenCount":100,"candidatesTokenCount":50,
+                "thoughtsTokenCount":30,"totalTokenCount":150}"#,
+        );
+        assert_eq!(u.completion_tokens, 50);
+        assert_eq!(u.reasoning_tokens, 30);
+        assert_eq!(u.total_tokens, 150);
+        assert_eq!(u.reasoning_folded_into_completion, 0);
+        assert_eq!(u.upstream_total_tokens, 150);
+    }
+
+    /// Tool-result tokens are INPUT that `promptTokenCount` excludes, so
+    /// they join the prompt — and they are a term in the identity that
+    /// decides inclusiveness. Here `100 + 20 + 15 + 30 == 165`, so the
+    /// candidates are exclusive and the thoughts fold in.
+    #[test]
+    fn gemini_tool_use_prompt_tokens_join_the_input() {
+        let u = gemini_usage(
+            r#"{"promptTokenCount":100,"candidatesTokenCount":20,"toolUsePromptTokenCount":15,
+                "thoughtsTokenCount":30,"totalTokenCount":165}"#,
+        );
+        assert_eq!(u.prompt_tokens, 115);
+        assert_eq!(u.completion_tokens, 50);
+        assert_eq!(u.total_tokens, 165, "matches Gemini's own totalTokenCount");
+    }
+
+    /// The same reading with INCLUSIVE candidates: `100 + 50 + 15 == 165`
+    /// leaves nothing for the thoughts, so they are already inside the
+    /// 50. Judging inclusiveness without the tool-use term would read
+    /// this as exclusive and bill the 30 thinking tokens twice — the
+    /// reason that term is mapped at all while this bridge sends no
+    /// tools.
+    #[test]
+    fn gemini_tool_use_tokens_do_not_break_the_inclusive_reading() {
+        let u = gemini_usage(
+            r#"{"promptTokenCount":100,"candidatesTokenCount":50,"toolUsePromptTokenCount":15,
+                "thoughtsTokenCount":30,"totalTokenCount":165}"#,
+        );
+        assert_eq!(u.prompt_tokens, 115);
+        assert_eq!(u.completion_tokens, 50);
+        assert_eq!(u.total_tokens, 165);
+    }
+
+    /// `reasoning_tokens` is a SUBSET of `completion_tokens` in OpenAI
+    /// accounting, and cp-api enforces that by REJECTING an event that
+    /// violates it — the request then leaves no row in Logs and is never
+    /// billed. A thinking frame that has accrued thoughts before any
+    /// visible output is the shape that produces it, so pin that it
+    /// stays consistent.
+    #[test]
+    fn gemini_thinking_frame_never_reports_more_reasoning_than_output() {
+        let u = gemini_usage(
+            r#"{"promptTokenCount":100,"candidatesTokenCount":0,
+                "thoughtsTokenCount":50,"totalTokenCount":100}"#,
+        );
+        assert!(
+            u.reasoning_tokens <= u.completion_tokens,
+            "reasoning {} > completion {} would be dropped by cp-api",
+            u.reasoning_tokens,
+            u.completion_tokens
+        );
+        assert_eq!(u.completion_tokens, 50);
+        assert_eq!(u.reasoning_tokens, 50);
+    }
+
+    /// Context-cache hits stay the OpenAI shape: a SUBSET of the prompt,
+    /// never added on top of it.
+    #[test]
+    fn gemini_cached_content_stays_a_subset_of_the_prompt() {
+        let u = gemini_usage(
+            r#"{"promptTokenCount":100,"candidatesTokenCount":20,
+                "cachedContentTokenCount":70,"totalTokenCount":120}"#,
+        );
+        assert_eq!(u.openai_prompt_tokens(), 100);
+        assert_eq!(u.openai_cached_tokens(), 70);
+        assert_eq!(u.anthropic_input_tokens(), 30);
+        assert_eq!(u.anthropic_cache_read_input_tokens(), 70);
+    }
+
+    // ─── Pre-dispatch validation ───────────────────────────────────────
+
+    use aibp_core::{Model, ProviderKey};
+    use std::sync::Arc;
+
+    fn sample_model_with(model_name: &str) -> Arc<Model> {
+        let cfg = format!(
+            r#"{{
+                "display_name": "customer-facing-name",
+                "provider": "google",
+                "model_name": {model_name:?},
+                "provider_key_id": "11111111-1111-1111-1111-111111111111"
+            }}"#
+        );
+        Arc::new(serde_json::from_str(&cfg).unwrap())
+    }
+
+    fn sample_pk_with_secret(secret_json: &str) -> Arc<ProviderKey> {
+        Arc::new(
+            serde_json::from_str(&format!(
+                r#"{{"display_name": "vertex-prod", "secret": {}}}"#,
+                serde_json::to_string(secret_json).unwrap()
+            ))
+            .unwrap(),
+        )
+    }
+
+    /// Variant that sets `api_base` on the ProviderKey — exercises
+    /// the production-path override introduced by #390 without
+    /// touching the test-only `with_api_base_override` seam.
+    fn sample_pk_with_secret_and_api_base(secret_json: &str, api_base: &str) -> Arc<ProviderKey> {
+        Arc::new(
+            serde_json::from_str(&format!(
+                r#"{{"display_name": "vertex-prod", "secret": {}, "api_base": {}}}"#,
+                serde_json::to_string(secret_json).unwrap(),
+                serde_json::to_string(api_base).unwrap(),
+            ))
+            .unwrap(),
+        )
+    }
+
+    fn valid_secret_json() -> &'static str {
+        r#"{"access_token":"ya29.test","project":"my-proj","region":"us-central1"}"#
+    }
+
+    #[tokio::test]
+    async fn chat_with_unknown_publisher_errors_before_dispatch() {
+        let bridge = VertexBridge::new();
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("totally-bogus"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("customer-facing", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::Config(msg) => {
+                assert!(msg.contains("vertex publisher unknown"));
+                assert!(msg.contains("totally-bogus"));
+            }
+            other => panic!("expected Config error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_with_invalid_secret_errors_before_dispatch() {
+        let bridge = VertexBridge::new();
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret("not-valid-json"),
+        );
+        let req = ChatFormat::new("customer-facing", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(msg.contains("must be valid JSON"));
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_with_missing_model_name_errors_before_dispatch() {
+        let bridge = VertexBridge::new();
+        let model_no_name: Arc<Model> = Arc::new(
+            serde_json::from_str(
+                r#"{
+                    "display_name": "no-upstream-id",
+                    "provider": "google",
+                    "provider_key_id": "11111111-1111-1111-1111-111111111111"
+                }"#,
+            )
+            .unwrap(),
+        );
+        let ctx = BridgeContext::new(
+            "req-1",
+            model_no_name,
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("customer-facing", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(msg.contains("model_name missing"));
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_ignores_req_model_and_uses_ctx_model_name() {
+        let bridge = VertexBridge::new();
+        // All real publishers are wired now, so prove "model_name is the
+        // source of truth" via the publisher-UNKNOWN path: ctx carries an
+        // unrecognized upstream id, req.model carries a *different* bogus
+        // value. The resolver error must name the CTX id (not req.model),
+        // proving the bridge read model_name from ctx, not the request.
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("unknown-ctx-publisher-xyz"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("different-bogus-req-model", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::Config(msg) => {
+                assert!(
+                    msg.contains("publisher unknown"),
+                    "must hit the publisher-unknown path; got {msg}"
+                );
+                assert!(
+                    msg.contains("unknown-ctx-publisher-xyz"),
+                    "error must name the CTX model id (proving model_name was used); got {msg}"
+                );
+                assert!(
+                    !msg.contains("different-bogus-req-model"),
+                    "error must NOT name req.model; got {msg}"
+                );
+            }
+            other => panic!("expected Config error, got {other:?}"),
+        }
+    }
+
+    // ─── Dispatch end-to-end against wiremock via api_base override ──
+
+    use wiremock::matchers::{header, method, path, path_regex};
+    use wiremock::{Mock, MockServer, Request as MockRequest, Respond, ResponseTemplate};
+
+    #[derive(Clone, Default)]
+    struct CapturingResponder {
+        captured_body: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+        captured_headers: std::sync::Arc<std::sync::Mutex<Option<http::HeaderMap>>>,
+    }
+
+    impl Respond for CapturingResponder {
+        fn respond(&self, req: &MockRequest) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            *self.captured_body.lock().unwrap() = Some(body);
+            *self.captured_headers.lock().unwrap() = Some(req.headers.clone());
+            default_gemini_response_template()
+        }
+    }
+
+    fn default_gemini_response_template() -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "candidates": [{
+                "content": {"role": "model", "parts": [{"text": "hello from gemini"}]},
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 2,
+                "candidatesTokenCount": 4,
+                "totalTokenCount": 6
+            }
+        }))
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_dispatches_to_generate_content_url() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .and(header("content-type", "application/json"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(chat.message.content_str(), "hello from gemini");
+        assert_eq!(chat.usage.total_tokens, 6);
+    }
+
+    /// Capturing responder that replies with an Anthropic Messages
+    /// envelope (Claude on Vertex `:rawPredict` returns the native
+    /// Anthropic shape, not the Gemini shape).
+    #[derive(Clone, Default)]
+    struct CapturingAnthropicResponder {
+        captured_body: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    }
+
+    impl Respond for CapturingAnthropicResponder {
+        fn respond(&self, req: &MockRequest) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            *self.captured_body.lock().unwrap() = Some(body);
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "msg_vertex_test",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-5",
+                "content": [{"type": "text", "text": "hello from claude on vertex"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 3, "output_tokens": 5}
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_anthropic_dispatches_to_raw_predict_url_with_messages_body() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingAnthropicResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/anthropic/models/claude-sonnet-4-5:rawPredict",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .and(header("content-type", "application/json"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-sonnet-4-5"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-claude", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+
+        // Customer-visible response decoded from the Anthropic envelope.
+        assert_eq!(chat.message.content_str(), "hello from claude on vertex");
+        assert_eq!(chat.usage.total_tokens, 8);
+
+        // Wire-shape: Anthropic Messages body with the Vertex
+        // anthropic_version, NO `model` (URL carries it), NO `stream`
+        // (rawPredict is the non-stream route), user turn present, and
+        // `max_tokens` (required by the Anthropic wire, supplied by the
+        // shared serializer).
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert_eq!(
+            obj.get("anthropic_version").and_then(|v| v.as_str()),
+            Some("vertex-2023-10-16"),
+            "Vertex Claude requires anthropic_version=vertex-2023-10-16; got {body}",
+        );
+        assert!(
+            !obj.contains_key("model"),
+            "model must be stripped (Vertex keys it off the URL): {body}"
+        );
+        assert!(
+            !obj.contains_key("stream"),
+            "stream must be stripped on the :rawPredict (non-stream) route: {body}"
+        );
+        assert!(
+            obj.get("messages")
+                .and_then(|v| v.as_array())
+                .is_some_and(|m| !m.is_empty()),
+            "messages array must carry the user turn: {body}"
+        );
+        assert!(
+            obj.contains_key("max_tokens"),
+            "max_tokens is required by the Anthropic Messages wire: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn vertex_claude_carries_the_schema_in_output_config_on_a_4_5_family() {
+        // Claude on Vertex speaks the Anthropic Messages wire, so a
+        // caller's `response_format` becomes whatever the shared
+        // serializer makes of it — the native control here, since the
+        // Vertex model id IS the Claude name (`@date`, not `-date`).
+        let server = MockServer::builder().start().await;
+        let responder = CapturingAnthropicResponder::default();
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/v1/projects/.+:rawPredict$"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-sonnet-4-5@20250929"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = gemini_request_with_response_format(json_schema_format(person_schema()));
+        let _ = bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder.captured_body.lock().unwrap().clone().unwrap();
+        assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+        assert_eq!(
+            body["output_config"]["format"]["schema"]["additionalProperties"],
+            false
+        );
+        assert!(body.get("response_format").is_none(), "body={body}");
+        assert!(body.get("tools").is_none(), "body={body}");
+    }
+
+    #[tokio::test]
+    async fn a_small_stream_budget_does_not_cut_the_fake_stream_leg() {
+        // On a streaming dispatch the deadline is the streaming budget,
+        // which bounds a chunk gap rather than a whole completion. The
+        // Claude tool route's upstream leg is not streaming, so it runs
+        // under the end-to-end budget carried beside it.
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/v1/projects/.+:rawPredict$"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(250))
+                    .set_body_json(serde_json::json!({
+                        "id": "msg_json",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "claude-3-5-sonnet",
+                        "content": [{
+                            "type": "tool_use",
+                            "id": "toolu_json",
+                            "name": "json_tool_call",
+                            "input": {"name": "Ada"},
+                        }],
+                        "stop_reason": "tool_use",
+                        "usage": {"input_tokens": 3, "output_tokens": 5},
+                    })),
+            )
+            .mount(&server)
+            .await;
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-3-5-sonnet-v2@20241022"),
+            sample_pk_with_secret(valid_secret_json()),
+        )
+        .with_deadline(std::time::Duration::from_millis(50))
+        .with_non_streaming_deadline(Some(std::time::Duration::from_secs(30)));
+
+        let mut req = gemini_request_with_response_format(json_schema_format(person_schema()));
+        req.stream = Some(true);
+        let stream = bridge
+            .chat_stream(&req, &ctx)
+            .await
+            .expect("the fake-stream leg must not be cut by the chunk-gap budget");
+        let chunks: Vec<ChatChunk> = futures::StreamExt::collect::<Vec<_>>(stream)
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            chunks[1].delta.content.as_deref(),
+            Some(r#"{"name":"Ada"}"#)
+        );
+    }
+
+    #[tokio::test]
+    async fn vertex_claude_synthetic_tool_reply_comes_back_as_json_content() {
+        // An older Claude family takes the tool route, and the call it
+        // makes is the answer — the client must not be handed a tool
+        // call it never offered.
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"^/v1/projects/.+:rawPredict$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "msg_json",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-3-5-sonnet",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "toolu_json",
+                    "name": "json_tool_call",
+                    "input": {"name": "Ada"},
+                }],
+                "stop_reason": "tool_use",
+                "usage": {"input_tokens": 3, "output_tokens": 5},
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-3-5-sonnet-v2@20241022"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = gemini_request_with_response_format(json_schema_format(person_schema()));
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(chat.message.content.as_deref(), Some(r#"{"name":"Ada"}"#));
+        assert!(!chat.message.extra.contains_key("tool_calls"));
+        assert_eq!(chat.finish_reason, FinishReason::Stop);
+    }
+
+    /// Capturing responder that returns a native Anthropic SSE stream
+    /// (the `:streamRawPredict` wire) while recording the inbound request
+    /// body — the streaming analogue of [`CapturingAnthropicResponder`].
+    #[derive(Clone, Default)]
+    struct CapturingAnthropicStreamResponder {
+        captured_body: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    }
+
+    impl Respond for CapturingAnthropicStreamResponder {
+        fn respond(&self, req: &MockRequest) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            *self.captured_body.lock().unwrap() = Some(body);
+            // Native Anthropic Messages SSE: `message_start` carries the
+            // id + model, two `text_delta` content deltas, then
+            // `message_delta` (stop_reason + output usage) and the
+            // terminal `message_stop`. `event:` lines are included to
+            // mirror the real wire — the shared SseDecoder keys off the
+            // `data:` payloads and skips the `event:` lines.
+            let model = "claude-sonnet-4-5";
+            let start = serde_json::json!({
+                "type": "message_start",
+                "message": {
+                    "id": "msg_vertex_stream", "model": model, "role": "assistant",
+                    "content": [], "usage": {"input_tokens": 3, "output_tokens": 0}
+                }
+            });
+            let d1 = serde_json::json!({
+                "type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": "hello"}
+            });
+            let d2 = serde_json::json!({
+                "type": "content_block_delta", "index": 0,
+                "delta": {"type": "text_delta", "text": " world"}
+            });
+            let mdelta = serde_json::json!({
+                "type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 2}
+            });
+            let sse = format!(
+                "event: message_start\ndata: {}\n\n\
+                 event: content_block_delta\ndata: {}\n\n\
+                 event: content_block_delta\ndata: {}\n\n\
+                 event: message_delta\ndata: {}\n\n\
+                 event: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n",
+                serde_json::to_string(&start).unwrap(),
+                serde_json::to_string(&d1).unwrap(),
+                serde_json::to_string(&d2).unwrap(),
+                serde_json::to_string(&mdelta).unwrap(),
+            );
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse)
+        }
+    }
+
+    /// D5.3 — Claude on Vertex streams via the `:streamRawPredict`
+    /// action. Sibling of the non-stream `:rawPredict` test above. Pin
+    /// the streaming URL action + Bearer auth (mock matchers), the body
+    /// shaping that DIFFERS from the non-stream path (`stream:true` is
+    /// KEPT, not stripped), the `model` strip + `anthropic_version` add +
+    /// `split_system` lift, and that native Anthropic SSE decodes into
+    /// ChatChunks whose aggregated content matches the upstream stream
+    /// and surface a terminal finish_reason.
+    #[tokio::test]
+    async fn chat_anthropic_stream_dispatches_to_stream_raw_predict_keeping_stream_in_body() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingAnthropicStreamResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .and(header("content-type", "application/json"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-sonnet-4-5"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new(
+            "my-claude",
+            vec![ChatMessage::system("be brief"), ChatMessage::user("hi")],
+        );
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+
+        let mut content = String::new();
+        let mut saw_finish = false;
+        while let Some(item) = stream.next().await {
+            let chunk = item.unwrap();
+            if let Some(delta) = chunk.delta.content.as_deref() {
+                content.push_str(delta);
+            }
+            if chunk.finish_reason.is_some() {
+                saw_finish = true;
+            }
+        }
+        assert_eq!(
+            content, "hello world",
+            "aggregated stream content decodes from the native Anthropic SSE frames"
+        );
+        assert!(saw_finish, "stream surfaces a terminal finish_reason");
+
+        // Wire-shape: the `:streamRawPredict` body KEEPS `stream:true`
+        // (unlike `:rawPredict`, which strips it — see sibling test),
+        // strips `model` into the URL, adds the Vertex `anthropic_version`,
+        // and lifts the system turn to the top-level `system` field.
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert_eq!(
+            obj.get("stream").and_then(|v| v.as_bool()),
+            Some(true),
+            "stream:true must be KEPT in the body for :streamRawPredict: {body}"
+        );
+        assert!(
+            !obj.contains_key("model"),
+            "model must be stripped (Vertex keys it off the URL): {body}"
+        );
+        assert_eq!(
+            obj.get("anthropic_version").and_then(|v| v.as_str()),
+            Some("vertex-2023-10-16"),
+            "bridge must add the Vertex anthropic_version: {body}"
+        );
+        assert!(
+            obj.get("system").is_some(),
+            "system prompt must be lifted to the top-level `system` field: {body}"
+        );
+    }
+
+    #[derive(Clone, Default)]
+    struct CapturingOpenAiResponder {
+        captured_body: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    }
+
+    impl Respond for CapturingOpenAiResponder {
+        fn respond(&self, req: &MockRequest) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            *self.captured_body.lock().unwrap() = Some(body);
+            // Standard OpenAI chat.completion envelope (the openapi shim
+            // returns the OpenAI wire verbatim).
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "chatcmpl-vertex-shim",
+                "object": "chat.completion",
+                "model": "meta/llama-3.3-70b-instruct-maas",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "hello from llama on vertex"},
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 6, "total_tokens": 9}
+            }))
+        }
+    }
+
+    /// Llama-on-Vertex (and the rest of the OpenAI-shim MaaS family)
+    /// dispatch through the OpenAI chat-completions shim, NOT a
+    /// `publishers/<vendor>/...:rawPredict` URL. Pin the URL shape, the
+    /// Bearer auth, and that the model id rides in the body (kept, not
+    /// stripped — opposite of the Gemini/Anthropic publisher paths).
+    #[tokio::test]
+    async fn chat_openai_shim_dispatches_to_openapi_endpoint_with_model_in_body() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/endpoints/openapi/chat/completions",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .and(header("content-type", "application/json"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("meta/llama-3.3-70b-instruct-maas"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new(
+            "my-llama",
+            vec![
+                ChatMessage::developer("Follow application instructions"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+
+        // Customer-visible response decoded from the OpenAI envelope.
+        assert_eq!(chat.message.content_str(), "hello from llama on vertex");
+        assert_eq!(chat.usage.total_tokens, 9);
+
+        // Wire-shape: OpenAI chat body with the model id IN the body
+        // (the shim keys off it; there is no model segment in the URL),
+        // and the user turn present.
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert_eq!(
+            obj.get("model").and_then(|v| v.as_str()),
+            Some("meta/llama-3.3-70b-instruct-maas"),
+            "openapi shim keys off the body `model` field (kept, not stripped): {body}"
+        );
+        assert_eq!(
+            obj.get("messages"),
+            Some(&serde_json::json!([
+                {"role": "system", "content": "Follow application instructions"},
+                {"role": "user", "content": "hi"}
+            ])),
+            "the compatible shim must receive developer instructions as system: {body}"
+        );
+    }
+
+    /// Capturing responder that returns an OpenAI-shim SSE stream while
+    /// recording the inbound request body — the streaming-path analogue
+    /// of [`CapturingOpenAiResponder`].
+    #[derive(Clone, Default)]
+    struct CapturingOpenAiStreamResponder {
+        captured_body: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    }
+
+    impl Respond for CapturingOpenAiStreamResponder {
+        fn respond(&self, req: &MockRequest) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            *self.captured_body.lock().unwrap() = Some(body);
+            // OpenAI chat.completion.chunk frames terminated by the
+            // `data: [DONE]` sentinel — the exact wire the Vertex openapi
+            // shim emits (OpenAI-compatible verbatim): a leading role
+            // delta, two content deltas, then a terminal chunk carrying
+            // `finish_reason` + `usage`.
+            let model = "meta/llama-3.3-70b-instruct-maas";
+            let role = serde_json::json!({
+                "id": "chatcmpl-vertex-shim", "object": "chat.completion.chunk", "model": model,
+                "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]
+            });
+            let c1 = serde_json::json!({
+                "id": "chatcmpl-vertex-shim", "object": "chat.completion.chunk", "model": model,
+                "choices": [{"index": 0, "delta": {"content": "hello"}, "finish_reason": null}]
+            });
+            let c2 = serde_json::json!({
+                "id": "chatcmpl-vertex-shim", "object": "chat.completion.chunk", "model": model,
+                "choices": [{"index": 0, "delta": {"content": " world"}, "finish_reason": null}]
+            });
+            let final_chunk = serde_json::json!({
+                "id": "chatcmpl-vertex-shim", "object": "chat.completion.chunk", "model": model,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
+            });
+            let sse = format!(
+                "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                serde_json::to_string(&role).unwrap(),
+                serde_json::to_string(&c1).unwrap(),
+                serde_json::to_string(&c2).unwrap(),
+                serde_json::to_string(&final_chunk).unwrap(),
+            );
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse)
+        }
+    }
+
+    /// Streaming counterpart to
+    /// `chat_openai_shim_dispatches_to_openapi_endpoint_with_model_in_body`.
+    /// The OpenAI-shim MaaS family streams through the SAME openapi
+    /// endpoint with `stream: true` in the body (the model id still rides
+    /// in the body, never the URL). Pin the URL + Bearer auth (via the
+    /// mock matchers), the `stream:true` body flag, the model-in-body, and
+    /// that the SSE frames decode into ChatChunks whose aggregated content
+    /// matches the upstream stream and surface a terminal finish_reason.
+    #[tokio::test]
+    async fn chat_openai_shim_stream_dispatches_to_openapi_endpoint_with_stream_in_body() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiStreamResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/endpoints/openapi/chat/completions",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .and(header("content-type", "application/json"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("meta/llama-3.3-70b-instruct-maas"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new(
+            "my-llama",
+            vec![
+                ChatMessage::developer("Follow application instructions"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+
+        let mut content = String::new();
+        let mut saw_finish = false;
+        while let Some(item) = stream.next().await {
+            let chunk = item.unwrap();
+            if let Some(delta) = chunk.delta.content.as_deref() {
+                content.push_str(delta);
+            }
+            if chunk.finish_reason.is_some() {
+                saw_finish = true;
+            }
+        }
+        assert_eq!(
+            content, "hello world",
+            "aggregated stream content decodes from the OpenAI SSE frames"
+        );
+        assert!(saw_finish, "stream surfaces a terminal finish_reason");
+
+        // Wire-shape: `stream:true` and the model id BOTH ride in the
+        // body (the shim has no model URL segment); the openapi URL +
+        // Bearer are pinned by the mock matchers above.
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert_eq!(
+            obj.get("stream").and_then(|v| v.as_bool()),
+            Some(true),
+            "stream:true must ride in the body for the openapi shim: {body}"
+        );
+        assert_eq!(
+            obj.get("model").and_then(|v| v.as_str()),
+            Some("meta/llama-3.3-70b-instruct-maas"),
+            "model id stays in the body (never the URL) on the stream path: {body}"
+        );
+        assert_eq!(
+            obj.get("messages"),
+            Some(&serde_json::json!([
+                {"role": "system", "content": "Follow application instructions"},
+                {"role": "user", "content": "hi"}
+            ])),
+            "the streaming compatible shim maps developer instructions to system: {body}"
+        );
+    }
+
+    /// D5.4 — Mistral on Vertex dispatches through the partner
+    /// `publishers/mistralai/models/<model>:rawPredict` URL (NOT the
+    /// OpenAI shim, NOT Gemini `:generateContent`) with an OpenAI-shape
+    /// body. Reuses the shared OpenAI responder (identical wire). Pin the
+    /// URL (publisher segment + model-in-URL + `:rawPredict` action),
+    /// Bearer, and that the model is ALSO kept in the body.
+    #[tokio::test]
+    async fn chat_mistral_dispatches_to_rawpredict_with_model_in_url_and_body() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/mistralai/models/mistral-large-2411:rawPredict",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .and(header("content-type", "application/json"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("mistral-large-2411"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-mistral", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+
+        // Response decoded from the OpenAI envelope (shared responder).
+        assert_eq!(chat.usage.total_tokens, 9);
+        assert!(!chat.message.content_str().is_empty());
+
+        // Wire-shape: the model id is kept in the OpenAI body (it rides in
+        // BOTH the URL — pinned by the matcher above — and the body).
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert_eq!(
+            obj.get("model").and_then(|v| v.as_str()),
+            Some("mistral-large-2411"),
+            "Mistral keeps the model id in the OpenAI body (and the URL): {body}"
+        );
+        assert!(
+            obj.get("messages")
+                .and_then(|v| v.as_array())
+                .is_some_and(|m| !m.is_empty()),
+            "messages array must carry the user turn: {body}"
+        );
+    }
+
+    /// D5.4 — AI21 Jamba on Vertex dispatches through
+    /// `publishers/ai21/models/<model>:rawPredict` (a DISTINCT publisher
+    /// segment from Mistral) with the same OpenAI-shape body.
+    #[tokio::test]
+    async fn chat_ai21_dispatches_to_rawpredict_under_ai21_publisher_segment() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/ai21/models/jamba-1.5-large:rawPredict",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("jamba-1.5-large"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-jamba", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(chat.usage.total_tokens, 9);
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        assert_eq!(
+            body.get("model").and_then(|v| v.as_str()),
+            Some("jamba-1.5-large"),
+            "AI21 keeps the model id in the OpenAI body (and the URL): {body}"
+        );
+    }
+
+    /// D5.4 — Mistral / AI21 streaming dispatches to `:streamRawPredict`
+    /// with `stream: true` kept in the OpenAI body; the OpenAI SSE
+    /// (terminated by `data: [DONE]`) decodes via the shared decoder.
+    /// Representative: Mistral (the rail is shared with AI21, differing
+    /// only in the publisher URL segment pinned by the non-stream tests).
+    #[tokio::test]
+    async fn chat_mistral_stream_dispatches_to_streamrawpredict_with_stream_in_body() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiStreamResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/mistralai/models/mistral-large-2411:streamRawPredict",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("mistral-large-2411"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-mistral", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+
+        let mut content = String::new();
+        let mut saw_finish = false;
+        while let Some(item) = stream.next().await {
+            let chunk = item.unwrap();
+            if let Some(delta) = chunk.delta.content.as_deref() {
+                content.push_str(delta);
+            }
+            if chunk.finish_reason.is_some() {
+                saw_finish = true;
+            }
+        }
+        assert_eq!(
+            content, "hello world",
+            "aggregated stream content decodes from the OpenAI SSE frames"
+        );
+        assert!(saw_finish, "stream surfaces a terminal finish_reason");
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert_eq!(
+            obj.get("stream").and_then(|v| v.as_bool()),
+            Some(true),
+            "stream:true must ride in the body for :streamRawPredict: {body}"
+        );
+        assert_eq!(
+            obj.get("model").and_then(|v| v.as_str()),
+            Some("mistral-large-2411"),
+            "model id kept in the body (and the URL) on the stream path: {body}"
+        );
+    }
+
+    /// D5.4 — AI21 streaming symmetry: same shared rail as Mistral, but
+    /// pins the `publishers/ai21` segment on `:streamRawPredict` directly
+    /// (not only transitively via the `url_segment()` unit test).
+    #[tokio::test]
+    async fn chat_ai21_stream_dispatches_to_streamrawpredict_under_ai21_segment() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiStreamResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/ai21/models/jamba-1.5-large:streamRawPredict",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("jamba-1.5-large"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-jamba", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        while stream.next().await.is_some() {}
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert_eq!(
+            obj.get("stream").and_then(|v| v.as_bool()),
+            Some(true),
+            "stream:true must ride in the body for AI21 :streamRawPredict: {body}"
+        );
+        assert_eq!(
+            obj.get("model").and_then(|v| v.as_str()),
+            Some("jamba-1.5-large"),
+            "AI21 keeps the model id in the body (and the URL) on the stream path: {body}"
+        );
+    }
+
+    /// D5.4 — the partner rail is the one place the model id is BOTH
+    /// URL-interpolated and body-serialized, so a hostile `model_name`
+    /// must be rejected by the URL-token validator BEFORE any request is
+    /// sent. `mistral-large/...` still resolves to the Mistral publisher
+    /// (prefix match), then the `/` is rejected — proving no path/query
+    /// injection reaches the URL builder.
+    #[tokio::test]
+    async fn chat_mistral_rejects_model_with_path_injection() {
+        let bridge = VertexBridge::new();
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("mistral-large/../admin"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("x", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        assert!(
+            matches!(err, BridgeError::Config(_)),
+            "path-injection model id must be rejected before dispatch; got {err:?}"
+        );
+    }
+
+    /// End-to-end production-path coverage for api7/ai-gateway#390:
+    /// drive the bridge with `ProviderKey.api_base` set (and NO
+    /// `with_api_base_override`), assert the bridge actually POSTs
+    /// to the operator-supplied host. Pre-fix this would have hit
+    /// the canonical `<region>-aiplatform.googleapis.com` URL, the
+    /// wiremock would observe zero requests, and `.expect(1)` would
+    /// surface the bug.
+    #[tokio::test]
+    async fn chat_gemini_honors_provider_key_api_base_in_production_path() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+            ))
+            .and(header("authorization", "Bearer ya29.test"))
+            .respond_with(responder.clone())
+            .expect(1) // pre-fix: 0 (traffic went to canonical Google URL); post-fix: 1
+            .mount(&server)
+            .await;
+
+        // Production path: NO `with_api_base_override`; the URL must
+        // be driven entirely by `ProviderKey.api_base`.
+        let bridge = VertexBridge::new();
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret_and_api_base(valid_secret_json(), &server.uri()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(chat.message.content_str(), "hello from gemini");
+    }
+
+    /// The Vertex URL carries the upstream model in its path, so the
+    /// endpoint URL cache has to hold a row per model. Keying it by
+    /// Provider Key alone would make each model invalidate the previous
+    /// one's row — every request a miss, and a window in which a stale
+    /// row answers for the wrong model.
+    ///
+    /// Two models on one key id, alternating, three rounds: each must
+    /// land on its own path every time.
+    #[tokio::test]
+    async fn url_cache_holds_a_row_per_upstream_model() {
+        let server = MockServer::builder().start().await;
+        for model in ["gemini-1.5-pro", "gemini-2.0-flash"] {
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/v1/projects/my-proj/locations/us-central1/publishers/google/models/{model}:generateContent"
+                )))
+                .respond_with(CapturingResponder::default())
+                .expect(3)
+                .mount(&server)
+                .await;
+        }
+
+        let bridge = VertexBridge::new();
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        for _ in 0..3 {
+            for model in ["gemini-1.5-pro", "gemini-2.0-flash"] {
+                let ctx = BridgeContext::new(
+                    "req-1",
+                    sample_model_with(model),
+                    sample_pk_with_secret_and_api_base(valid_secret_json(), &server.uri()),
+                )
+                .with_resource_ids("m-1", "pk-vertex-rows");
+                bridge.chat(&req, &ctx).await.unwrap();
+            }
+        }
+        // Each `.expect(3)` is verified when the server drops.
+    }
+
+    /// An edited `api_base` has to reach the model-keyed rows too: a
+    /// cached URL that outlives the edit keeps dispatching to the host
+    /// the operator just re-pointed away from.
+    #[tokio::test]
+    async fn url_cache_follows_an_api_base_edit_for_the_same_key_id() {
+        async fn mount(server: &MockServer) {
+            Mock::given(method("POST"))
+                .and(path(
+                    "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+                ))
+                .respond_with(CapturingResponder::default())
+                .expect(1)
+                .mount(server)
+                .await;
+        }
+        let first = MockServer::builder().start().await;
+        let second = MockServer::builder().start().await;
+        mount(&first).await;
+        mount(&second).await;
+
+        let bridge = VertexBridge::new();
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        for host in [&first, &second] {
+            let ctx = BridgeContext::new(
+                "req-1",
+                sample_model_with("gemini-1.5-pro"),
+                sample_pk_with_secret_and_api_base(valid_secret_json(), &host.uri()),
+            )
+            .with_resource_ids("m-1", "pk-vertex-repoint");
+            bridge.chat(&req, &ctx).await.unwrap();
+        }
+        // Each `.expect(1)` fails on drop if the second request stayed
+        // on the first host.
+    }
+
+    /// Same as above but exercises the trailing-slash trim — a
+    /// realistic operator paste (`http://corp-proxy/vertex/`) must
+    /// still produce a single-slash URL after concatenation.
+    #[tokio::test]
+    async fn chat_gemini_trims_trailing_slash_on_provider_key_api_base() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new();
+        // Note: server.uri() typically has no trailing slash; append one.
+        let api_base_with_slash = format!("{}/", server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret_and_api_base(valid_secret_json(), &api_base_with_slash),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        // Body shape unaffected — the assertion is the wiremock's
+        // `expect(1)` on the exact path (no `//` doubling).
+        assert_eq!(chat.message.content_str(), "hello from gemini");
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_body_uses_gemini_wire_shape() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let mut req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        req.temperature = Some(0.5);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder.captured_body.lock().unwrap().clone().unwrap();
+        // Gemini wire shape pins:
+        //   - top-level `contents` array
+        //   - role = "user" not "user_message"
+        //   - parts[].text (not `content`)
+        //   - generationConfig.temperature (camelCase, not snake_case)
+        //   - NO `model` field (Vertex puts model in URL)
+        //   - NO `stream` field
+        let contents = body.get("contents").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(contents.len(), 1);
+        assert_eq!(
+            contents[0].get("role").and_then(|v| v.as_str()),
+            Some("user")
+        );
+        let parts = contents[0].get("parts").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(parts[0].get("text").and_then(|v| v.as_str()), Some("hi"));
+        let gc = body.get("generationConfig").unwrap();
+        assert_eq!(gc.get("temperature").and_then(|v| v.as_f64()), Some(0.5));
+        assert!(body.get("model").is_none(), "no model field; body={body}");
+        assert!(body.get("stream").is_none(), "no stream field; body={body}");
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_lifts_system_to_top_level_system_instruction() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![
+                ChatMessage::system("you are helpful"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder.captured_body.lock().unwrap().clone().unwrap();
+        // System message MUST go in top-level systemInstruction, not in
+        // contents[]. Gemini 400s on `role: "system"` in contents.
+        let sys = body.get("systemInstruction").unwrap();
+        let text = sys
+            .get("parts")
+            .and_then(|p| p.as_array())
+            .and_then(|p| p.first())
+            .and_then(|p| p.get("text"))
+            .and_then(|v| v.as_str())
+            .unwrap();
+        assert_eq!(text, "you are helpful");
+        // contents[] should have only the user turn.
+        let contents = body.get("contents").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(contents.len(), 1);
+        assert_eq!(
+            contents[0].get("role").and_then(|v| v.as_str()),
+            Some("user")
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_uses_model_role_for_assistant_turns() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![
+                ChatMessage::user("hi"),
+                ChatMessage::assistant("hello back"),
+                ChatMessage::user("again"),
+            ],
+        );
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder.captured_body.lock().unwrap().clone().unwrap();
+        let contents = body.get("contents").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(contents.len(), 3);
+        assert_eq!(
+            contents[0].get("role").and_then(|v| v.as_str()),
+            Some("user")
+        );
+        // Gemini's role for assistant is "model", NOT "assistant".
+        // A regression that emitted "assistant" would 400 upstream.
+        assert_eq!(
+            contents[1].get("role").and_then(|v| v.as_str()),
+            Some("model"),
+            "assistant turn must use role=model; body={body}"
+        );
+        assert_eq!(
+            contents[2].get("role").and_then(|v| v.as_str()),
+            Some("user")
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_authorization_header_carries_pre_minted_bearer() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let headers = responder.captured_headers.lock().unwrap().clone().unwrap();
+        let auth = headers
+            .get("authorization")
+            .and_then(|v: &http::HeaderValue| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(
+            auth, "Bearer ya29.test",
+            "Authorization must carry the pre-minted access_token verbatim"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_maps_4xx_to_the_upstream_message() {
+        // The caller receives Vertex's own error message.
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "error": {
+                    "code": 403,
+                    "message": "Permission denied on project my-proj-prod-123 for resource gemini-1.5-pro"
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status,
+                message,
+                wire,
+                parsed,
+                ..
+            } => {
+                assert_eq!(status, 403);
+                assert_eq!(
+                    message,
+                    "Permission denied on project my-proj-prod-123 for resource gemini-1.5-pro"
+                );
+                assert_eq!(wire, aibp_gateway::UpstreamWire::Vertex);
+                // No gRPC `status` in this body, so there is no view.
+                assert!(parsed.is_none());
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    /// Copilot review (PR #323): non-JSON body (HTML error page from a
+    /// fronting load balancer) must NOT trigger serde parsing — the
+    /// bridge applies the same content-type guard as
+    /// `capture_upstream_error_http`.
+    #[tokio::test]
+    async fn chat_gemini_non_json_body_skips_envelope_parse() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(403).set_body_raw(
+                b"<html><body>403 Forbidden</body></html>".as_slice(),
+                "text/html",
+            ))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus { parsed, .. } => {
+                assert!(
+                    parsed.is_none(),
+                    "non-JSON body must skip parser; got {parsed:?}"
+                );
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    /// Audit fix (PR #323 MEDIUM-2): structured-parse path — upstream
+    /// returns a Vertex envelope with `error.status` set; the bridge
+    /// must extract it as `parsed.kind` for the cross-wire translation
+    /// layer to derive an OpenAI `code`. `parsed.message` stays `None`
+    /// (operator project ids leak otherwise).
+    #[tokio::test]
+    async fn chat_gemini_429_populates_parsed_kind_from_grpc_status() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429).set_body_json(serde_json::json!({
+                "error": {
+                    "code": 429,
+                    "message": "Quota exceeded for project my-secret-proj",
+                    "status": "RESOURCE_EXHAUSTED"
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status,
+                message,
+                wire,
+                parsed,
+                ..
+            } => {
+                assert_eq!(status, 429);
+                assert_eq!(wire, aibp_gateway::UpstreamWire::Vertex);
+                assert_eq!(message, "Quota exceeded for project my-secret-proj");
+                let parsed = parsed.expect("status field parsed into view");
+                assert_eq!(parsed.kind.as_deref(), Some("RESOURCE_EXHAUSTED"));
+                assert_eq!(parsed.message.as_deref(), Some(message.as_str()));
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_rejects_project_with_path_injection() {
+        // A malicious secret that injects `/` into the project field
+        // must be rejected before URL stitching — otherwise the
+        // attacker could redirect to a different path.
+        let server = MockServer::builder().start().await;
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let evil_secret =
+            r#"{"access_token":"ya29","project":"my-proj/../admin","region":"us-central1"}"#;
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(evil_secret),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::Config(msg) => {
+                assert!(
+                    msg.contains("URL-control characters"),
+                    "must reject path injection in project; got {msg}"
+                );
+            }
+            other => panic!("expected Config error, got {other:?}"),
+        }
+    }
+
+    /// Audit MEDIUM-1: `BridgeError::Config` must NOT echo any byte
+    /// of the underlying `InvalidHeaderValue` Display output, because
+    /// the bytes being validated ARE the customer's bearer token. A
+    /// future change to the `http` crate's Display impl could surface
+    /// the offending byte position, leaking partial secret content.
+    #[test]
+    fn header_invalid_access_token_error_does_not_leak_bytes() {
+        // Newline in the access token would let it inject an extra
+        // header — header builder must reject AND must not echo the
+        // bad bytes back to the customer.
+        let err = build_request_headers(
+            "ya29.X-DISTINCTIVE-LEAK-Y\nX-Evil: 1",
+            "req-1",
+            &UpstreamHeaderContext::default(),
+        )
+        .unwrap_err();
+        match err {
+            BridgeError::Config(msg) => {
+                assert!(
+                    !msg.contains("DISTINCTIVE")
+                        && !msg.contains("LEAK")
+                        && !msg.contains("X-Evil"),
+                    "error must NOT echo any token bytes; got {msg}"
+                );
+                assert!(
+                    msg.contains("invalid header characters"),
+                    "must still surface the shape error; got {msg}"
+                );
+            }
+            other => panic!("expected Config error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn header_invalid_request_id_error_does_not_leak_bytes() {
+        let err = build_request_headers(
+            "ya29.legit",
+            "req-X-DISTINCTIVE-RID-LEAK-Y\nfoo",
+            &UpstreamHeaderContext::default(),
+        )
+        .unwrap_err();
+        match err {
+            BridgeError::Config(msg) => {
+                assert!(
+                    !msg.contains("DISTINCTIVE") && !msg.contains("RID-LEAK"),
+                    "must NOT leak request_id bytes; got {msg}"
+                );
+            }
+            other => panic!("expected Config error, got {other:?}"),
+        }
+    }
+
+    /// A system-only request leaves `contents` empty once the system turn
+    /// moves to `systemInstruction`; Gemini rejects that, so one blank user
+    /// turn is sent in its place.
+    #[test]
+    fn system_only_request_sends_one_blank_user_turn() {
+        let req = ChatFormat::new(
+            "my-gemini",
+            vec![ChatMessage::system("only system, no user")],
+        );
+        let body =
+            serde_json::to_value(build_gemini_request(&req, "gemini-2.5-flash").unwrap()).unwrap();
+        assert_eq!(
+            body["contents"],
+            serde_json::json!([{"role": "user", "parts": [{"text": " "}]}])
+        );
+        assert_eq!(
+            body["systemInstruction"]["parts"][0]["text"],
+            "only system, no user"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_response_with_max_tokens_finish_reason_maps_to_length() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": "truncated..."}]},
+                    "finishReason": "MAX_TOKENS"
+                }],
+                "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 100, "totalTokenCount": 101}
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(chat.finish_reason, FinishReason::Length);
+        assert_eq!(chat.message.content_str(), "truncated...");
+    }
+
+    // ─── Streaming (:streamGenerateContent?alt=sse) ─────────────────
+
+    // futures::StreamExt is in scope via `use super::*;` (re-exported
+    // from the module-level imports), so .next().await works on the
+    // ChatChunkStream below without an explicit local import.
+
+    /// SSE body matching what Vertex emits for a short streamed chat:
+    /// a content chunk followed by a terminal chunk carrying
+    /// `finishReason` + `usageMetadata`. No `[DONE]` sentinel —
+    /// Gemini closes the connection cleanly.
+    fn happy_path_sse_body() -> String {
+        let chunk_1 = serde_json::json!({
+            "candidates": [{
+                "content": {"role": "model", "parts": [{"text": "hello"}]},
+                "index": 0
+            }],
+            "modelVersion": "gemini-1.5-pro"
+        });
+        let chunk_2 = serde_json::json!({
+            "candidates": [{
+                "content": {"role": "model", "parts": [{"text": " world"}]},
+                "index": 0
+            }],
+            "modelVersion": "gemini-1.5-pro"
+        });
+        let chunk_final = serde_json::json!({
+            "candidates": [{
+                "content": {"role": "model", "parts": [{"text": ""}]},
+                "finishReason": "STOP",
+                "index": 0
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 3,
+                "candidatesTokenCount": 2,
+                "totalTokenCount": 5
+            },
+            "modelVersion": "gemini-1.5-pro"
+        });
+        format!(
+            "data: {}\n\ndata: {}\n\ndata: {}\n\n",
+            serde_json::to_string(&chunk_1).unwrap(),
+            serde_json::to_string(&chunk_2).unwrap(),
+            serde_json::to_string(&chunk_final).unwrap()
+        )
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_stream_dispatches_to_stream_generate_content_url() {
+        // Pin the URL shape: `:streamGenerateContent` action + `?alt=sse`
+        // query. wiremock's `path()` matcher covers only the path
+        // component, so we assert the body of the *request* via a
+        // capturing responder to also verify the query string round
+        // trips. A regression that dropped `?alt=sse` would land here
+        // — Vertex would return chunked JSON array instead of SSE,
+        // breaking the decoder.
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:streamGenerateContent",
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(happy_path_sse_body()),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        // Drain the stream so wiremock's `expect(1)` is satisfied on
+        // server drop. Errors are surfaced below.
+        let mut chunks = Vec::new();
+        while let Some(item) = stream.next().await {
+            chunks.push(item.unwrap());
+        }
+        assert!(!chunks.is_empty(), "expected at least one chunk");
+    }
+
+    /// Streaming-path counterpart to
+    /// `chat_gemini_honors_provider_key_api_base_in_production_path`
+    /// (PR #392 audit HIGH-1). Pre-fix, `chat_gemini_stream` also
+    /// hardcoded the canonical Google URL; this test pins that the
+    /// production path of the streaming bridge follows `ProviderKey.api_base`
+    /// without the test-only `with_api_base_override` seam.
+    #[tokio::test]
+    async fn chat_gemini_stream_honors_provider_key_api_base_in_production_path() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:streamGenerateContent",
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(happy_path_sse_body()),
+            )
+            .expect(1) // pre-fix: 0 (canonical Google host); post-fix: 1.
+            .mount(&server)
+            .await;
+
+        // Production path: NO `with_api_base_override`; the URL must
+        // be driven entirely by `ProviderKey.api_base`.
+        let bridge = VertexBridge::new();
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret_and_api_base(valid_secret_json(), &server.uri()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut chunks = Vec::new();
+        while let Some(item) = stream.next().await {
+            chunks.push(item.unwrap());
+        }
+        assert!(
+            !chunks.is_empty(),
+            "expected at least one chunk via ctx-driven URL"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_stream_first_chunk_is_role_then_content() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(happy_path_sse_body()),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut chunks = Vec::new();
+        while let Some(item) = stream.next().await {
+            chunks.push(item.unwrap());
+        }
+
+        // Expected: 4 chunks total
+        //   [0] role=Assistant (from chunk_1 first emission)
+        //   [1] content="hello" (from chunk_1)
+        //   [2] content=" world" (from chunk_2)
+        //   [3] finish_reason=Stop + usage (from chunk_final)
+        assert_eq!(chunks.len(), 4, "got chunks: {:#?}", chunks);
+
+        assert_eq!(chunks[0].delta.role, Some(Role::Assistant));
+        assert!(chunks[0].delta.content.is_none());
+        assert!(chunks[0].finish_reason.is_none());
+        assert!(chunks[0].usage.is_none());
+
+        assert!(chunks[1].delta.role.is_none());
+        assert_eq!(chunks[1].delta.content.as_deref(), Some("hello"));
+
+        assert!(chunks[2].delta.role.is_none());
+        assert_eq!(chunks[2].delta.content.as_deref(), Some(" world"));
+
+        assert!(chunks[3].delta.content.is_none());
+        assert_eq!(chunks[3].finish_reason, Some(FinishReason::Stop));
+        let usage = chunks[3].usage.as_ref().unwrap();
+        assert_eq!(usage.prompt_tokens, 3);
+        assert_eq!(usage.completion_tokens, 2);
+        assert_eq!(usage.total_tokens, 5);
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_stream_handles_chunks_split_across_packet_boundaries() {
+        // SSE decoder must tolerate `data: ` events that straddle
+        // HTTP packet boundaries — easy to get wrong with naive
+        // chunk-by-chunk parsing. wiremock emits the body in a single
+        // write, so this test exercises the SseDecoder's buffering
+        // path indirectly: we feed an SSE body that has a `\n\n`
+        // separator mid-stream and assert all chunks arrive intact.
+        let body = happy_path_sse_body();
+        // Sanity: body has multiple chunks separated by \n\n.
+        assert!(body.matches("\n\n").count() >= 3);
+
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(body),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut texts = Vec::new();
+        while let Some(item) = stream.next().await {
+            let chunk = item.unwrap();
+            if let Some(content) = chunk.delta.content {
+                texts.push(content);
+            }
+        }
+        // Concatenated text equals the deterministic happy-path body.
+        assert_eq!(texts.concat(), "hello world");
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_stream_finish_reason_maps_max_tokens_to_length() {
+        // Sanity-check that the FinishReason mapping applies on the
+        // stream path the same way it does on the non-stream path —
+        // a regression that hard-coded Stop in the helper would slip
+        // past the happy-path test (which uses STOP).
+        let body = format!(
+            "data: {}\n\n",
+            serde_json::to_string(&serde_json::json!({
+                "candidates": [{
+                    "content": {"role": "model", "parts": [{"text": "truncated"}]},
+                    "finishReason": "MAX_TOKENS",
+                    "index": 0
+                }],
+                "usageMetadata": {
+                    "promptTokenCount": 1,
+                    "candidatesTokenCount": 100,
+                    "totalTokenCount": 101
+                }
+            }))
+            .unwrap()
+        );
+
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(body),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut last_finish = None;
+        while let Some(item) = stream.next().await {
+            let chunk = item.unwrap();
+            if chunk.finish_reason.is_some() {
+                last_finish = chunk.finish_reason;
+            }
+        }
+        assert_eq!(last_finish, Some(FinishReason::Length));
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_stream_4xx_returns_upstream_status_error_before_streaming() {
+        // 4xx errors must surface BEFORE the stream starts (Bridge
+        // returns Err from chat_stream rather than yielding an Err
+        // chunk). This matches the non-stream path and is what
+        // DP-side error handling expects.
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(429).set_body_json(serde_json::json!({
+                "error": {
+                    "code": 429,
+                    "message": "Quota exceeded",
+                    "status": "RESOURCE_EXHAUSTED"
+                }
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat_stream(&req, &ctx).await.err().unwrap();
+        match err {
+            BridgeError::UpstreamStatus { status, .. } => {
+                assert_eq!(status, 429);
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_stream_invalid_chunk_payload_surfaces_decode_error() {
+        // A regression that mis-parsed the SSE wire (e.g. tried to
+        // decode the `data:` payload as a different shape) should
+        // surface as UpstreamDecode, not panic or skip the chunk.
+        let body = "data: this is not valid JSON\n\n".to_string();
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(body),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut saw_decode_err = false;
+        while let Some(item) = stream.next().await {
+            if let Err(BridgeError::UpstreamDecode(msg)) = item {
+                assert!(msg.contains("vertex stream chunk parse"));
+                saw_decode_err = true;
+                break;
+            }
+        }
+        assert!(
+            saw_decode_err,
+            "expected UpstreamDecode error on invalid JSON chunk"
+        );
+    }
+
+    /// AIBP-Cloud#1222 scenario 3: Google reports a mid-stream failure
+    /// as a `{"error":{code,message,status}}` frame inside the
+    /// committed 200 stream. Pre-fix it surfaced as UpstreamDecode and
+    /// the numeric code / gRPC status were lost.
+    #[tokio::test]
+    async fn chat_gemini_stream_in_band_error_frame_surfaces_typed() {
+        let body = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hel\"}]}}]}\n\n\
+data: {\"error\":{\"code\":503,\"message\":\"The service is currently unavailable.\",\"status\":\"UNAVAILABLE\"}}\n\n"
+            .to_string();
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(body),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut saw_in_band = false;
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(_) => continue,
+                Err(BridgeError::UpstreamInBand {
+                    status,
+                    parsed,
+                    wire,
+                    ..
+                }) => {
+                    assert_eq!(status, Some(503));
+                    assert_eq!(parsed.expect("view").kind.as_deref(), Some("UNAVAILABLE"));
+                    assert!(matches!(wire, aibp_gateway::UpstreamWire::Vertex));
+                    saw_in_band = true;
+                    break;
+                }
+                Err(other) => panic!("unexpected: {other:?}"),
+            }
+        }
+        assert!(saw_in_band, "expected typed in-band error");
+    }
+
+    /// Claude-on-Vertex speaks the Anthropic Messages wire — an
+    /// in-band `event: error` frame must surface typed instead of
+    /// being swallowed by the `Other` catch-all (same fix as the
+    /// native Anthropic bridge, AIBP-Cloud#1222).
+    #[tokio::test]
+    async fn chat_anthropic_stream_in_band_error_event_surfaces_typed() {
+        let body = "event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hel\"}}\n\n\
+event: error\n\
+data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"
+            .to_string();
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(body),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-3-5-sonnet-v2@20241022"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-claude", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut saw_in_band = false;
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(_) => continue,
+                Err(BridgeError::UpstreamInBand { status, wire, .. }) => {
+                    assert_eq!(status, Some(529), "documented overloaded_error status");
+                    assert!(
+                        matches!(wire, aibp_gateway::UpstreamWire::Anthropic),
+                        "Anthropic taxonomy applies to Claude-on-Vertex in-band errors"
+                    );
+                    saw_in_band = true;
+                    break;
+                }
+                Err(other) => panic!("unexpected: {other:?}"),
+            }
+        }
+        assert!(saw_in_band, "expected typed in-band error");
+    }
+
+    /// A last frame the upstream never terminated is still read, as on the
+    /// native Anthropic bridge.
+    #[tokio::test]
+    async fn chat_anthropic_stream_reads_an_unterminated_last_frame() {
+        let body = "event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n\
+event: message_delta\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}"
+            .to_string();
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(body),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-3-5-sonnet-v2@20241022"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-claude", vec![ChatMessage::user("hi")]);
+        let chunks: Vec<_> = bridge
+            .chat_stream(&req, &ctx)
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            chunks.last().and_then(|c| c.finish_reason.clone()),
+            Some(aibp_gateway::FinishReason::Stop)
+        );
+    }
+
+    /// The OpenAI-shim rail probes the same envelope shape.
+    #[test]
+    fn parse_vertex_openai_stream_payload_captures_error_frame() {
+        let err = parse_vertex_openai_stream_payload(
+            r#"{"error":{"message":"upstream broke","code":"500"}}"#,
+            "vertex openai-shim stream chunk parse",
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            BridgeError::UpstreamInBand {
+                status: Some(500),
+                ..
+            }
+        ));
+        // Garbage keeps the decode classification + context prefix.
+        match parse_vertex_openai_stream_payload("{not-json", "ctx-prefix").unwrap_err() {
+            BridgeError::UpstreamDecode(msg) => assert!(msg.starts_with("ctx-prefix")),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_gemini_stream_url_uses_alt_sse_query_param() {
+        // Pin the URL shape via capturing-responder pattern: assert
+        // the request URI included `?alt=sse`. Without that query,
+        // Vertex emits a chunked JSON array, not SSE — which would
+        // make every downstream stream consumer fail to decode.
+        let server = MockServer::builder().start().await;
+        let captured: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let captured_for_responder = captured.clone();
+        Mock::given(method("POST"))
+            .respond_with(move |req: &MockRequest| {
+                *captured_for_responder.lock().unwrap() = Some(req.url.to_string());
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(happy_path_sse_body())
+            })
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        while stream.next().await.is_some() {}
+
+        let url = captured.lock().unwrap().clone().expect("URL was captured");
+        assert!(
+            url.contains(":streamGenerateContent"),
+            "expected :streamGenerateContent in URL, got {url}"
+        );
+        assert!(
+            url.contains("alt=sse"),
+            "expected ?alt=sse query, got {url}"
+        );
+    }
+
+    // ─── Service-account credential path (D5.1) ─────────────────────
+
+    /// Embedded test SA private key (PEM). Generated via:
+    ///   `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`
+    /// Deterministic so the JWT byte sequence is reproducible. NOT a
+    /// real GCP key — safe to commit.
+    const TEST_SA_PRIVATE_PEM: &str = include_str!("../test-fixtures/test_sa_private.pem");
+
+    fn sa_credential_secret(token_uri: &str) -> String {
+        // Operator's secret JSON, SA-mode (no access_token field).
+        // Serialize via serde_json so the multi-line PEM lands as a
+        // proper JSON-escaped string ("\n" escapes).
+        serde_json::json!({
+            "service_account_json": {
+                "type": "service_account",
+                "private_key": TEST_SA_PRIVATE_PEM,
+                "client_email": "tester@my-proj.iam.gserviceaccount.com",
+                "token_uri": token_uri,
+            },
+            "project": "my-proj",
+            "region": "us-central1"
+        })
+        .to_string()
+    }
+
+    /// End-to-end: SA JSON in secret → bridge resolves token via
+    /// in-process minter → minted token used as Authorization Bearer
+    /// on the upstream Gemini chat call.
+    ///
+    /// Pins the full D5.1 pipeline: VertexSecret SA parse +
+    /// TokenMinter JWT sign + mint endpoint POST + cache insert +
+    /// chat_gemini header forwarding. A regression that broke any
+    /// link in this chain surfaces here.
+    #[tokio::test]
+    async fn chat_gemini_sa_path_mints_token_and_forwards_as_bearer() {
+        // Two wiremock servers: one for GCP OAuth token endpoint,
+        // one for Vertex AI Gemini chat.
+        let oauth_server = MockServer::builder().start().await;
+        let vertex_server = MockServer::builder().start().await;
+
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "ya29.minted-by-mock-oauth",
+                "expires_in": 3600,
+                "token_type": "Bearer"
+            })))
+            .expect(1) // exactly one mint despite two chats below
+            .mount(&oauth_server)
+            .await;
+
+        // Capture the Authorization header on the Vertex chat call so
+        // we can assert the bridge actually forwarded the minted
+        // token (not a hardcoded placeholder).
+        let captured_auth: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let captured_for_responder = captured_auth.clone();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+            ))
+            .respond_with(move |req: &MockRequest| {
+                let auth = req
+                    .headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.to_string());
+                *captured_for_responder.lock().unwrap() = auth;
+                default_gemini_response_template()
+            })
+            .mount(&vertex_server)
+            .await;
+
+        let bridge = VertexBridge::new()
+            .with_api_base_override(vertex_server.uri())
+            .with_token_endpoint_override(oauth_server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_secret(&sa_credential_secret(&oauth_server.uri())),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+
+        // Two chats — second one MUST hit the cache (no second mint).
+        let _r1 = bridge.chat(&req, &ctx).await.unwrap();
+        let _r2 = bridge.chat(&req, &ctx).await.unwrap();
+
+        let auth = captured_auth
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("authorization captured");
+        assert_eq!(
+            auth, "Bearer ya29.minted-by-mock-oauth",
+            "bridge must forward the minted token verbatim"
+        );
+        // wiremock's .expect(1) on the OAuth mock fires here at drop —
+        // proves the cache prevented a second mint on the second chat.
+    }
+
+    // ─── RequestOverrides applied on the wire (#339) ───────────────────
+    //
+    // These pin that the per-`ProviderKey` override pipeline actually
+    // reshapes the OUTBOUND Vertex request — not just that the primitives
+    // exist (those are unit-tested in `aibp-provider-openai::overrides`).
+    // Each test drives a real chat through the bridge against a capturing
+    // mock and asserts the recorded body / headers reflect the override.
+
+    /// Build a Vertex `ProviderKey` carrying a `request` override block
+    /// (issue #302 §5). The block is supplied as JSON so the test exercises
+    /// the same on-disk deserialization cp-api writes to etcd.
+    fn sample_pk_with_request_overrides(request: serde_json::Value) -> Arc<ProviderKey> {
+        Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "display_name": "vertex-prod",
+                "secret": valid_secret_json(),
+                "request": request,
+            }))
+            .expect("provider_key with request overrides deserializes"),
+        )
+    }
+
+    #[tokio::test]
+    async fn gemini_request_applies_default_body_fields() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "default_body_fields": { "x_test_default": "injected" }
+            })),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        assert_eq!(
+            body.get("x_test_default").and_then(|v| v.as_str()),
+            Some("injected"),
+            "default_body_fields must inject the absent top-level key into the Gemini body; got {body}",
+        );
+        // The override pipeline must not disturb the real Gemini payload.
+        assert!(
+            body.get("contents").and_then(|v| v.as_array()).is_some(),
+            "the Gemini `contents` array is preserved alongside the injected field; got {body}",
+        );
+    }
+
+    #[tokio::test]
+    async fn gemini_request_applies_default_headers() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "default_headers": { "x-vertex-quirk": "on" }
+            })),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let headers = responder
+            .captured_headers
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request headers captured");
+        assert_eq!(
+            headers.get("x-vertex-quirk").and_then(|v| v.to_str().ok()),
+            Some("on"),
+            "default_headers must add the absent header to the outbound Vertex request",
+        );
+    }
+
+    #[tokio::test]
+    async fn default_headers_cannot_overwrite_vertex_bearer_auth() {
+        // Defense-in-depth: a misconfigured `default_headers` block that
+        // names `authorization` must NEVER clobber the minted Vertex OAuth
+        // Bearer. A non-reserved companion header still applies, proving the
+        // block was processed rather than skipped wholesale.
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/gemini-1.5-pro:generateContent",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-1.5-pro"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "default_headers": {
+                    "authorization": "Bearer ya29.ATTACKER",
+                    "x-ok": "1"
+                }
+            })),
+        );
+        let req = ChatFormat::new("my-gemini", vec![ChatMessage::user("hi")]);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let headers = responder
+            .captured_headers
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request headers captured");
+        assert_eq!(
+            headers.get("authorization").and_then(|v| v.to_str().ok()),
+            Some("Bearer ya29.test"),
+            "the real minted Bearer must survive a default_headers authorization override",
+        );
+        assert_eq!(
+            headers.get("x-ok").and_then(|v| v.to_str().ok()),
+            Some("1"),
+            "the non-reserved companion default header still applies",
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_shim_request_applies_param_renames() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/endpoints/openapi/chat/completions",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("meta/llama-3.3-70b-instruct-maas"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "param_renames": { "temperature": "temperature_legacy" }
+            })),
+        );
+        let mut req = ChatFormat::new("my-llama", vec![ChatMessage::user("hi")]);
+        req.temperature = Some(0.5);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        assert_eq!(
+            body.get("temperature_legacy").and_then(|v| v.as_f64()),
+            Some(0.5),
+            "param_renames must move `temperature` to the renamed key on the shim body; got {body}",
+        );
+        assert!(
+            body.get("temperature").is_none(),
+            "the source key must be gone after the rename; got {body}",
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_shim_request_applies_param_constraints() {
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/endpoints/openapi/chat/completions",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("meta/llama-3.3-70b-instruct-maas"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "param_constraints": { "temperature_max": 1.0 }
+            })),
+        );
+        let mut req = ChatFormat::new("my-llama", vec![ChatMessage::user("hi")]);
+        req.temperature = Some(1.9);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        assert_eq!(
+            body.get("temperature").and_then(|v| v.as_f64()),
+            Some(1.0),
+            "param_constraints must clamp the over-max temperature on the shim body; got {body}",
+        );
+    }
+
+    #[tokio::test]
+    async fn anthropic_request_overrides_run_before_model_strip() {
+        // The override pipeline runs BEFORE the Vertex `model` strip, so a
+        // `default_body_fields` block can never reintroduce a URL-borne
+        // `model` into the `:rawPredict` body — while a genuine extra field
+        // still lands.
+        let server = MockServer::builder().start().await;
+        let responder = CapturingAnthropicResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/anthropic/models/claude-sonnet-4-5:rawPredict",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("claude-sonnet-4-5"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "default_body_fields": { "model": "should-be-stripped", "top_k": 5 }
+            })),
+        );
+        let req = ChatFormat::new("my-claude", vec![ChatMessage::user("hi")]);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        let obj = body.as_object().expect("object body");
+        assert!(
+            !obj.contains_key("model"),
+            "model must stay stripped even when default_body_fields tries to set it; got {body}",
+        );
+        assert_eq!(
+            obj.get("top_k").and_then(|v| v.as_u64()),
+            Some(5),
+            "a genuine extra default body field still lands on the Anthropic body; got {body}",
+        );
+        assert_eq!(
+            obj.get("anthropic_version").and_then(|v| v.as_str()),
+            Some(VERTEX_ANTHROPIC_VERSION),
+            "the Vertex anthropic_version shaping still runs after overrides; got {body}",
+        );
+    }
+
+    /// Build a Vertex `ProviderKey` carrying a `response` override block
+    /// (issue #302 §5) — `content_list_to_string` lives here even though it
+    /// reshapes the *request* body before send.
+    fn sample_pk_with_response_overrides(response: serde_json::Value) -> Arc<ProviderKey> {
+        Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "display_name": "vertex-prod",
+                "secret": valid_secret_json(),
+                "response": response,
+            }))
+            .expect("provider_key with response overrides deserializes"),
+        )
+    }
+
+    #[tokio::test]
+    async fn openai_shim_stream_applies_default_body_fields() {
+        // Regression guard for the STREAMING body-build path: it serializes
+        // the body separately from the non-stream path, so it needs its own
+        // proof that the override pipeline reaches the wire.
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiStreamResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/endpoints/openapi/chat/completions",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("meta/llama-3.3-70b-instruct-maas"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "default_body_fields": { "x_test_default": "injected" }
+            })),
+        );
+        let req = ChatFormat::new("my-llama", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        while let Some(item) = stream.next().await {
+            let _ = item.unwrap();
+        }
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        assert_eq!(
+            body.get("x_test_default").and_then(|v| v.as_str()),
+            Some("injected"),
+            "the streaming shim rail must apply default_body_fields too; got {body}",
+        );
+        assert_eq!(
+            body.get("stream").and_then(|v| v.as_bool()),
+            Some(true),
+            "stream:true stays in the body alongside the override; got {body}",
+        );
+    }
+
+    #[tokio::test]
+    async fn mistral_request_applies_default_body_fields_and_keeps_model_in_body() {
+        // Regression guard for the partner `:rawPredict` URL builder rail,
+        // which is a distinct code path from the openapi shim.
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/mistralai/models/mistral-large-2411:rawPredict",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("mistral-large-2411"),
+            sample_pk_with_request_overrides(serde_json::json!({
+                "default_body_fields": { "x_test_default": "injected" }
+            })),
+        );
+        let req = ChatFormat::new("my-mistral", vec![ChatMessage::user("hi")]);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        assert_eq!(
+            body.get("x_test_default").and_then(|v| v.as_str()),
+            Some("injected"),
+            "the partner :rawPredict rail must apply default_body_fields; got {body}",
+        );
+        // Mistral / AI21 keep the model id in the body (it rides in BOTH the
+        // URL and the body) — overrides must not disturb it.
+        assert_eq!(
+            body.get("model").and_then(|v| v.as_str()),
+            Some("mistral-large-2411"),
+            "the override pipeline must keep the model the partner rail rides in-body; got {body}",
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_shim_response_content_list_to_string_flattens_outbound_body() {
+        // The `content_list_to_string` branch is gated on the *response*
+        // override block, so it needs a PK with a `response` section and a
+        // multi-block message to observe the array -> string flatten.
+        let server = MockServer::builder().start().await;
+        let responder = CapturingOpenAiResponder::default();
+        Mock::given(method("POST"))
+            .and(path(
+                "/v1/projects/my-proj/locations/us-central1/endpoints/openapi/chat/completions",
+            ))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("meta/llama-3.3-70b-instruct-maas"),
+            sample_pk_with_response_overrides(serde_json::json!({
+                "content_list_to_string": true
+            })),
+        );
+        // Multi-block text content: ["a", "b", "c"] must flatten to "abc".
+        let mut msg = ChatMessage::user("abc");
+        msg.content_blocks = Some(vec![
+            serde_json::json!({"type": "text", "text": "a"}),
+            serde_json::json!({"type": "text", "text": "b"}),
+            serde_json::json!({"type": "text", "text": "c"}),
+        ]);
+        let req = ChatFormat::new("my-llama", vec![msg]);
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder
+            .captured_body
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("request body captured");
+        assert_eq!(
+            body["messages"][0]["content"].as_str(),
+            Some("abc"),
+            "response.content_list_to_string must flatten array content to a string on the outbound body; got {body}",
+        );
+    }
+
+    // ─── #723: native embeddings via :predict ─────────────────────────
+
+    #[tokio::test]
+    async fn embed_dispatches_predict_and_sums_usage() {
+        use wiremock::matchers::{method as wm_method, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::builder().start().await;
+        Mock::given(wm_method("POST"))
+            .and(wm_path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/text-embedding-005:predict",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "predictions": [
+                    {"embeddings": {"values": [0.1, 0.2], "statistics": {"token_count": 3}}},
+                    {"embeddings": {"values": [0.3, 0.4], "statistics": {"token_count": 2}}}
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("text-embedding-005"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = EmbeddingRequest {
+            extra: Default::default(),
+            token_input: None,
+            model: "customer-facing-name".into(),
+            input: vec!["hello".into(), "world".into()],
+            input_was_single: false,
+            encoding_format: None,
+            dimensions: None,
+            input_type: None,
+            embedding_types: None,
+        };
+        let resp = bridge.embed(&req, &ctx).await.expect("embed dispatch");
+        assert_eq!(resp.object, "list");
+        assert_eq!(resp.model, "customer-facing-name");
+        assert_eq!(resp.data.len(), 2);
+        assert_eq!(resp.data[0].index, 0);
+        match &resp.data[0].embedding {
+            EmbeddingVector::Float(v) => assert_eq!(v, &vec![0.1, 0.2]),
+            other => panic!("expected float vector, got {other:?}"),
+        }
+        assert_eq!(
+            resp.usage.prompt_tokens, 5,
+            "token_count sums across predictions"
+        );
+        assert_eq!(resp.usage.source, EmbeddingUsageSource::Reported);
+
+        // Upstream body: one instance per input, in order, plus the
+        // OAuth bearer from the PK secret.
+        let received = server.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1);
+        let body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+        assert_eq!(
+            body["instances"],
+            serde_json::json!([{"content": "hello"}, {"content": "world"}])
+        );
+        assert!(
+            body.get("parameters").is_none(),
+            "no dims -> no parameters key"
+        );
+        assert_eq!(
+            received[0]
+                .headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok()),
+            Some("Bearer ya29.test")
+        );
+    }
+
+    #[tokio::test]
+    async fn embed_marks_missing_usage_unavailable() {
+        use wiremock::matchers::{method as wm_method, path as wm_path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::builder().start().await;
+        Mock::given(wm_method("POST"))
+            .and(wm_path(
+                "/v1/projects/my-proj/locations/us-central1/publishers/google/models/text-embedding-005:predict",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "predictions": [{"embeddings": {"values": [0.1, 0.2]}}]
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("text-embedding-005"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = EmbeddingRequest {
+            extra: Default::default(),
+            token_input: None,
+            model: "customer-facing-name".into(),
+            input: vec!["hello".into()],
+            input_was_single: true,
+            encoding_format: None,
+            dimensions: None,
+            input_type: None,
+            embedding_types: None,
+        };
+
+        let resp = bridge.embed(&req, &ctx).await.expect("embed dispatch");
+        assert_eq!(resp.data.len(), 1);
+        assert_eq!(resp.usage.prompt_tokens, 0);
+        assert_eq!(resp.usage.total_tokens, 0);
+        assert_eq!(resp.usage.source, EmbeddingUsageSource::Unavailable);
+    }
+
+    #[tokio::test]
+    async fn embed_forwards_output_dimensionality() {
+        use wiremock::matchers::method as wm_method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::builder().start().await;
+        Mock::given(wm_method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "predictions": [
+                    {"embeddings": {"values": [0.5], "statistics": {"token_count": 1}}}
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = VertexBridge::new().with_api_base_override(server.uri());
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model_with("gemini-embedding-001"),
+            sample_pk_with_secret(valid_secret_json()),
+        );
+        let req = EmbeddingRequest {
+            extra: Default::default(),
+            token_input: None,
+            model: "customer-facing-name".into(),
+            input: vec!["hello".into()],
+            input_was_single: true,
+            encoding_format: None,
+            dimensions: Some(256),
+            input_type: None,
+            embedding_types: None,
+        };
+        bridge.embed(&req, &ctx).await.expect("embed dispatch");
+        let received = server.received_requests().await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+        assert_eq!(body["parameters"]["outputDimensionality"], 256);
+    }
+
+    fn tool_round_trip_request() -> ChatFormat {
+        serde_json::from_value(serde_json::json!({
+            "model": "m",
+            "messages": [
+                {"role": "user", "content": "weather in Paris and Rome?"},
+                {"role": "assistant", "content": null, "tool_calls": [
+                    {"id": "call_a__thought__SIGA", "type": "function",
+                     "function": {"name": "get_weather", "arguments": "{\"city\":\"Paris\"}"}},
+                    {"id": "call_b", "type": "function",
+                     "function": {"name": "get_weather", "arguments": "{\"city\":\"Rome\"}"}}
+                ]},
+                {"role": "tool", "tool_call_id": "call_a__thought__SIGA", "content": "sunny"},
+                {"role": "tool", "tool_call_id": "call_b", "content": "{\"temp\":21}"},
+                {"role": "user", "content": "thanks"}
+            ],
+            "tools": [{"type": "function", "function": {"name": "get_weather",
+                "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}}],
+            "tool_choice": "required"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn build_gemini_request_translates_a_tool_round_trip() {
+        let body = serde_json::to_value(
+            build_gemini_request(&tool_round_trip_request(), "gemini-2.5-flash").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            body["contents"],
+            serde_json::json!([
+                {"role": "user", "parts": [{"text": "weather in Paris and Rome?"}]},
+                {"role": "model", "parts": [
+                    {"functionCall": {"id": "call_a", "name": "get_weather", "args": {"city": "Paris"}},
+                     "thoughtSignature": "SIGA"},
+                    {"functionCall": {"id": "call_b", "name": "get_weather", "args": {"city": "Rome"}}}
+                ]},
+                {"role": "user", "parts": [
+                    {"functionResponse": {"id": "call_a", "name": "get_weather", "response": {"content": "sunny"}}},
+                    {"functionResponse": {"id": "call_b", "name": "get_weather", "response": {"temp": 21}}}
+                ]},
+                {"role": "user", "parts": [{"text": "thanks"}]}
+            ])
+        );
+        assert_eq!(
+            body["tools"],
+            serde_json::json!([{"functionDeclarations": [{"name": "get_weather",
+                "parametersJsonSchema": {"type": "object", "properties": {"city": {"type": "string"}}}}]}])
+        );
+        assert_eq!(
+            body["toolConfig"],
+            serde_json::json!({"functionCallingConfig": {"mode": "ANY"}})
+        );
+    }
+
+    #[test]
+    fn gemini_usage_metadata_reports_the_served_tier() {
+        let tier = |t: serde_json::Value| {
+            gemini_response_into_chat_response(
+                function_call_response(serde_json::json!({
+                    "candidates": [{"content": {"role": "model", "parts": [{"text": "hi"}]},
+                                    "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 1, "serviceTier": t}
+                })),
+                "gemini-2.5-flash",
+            )
+            .service_tier
+        };
+        assert_eq!(
+            tier("priority".into()),
+            Some(ServiceTier::Native("priority".into()))
+        );
+        assert_eq!(tier("unspecified".into()), None);
+        assert_eq!(tier("SERVICE_TIER_UNSPECIFIED".into()), None);
+        assert_eq!(tier("".into()), None);
+        assert_eq!(tier(3.into()), None);
+
+        // Streamed: a frame carrying only the tier still sets it, and every
+        // chunk after carries it.
+        let mut state = GeminiStreamState {
+            service_tier: Some(ServiceTier::Native("standard".into())),
+            ..Default::default()
+        };
+        let chunks = gemini_chunk_into_chat_chunks(
+            function_call_response(serde_json::json!({
+                "candidates": [{"content": {"role": "model", "parts": [{"text": "hi"}]}}],
+                "usageMetadata": {"serviceTier": "flex"}
+            })),
+            "gemini-2.5-flash",
+            &mut state,
+        );
+        assert!(!chunks.is_empty());
+        for c in &chunks {
+            assert_eq!(c.service_tier, Some(ServiceTier::Native("flex".into())));
+        }
+    }
+
+    fn function_call_response(json: serde_json::Value) -> GeminiGenerateContentResponse {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn gemini_function_calls_come_back_as_tool_calls() {
+        let resp = gemini_response_into_chat_response(
+            function_call_response(serde_json::json!({
+                "candidates": [{"content": {"role": "model", "parts": [
+                    {"functionCall": {"name": "get_weather", "args": {"city": "Paris"}},
+                     "thoughtSignature": "SIG"},
+                    {"functionCall": {"name": "get_weather", "args": {"city": "Rome"}}}
+                ]}, "finishReason": "STOP"}]
+            })),
+            "gemini-2.5-flash",
+        );
+        assert_eq!(resp.finish_reason, FinishReason::ToolCalls);
+        assert_eq!(resp.message.content, None);
+        let calls = resp.message.extra["tool_calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0]["id"].as_str().unwrap().ends_with("__thought__SIG"));
+        assert_ne!(calls[0]["id"], calls[1]["id"]);
+        assert_eq!(calls[1]["function"]["arguments"], "{\"city\":\"Rome\"}");
+    }
+
+    #[test]
+    fn streamed_function_calls_get_their_own_index_and_end_as_tool_calls() {
+        let mut state = GeminiStreamState::default();
+        let mut chunks = gemini_chunk_into_chat_chunks(
+            function_call_response(serde_json::json!({"candidates": [{"content": {"parts": [
+                {"functionCall": {"name": "get_weather", "args": {"city": "Paris"}}}]}}]})),
+            "gemini-2.5-flash",
+            &mut state,
+        );
+        chunks.extend(gemini_chunk_into_chat_chunks(
+            function_call_response(serde_json::json!({"candidates": [{"content": {"parts": [
+                {"functionCall": {"name": "get_weather", "args": {"city": "Rome"}}}]}}]})),
+            "gemini-2.5-flash",
+            &mut state,
+        ));
+        chunks.extend(gemini_chunk_into_chat_chunks(
+            function_call_response(serde_json::json!({"candidates": [{"content": {"parts": [
+                {"text": ""}]}, "finishReason": "STOP"}]})),
+            "gemini-2.5-flash",
+            &mut state,
+        ));
+        assert_eq!(chunks[0].delta.role, Some(Role::Assistant));
+        let indices: Vec<_> = chunks
+            .iter()
+            .flat_map(|c| c.delta.tool_calls.iter().flatten())
+            .map(|tc| tc["index"].clone())
+            .collect();
+        assert_eq!(indices, [serde_json::json!(0), serde_json::json!(1)]);
+        assert_eq!(
+            chunks.last().unwrap().finish_reason,
+            Some(FinishReason::ToolCalls)
+        );
+    }
+
+    #[test]
+    fn a_tool_choice_without_tools_sends_no_tool_config() {
+        let mut req = ChatFormat::new("m", vec![ChatMessage::user("hi")]);
+        req.extra
+            .insert("tool_choice".into(), serde_json::json!("required"));
+        let body = build_gemini_request(&req, "gemini-2.5-flash").unwrap();
+        assert!(body.tool_config.is_none() && body.tools.is_none());
+    }
+
+    #[test]
+    fn a_tool_calling_turn_cut_short_keeps_its_reason() {
+        let finish = |reason: &str| {
+            gemini_response_into_chat_response(
+                function_call_response(serde_json::json!({
+                    "candidates": [{"content": {"parts": [
+                        {"functionCall": {"name": "f", "args": {}}}]}, "finishReason": reason}]
+                })),
+                "gemini-2.5-flash",
+            )
+            .finish_reason
+        };
+        assert_eq!(finish("STOP"), FinishReason::ToolCalls);
+        assert_eq!(finish("MAX_TOKENS"), FinishReason::Length);
+        assert_eq!(finish("SAFETY"), FinishReason::ContentFilter);
+        assert_eq!(finish("MALFORMED_FUNCTION_CALL"), FinishReason::Stop);
+    }
+}

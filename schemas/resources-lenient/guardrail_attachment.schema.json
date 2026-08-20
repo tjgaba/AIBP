@@ -43,3 +43,22 @@
       "type": [
         "string",
         "null"
+      ]
+    },
+    "scope_type": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/GuardrailScopeType"
+        }
+      ],
+      "description": "What dimension of the request this attachment is scoped to."
+    }
+  },
+  "required": [
+    "guardrail_id",
+    "priority",
+    "scope_type"
+  ],
+  "title": "GuardrailAttachment",
+  "type": "object"
+}
