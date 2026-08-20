@@ -370,3 +370,1193 @@ pub enum BridgeError {
     /// so unlike [`UpstreamDecode`](Self::UpstreamDecode) it is retried and
     /// counts toward cooldown like a transport fault.
     #[error("upstream returned an unparseable body: {0}")]
+    TokenExchangeDecode(String),
+    /// A provider-reported error carried *inside* a 2xx streaming
+    /// response body — an OpenAI-family `data: {"error":{...}}` frame,
+    /// an Anthropic `event: error` frame, a Gemini in-stream error
+    /// object, or a Bedrock event-stream modeled exception. By the time
+    /// one arrives the upstream HTTP status was already a success, so
+    /// [`UpstreamStatus`](Self::UpstreamStatus) cannot represent it.
+    /// `status` is the numeric code embedded in (or documented for) the
+    /// error body when the provider supplies one; `None` when the
+    /// envelope carries no numeric code. Distinguishing this from
+    /// [`UpstreamDecode`](Self::UpstreamDecode) keeps the provider's
+    /// own error type/message intact instead of surfacing a serde
+    /// parse failure (AIBP-Cloud#1222 scenario 3).
+    #[error("upstream reported an in-band stream error: {message}")]
+    UpstreamInBand {
+        status: Option<u16>,
+        message: String,
+        /// Boxed for the same `result_large_err` reason as
+        /// [`UpstreamStatus`](Self::UpstreamStatus).
+        parsed: Option<Box<UpstreamErrorView>>,
+        wire: UpstreamWire,
+    },
+    #[error("bridge is misconfigured: {0}")]
+    Config(String),
+    /// The provider's bridge does not implement this operation at all —
+    /// the [`Bridge`] default impl answered, so no request was built and no
+    /// upstream was contacted.
+    ///
+    /// Static per adapter: the same provider will answer the same way for
+    /// every request, which is why it is the one failure that must not
+    /// spend a retry ([`crate::BridgeError`] consumers in the proxy's
+    /// `routing::is_retryable`).
+    ///
+    /// It carries the SAME status, error type and telemetry class as
+    /// [`Config`](Self::Config), which it was spelled as until #1093 — the
+    /// point of the variant is that a status decision no longer reads the
+    /// message text, not that any response changed.
+    #[error("this provider does not support {0}")]
+    UnsupportedCapability(BridgeCapability),
+    /// Customer-fixable upstream config — the admin's ProviderKey/Model
+    /// is set up wrong (missing api_base, missing model_name). A request
+    /// shape the bridge cannot translate is [`InvalidRequest`] instead,
+    /// whose message does not blame the upstream config. Maps to
+    /// 400, not 500: it's the caller's mistake, retrying won't help, and
+    /// a 5xx wrongly tells SDKs/monitoring it's a server fault (#367).
+    /// Contrast [`Config`], reserved for errors *we* cause
+    /// (serialization, our generated request_id) which stays 500.
+    #[error("invalid upstream configuration: {0}")]
+    InvalidUpstreamConfig(String),
+    /// The caller's request asks for something this provider's bridge
+    /// cannot translate (a request field, tool type, or history shape).
+    /// Same 400 `invalid_request_error` and non-retryable handling as
+    /// [`InvalidUpstreamConfig`], but the message is the sentence itself
+    /// rather than one prefixed as an upstream misconfiguration, so the
+    /// caller is pointed at the request instead of the ProviderKey/Model,
+    /// and the telemetry class is `invalid_request_error`, the one every
+    /// refusal of the caller's request records, not `invalid_config`.
+    #[error("{0}")]
+    InvalidRequest(String),
+    /// The request outgrew `proxy.request_body_limit_bytes` once the media
+    /// the gateway downloaded for it is counted with its inbound body.
+    /// The same 413 an over-limit inbound body gets; never retried, and
+    /// raised before the upstream is contacted. The message counts both
+    /// parts, since the inbound body alone is under the limit.
+    #[error(
+        "the request body ({inbound_bytes} bytes) plus downloaded media ({downloaded_bytes} \
+         bytes) exceeds the {limit_bytes}-byte request_body_limit_bytes limit"
+    )]
+    RequestTooLarge {
+        limit_bytes: usize,
+        inbound_bytes: usize,
+        downloaded_bytes: u64,
+    },
+    /// Customer-fixable upstream *credential* problem — the admin's
+    /// ProviderKey secret/credential is missing, empty, or malformed
+    /// (empty secret, api key with invalid HTTP-header bytes, unparseable
+    /// service-account / AAD / Bedrock credential JSON). Maps to 401
+    /// `authentication_error`, not 400: this is an auth-material problem,
+    /// not a request/routing-shape problem. Non-retryable
+    /// (#367 follow-up). Distinct from [`InvalidUpstreamConfig`] (400),
+    /// which is request/routing shape, not credentials.
+    #[error("invalid upstream credentials: {0}")]
+    InvalidUpstreamCredentials(String),
+    #[error("transport error: {0}")]
+    Transport(String),
+    #[error("upstream cancelled the response mid-stream")]
+    StreamAborted,
+}
+
+impl BridgeError {
+    /// Convenience constructor for synthesised upstream errors (tests,
+    /// cooldown fixtures) where no real upstream envelope is involved.
+    /// Sets [`UpstreamWire::Unknown`] and `parsed: None`.
+    pub fn upstream_status(status: u16, message: impl Into<String>) -> Self {
+        Self::UpstreamStatus {
+            status,
+            message: message.into(),
+            parsed: None,
+            wire: UpstreamWire::Unknown,
+            retry_after: None,
+        }
+    }
+
+    /// Convenience constructor for synthesised upstream errors that
+    /// carry a parsed `Retry-After` hint. See [`upstream_status`].
+    pub fn upstream_status_with_retry_after(
+        status: u16,
+        message: impl Into<String>,
+        retry_after: Option<Duration>,
+    ) -> Self {
+        Self::UpstreamStatus {
+            status,
+            message: message.into(),
+            parsed: None,
+            wire: UpstreamWire::Unknown,
+            retry_after,
+        }
+    }
+}
+
+/// Parse the `Retry-After` response header into a Duration.
+///
+/// Per RFC 9110 §10.2.3, `Retry-After` may be either:
+/// - a non-negative integer number of seconds, or
+/// - an HTTP-date.
+///
+/// We accept the seconds form (which is what OpenAI / Anthropic /
+/// DeepSeek / Gemini all return on 429). The HTTP-date form is rare
+/// for AI providers and parsing it pulls in `httpdate`; skip for V1
+/// — callers fall back to the configured default cooldown TTL.
+///
+/// Returns `None` when the header is absent, unparseable, or the
+/// seconds value is unreasonable (the cooldown layer applies a
+/// `max_seconds` clamp regardless).
+pub fn parse_retry_after(headers: &http::HeaderMap) -> Option<Duration> {
+    let raw = headers.get(http::header::RETRY_AFTER)?.to_str().ok()?;
+    let seconds: u64 = raw.trim().parse().ok()?;
+    Some(Duration::from_secs(seconds))
+}
+
+/// Drain an upstream error response (capped at
+/// [`MAX_UPSTREAM_ERROR_BODY_BYTES`]) and produce a
+/// [`BridgeError::UpstreamStatus`] with a best-effort parsed view of
+/// the envelope.
+///
+/// The `parse` closure runs only when the response declares an
+/// `application/json` content-type — this guards against fronting WAFs
+/// or load balancers returning HTML error pages that would otherwise be
+/// fed to a JSON parser and either fail expensively or surface
+/// nonsensical fragments.
+///
+/// `parse` returning `None` is treated as "envelope shape unknown"; the
+/// fallback in that case is the truncated raw body string in
+/// [`BridgeError::UpstreamStatus::message`], same as for non-JSON
+/// bodies.
+pub async fn capture_upstream_error_http(
+    status: http::StatusCode,
+    resp: reqwest::Response,
+    wire: UpstreamWire,
+    parse: impl FnOnce(&[u8]) -> Option<UpstreamErrorView>,
+) -> BridgeError {
+    let retry_after = parse_retry_after(resp.headers());
+    let body = read_body_capped(resp, MAX_UPSTREAM_ERROR_BODY_BYTES).await;
+    // Parse the error envelope opportunistically, regardless of the
+    // upstream's Content-Type (#543). OpenAI's 401 `invalid_api_key`
+    // path (and edge / proxy layers fronting some upstreams) return the
+    // JSON error body labelled with a non-`application/json`
+    // Content-Type; gating the parse on Content-Type silently dropped
+    // `code` / `param` and dumped the raw body into `message`. The
+    // per-bridge `parse` fn is the real validator — it requires the
+    // provider's `{"error": {...}}` shape and returns `None` on any
+    // non-matching body (HTML error pages, plain text, 5xx bodies), so
+    // attempting it unconditionally is safe and strictly more robust.
+    let parsed = parse(&body)
+        // Truncate every parsed string at the same cap as the outer
+        // `message`. Otherwise a hostile or buggy upstream emitting a
+        // 60 KB `error.message` / `error.code` / `error.type` /
+        // `error.param` would reach the customer envelope verbatim —
+        // the cap exists exactly to prevent that. AWS exception codes
+        // / Anthropic types / OpenAI codes are bounded vocabulary in
+        // practice but the cap applies defensively.
+        .map(|mut v| {
+            let cap = MAX_UPSTREAM_ERROR_MESSAGE_BYTES;
+            v.message = v.message.map(|m| truncate_lossy(&m, cap));
+            v.kind = v.kind.map(|k| truncate_lossy(&k, cap));
+            v.code = v.code.map(|c| truncate_lossy(&c, cap));
+            v.param = v.param.map(|p| truncate_lossy(&p, cap));
+            v
+        });
+    let message = parsed
+        .as_ref()
+        .and_then(|v| v.message.clone())
+        .unwrap_or_else(|| String::from_utf8_lossy(&body).into_owned());
+    BridgeError::UpstreamStatus {
+        status: status.as_u16(),
+        message: truncate_lossy(&message, MAX_UPSTREAM_ERROR_MESSAGE_BYTES),
+        parsed: parsed.map(Box::new),
+        wire,
+        retry_after,
+    }
+}
+
+/// The human-readable message of an upstream error body: `error.message`
+/// (the OpenAI / Google / Azure envelope), a top-level `message` (AWS), a
+/// bare-string `error`, or else the body text itself — truncated at
+/// [`MAX_UPSTREAM_ERROR_MESSAGE_BYTES`]. The caller receives it as the
+/// upstream wrote it.
+pub fn upstream_error_message(body: &[u8]) -> String {
+    let parsed: Option<serde_json::Value> = serde_json::from_slice(body).ok();
+    let text = |v: Option<&serde_json::Value>| v.and_then(|m| m.as_str()).map(str::to_string);
+    let message = parsed.as_ref().and_then(|v| {
+        text(v.get("error").and_then(|e| e.get("message")))
+            .or_else(|| text(v.get("message")))
+            .or_else(|| text(v.get("error")))
+    });
+    let message = message.unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
+    truncate_lossy(&message, MAX_UPSTREAM_ERROR_MESSAGE_BYTES)
+}
+
+/// Whether a top-level `error` value reports a failure: a non-empty
+/// string, or an object with a non-empty `message` or a non-null `code`.
+/// `null`, `{}`, `""` and an object carrying neither field do not — some
+/// OpenAI-compatible servers send an empty `error` beside a successful
+/// answer. The one rule every in-band probe applies, whether or not the
+/// payload also carries `choices`.
+pub fn in_band_error_reported(error: &serde_json::Value) -> bool {
+    match error {
+        serde_json::Value::String(s) => !s.is_empty(),
+        serde_json::Value::Object(obj) => {
+            let message = match obj.get("message") {
+                None | Some(serde_json::Value::Null) => false,
+                Some(serde_json::Value::String(s)) => !s.is_empty(),
+                Some(_) => true,
+            };
+            message || obj.get("code").is_some_and(|c| !c.is_null())
+        }
+        _ => false,
+    }
+}
+
+/// Probe one SSE `data:` payload, or a whole 2xx body, for a provider
+/// in-band error envelope (`{"error": {...}}` or `{"error": "..."}`) and
+/// capture it as a [`BridgeError::UpstreamInBand`]. Returns `None` when the
+/// payload carries no `error` that [`in_band_error_reported`] accepts —
+/// callers fall back to their decode path, so a genuinely malformed frame
+/// still surfaces as [`BridgeError::UpstreamDecode`].
+///
+/// Field handling is tolerant across the OpenAI-compatible family and
+/// Google's error shape:
+/// - `error.type` (OpenAI / Anthropic vocabulary) populates the view's
+///   `kind`; absent that, Google's `error.status` gRPC token
+///   (`UNAVAILABLE`, `RESOURCE_EXHAUSTED`, …) does, so the per-wire
+///   translation tables in `error_translate` apply either way.
+/// - `error.code` may be a JSON number (Google, OpenRouter) or a string
+///   (OpenAI). A numeric value in 400..=599 — either form — becomes the
+///   embedded `status`; a non-numeric string stays in the view's `code`.
+/// - a bare-string `error` value becomes the message (OpenAI-compatible
+///   aggregators send this form).
+///
+/// All captured strings are truncated at
+/// [`MAX_UPSTREAM_ERROR_MESSAGE_BYTES`], same as
+/// [`capture_upstream_error_http`].
+pub fn capture_in_band_error(payload: &str, wire: UpstreamWire) -> Option<BridgeError> {
+    let value: serde_json::Value = serde_json::from_str(payload).ok()?;
+    capture_in_band_error_value(&value, wire)
+}
+
+/// [`capture_in_band_error`] over a whole 2xx response body. The parse is
+/// skipped unless the body mentions an `"error"` key, so a success body
+/// costs one substring scan.
+pub fn in_band_error_in_body(body: &[u8], wire: UpstreamWire) -> Option<BridgeError> {
+    capture_in_band_error_value(&in_band_error_body(body)?, wire)
+}
+
+/// The parsed 2xx body, when its top-level `error` reports a failure by
+/// [`in_band_error_reported`] — for a caller that reads the envelope with
+/// its own wire's taxonomy. The parse is skipped unless the body mentions
+/// an `"error"` key.
+pub fn in_band_error_body(body: &[u8]) -> Option<serde_json::Value> {
+    const KEY: &[u8] = b"\"error\"";
+    if !body.windows(KEY.len()).any(|w| w == KEY) {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    value
+        .get("error")
+        .is_some_and(in_band_error_reported)
+        .then_some(value)
+}
+
+/// Read a 2xx body and decode it as the success shape `T`, unless it
+/// reports an in-band error ([`in_band_error_in_body`]), which is returned
+/// instead. A body that is neither is [`BridgeError::UpstreamDecode`].
+pub async fn decode_success_body<T: serde::de::DeserializeOwned>(
+    resp: reqwest::Response,
+    wire: UpstreamWire,
+) -> Result<T, BridgeError> {
+    let body = resp
+        .bytes()
+        .await
+        .map_err(|e| BridgeError::UpstreamDecode(e.to_string()))?;
+    if let Some(err) = in_band_error_in_body(&body, wire) {
+        return Err(err);
+    }
+    serde_json::from_slice(&body).map_err(|e| BridgeError::UpstreamDecode(e.to_string()))
+}
+
+/// [`capture_in_band_error`] over an already-parsed payload.
+pub fn capture_in_band_error_value(
+    value: &serde_json::Value,
+    wire: UpstreamWire,
+) -> Option<BridgeError> {
+    let error = value.get("error")?;
+    if !in_band_error_reported(error) {
+        return None;
+    }
+    let cap = MAX_UPSTREAM_ERROR_MESSAGE_BYTES;
+    let text = |v: Option<&serde_json::Value>| match v {
+        Some(serde_json::Value::String(s)) => Some(truncate_lossy(s, cap)),
+        _ => None,
+    };
+    let (status, message, parsed) = match error {
+        serde_json::Value::String(s) => (None, truncate_lossy(s, cap), None),
+        inner => {
+            let code = inner.get("code");
+            let numeric_status = match code {
+                Some(serde_json::Value::Number(n)) => n.as_u64(),
+                Some(serde_json::Value::String(s)) => s.parse::<u64>().ok(),
+                _ => None,
+            }
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| (400..=599).contains(n));
+            let message = match inner.get("message") {
+                Some(serde_json::Value::String(s)) => Some(truncate_lossy(s, cap)),
+                Some(serde_json::Value::Null) | None => None,
+                Some(other) => Some(truncate_lossy(&other.to_string(), cap)),
+            };
+            let view = UpstreamErrorView {
+                kind: text(inner.get("type")).or_else(|| text(inner.get("status"))),
+                message,
+                code: text(code).filter(|_| numeric_status.is_none()),
+                param: text(inner.get("param")),
+            };
+            let message = view
+                .message
+                .clone()
+                .unwrap_or_else(|| truncate_lossy(&error.to_string(), cap));
+            (numeric_status, message, Some(Box::new(view)))
+        }
+    };
+    Some(BridgeError::UpstreamInBand {
+        status,
+        message,
+        parsed,
+        wire,
+    })
+}
+
+/// Read the response body, stopping after `limit` bytes. Used to bound
+/// upstream-error parsing cost regardless of `Content-Length`. Errors
+/// during read surface as an empty buffer — the caller falls through
+/// to a parse-failure path and emits the generic `upstream_error`
+/// envelope, which matches the pre-fix behaviour for that edge.
+///
+/// Public so non-OpenAI / non-Anthropic bridges (Vertex, Azure) can
+/// enforce the same cap when they need a custom parse path (e.g.
+/// extracting only `kind` from the upstream envelope while suppressing
+/// the `message` for operator-taxonomy redaction).
+pub async fn read_body_capped(resp: reqwest::Response, limit: usize) -> bytes::Bytes {
+    use futures::StreamExt;
+    let mut buf = bytes::BytesMut::with_capacity(limit.min(16 * 1024));
+    let mut stream = resp.bytes_stream();
+    // Continue draining the stream past `limit` so the underlying
+    // hyper connection can be returned to reqwest's keep-alive pool.
+    // Stopping the iteration mid-stream taints the connection and
+    // forces a new TCP handshake on the next upstream call — a real
+    // cost when an upstream is flapping and producing a burst of
+    // error responses. The extra reads only discard bytes; memory
+    // stays bounded by `limit`.
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else { break };
+        if buf.len() >= limit {
+            continue;
+        }
+        let remaining = limit - buf.len();
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+    }
+    buf.freeze()
+}
+
+/// Content-Type token starts with `application/json` (RFC 7231 §3.1.1.1
+/// allows a trailing `; charset=…` parameter, so a prefix match is the
+/// right shape here — exact equality misses `application/json; charset=utf-8`).
+///
+/// Public so non-OpenAI / non-Anthropic bridges (Vertex, Azure) can
+/// apply the same JSON-only guard when they need a custom parse path
+/// that doesn't route through [`capture_upstream_error_http`].
+pub fn content_type_is_json(ct: &str) -> bool {
+    let ct = ct.trim_start();
+    ct.starts_with("application/json")
+}
+
+/// Convenience: read the `Content-Type` header from a [`reqwest::Response`]
+/// and decide whether it's `application/json` per [`content_type_is_json`].
+/// Returns `false` when the header is missing or non-ASCII.
+pub fn response_is_json(resp: &reqwest::Response) -> bool {
+    resp.headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| content_type_is_json(&ct.to_ascii_lowercase()))
+        .unwrap_or(false)
+}
+
+/// Truncate a string to at most `max` bytes, splitting only on a UTF-8
+/// boundary. Appends an ellipsis when truncation occurred so log
+/// readers can tell the message was cut. Public so bridges building
+/// [`BridgeError::UpstreamInBand`] from typed (non-JSON-probe) sources
+/// apply the same cap as [`capture_upstream_error_http`].
+pub fn truncate_lossy(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
+
+impl BridgeError {
+    /// Stable HTTP status mapping. The proxy layer uses this to build
+    /// its OpenAI-compatible `{error:{message,type,...}}` envelope.
+    pub fn http_status(&self) -> u16 {
+        match self {
+            BridgeError::Timeout { .. } => 504,
+            BridgeError::UpstreamStatus { status, .. } => {
+                // We only forward 4xx directly; everything else collapses
+                // to 502 so clients don't see upstream 5xx bleed through.
+                if (400..500).contains(status) {
+                    *status
+                } else {
+                    502
+                }
+            }
+            BridgeError::UpstreamDecode(_) | BridgeError::TokenExchangeDecode(_) => 502,
+            // Same forwarding rule as UpstreamStatus: an embedded 4xx is
+            // the provider's judgment of the request and passes through;
+            // 5xx / unknown collapse to 502.
+            BridgeError::UpstreamInBand { status, .. } => match status {
+                Some(s) if (400..500).contains(s) => *s,
+                _ => 502,
+            },
+            // Same 500 as `Config`, which this variant was spelled as
+            // before it was typed. The three routes that turn it into a
+            // 501 build that response inline (they answer it as a dispatch
+            // success, not through `ProxyError`), and the other two callers
+            // of the `embed` default — the semantic router and the guardrail
+            // embedder — surface it through this table. Mapping it to 501
+            // here would change what those two return.
+            BridgeError::Config(_) | BridgeError::UnsupportedCapability(_) => 500,
+            BridgeError::InvalidUpstreamConfig(_) | BridgeError::InvalidRequest(_) => 400,
+            BridgeError::RequestTooLarge { .. } => 413,
+            BridgeError::InvalidUpstreamCredentials(_) => 401,
+            BridgeError::Transport(_) => 502,
+            BridgeError::StreamAborted => 502,
+        }
+    }
+
+    /// Whether the request actually left for the upstream before this
+    /// error was raised.
+    ///
+    /// Gates the `aibp_deployment_*` families, which read as **upstream
+    /// health** for one deployment target. The config/credential/request
+    /// variants are raised while the request is still being assembled — an
+    /// empty or unusable `api_key`, a missing `model_name`/`api_base`, a
+    /// body that would not serialize, a `split_system` shape the provider
+    /// cannot express — so no provider was ever contacted, and counting
+    /// them against a deployment reports our own misconfiguration as
+    /// provider degradation.
+    ///
+    /// `Timeout` and `Transport` stay `true` on purpose: a connect timeout
+    /// or a refused connection means we did try to reach the upstream, and
+    /// "unreachable" is exactly the kind of health this family exists to
+    /// show. Kept exhaustive (like [`http_status`](Self::http_status) and
+    /// `routing_error_class`) so a new variant has to declare which side of
+    /// the network boundary it sits on instead of inheriting a default.
+    pub fn reached_upstream(&self) -> bool {
+        match self {
+            BridgeError::Timeout { .. }
+            | BridgeError::UpstreamStatus { .. }
+            | BridgeError::UpstreamDecode(_)
+            | BridgeError::TokenExchangeDecode(_)
+            | BridgeError::UpstreamInBand { .. }
+            | BridgeError::Transport(_)
+            | BridgeError::StreamAborted => true,
+            BridgeError::Config(_)
+            | BridgeError::UnsupportedCapability(_)
+            | BridgeError::InvalidUpstreamConfig(_)
+            | BridgeError::InvalidRequest(_)
+            | BridgeError::RequestTooLarge { .. }
+            | BridgeError::InvalidUpstreamCredentials(_) => false,
+        }
+    }
+
+    /// Stable error-type token for the error envelope's `type` field.
+    pub fn error_type(&self) -> &'static str {
+        match self {
+            BridgeError::Timeout { .. } => "timeout",
+            BridgeError::UpstreamStatus { .. } => "upstream_error",
+            BridgeError::UpstreamDecode(_) | BridgeError::TokenExchangeDecode(_) => {
+                "upstream_decode_error"
+            }
+            BridgeError::UpstreamInBand { .. } => "upstream_in_band_error",
+            BridgeError::Config(_) | BridgeError::UnsupportedCapability(_) => "config_error",
+            BridgeError::InvalidUpstreamConfig(_)
+            | BridgeError::InvalidRequest(_)
+            | BridgeError::RequestTooLarge { .. } => "invalid_request_error",
+            BridgeError::InvalidUpstreamCredentials(_) => "authentication_error",
+            BridgeError::Transport(_) => "transport_error",
+            BridgeError::StreamAborted => "stream_aborted",
+        }
+    }
+}
+
+/// A live stream of chunks. Boxed so the Bridge trait stays object-safe
+/// (the Hub holds `Arc<dyn Bridge>` values).
+pub type ChatChunkStream = BoxStream<'static, Result<ChatChunk, BridgeError>>;
+
+/// What a platform answered an Anthropic Messages request with, in the
+/// Anthropic Messages wire itself.
+pub enum NativeMessages {
+    /// The Messages response object.
+    Json(serde_json::Value),
+    /// Anthropic SSE frames (`event:` + `data:` + blank line), each item
+    /// one or more whole frames. A failure inside the committed stream
+    /// arrives as an Anthropic `error` frame; an `Err` item is a transport
+    /// failure the bridge could not express as one.
+    Stream(BoxStream<'static, Result<bytes::Bytes, BridgeError>>),
+}
+
+/// The provider-agnostic chat operation. Implementors live in the
+/// individual `aibp-provider-*` crates.
+#[async_trait]
+pub trait Bridge: Send + Sync + 'static {
+    /// Human-readable name used in logs and metrics labels. Stable across
+    /// upgrades so dashboards don't break.
+    fn name(&self) -> &'static str;
+
+    /// The upstream API protocol this bridge speaks on the wire, as the
+    /// bounded `upstream_protocol` metric label value
+    /// (AIBP-Cloud#1403).
+    ///
+    /// NOT [`Bridge::name`]: a bridge names itself after the vendor
+    /// family it serves, which for Bedrock varies per model family
+    /// (`"anthropic"`, `"meta"`, …) while the wire shape stays
+    /// `"bedrock"` throughout.
+    ///
+    /// The default is [`crate::hub::UPSTREAM_PROTOCOL_UNKNOWN`] so a
+    /// stub bridge in a test does not have to answer. Every bridge
+    /// reachable from `build_hub()` overrides it, which
+    /// `upstream_protocol_label_matches_dispatched_bridge` pins.
+    fn wire_protocol(&self) -> &'static str {
+        crate::hub::UPSTREAM_PROTOCOL_UNKNOWN
+    }
+
+    /// Whether the upstream `ctx` dispatches to reads `cache_control`
+    /// prompt-cache markers carried in the [`ChatFormat`] — on content
+    /// parts, on a `role:"tool"` message, on `tool_calls[]` entries and on
+    /// tool definitions. A translation from a protocol whose markers the
+    /// chat form does not carry by default (Anthropic Messages) keeps them
+    /// only when this is true; everywhere else they would reach an upstream
+    /// that rejects or ignores them. The default is `false`.
+    fn reads_cache_markers(&self, _ctx: &BridgeContext) -> bool {
+        false
+    }
+
+    /// Non-streaming call: one request, one response.
+    async fn chat(
+        &self,
+        req: &ChatFormat,
+        ctx: &BridgeContext,
+    ) -> Result<ChatResponse, BridgeError>;
+
+    /// Streaming call: one request, a stream of deltas.
+    async fn chat_stream(
+        &self,
+        req: &ChatFormat,
+        ctx: &BridgeContext,
+    ) -> Result<ChatChunkStream, BridgeError>;
+
+    /// [`Bridge::chat`] for a caller that can hand over a request it will
+    /// not reuse — a per-attempt translation or rewrite. An owned request
+    /// is dropped as soon as the upstream body is built, so it is not
+    /// alive for the upstream wait next to the body. Every production
+    /// bridge overrides this; the default only borrows.
+    async fn chat_cow(
+        &self,
+        req: std::borrow::Cow<'_, ChatFormat>,
+        ctx: &BridgeContext,
+    ) -> Result<ChatResponse, BridgeError> {
+        self.chat(&req, ctx).await
+    }
+
+    /// [`Bridge::chat_stream`] with the same ownership contract as
+    /// [`Bridge::chat_cow`].
+    async fn chat_stream_cow(
+        &self,
+        req: std::borrow::Cow<'_, ChatFormat>,
+        ctx: &BridgeContext,
+    ) -> Result<ChatChunkStream, BridgeError> {
+        self.chat_stream(&req, ctx).await
+    }
+
+    /// Embedding call: text(s) → float vectors. Providers that do not
+    /// support embeddings keep the default, which returns
+    /// [`BridgeError::UnsupportedCapability`] so `/v1/embeddings` can
+    /// surface a 501 rather than a 502.
+    async fn embed(
+        &self,
+        _req: &EmbeddingRequest,
+        _ctx: &BridgeContext,
+    ) -> Result<EmbeddingResponse, BridgeError> {
+        Err(BridgeError::UnsupportedCapability(
+            BridgeCapability::Embeddings,
+        ))
+    }
+
+    /// Legacy text completions passthrough (`/v1/completions`).
+    ///
+    /// The request body JSON is forwarded verbatim after replacing the
+    /// `model` field with the upstream provider model id. The response
+    /// body JSON is returned as-is from the upstream so format differences
+    /// between providers are the caller's responsibility.
+    ///
+    /// Providers that do not expose a `/completions` endpoint should keep
+    /// the default, which returns
+    /// [`BridgeError::UnsupportedCapability`] — the value `/v1/completions`
+    /// turns into a 501.
+    async fn complete(
+        &self,
+        _body: &serde_json::Value,
+        _ctx: &BridgeContext,
+    ) -> Result<serde_json::Value, BridgeError> {
+        Err(BridgeError::UnsupportedCapability(
+            BridgeCapability::TextCompletions,
+        ))
+    }
+
+    /// Image generation passthrough (`/v1/images/generations`).
+    ///
+    /// The request body JSON is forwarded verbatim after replacing the
+    /// `model` field with the upstream provider model id. The response
+    /// body JSON is returned as-is from the upstream.
+    ///
+    /// Providers that do not expose an image generation endpoint should keep
+    /// the default, which returns
+    /// [`BridgeError::UnsupportedCapability`] — the value
+    /// `/v1/images/generations` turns into a 501.
+    async fn generate_image(
+        &self,
+        _body: &serde_json::Value,
+        _ctx: &BridgeContext,
+    ) -> Result<serde_json::Value, BridgeError> {
+        Err(BridgeError::UnsupportedCapability(
+            BridgeCapability::ImageGeneration,
+        ))
+    }
+
+    /// Whether `upstream_model` is a Claude model this platform serves on
+    /// its own Anthropic Messages routes, so `/v1/messages` reaches it
+    /// through [`Bridge::anthropic_messages`] rather than the chat
+    /// translation.
+    fn serves_anthropic_messages(&self, _upstream_model: &str) -> bool {
+        false
+    }
+
+    /// An Anthropic Messages body sent to the platform's own Claude route
+    /// and answered in the same wire. `body` is the caller's request with
+    /// the gateway's own rewrites applied; the bridge adapts it to what the
+    /// platform accepts. `body.stream` picks the streaming route.
+    async fn anthropic_messages(
+        &self,
+        _body: serde_json::Value,
+        _ctx: &BridgeContext,
+    ) -> Result<NativeMessages, BridgeError> {
+        Err(BridgeError::UnsupportedCapability(
+            BridgeCapability::AnthropicMessages,
+        ))
+    }
+
+    /// `/v1/messages/count_tokens` on the platform's own token-counting
+    /// API, answered as Anthropic's `{"input_tokens": N}`.
+    async fn anthropic_count_tokens(
+        &self,
+        _body: serde_json::Value,
+        _ctx: &BridgeContext,
+    ) -> Result<serde_json::Value, BridgeError> {
+        Err(BridgeError::UnsupportedCapability(
+            BridgeCapability::AnthropicMessages,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::{
+        ChatFormat, ChatMessage, ChatResponse, EmbeddingRequest, FinishReason, UsageStats,
+    };
+
+    /// A Bridge that implements only what the trait requires, so the three
+    /// optional operations fall through to their defaults — the shape every
+    /// provider that does not speak embeddings / text completions / image
+    /// generation actually has.
+    struct ChatOnlyBridge;
+
+    #[async_trait::async_trait]
+    impl Bridge for ChatOnlyBridge {
+        fn name(&self) -> &'static str {
+            "chat-only"
+        }
+        async fn chat(
+            &self,
+            _req: &ChatFormat,
+            _ctx: &BridgeContext,
+        ) -> Result<ChatResponse, BridgeError> {
+            Ok(ChatResponse {
+                logprobs: None,
+                more_choices: Vec::new(),
+                id: String::new(),
+                model: String::new(),
+                message: ChatMessage::assistant(String::new()),
+                finish_reason: FinishReason::Stop,
+                usage: UsageStats::default(),
+                service_tier: None,
+            })
+        }
+        async fn chat_stream(
+            &self,
+            _req: &ChatFormat,
+            _ctx: &BridgeContext,
+        ) -> Result<ChatChunkStream, BridgeError> {
+            unreachable!("not exercised")
+        }
+    }
+
+    /// The three defaults name their capability in a typed field rather
+    /// than only in prose. Before #1093 the proxy read the sentence to
+    /// decide the status, so rewording it would have moved a 501 to a 500
+    /// with nothing to catch it — and this test would not have existed to
+    /// notice, because the message was the contract.
+    ///
+    /// The `Display` text is asserted too, because the three routes render
+    /// it into the client-facing 501 envelope.
+    #[tokio::test]
+    async fn the_optional_operations_default_to_a_typed_capability_gap() {
+        let b = ChatOnlyBridge;
+        let ctx = BridgeContext::new(
+            "req-1",
+            std::sync::Arc::new(
+                serde_json::from_str::<Model>(
+                    r#"{"display_name":"m","provider":"anthropic","model_name":"claude","provider_key_id":"pk"}"#,
+                )
+                .unwrap(),
+            ),
+            std::sync::Arc::new(
+                serde_json::from_str::<ProviderKey>(r#"{"display_name":"pk","secret":"s"}"#).unwrap(),
+            ),
+        );
+        let embed_req = EmbeddingRequest {
+            extra: Default::default(),
+            token_input: None,
+            model: "m".into(),
+            input: vec!["hello".into()],
+            input_was_single: true,
+            encoding_format: None,
+            dimensions: None,
+            input_type: None,
+            embedding_types: None,
+        };
+
+        let cases: Vec<(BridgeError, BridgeCapability, &str)> = vec![
+            (
+                b.embed(&embed_req, &ctx).await.unwrap_err(),
+                BridgeCapability::Embeddings,
+                "this provider does not support embeddings",
+            ),
+            (
+                b.complete(&serde_json::json!({}), &ctx).await.unwrap_err(),
+                BridgeCapability::TextCompletions,
+                "this provider does not support text completions",
+            ),
+            (
+                b.generate_image(&serde_json::json!({}), &ctx)
+                    .await
+                    .unwrap_err(),
+                BridgeCapability::ImageGeneration,
+                "this provider does not support image generation",
+            ),
+        ];
+
+        for (err, capability, message) in cases {
+            assert!(
+                matches!(err, BridgeError::UnsupportedCapability(c) if c == capability),
+                "expected {capability:?}, got {err}"
+            );
+            assert_eq!(err.to_string(), message);
+            // The response shape the two non-route callers see is unchanged:
+            // this stays exactly what `Config` reported.
+            assert_eq!(err.http_status(), 500);
+            assert_eq!(err.error_type(), "config_error");
+            assert!(!err.reached_upstream());
+        }
+    }
+
+    #[test]
+    fn in_band_probe_parses_openai_string_code_envelope() {
+        let e = capture_in_band_error(
+            r#"{"error":{"message":"The server is overloaded","type":"server_error","code":"overloaded"}}"#,
+            UpstreamWire::OpenAI,
+        )
+        .expect("error envelope must be captured");
+        match e {
+            BridgeError::UpstreamInBand {
+                status,
+                message,
+                parsed,
+                wire,
+            } => {
+                assert_eq!(status, None, "non-numeric code carries no status");
+                assert_eq!(message, "The server is overloaded");
+                let view = parsed.expect("view");
+                assert_eq!(view.kind.as_deref(), Some("server_error"));
+                assert_eq!(view.code.as_deref(), Some("overloaded"));
+                assert!(matches!(wire, UpstreamWire::OpenAI));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn in_band_probe_parses_google_numeric_code_and_grpc_status() {
+        let e = capture_in_band_error(
+            r#"{"error":{"code":503,"message":"The service is currently unavailable.","status":"UNAVAILABLE"}}"#,
+            UpstreamWire::Vertex,
+        )
+        .expect("google error shape must be captured");
+        match e {
+            BridgeError::UpstreamInBand { status, parsed, .. } => {
+                assert_eq!(status, Some(503));
+                // The gRPC token lands in `kind` so the Vertex
+                // translation table applies.
+                assert_eq!(parsed.expect("view").kind.as_deref(), Some("UNAVAILABLE"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn in_band_probe_parses_numeric_string_code_as_status() {
+        let e = capture_in_band_error(
+            r#"{"error":{"code":"429","message":"rate limited"}}"#,
+            UpstreamWire::OpenAI,
+        )
+        .expect("captured");
+        match e {
+            BridgeError::UpstreamInBand { status, parsed, .. } => {
+                assert_eq!(status, Some(429));
+                // A numeric code became the status; it is not repeated
+                // in the view's string `code`.
+                assert_eq!(parsed.expect("view").code, None);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn in_band_probe_accepts_bare_string_error() {
+        let e = capture_in_band_error(r#"{"error":"boom"}"#, UpstreamWire::OpenAI)
+            .expect("bare-string error form must be captured");
+        match e {
+            BridgeError::UpstreamInBand {
+                status,
+                message,
+                parsed,
+                ..
+            } => {
+                assert_eq!(status, None);
+                assert_eq!(message, "boom");
+                assert!(parsed.is_none());
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn in_band_probe_rejects_non_error_payloads() {
+        assert!(capture_in_band_error(r#"{"id":"chunk-1"}"#, UpstreamWire::OpenAI).is_none());
+        assert!(capture_in_band_error("not json at all", UpstreamWire::OpenAI).is_none());
+        // An out-of-HTTP-range numeric code is not a status…
+        let e = capture_in_band_error(
+            r#"{"error":{"code":200,"message":"odd"}}"#,
+            UpstreamWire::OpenAI,
+        )
+        .expect("still an error envelope");
+        assert!(matches!(
+            e,
+            BridgeError::UpstreamInBand { status: None, .. }
+        ));
+    }
+
+    #[test]
+    fn in_band_probe_ignores_an_error_that_reports_nothing() {
+        for payload in [
+            r#"{"error":null}"#,
+            r#"{"error":{}}"#,
+            r#"{"error":""}"#,
+            r#"{"error":{"message":"","code":null,"type":"x"}}"#,
+            r#"{"id":"c","choices":[{"index":0}],"error":{}}"#,
+        ] {
+            assert!(
+                capture_in_band_error(payload, UpstreamWire::OpenAI).is_none(),
+                "{payload}"
+            );
+            assert!(in_band_error_in_body(payload.as_bytes(), UpstreamWire::OpenAI).is_none());
+        }
+        // A code alone, or a message beside answers, still reports one.
+        for payload in [
+            r#"{"error":{"code":502}}"#,
+            r#"{"id":"c","choices":[],"error":{"code":502,"message":"down"}}"#,
+            r#"{"choices":[{"index":0}],"error":{"message":"down"}}"#,
+        ] {
+            assert!(
+                in_band_error_in_body(payload.as_bytes(), UpstreamWire::OpenAI).is_some(),
+                "{payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn in_band_probe_caps_oversized_fields() {
+        let long = "x".repeat(4 * MAX_UPSTREAM_ERROR_MESSAGE_BYTES);
+        let payload = format!(r#"{{"error":{{"message":"{long}","type":"{long}"}}}}"#);
+        let e = capture_in_band_error(&payload, UpstreamWire::OpenAI).expect("captured");
+        match e {
+            BridgeError::UpstreamInBand {
+                message, parsed, ..
+            } => {
+                assert!(message.len() <= MAX_UPSTREAM_ERROR_MESSAGE_BYTES + '…'.len_utf8());
+                let view = parsed.expect("view");
+                assert!(
+                    view.kind.unwrap().len() <= MAX_UPSTREAM_ERROR_MESSAGE_BYTES + '…'.len_utf8()
+                );
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn in_band_error_status_forwarding_matches_upstream_status_rule() {
+        let mk = |status: Option<u16>| BridgeError::UpstreamInBand {
+            status,
+            message: "m".into(),
+            parsed: None,
+            wire: UpstreamWire::OpenAI,
+        };
+        assert_eq!(mk(Some(429)).http_status(), 429, "embedded 4xx forwards");
+        assert_eq!(mk(Some(500)).http_status(), 502, "5xx collapses to 502");
+        assert_eq!(mk(Some(529)).http_status(), 502);
+        assert_eq!(mk(None).http_status(), 502);
+        assert_eq!(mk(None).error_type(), "upstream_in_band_error");
+    }
+
+    #[test]
+    fn timeout_maps_to_504() {
+        let e = BridgeError::Timeout {
+            cause: String::new(),
+            elapsed_ms: 30_000,
+        };
+        assert_eq!(e.http_status(), 504);
+        assert_eq!(e.error_type(), "timeout");
+    }
+
+    /// A gateway-owned deadline has no transport cause, and its message
+    /// must stay byte-identical to what it was before `cause` existed —
+    /// operators and log queries key on this sentence.
+    #[test]
+    fn timeout_without_cause_renders_unchanged() {
+        let e = BridgeError::Timeout {
+            elapsed_ms: 30_000,
+            cause: String::new(),
+        };
+        assert_eq!(e.to_string(), "upstream request timed out after 30000ms");
+    }
+
+    /// With a transport cause the message names it, so an expired
+    /// `connect_timeout` and an expired request budget stop looking
+    /// identical (AIBP-Cloud#1093).
+    #[test]
+    fn timeout_with_cause_appends_it() {
+        let e = BridgeError::Timeout {
+            elapsed_ms: 5_001,
+            cause: "error sending request: client error (Connect): tcp connect error: \
+                    Connection timed out (os error 110)"
+                .to_string(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "upstream request timed out after 5001ms: error sending request: \
+             client error (Connect): tcp connect error: Connection timed out (os error 110)"
+        );
+        // Status and telemetry class are unaffected by the added detail.
+        assert_eq!(e.http_status(), 504);
+        assert_eq!(e.error_type(), "timeout");
+    }
+
+    #[test]
+    fn upstream_4xx_passes_through_5xx_collapses_to_502() {
+        let e400 = BridgeError::upstream_status(429, "rate limit");
+        assert_eq!(e400.http_status(), 429);
+
+        let e500 = BridgeError::upstream_status(503, "busy");
+        assert_eq!(e500.http_status(), 502);
+
+        let e3xx = BridgeError::upstream_status(301, "redirect");
+        // Non-4xx collapses too — redirects we don't follow are 502-worthy.
+        assert_eq!(e3xx.http_status(), 502);
+    }
+
+    #[test]
+    fn upstream_status_carries_retry_after_when_provided() {
+        let e = BridgeError::upstream_status_with_retry_after(
+            429,
+            "slow down",
+            Some(Duration::from_secs(60)),
+        );
+        match e {
+            BridgeError::UpstreamStatus { retry_after, .. } => {
+                assert_eq!(retry_after, Some(Duration::from_secs(60)));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_retry_after_handles_seconds_form() {
+        let mut h = http::HeaderMap::new();
+        h.insert(http::header::RETRY_AFTER, "30".parse().unwrap());
+        assert_eq!(parse_retry_after(&h), Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn parse_retry_after_returns_none_for_http_date_form() {
+        let mut h = http::HeaderMap::new();
+        h.insert(
+            http::header::RETRY_AFTER,
+            "Wed, 21 Oct 2026 07:28:00 GMT".parse().unwrap(),
+        );
+        // V1: HTTP-date form is intentionally not parsed.
+        assert_eq!(parse_retry_after(&h), None);
+    }
+
+    #[test]
+    fn parse_retry_after_returns_none_when_absent() {
+        let h = http::HeaderMap::new();
+        assert_eq!(parse_retry_after(&h), None);
+    }
+
+    #[test]
+    fn transport_and_decode_errors_collapse_to_502() {
+        assert_eq!(
+            BridgeError::Transport("connection refused".into()).http_status(),
+            502,
+        );
+        assert_eq!(
+            BridgeError::UpstreamDecode("bad json".into()).http_status(),
+            502,
+        );
+    }
+
+    #[test]
+    fn config_error_maps_to_500() {
+        assert_eq!(
+            BridgeError::Config("missing api_key".into()).http_status(),
+            500
+        );
+        assert_eq!(
+            BridgeError::Config("missing api_key".into()).error_type(),
+            "config_error"
+        );
+    }
+
+    #[test]
+    fn invalid_upstream_config_maps_to_400_invalid_request() {
+        // #367: customer-fixable config (missing api_base, missing
+        // model_name, request-shape …) is a 400, not a 500 — retrying
+        // won't help and a 5xx wrongly reads as a server fault.
+        let e = BridgeError::InvalidUpstreamConfig("provider_key has no api_base".into());
+        assert_eq!(e.http_status(), 400);
+        assert_eq!(e.error_type(), "invalid_request_error");
+    }
+
+    #[test]
+    fn invalid_upstream_credentials_maps_to_401_authentication() {
+        // #367 follow-up: auth-material problems (empty/invalid secret,
+        // unparseable credential JSON) are a 401 authentication_error,
+        // not a 400 — they're a distinct class from request/routing shape.
+        let e = BridgeError::InvalidUpstreamCredentials("provider_key.api_key is empty".into());
+        assert_eq!(e.http_status(), 401);
+        assert_eq!(e.error_type(), "authentication_error");
+    }
+
+    #[test]
+    fn debugging_a_context_names_its_credentials_without_quoting_them() {
+        let pk = sample_provider_key();
+        let api_key = pk.api_key.clone();
+        assert!(!api_key.is_empty(), "the sample must carry a real secret");
+
+        let mut inbound = HeaderMap::new();
+        inbound.insert(
+            http::header::AUTHORIZATION,
+            "Bearer header.payload.signature".parse().expect("header"),
+        );
+
+        let ctx = BridgeContext::new(
+            "req-1",
+            std::sync::Arc::new(sample_model()),
+            std::sync::Arc::new(pk),
+        )
+        .with_client(
+            CallerIdentity::default(),
+            Some(std::sync::Arc::new(inbound)),
+        );
+
+        // The credential is really on the context: without this the
+        // assertions below would pass on an empty one.
+        assert_eq!(
+            ctx.client_headers.as_ref().expect("headers")[http::header::AUTHORIZATION],
+            "Bearer header.payload.signature"
+        );
+
+        let printed = format!("{ctx:?}");
+        assert!(
+            printed.contains("req-1") && printed.contains("authorization"),
+            "the non-secret fields, header names included, still print: {printed}"
+        );
+        assert!(
+            !printed.contains("header.payload.signature"),
+            "the caller's token must not print: {printed}"
+        );
+        assert!(
+            !printed.contains(&api_key),
+            "the provider key's own secret must not print either: {printed}"
+        );
+    }
+
+    #[test]
+    fn context_defaults_no_deadline_with_helper_setter() {
+        let m = std::sync::Arc::new(sample_model());
+        let pk = std::sync::Arc::new(sample_provider_key());
+        let ctx = BridgeContext::new("req-1", m.clone(), pk);
+        assert_eq!(ctx.request_id, "req-1");
+        assert!(ctx.deadline.is_none());
+        let ctx = ctx.with_deadline(Duration::from_secs(30));
+        assert_eq!(ctx.deadline, Some(Duration::from_secs(30)));
+    }
+
+    fn sample_model() -> Model {
+        serde_json::from_str(
+            r#"{
+                "display_name": "test",
+                "provider": "openai",
+                "model_name": "gpt-4o",
+                "provider_key_id": "11111111-1111-1111-1111-111111111111"
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn sample_provider_key() -> ProviderKey {
+        serde_json::from_str(r#"{"display_name":"openai-prod","secret":"sk-x"}"#).unwrap()
+    }
+
+    #[test]
+    fn sample_model_resolves_to_openai() {
+        let m = sample_model();
+        assert_eq!(m.provider.as_deref(), Some("openai"));
+    }
+}
