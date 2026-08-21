@@ -215,3 +215,611 @@ const TOOL_CALLER_KEY_HASH = createHash("sha256")
 
 describe("anthropic upstream e2e: tool_use-only response surfaces content:null (#395)", () => {
   let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "msg_toolonly_01",
+        type: "message",
+        role: "assistant",
+        // Only a tool_use block, no text block — the bug-class case.
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_abc",
+            name: "get_weather",
+            input: { location: "SF" },
+          },
+        ],
+        model: "claude-3-5-haiku-20241022",
+        stop_reason: "tool_use",
+        usage: { input_tokens: 7, output_tokens: 3 },
+      },
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "an-e2e-toolnull-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "an-e2e-toolnull",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: TOOL_CALLER_KEY_HASH,
+      allowed_models: ["an-e2e-toolnull"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("tool_use-only Anthropic response → content is exactly null on OpenAI shape", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: TOOL_CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await client.chat.completions.create({
+          model: "an-e2e-toolnull",
+          messages: [{ role: "user", content: "ready-probe" }],
+        });
+        return r.choices[0]?.message.role === "assistant";
+      } catch {
+        return false;
+      }
+    });
+
+    const completion = await client.chat.completions.create({
+      model: "an-e2e-toolnull",
+      messages: [{ role: "user", content: "weather in SF?" }],
+    });
+
+    expect(completion.choices[0]?.finish_reason).toBe("tool_calls");
+    // The tool_use block translates to OpenAI tool_calls.
+    expect(completion.choices[0]?.message.tool_calls?.[0]?.function.name).toBe(
+      "get_weather",
+    );
+    // The fix: content must be exactly null, not "".
+    expect(completion.choices[0]?.message.content).toBeNull();
+  });
+});
+
+// E2E (#906): an Anthropic upstream reports cache_creation_input_tokens /
+// cache_read_input_tokens as input classes SEPARATE from input_tokens
+// (Anthropic's total input = input + cache_creation + cache_read). The
+// OpenAI-shape `total_tokens` the caller sees must fold those in — pre-fix
+// it was input + output only, under-counting every cached request.
+const CACHE_CALLER_PLAINTEXT = "sk-an-e2e-cachetotal-caller";
+const CACHE_CALLER_KEY_HASH = createHash("sha256")
+  .update(CACHE_CALLER_PLAINTEXT)
+  .digest("hex");
+
+describe("anthropic upstream e2e: cache tokens fold into total_tokens (#906)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "msg_cache_01",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "cached hello" }],
+        model: "claude-3-5-haiku-20241022",
+        stop_reason: "end_turn",
+        usage: {
+          input_tokens: 10,
+          output_tokens: 4,
+          cache_creation_input_tokens: 200,
+          cache_read_input_tokens: 800,
+        },
+      },
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "an-e2e-cachetotal-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "an-e2e-cachetotal",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CACHE_CALLER_KEY_HASH,
+      allowed_models: ["an-e2e-cachetotal"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("cache_creation + cache_read fold into total_tokens on the OpenAI shape", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CACHE_CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await client.chat.completions.create({
+          model: "an-e2e-cachetotal",
+          messages: [{ role: "user", content: "ready-probe" }],
+        });
+        return r.choices[0]?.message.role === "assistant";
+      } catch {
+        return false;
+      }
+    });
+
+    const completion = await client.chat.completions.create({
+      model: "an-e2e-cachetotal",
+      messages: [{ role: "user", content: "hi" }],
+    });
+
+    // total_tokens is the honest sum of every input class + completion:
+    // 10 + 4 + 200 + 800 = 1014. That is #906's property and it still
+    // holds.
+    //
+    // What changed is the split beneath it. #906 left prompt_tokens as
+    // the upstream's non-cached `input_tokens` (10) while the total had
+    // already folded the cache in, so an OpenAI client read
+    // `10 + 4 = 1014` and could not decompose its own bill.
+    // AIBP-Cloud#1447 projects the input into OpenAI accounting, where
+    // cache reads and writes are INSIDE prompt_tokens — so the same 1014
+    // now splits as 1010 + 4, and the cache read surfaces as the subset
+    // it is. The upstream's own shape is untouched in the UsageEvent.
+    expect(completion.usage?.prompt_tokens).toBe(10 + 200 + 800);
+    expect(completion.usage?.completion_tokens).toBe(4);
+    expect(completion.usage?.total_tokens).toBe(10 + 4 + 200 + 800);
+    // The SDK's pinned `CompletionUsage` predates `prompt_tokens_details`;
+    // the wire carries it, so assert on the wire shape.
+    expect(
+      (completion.usage as unknown as { prompt_tokens_details?: { cached_tokens?: number } })
+        ?.prompt_tokens_details?.cached_tokens,
+    ).toBe(800);
+  });
+});
+
+// E2E (AIBP-Cloud#1110 Gap A): a caller managing its own provider-side
+// prompt caching attaches `cache_control` markers to content blocks (and
+// tool definitions) in the OpenAI shape. Those markers MUST reach the
+// Anthropic upstream — a translation that flattens blocks to
+// concatenated text silently strips them, the upstream caches nothing,
+// and the caller pays full input price every turn while believing its
+// caching strategy is active. Marker shape per
+// <https://docs.anthropic.com/en/docs/build-with-claude/prompt-caching>.
+const CC_CALLER_PLAINTEXT = "sk-an-e2e-cachectl-caller";
+const CC_CALLER_KEY_HASH = createHash("sha256")
+  .update(CC_CALLER_PLAINTEXT)
+  .digest("hex");
+
+describe("anthropic upstream e2e: client cache_control markers survive translation", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "msg_cc_01",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "ok" }],
+        model: "claude-3-5-haiku-20241022",
+        stop_reason: "end_turn",
+        usage: { input_tokens: 5, output_tokens: 1 },
+      },
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "an-e2e-cachectl-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "an-e2e-cachectl",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CC_CALLER_KEY_HASH,
+      allowed_models: ["an-e2e-cachectl"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("system/message/tool cache_control markers reach the upstream body", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const proxy = new ProxyClient(app.proxyUrl, CC_CALLER_PLAINTEXT);
+
+    await waitConfigPropagation(async () => {
+      const r = await proxy.chat({
+        model: "an-e2e-cachectl",
+        messages: [{ role: "user", content: "ready-probe" }],
+      });
+      return r.status === 200;
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    const { status } = await proxy.chat({
+      model: "an-e2e-cachectl",
+      messages: [
+        {
+          role: "system",
+          content: [
+            {
+              type: "text",
+              text: "big stable system prefix",
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "conversation history" },
+            {
+              type: "text",
+              text: "first question",
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "prior answer",
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: "latest question",
+              // Stray per-part metadata (an OpenAI streaming index
+              // replayed from assembled history) must NOT reach the
+              // strict Anthropic validator.
+              index: 0,
+              cache_control: { type: "ephemeral", ttl: "1h" },
+            },
+          ],
+        },
+      ],
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "get_weather",
+            parameters: { type: "object", properties: {} },
+          },
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+    });
+    expect(status).toBe(200);
+
+    const messagesReq = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path.startsWith("/v1/messages"));
+    expect(messagesReq).toBeDefined();
+    const sentBody = JSON.parse(messagesReq!.body) as {
+      system?: unknown;
+      messages?: Array<{ role?: string; content?: unknown }>;
+      tools?: Array<Record<string, unknown>>;
+    };
+
+    // System marker: the block-form system prompt must go out as
+    // Anthropic's block-array `system`, marker intact — not flattened
+    // to a plain string.
+    expect(sentBody.system).toEqual([
+      {
+        type: "text",
+        text: "big stable system prefix",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+
+    // Message markers on EVERY turn, not just the first: per-block
+    // structure preserved (2 blocks stay 2 blocks — a marker means
+    // "cache through here", so its position is the payload), markers on
+    // user AND replayed-assistant turns, TTL intact, and the stray
+    // `index` field stripped before the strict upstream validator.
+    expect(sentBody.messages).toHaveLength(3);
+    expect(sentBody.messages?.[0]?.role).toBe("user");
+    expect(sentBody.messages?.[0]?.content).toEqual([
+      { type: "text", text: "conversation history" },
+      {
+        type: "text",
+        text: "first question",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    expect(sentBody.messages?.[1]?.role).toBe("assistant");
+    expect(sentBody.messages?.[1]?.content).toEqual([
+      {
+        type: "text",
+        text: "prior answer",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    expect(sentBody.messages?.[2]?.role).toBe("user");
+    expect(sentBody.messages?.[2]?.content).toEqual([
+      {
+        type: "text",
+        text: "latest question",
+        cache_control: { type: "ephemeral", ttl: "1h" },
+      },
+    ]);
+
+    // Tool translation, exact shape: Anthropic's `{name, input_schema}`
+    // — no OpenAI `type`/`function` wrapper riding along (the strict
+    // upstream rejects unknown tool fields), `input_schema` translated
+    // from `parameters`, marker intact. Tool definitions sit first in
+    // the prompt-cache prefix hierarchy.
+    expect(sentBody.tools).toEqual([
+      {
+        name: "get_weather",
+        input_schema: { type: "object", properties: {} },
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+  });
+});
+
+// E2E (AIBP-Cloud#1110 Phase 1): a model with `auto_prompt_caching`
+// enabled makes the gateway INJECT cache_control breakpoints into
+// requests that carry none of their own — one on the last system block,
+// one on the last content block of the final message — so callers get
+// provider-side prompt-cache discounts without changing their requests.
+// A caller that set its own markers wins (stand-down).
+const INJ_CALLER_PLAINTEXT = "sk-an-e2e-inject-caller";
+const INJ_CALLER_KEY_HASH = createHash("sha256")
+  .update(INJ_CALLER_PLAINTEXT)
+  .digest("hex");
+
+describe("anthropic upstream e2e: auto_prompt_caching injects breakpoints (AIBP-Cloud#1110)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "msg_inj_01",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "text", text: "ok" }],
+        model: "claude-3-5-haiku-20241022",
+        stop_reason: "end_turn",
+        usage: { input_tokens: 5, output_tokens: 1 },
+      },
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "an-e2e-inject-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "an-e2e-inject",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: pk.id,
+      auto_prompt_caching: { enabled: true, ttl: "1h" },
+    });
+    await seed.createApiKey({
+      key_hash: INJ_CALLER_KEY_HASH,
+      allowed_models: ["an-e2e-inject"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("plain request gets breakpoints on system + final message, at the configured ttl", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const proxy = new ProxyClient(app.proxyUrl, INJ_CALLER_PLAINTEXT);
+
+    await waitConfigPropagation(async () => {
+      const r = await proxy.chat({
+        model: "an-e2e-inject",
+        messages: [{ role: "user", content: "ready-probe" }],
+      });
+      return r.status === 200;
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    // A plain OpenAI-shape request with NO cache_control anywhere.
+    const { status } = await proxy.chat({
+      model: "an-e2e-inject",
+      messages: [
+        { role: "system", content: "big stable system prefix" },
+        { role: "user", content: "first turn" },
+        { role: "assistant", content: "prior answer" },
+        { role: "user", content: "latest turn" },
+      ],
+    });
+    expect(status).toBe(200);
+
+    const messagesReq = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path.startsWith("/v1/messages"));
+    expect(messagesReq).toBeDefined();
+    const sentBody = JSON.parse(messagesReq!.body) as {
+      system?: unknown;
+      messages?: Array<{ role?: string; content?: Array<Record<string, unknown>> }>;
+    };
+
+    // System breakpoint: the plain-string system promotes to a
+    // one-block array carrying the injected marker at the configured
+    // 1h ttl.
+    expect(sentBody.system).toEqual([
+      {
+        type: "text",
+        text: "big stable system prefix",
+        cache_control: { type: "ephemeral", ttl: "1h" },
+      },
+    ]);
+
+    // Trailing breakpoint: ONLY the final message's last block is
+    // marked — earlier turns stay clean (the marker advances with the
+    // conversation, it doesn't blanket every turn).
+    const msgs = sentBody.messages!;
+    expect(msgs).toHaveLength(3);
+    expect(msgs[0]?.content?.[0]?.cache_control).toBeUndefined();
+    expect(msgs[1]?.content?.[0]?.cache_control).toBeUndefined();
+    expect(msgs[2]?.role).toBe("user");
+    expect(msgs[2]?.content?.[0]).toEqual({
+      type: "text",
+      text: "latest turn",
+      cache_control: { type: "ephemeral", ttl: "1h" },
+    });
+  });
+
+  test("stand-down: a caller that set its own marker gets nothing injected", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const proxy = new ProxyClient(app.proxyUrl, INJ_CALLER_PLAINTEXT);
+
+    await waitConfigPropagation(async () => {
+      const r = await proxy.chat({
+        model: "an-e2e-inject",
+        messages: [{ role: "user", content: "ready-probe" }],
+      });
+      return r.status === 200;
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    // Caller marks its own system prefix. The gateway must not add a
+    // second system marker, and must not mark the trailing message —
+    // exceeding Anthropic's 4-breakpoint cap or overriding the caller's
+    // strategy would be the bug.
+    const { status } = await proxy.chat({
+      model: "an-e2e-inject",
+      messages: [
+        {
+          role: "system",
+          content: [
+            {
+              type: "text",
+              text: "caller-managed prefix",
+              cache_control: { type: "ephemeral" },
+            },
+          ],
+        },
+        { role: "user", content: "hello" },
+      ],
+    });
+    expect(status).toBe(200);
+
+    const messagesReq = upstream.receivedRequests
+      .slice(baseline)
+      .find((r) => r.path.startsWith("/v1/messages"));
+    expect(messagesReq).toBeDefined();
+    const sentBody = JSON.parse(messagesReq!.body) as {
+      system?: Array<Record<string, unknown>>;
+      messages?: Array<{ content?: Array<Record<string, unknown>> }>;
+    };
+
+    // Exactly the caller's one marker survives; the trailing user
+    // message is untouched.
+    expect(sentBody.system).toEqual([
+      {
+        type: "text",
+        text: "caller-managed prefix",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    expect(sentBody.messages?.[0]?.content?.[0]?.cache_control).toBeUndefined();
+  });
+});
