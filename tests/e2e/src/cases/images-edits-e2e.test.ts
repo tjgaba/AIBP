@@ -80,3 +80,6 @@ describe("images edits e2e: /v1/images/edits multipart forward + model translati
       model_name: "gpt-image-2",
       provider_key_id: pk.id,
     });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["img-edits-e2e"],

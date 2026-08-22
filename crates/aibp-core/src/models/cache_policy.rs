@@ -146,3 +146,5 @@ pub struct CachePolicy {
     pub applies_to: String,
 
     /// Scopes the policy to one model, named by resource id. Present, it
+    /// is authoritative and `applies_to` is ignored entirely — the policy
+    /// applies to the model this id resolves to and to nothing else. The

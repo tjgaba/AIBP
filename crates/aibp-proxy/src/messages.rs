@@ -1816,3 +1816,6 @@ async fn anthropic_passthrough_dispatch(
         // failures cool down the target — a body the bridge can't
         // parse is a real upstream problem worth taking out of
         // rotation, not a caller bug.
+        let mut json_body: Value = answer
+            .into_json(buffered_body_deadline)
+            .await

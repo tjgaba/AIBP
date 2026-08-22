@@ -19,3 +19,5 @@
       "type": "integer"
     },
     "fail_mode": {
+      "allOf": [
+        {
