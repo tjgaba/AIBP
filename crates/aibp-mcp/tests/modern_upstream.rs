@@ -119,3 +119,6 @@ async fn stub_mcp(
                     if stateful {
                         (
                             [
+                                (axum::http::header::CONTENT_TYPE, "application/json"),
+                                (
+                                    axum::http::HeaderName::from_static("mcp-session-id"),

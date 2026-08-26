@@ -97,3 +97,5 @@ describe("admin disabled, etcd source: gateway serves seeded-via-etcd config wit
 
     const client = new OpenAI({
       apiKey: ETCD_CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
