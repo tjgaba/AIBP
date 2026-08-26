@@ -220,3 +220,7 @@ async fn skips_failing_upstream_keeping_the_rest() {
     let client = ()
         .serve(StreamableHttpClientTransport::from_uri(format!(
             "http://{gw_addr}/mcp"
+        )))
+        .await
+        .expect("connect");
+

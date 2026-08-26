@@ -32,3 +32,6 @@
 #     AIBP_E2E_OBJSTORE_AZURE_ACCESS_KEY      a storage account access key
 #     AIBP_E2E_OBJSTORE_AZURE_CONTAINER       test container name
 #     (For Azurite instead of a real account, also set AIBP_E2E_OBJSTORE_AZURE_ENDPOINT.)
+#
+# Least privilege — scope the identity to the test bucket only:
+#   AWS:    s3:PutObject, s3:GetObject, s3:DeleteObject on arn:aws:s3:::<bucket>/*
