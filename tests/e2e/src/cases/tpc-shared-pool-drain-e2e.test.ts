@@ -85,3 +85,7 @@ models:
     provider: openai
     model_name: gpt-4o-mini
     provider_key: tpc-shared-pool-pk
+api_keys:
+  - display_name: tpc-shared-pool-caller
+    key_env: ${CALLER_KEY_ENV}
+    allowed_models: ["${MODEL}"]

@@ -351,3 +351,5 @@ describe("client-facing model echo e2e: the response names what the caller asked
       body: JSON.stringify({
         model: "echo-eof-tail",
         input: "say ok",
+        stream: true,
+      }),
