@@ -157,3 +157,6 @@ describe("sls e2e: failed requests record the request body (#1013)", () => {
       provider_key_id: failPk.id,
       // Keep the failing target in rotation across tests — a cooldown
       // would silently shrink the routing groups below to one target.
+      cooldown: { enabled: false },
+    });
+    // A model the caller is NOT allowed to use (403 case).

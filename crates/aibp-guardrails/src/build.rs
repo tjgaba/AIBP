@@ -746,3 +746,6 @@ impl MonitorGuardrail {
     /// applied. Counts carry detector names only, never matched values.
     fn observe_redaction(&self, hook: &'static str, r: Option<Redaction>) {
         if let Some(r) = r {
+            tracing::info!(
+                guardrail_name = %self.row_name,
+                hook,

@@ -65,3 +65,7 @@ pub fn load_resources_file_tracked(
                 }),
                 rejected: vec![],
                 partially_compatible: Vec::new(),
+                partially_compatible_rows_by_kind: Default::default(),
+                stale_served_rows_by_kind: Default::default(),
+                is_reload,
+                wholly_rejected: false,
