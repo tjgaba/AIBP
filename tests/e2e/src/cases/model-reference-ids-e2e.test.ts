@@ -184,3 +184,4 @@ describe("model references by resource id", () => {
         provider: "openai",
         model_name: upstreamName,
         provider_key_id: chatPkId,
+      });

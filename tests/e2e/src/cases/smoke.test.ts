@@ -48,3 +48,4 @@ api_keys:
 `;
 }
 
+describe("smoke: file-based resources → proxy read", () => {

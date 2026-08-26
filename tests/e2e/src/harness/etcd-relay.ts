@@ -42,3 +42,7 @@ export interface EtcdRelay {
   /** Deliver everything withheld since `stallReplies()`, and resume relaying. */
   resumeReplies(): void;
   /**
+   * Silence every connection forwarded so far, in both directions, while
+   * new connections are forwarded normally — a peer that vanished without
+   * a FIN or RST (a dropped NAT entry, a black-holed route). Nothing on
+   * the old connections is ever delivered again.
