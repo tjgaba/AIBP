@@ -29,3 +29,4 @@ pub async fn get_a2a_agent(
     let entry = state
         .store
         .get_a2a_agent(&id)
+        .await?
