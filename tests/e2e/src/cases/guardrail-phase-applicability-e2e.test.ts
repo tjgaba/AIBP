@@ -88,3 +88,7 @@ describe("guardrail phase applicability e2e: samples only on attached hooks", ()
   let moderation: Awaited<ReturnType<typeof startModerationMock>> | undefined;
   let etcdReachable = false;
 
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;

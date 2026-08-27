@@ -1837,3 +1837,6 @@ async fn dispatch(
             /// reports `attempt_started.elapsed()` so `latency_ms` covers
             /// this attempt alone, matching the failed-attempt events and
             /// the non-streaming winner (#655 contract in `usage.rs`).
+            attempt_started: Instant,
+        }
+        let mut won: Option<StreamWin> = None;

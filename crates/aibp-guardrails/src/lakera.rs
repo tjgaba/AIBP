@@ -236,3 +236,6 @@ impl LakeraGuardrail {
         texts: &[String],
         fail_open: bool,
     ) -> SegmentsOutcome {
+        // Lakera rejects empty message content; send only non-empty slots
+        // and keep a map from message position back to slot index so the
+        // response's `message_id` lands on the right slot.
