@@ -508,3 +508,5 @@ async fn readyz(
         params.contains_key("verbose"),
     )
 }
+
+#[cfg(test)]
