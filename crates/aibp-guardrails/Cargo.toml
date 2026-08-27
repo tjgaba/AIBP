@@ -23,3 +23,4 @@ regex.workspace = true
 # feature so a build that never touches Bedrock can opt out via
 # `--no-default-features` on this crate to avoid the AWS SDK
 # transitive cost (~30s cold build + ~150 transitive crates).
+aws-config = { workspace = true, optional = true }

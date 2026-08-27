@@ -128,3 +128,7 @@ describe("config forward-compat: unknown fields from a newer control plane", () 
     });
 
     // The credential WORKS — the user journey the strict reader broke:
+    // pre-#871 this row was whole-row rejected and the key 401'd
+    // identically to "no such key".
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    const chat = await proxy.chat({
