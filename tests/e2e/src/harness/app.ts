@@ -224,3 +224,6 @@ export interface SpawnedApp {
    * The port is reserved even when `prometheus: false` (nothing listens
    * there in that case).
    */
+  metricsUrl: string;
+  /**
+   * Diagnostics listener URL (`GET /debug/pprof/heap`). Nothing listens

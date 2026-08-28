@@ -41,3 +41,7 @@ export {
   type MockSls,
   type CapturedPutLogs,
 } from "./sls-mock.js";
+export {
+  startMockIdp,
+  agentClaims,
+  signHs,

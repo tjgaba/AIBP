@@ -70,3 +70,7 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
         usage: { prompt_tokens: 12, completion_tokens: 40, total_tokens: 52 },
       },
     });
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
