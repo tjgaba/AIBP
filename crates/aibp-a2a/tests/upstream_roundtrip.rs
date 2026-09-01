@@ -239,3 +239,4 @@ async fn spawn_path_hosted_agent() -> SocketAddr {
     }
 
     let app = Router::new()
+        .route(
