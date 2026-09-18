@@ -29,3 +29,39 @@ echo "== rsync source -> $RIG (commit ${COMMIT:0:12}) =="
 # other gitignored local material may hold credentials, and none of it belongs
 # in the measured tree. Untracked-but-not-ignored files still sync, preserving
 # "the tree you run it from is the tree that gets measured".
+rsync -az --delete --exclude=.git --filter=':- .gitignore' \
+    "$SRC_LOCAL"/ "$RIG":aibp-src/
+
+echo "== provision rig =="
+ssh "$RIG" 'bash aibp-src/bench/onthebench/rig-setup.sh'
+
+echo "== build (native release on the rig) =="
+ssh "$RIG" 'source ~/.cargo/env && cd aibp-src && cargo build --locked --release --bin aibp'
+
+echo "== run baseline ($RUNID) =="
+# BENCH_-prefixed, never AIBP_-prefixed: aibp reads AIBP_* environment
+# variables as config overrides, so an AIBP_COMMIT in the gateway's
+# environment becomes an unknown top-level config field and refuses boot.
+#
+# Method overrides (BENCH_GRID, BENCH_REPS, ...) forward to the rig so a
+# spot-check or an extra delay tier is a local env var, not a script edit;
+# printf %q keeps values with spaces intact through the remote shell.
+ENVPASS="BENCH_SRC_COMMIT=$COMMIT BENCH_SRC_DIRTY=$DIRTY"
+for v in BENCH_GRID BENCH_REPS BENCH_WINDOW BENCH_WARMUP BENCH_MAX_TRIES \
+         BENCH_FLOOR_REPS BENCH_FLAMEGRAPH BENCH_PERF_STACK; do
+    # if, not `[ ] &&`: harmless here, but the && form as a function's last
+    # statement is exactly how the grid_concs regression happened once.
+    if [ -n "${!v:-}" ]; then ENVPASS="$ENVPASS $v=$(printf %q "${!v}")"; fi
+done
+RUN_RC=0
+ssh "$RIG" "$ENVPASS \
+    bash aibp-src/bench/onthebench/run-baseline.sh \"\$HOME/aibp-src\" \"\$HOME/bench-results/$RUNID\"" ||
+    RUN_RC=$?
+
+# Collect whatever the run produced even when it aborted mid-way: partial
+# results with their metadata beat stranded results on a disposable rig.
+echo "== collect results =="
+mkdir -p "$DEST/$RUNID"
+rsync -az "$RIG":"bench-results/$RUNID/" "$DEST/$RUNID/" || true
+echo "results: $DEST/$RUNID"
+exit "$RUN_RC"

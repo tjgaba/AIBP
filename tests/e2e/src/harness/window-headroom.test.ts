@@ -38,3 +38,61 @@ describe("awaitWindowHeadroom", () => {
 
     let settled = false;
     const pending = awaitWindowHeadroom(10).then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(settled).toBe(false);
+
+    // 5s remaining + the helper's 100ms cushion puts us in the next window.
+    await vi.advanceTimersByTimeAsync(4_200);
+    await pending;
+    expect(settled).toBe(true);
+  });
+
+  test("treats the requested headroom as the threshold, not a sleep", async () => {
+    vi.useFakeTimers();
+    // Exactly at the threshold (30s left, 30s asked) → no wait.
+    vi.setSystemTime(new Date("2026-01-01T00:00:30.000Z"));
+
+    let settled = false;
+    const pending = awaitWindowHeadroom(30).then(() => {
+      settled = true;
+    });
+    await pending;
+    expect(settled).toBe(true);
+  });
+
+  test("measures the headroom against the window it is given", async () => {
+    vi.useFakeTimers();
+    // 80s before UTC midnight is 20s before a minute ends: short for a
+    // minute counter, ample for the day counter asked about.
+    vi.setSystemTime(new Date("2026-01-01T23:58:40.000Z"));
+
+    let settled = false;
+    const pending = awaitWindowHeadroom(30, 86_400).then(() => {
+      settled = true;
+    });
+    await pending;
+    expect(settled).toBe(true);
+  });
+
+  test("waits past UTC midnight for a day window", async () => {
+    vi.useFakeTimers();
+    // 90s before midnight, asking for more headroom than a minute holds:
+    // only the day window can satisfy it, and only after midnight.
+    vi.setSystemTime(new Date("2026-01-01T23:58:30.000Z"));
+
+    let settled = false;
+    const pending = awaitWindowHeadroom(120, 86_400).then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(59_200);
+    await pending;
+    expect(settled).toBe(true);
+  });
+});
