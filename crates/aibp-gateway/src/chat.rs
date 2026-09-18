@@ -629,3 +629,1930 @@ pub struct UsageStats {
     /// actually sent it. Bounded allowlist, not arbitrary passthrough.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_cache_hit_tokens: Option<u32>,
+    /// DeepSeek-native `prompt_cache_miss_tokens`, preserved verbatim
+    /// (#542). See `prompt_cache_hit_tokens`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_cache_miss_tokens: Option<u32>,
+    /// The upstream's own total, verbatim (Gemini `totalTokenCount`, an
+    /// OpenAI-shape `usage.total_tokens`, Bedrock `totalTokens`). `0` means
+    /// the upstream reported none. Unlike `total_tokens`, which the gateway
+    /// may compute, this is never a sum built here: it is what the
+    /// UsageEvent records, and cp-api reads `prompt + completion + reasoning
+    /// == total` as "reasoning is billed beside completion", so a
+    /// synthesised total that happens to match would bill the reasoning
+    /// twice.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub upstream_total_tokens: u32,
+    /// Reasoning tokens the upstream reported BESIDE its completion count
+    /// that `completion_tokens` has folded in, because OpenAI accounting has
+    /// no third output bucket (Gemini `thoughtsTokenCount` outside
+    /// `candidatesTokenCount`). Every consumer reads the folded
+    /// `completion_tokens`; only the UsageEvent subtracts this back out to
+    /// record the upstream's own count — see
+    /// [`recorded_completion_tokens`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reasoning_folded_into_completion: u32,
+    /// Audio / image breakdowns of the two sides, as the upstream reported
+    /// them. Subsets, never added to a total.
+    ///
+    /// Not serialized: a cached `ChatResponse` carries this type, and this
+    /// type denies unknown fields, so writing it would make every entry a
+    /// gateway release without the field shares the cache with (a rolling
+    /// upgrade, a rollback) unreadable. A cache hit reports none.
+    #[serde(skip)]
+    pub modality: ModalityTokens,
+    /// The split of `cache_creation_tokens` by cache lifetime, when the
+    /// upstream reported one. Not serialized, for the same reason as
+    /// `modality`.
+    #[serde(skip)]
+    pub cache_creation_ttl: CacheCreationTtl,
+    /// The OpenAI-shape `*_tokens_details` counters an upstream reported,
+    /// for the client-facing OpenAI projection only. Not serialized, for
+    /// the same reason as `modality`.
+    #[serde(skip)]
+    pub openai_details: OpenAiUsageDetails,
+}
+
+/// Prompt-cache writes by cache lifetime, as the upstream reported them:
+/// Anthropic `usage.cache_creation.ephemeral_5m_input_tokens` /
+/// `ephemeral_1h_input_tokens`, Bedrock Converse `usage.cacheDetails[]` by
+/// `ttl`. Each is a part of `cache_creation_tokens`, and `None` when the
+/// upstream reported no split — distinct from a reported `0`. A one-hour
+/// write is priced above a five-minute one, so only the split tells them
+/// apart. Serialized under the usage event's own field names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheCreationTtl {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation_5m_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_creation_1h_tokens: Option<u32>,
+}
+
+impl CacheCreationTtl {
+    /// Nothing reported.
+    pub const NONE: Self = Self {
+        cache_creation_5m_tokens: None,
+        cache_creation_1h_tokens: None,
+    };
+
+    /// Read an Anthropic-shape `usage.cache_creation` object; anything but
+    /// an object reports no split.
+    pub fn from_anthropic(cache_creation: Option<&serde_json::Value>) -> Self {
+        let Some(split) = cache_creation.filter(|v| v.is_object()) else {
+            return Self::NONE;
+        };
+        let count = |key: &str| {
+            Some(
+                split
+                    .get(key)
+                    .and_then(serde_json::Value::as_u64)
+                    .map_or(0, |n| n.min(u64::from(u32::MAX)) as u32),
+            )
+        };
+        Self {
+            cache_creation_5m_tokens: count("ephemeral_5m_input_tokens"),
+            cache_creation_1h_tokens: count("ephemeral_1h_input_tokens"),
+        }
+    }
+
+    /// Bedrock Converse `cacheDetails[]`, given as `(ttl, inputTokens)`
+    /// pairs. Taken only when the recognised lifetimes account for the
+    /// whole `cacheWriteInputTokens`: a partial breakdown, or one with a
+    /// lifetime this gateway does not know, would understate the write.
+    pub fn from_converse_details<'a>(
+        details: impl IntoIterator<Item = (&'a str, i32)>,
+        cache_write_tokens: u32,
+    ) -> Self {
+        let (mut five_m, mut one_h, mut any) = (0u32, 0u32, false);
+        for (ttl, tokens) in details {
+            any = true;
+            let tokens = tokens.max(0) as u32;
+            match ttl {
+                "5m" => five_m = five_m.saturating_add(tokens),
+                "1h" => one_h = one_h.saturating_add(tokens),
+                _ => {}
+            }
+        }
+        if !any || five_m.saturating_add(one_h) != cache_write_tokens {
+            return Self::NONE;
+        }
+        Self {
+            cache_creation_5m_tokens: Some(five_m),
+            cache_creation_1h_tokens: Some(one_h),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::NONE
+    }
+
+    /// The split as a record of a `total`-token write: kept, with an
+    /// unreported part as `0`, only when its parts add up to a non-zero
+    /// total. A split that misses the total — a partial upstream report, a
+    /// lifetime this gateway does not read, frames or members merged
+    /// unevenly — would misstate what was written at which lifetime, so it
+    /// is no split at all, as is any split of a write that did not happen.
+    pub fn accounting_for(self, total: u32) -> Self {
+        let five_m = self.cache_creation_5m_tokens.unwrap_or(0);
+        let one_h = self.cache_creation_1h_tokens.unwrap_or(0);
+        if self.is_empty() || total == 0 || five_m.saturating_add(one_h) != total {
+            return Self::NONE;
+        }
+        Self {
+            cache_creation_5m_tokens: Some(five_m),
+            cache_creation_1h_tokens: Some(one_h),
+        }
+    }
+
+    /// Field-wise sum, `None` only where neither side reported.
+    pub fn saturating_add(&self, other: &Self) -> Self {
+        fn add(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+            match (a, b) {
+                (None, None) => None,
+                _ => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+            }
+        }
+        Self {
+            cache_creation_5m_tokens: add(
+                self.cache_creation_5m_tokens,
+                other.cache_creation_5m_tokens,
+            ),
+            cache_creation_1h_tokens: add(
+                self.cache_creation_1h_tokens,
+                other.cache_creation_1h_tokens,
+            ),
+        }
+    }
+
+    /// Field-wise maximum, for a stream that reports usage on more than
+    /// one frame.
+    pub fn max_fieldwise(&self, other: &Self) -> Self {
+        Self {
+            cache_creation_5m_tokens: self
+                .cache_creation_5m_tokens
+                .max(other.cache_creation_5m_tokens),
+            cache_creation_1h_tokens: self
+                .cache_creation_1h_tokens
+                .max(other.cache_creation_1h_tokens),
+        }
+    }
+}
+
+/// The per-modality token counts an upstream reports inside its usage
+/// (OpenAI `*_tokens_details.audio_tokens` / `image_tokens`, Gemini
+/// `promptTokensDetails` / `candidatesTokensDetails` by `modality`). Each is
+/// a subset of its side's total, inclusive of any cached portion, and
+/// `None` when the upstream did not report it — distinct from a reported
+/// `0`. Serialized under the usage event's own field names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModalityTokens {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_audio_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_image_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_audio_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_image_tokens: Option<u32>,
+}
+
+impl ModalityTokens {
+    /// Nothing reported.
+    pub const NONE: Self = Self {
+        prompt_audio_tokens: None,
+        prompt_image_tokens: None,
+        completion_audio_tokens: None,
+        completion_image_tokens: None,
+    };
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Read the OpenAI-shape detail objects: `input` is
+    /// `prompt_tokens_details` / `input_tokens_details` /
+    /// `input_token_details`, `output` the completion-side twin. Each
+    /// counter is taken only when the object carries it.
+    pub fn from_openai_details(
+        input: Option<&serde_json::Value>,
+        output: Option<&serde_json::Value>,
+    ) -> Self {
+        let count = |details: Option<&serde_json::Value>, key: &str| {
+            details
+                .and_then(|d| d.get(key))
+                .and_then(serde_json::Value::as_u64)
+                .map(|n| n.min(u64::from(u32::MAX)) as u32)
+        };
+        Self {
+            prompt_audio_tokens: count(input, "audio_tokens"),
+            prompt_image_tokens: count(input, "image_tokens"),
+            completion_audio_tokens: count(output, "audio_tokens"),
+            completion_image_tokens: count(output, "image_tokens"),
+        }
+    }
+
+    /// Read Gemini's `promptTokensDetails` / `candidatesTokensDetails`
+    /// arrays of `{modality, tokenCount}`; a modality entry without a count
+    /// reports `0`.
+    pub fn from_gemini_details(
+        prompt: Option<&serde_json::Value>,
+        candidates: Option<&serde_json::Value>,
+    ) -> Self {
+        let count = |details: Option<&serde_json::Value>, modality: &str| {
+            details?
+                .as_array()?
+                .iter()
+                .filter(|d| d.get("modality").and_then(serde_json::Value::as_str) == Some(modality))
+                .map(|d| {
+                    d.get("tokenCount")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0)
+                })
+                .reduce(|a, b| a.saturating_add(b))
+                .map(|n| n.min(u64::from(u32::MAX)) as u32)
+        };
+        Self {
+            prompt_audio_tokens: count(prompt, "AUDIO"),
+            prompt_image_tokens: count(prompt, "IMAGE"),
+            completion_audio_tokens: count(candidates, "AUDIO"),
+            completion_image_tokens: count(candidates, "IMAGE"),
+        }
+    }
+
+    /// Field-wise sum, `None` only where neither side reported.
+    pub fn saturating_add(&self, other: &Self) -> Self {
+        fn add(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+            match (a, b) {
+                (None, None) => None,
+                _ => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+            }
+        }
+        Self {
+            prompt_audio_tokens: add(self.prompt_audio_tokens, other.prompt_audio_tokens),
+            prompt_image_tokens: add(self.prompt_image_tokens, other.prompt_image_tokens),
+            completion_audio_tokens: add(
+                self.completion_audio_tokens,
+                other.completion_audio_tokens,
+            ),
+            completion_image_tokens: add(
+                self.completion_image_tokens,
+                other.completion_image_tokens,
+            ),
+        }
+    }
+
+    /// Field-wise maximum, for a stream that reports usage on more than
+    /// one frame.
+    pub fn max_fieldwise(&self, other: &Self) -> Self {
+        Self {
+            prompt_audio_tokens: self.prompt_audio_tokens.max(other.prompt_audio_tokens),
+            prompt_image_tokens: self.prompt_image_tokens.max(other.prompt_image_tokens),
+            completion_audio_tokens: self
+                .completion_audio_tokens
+                .max(other.completion_audio_tokens),
+            completion_image_tokens: self
+                .completion_image_tokens
+                .max(other.completion_image_tokens),
+        }
+    }
+}
+
+/// The OpenAI `prompt_tokens_details` / `completion_tokens_details`
+/// counters the gateway has no accounting slot for, plus whether the cache
+/// and reasoning counters were reported at all. Each count is `None` when
+/// the upstream did not report it — distinct from a reported `0` — so the
+/// client sees what the upstream sent and nothing it did not. The values
+/// that do have a slot (`cached_prompt_tokens`, `reasoning_tokens`,
+/// `modality`) stay there; the two `*_reported` flags only mark presence.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpenAiUsageDetails {
+    pub cached_tokens_reported: bool,
+    pub reasoning_tokens_reported: bool,
+    pub prompt_text_tokens: Option<u32>,
+    pub completion_text_tokens: Option<u32>,
+    pub accepted_prediction_tokens: Option<u32>,
+    pub rejected_prediction_tokens: Option<u32>,
+}
+
+impl OpenAiUsageDetails {
+    /// Field-wise sum, `None` only where neither side reported.
+    pub fn saturating_add(&self, other: &Self) -> Self {
+        fn add(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+            match (a, b) {
+                (None, None) => None,
+                _ => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+            }
+        }
+        Self {
+            cached_tokens_reported: self.cached_tokens_reported || other.cached_tokens_reported,
+            reasoning_tokens_reported: self.reasoning_tokens_reported
+                || other.reasoning_tokens_reported,
+            prompt_text_tokens: add(self.prompt_text_tokens, other.prompt_text_tokens),
+            completion_text_tokens: add(self.completion_text_tokens, other.completion_text_tokens),
+            accepted_prediction_tokens: add(
+                self.accepted_prediction_tokens,
+                other.accepted_prediction_tokens,
+            ),
+            rejected_prediction_tokens: add(
+                self.rejected_prediction_tokens,
+                other.rejected_prediction_tokens,
+            ),
+        }
+    }
+
+    /// Field-wise maximum, for a stream that reports usage on more than
+    /// one frame.
+    pub fn max_fieldwise(&self, other: &Self) -> Self {
+        Self {
+            cached_tokens_reported: self.cached_tokens_reported || other.cached_tokens_reported,
+            reasoning_tokens_reported: self.reasoning_tokens_reported
+                || other.reasoning_tokens_reported,
+            prompt_text_tokens: self.prompt_text_tokens.max(other.prompt_text_tokens),
+            completion_text_tokens: self
+                .completion_text_tokens
+                .max(other.completion_text_tokens),
+            accepted_prediction_tokens: self
+                .accepted_prediction_tokens
+                .max(other.accepted_prediction_tokens),
+            rejected_prediction_tokens: self
+                .rejected_prediction_tokens
+                .max(other.rejected_prediction_tokens),
+        }
+    }
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// The completion count a UsageEvent records: the upstream's own, before
+/// the gateway folded its separately-reported reasoning in.
+///
+/// Only when the unfolded row states that itself: cp-api reads reasoning
+/// as counted BESIDE the completion exactly when
+/// `prompt + completion + reasoning` equals the upstream's total, and as a
+/// subset of the completion otherwise. An unfolded row that misses that
+/// identity — no total reported, or a total built from terms this gateway
+/// does not map — would bill the candidates as nothing under the subset
+/// reading, so the record keeps the folded count, which that reading bills
+/// correctly.
+///
+/// Takes the completion the caller is about to record rather than reading
+/// `UsageStats`, because that value may have been estimated (#1074) or
+/// zeroed (#419) since the upstream reported it. Both only ever touch a
+/// count that is `0` or zero it outright, and the folded amount never
+/// exceeds the folded completion, so subtracting with saturation is exact
+/// in every case.
+pub fn recorded_completion_tokens(
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    reasoning_tokens: u32,
+    reasoning_folded: u32,
+    upstream_total_tokens: u32,
+) -> u32 {
+    if reasoning_folded == 0 || upstream_total_tokens == 0 {
+        return completion_tokens;
+    }
+    let unfolded = completion_tokens.saturating_sub(reasoning_folded);
+    let additive = u64::from(prompt_tokens) + u64::from(unfolded) + u64::from(reasoning_tokens)
+        == u64::from(upstream_total_tokens);
+    if additive {
+        unfolded
+    } else {
+        completion_tokens
+    }
+}
+
+/// Fold one streamed usage frame's [`UsageStats::upstream_total_tokens`]
+/// into a stream's running value. `acc` is `None` until the first
+/// usage-bearing frame. The counters are cumulative, so the latest (max)
+/// value stands — but only while every frame reported a total: one frame
+/// without it means the stream's total is not the upstream's own, and it
+/// records `0`.
+pub fn merge_stream_upstream_total(acc: &mut Option<u32>, frame_total: u32) {
+    *acc = Some(match *acc {
+        None => frame_total,
+        Some(0) => 0,
+        Some(_) if frame_total == 0 => 0,
+        Some(prev) => prev.max(frame_total),
+    });
+}
+
+impl UsageStats {
+    pub fn new(prompt: u32, completion: u32) -> Self {
+        Self {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            total_tokens: prompt.saturating_add(completion),
+            ..Self::default()
+        }
+    }
+
+    /// Build usage for a provider that reports cache tokens as counters
+    /// *separate* from `prompt_tokens` — i.e. Anthropic, where the true
+    /// input is `input_tokens + cache_creation + cache_read` rather than
+    /// a single `prompt_tokens` that already includes the cached part
+    /// (the OpenAI shape). `total_tokens` therefore folds the cache
+    /// counters in, so it stays the honest total instead of
+    /// `prompt + completion` alone (#906 / AIBP-Cloud#906). OpenAI
+    /// upstreams keep using `new()` — their cache hit is a subset of
+    /// `prompt_tokens`, so it must NOT be added again here.
+    pub fn with_cache(prompt: u32, completion: u32, cache_creation: u32, cache_read: u32) -> Self {
+        Self {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            total_tokens: prompt
+                .saturating_add(completion)
+                .saturating_add(cache_creation)
+                .saturating_add(cache_read),
+            cache_creation_tokens: cache_creation,
+            cache_read_tokens: cache_read,
+            ..Self::default()
+        }
+    }
+
+    /// Field-wise saturating sum of two usage records. Used to build an
+    /// ensemble's client-facing aggregate usage — the sum of every panel
+    /// member plus the judge (api7/AIBP-Cloud#804) — so a fan-out request
+    /// reports its full multiplicative cost to the caller rather than a
+    /// single sub-call's. The optional provider-native passthrough counters
+    /// (DeepSeek hit/miss, #542) add with `None` treated as 0, staying
+    /// `None` only when neither side carried one.
+    pub fn saturating_add(&self, other: &UsageStats) -> UsageStats {
+        fn add_opt(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+            match (a, b) {
+                (None, None) => None,
+                _ => Some(a.unwrap_or(0).saturating_add(b.unwrap_or(0))),
+            }
+        }
+        UsageStats {
+            prompt_tokens: self.prompt_tokens.saturating_add(other.prompt_tokens),
+            completion_tokens: self
+                .completion_tokens
+                .saturating_add(other.completion_tokens),
+            total_tokens: self.total_tokens.saturating_add(other.total_tokens),
+            cached_prompt_tokens: self
+                .cached_prompt_tokens
+                .saturating_add(other.cached_prompt_tokens),
+            cache_write_tokens: add_opt(self.cache_write_tokens, other.cache_write_tokens),
+            reasoning_tokens: self.reasoning_tokens.saturating_add(other.reasoning_tokens),
+            cache_creation_tokens: self
+                .cache_creation_tokens
+                .saturating_add(other.cache_creation_tokens),
+            cache_read_tokens: self
+                .cache_read_tokens
+                .saturating_add(other.cache_read_tokens),
+            prompt_cache_hit_tokens: add_opt(
+                self.prompt_cache_hit_tokens,
+                other.prompt_cache_hit_tokens,
+            ),
+            prompt_cache_miss_tokens: add_opt(
+                self.prompt_cache_miss_tokens,
+                other.prompt_cache_miss_tokens,
+            ),
+            // A sum of totals is the upstreams' own only when every
+            // addend reported one; otherwise it is not a total any
+            // upstream stated, and recording it would mislead billing.
+            upstream_total_tokens: if self.upstream_total_tokens > 0
+                && other.upstream_total_tokens > 0
+            {
+                self.upstream_total_tokens
+                    .saturating_add(other.upstream_total_tokens)
+            } else {
+                0
+            },
+            reasoning_folded_into_completion: self
+                .reasoning_folded_into_completion
+                .saturating_add(other.reasoning_folded_into_completion),
+            modality: self.modality.saturating_add(&other.modality),
+            cache_creation_ttl: self
+                .cache_creation_ttl
+                .saturating_add(&other.cache_creation_ttl),
+            openai_details: self.openai_details.saturating_add(&other.openai_details),
+        }
+    }
+
+    /// Field-wise maximum of two usage records — the accumulator for a
+    /// stream whose upstream may stamp `usage` on more than one chunk
+    /// (Gemini/Vertex reports cumulative counts on every chunk), so that
+    /// neither a repeat nor a late partial frame shrinks what was reported.
+    pub fn max_fieldwise(&self, other: &UsageStats) -> UsageStats {
+        UsageStats {
+            prompt_tokens: self.prompt_tokens.max(other.prompt_tokens),
+            completion_tokens: self.completion_tokens.max(other.completion_tokens),
+            total_tokens: self.total_tokens.max(other.total_tokens),
+            cached_prompt_tokens: self.cached_prompt_tokens.max(other.cached_prompt_tokens),
+            cache_write_tokens: self.cache_write_tokens.max(other.cache_write_tokens),
+            reasoning_tokens: self.reasoning_tokens.max(other.reasoning_tokens),
+            cache_creation_tokens: self.cache_creation_tokens.max(other.cache_creation_tokens),
+            cache_read_tokens: self.cache_read_tokens.max(other.cache_read_tokens),
+            prompt_cache_hit_tokens: self
+                .prompt_cache_hit_tokens
+                .max(other.prompt_cache_hit_tokens),
+            prompt_cache_miss_tokens: self
+                .prompt_cache_miss_tokens
+                .max(other.prompt_cache_miss_tokens),
+            // Same fold as `merge_stream_upstream_total`: a frame without a
+            // total means the stream stated none.
+            upstream_total_tokens: if self.upstream_total_tokens == 0
+                || other.upstream_total_tokens == 0
+            {
+                0
+            } else {
+                self.upstream_total_tokens.max(other.upstream_total_tokens)
+            },
+            // Describes the frame's own folded completion, so the latest
+            // frame's value stands.
+            reasoning_folded_into_completion: other.reasoning_folded_into_completion,
+            modality: self.modality.max_fieldwise(&other.modality),
+            cache_creation_ttl: self
+                .cache_creation_ttl
+                .max_fieldwise(&other.cache_creation_ttl),
+            openai_details: self.openai_details.max_fieldwise(&other.openai_details),
+        }
+    }
+
+    // ── Client-facing protocol projections ─────────────────────────
+    //
+    // `UsageStats` stores whichever accounting shape the UPSTREAM used,
+    // because that is what UsageEvent / Prometheus / billing must keep
+    // reporting (AIBP-Cloud#1447). The client, though, must be answered
+    // in ITS OWN protocol's accounting — so every client-facing renderer
+    // projects through the methods below rather than copying fields.
+    //
+    // The two shapes disagree on one thing only: whether the cache
+    // counters live INSIDE the input count or BESIDE it.
+    //
+    //   OpenAI shape     prompt_tokens INCLUDES cached_prompt_tokens
+    //   Anthropic shape  prompt_tokens EXCLUDES cache_creation/read
+    //
+    // A single upstream fills exactly one family and zeroes the other,
+    // so each projection is a plain fold that reduces to the identity
+    // on its own shape. Summing rather than picking also keeps an
+    // ENSEMBLE aggregate right: `saturating_add` can merge an
+    // OpenAI-shape member with an Anthropic-shape one, and only the
+    // additive form reports both members' cache hits.
+    //
+    // Both directions are defined here, together, on purpose: they are
+    // two halves of one contract, and splitting them across the two
+    // renderer crates is how one gets fixed while the other silently
+    // keeps the old semantics.
+
+    /// Total input the model processed, in either accounting shape —
+    /// the quantity both protocols agree on, since it is what the
+    /// upstream actually billed for.
+    pub fn total_input_tokens(&self) -> u32 {
+        self.prompt_tokens
+            .saturating_add(self.cache_creation_tokens)
+            .saturating_add(self.cache_read_tokens)
+    }
+
+    /// OpenAI `usage.prompt_tokens` / Responses `usage.input_tokens`:
+    /// the FULL input, cache hits and cache writes included.
+    pub fn openai_prompt_tokens(&self) -> u32 {
+        self.total_input_tokens()
+    }
+
+    /// OpenAI `prompt_tokens_details.cached_tokens` /
+    /// Responses `input_tokens_details.cached_tokens`: the cache-read
+    /// portion, a SUBSET of [`Self::openai_prompt_tokens`]. A cache
+    /// WRITE is billed input but is not a hit, so it is deliberately
+    /// not counted here.
+    pub fn openai_cached_tokens(&self) -> u32 {
+        self.cached_prompt_tokens
+            .saturating_add(self.cache_read_tokens)
+    }
+
+    /// OpenAI `usage.total_tokens`.
+    ///
+    /// Recomputed only when the projection actually MOVED tokens between
+    /// fields — that is, when the upstream reported its cache counters
+    /// beside the input. There the stored total was built under the
+    /// other accounting and relaying it is what produced #1447's
+    /// `40 + 10 = 150`; and a Bedrock Converse total, which excludes the
+    /// cache entirely, would under-report.
+    ///
+    /// Otherwise the upstream's own total stands, because recomputing it
+    /// can only lose information: a provider counting overhead we cannot
+    /// see would be silently corrected downward, and one that reports a
+    /// bare `total_tokens` with no breakdown would render as `0`.
+    pub fn openai_total_tokens(&self) -> u32 {
+        let converted = self.cache_creation_tokens > 0 || self.cache_read_tokens > 0;
+        if !converted && self.total_tokens > 0 {
+            return self.total_tokens;
+        }
+        self.openai_prompt_tokens()
+            .saturating_add(self.completion_tokens)
+    }
+
+    /// Anthropic `usage.input_tokens`: NON-cached input only.
+    pub fn anthropic_input_tokens(&self) -> u32 {
+        self.prompt_tokens.saturating_sub(self.cached_prompt_tokens)
+    }
+
+    /// Anthropic `usage.cache_read_input_tokens`, a counter BESIDE
+    /// `input_tokens`.
+    pub fn anthropic_cache_read_input_tokens(&self) -> u32 {
+        self.cache_read_tokens
+            .saturating_add(self.cached_prompt_tokens)
+    }
+
+    /// Anthropic `usage.cache_creation_input_tokens`. OpenAI cache writes
+    /// keep their own raw field; they do not use this additive accounting.
+    pub fn anthropic_cache_creation_input_tokens(&self) -> u32 {
+        self.cache_creation_tokens
+    }
+}
+
+/// The service tier an upstream response reports it actually served the
+/// request on, verbatim — never the tier the request asked for, and never
+/// a default the gateway filled in. Tier names differ across providers and
+/// change over time, so the value is any string; which wire it came from
+/// decides whether an OpenAI-shape client body may repeat it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceTier {
+    /// The top-level `service_tier` of an OpenAI-shape response (chat
+    /// completions or Responses), in the vocabulary an OpenAI client reads.
+    OpenAi(String),
+    /// Any other protocol's indicator (Anthropic `usage.speed` /
+    /// `usage.service_tier`, Bedrock `serviceTier.type`). Recorded, never
+    /// written into an OpenAI-shape body.
+    Native(String),
+}
+
+impl ServiceTier {
+    /// An OpenAI-shape tier, `None` for an absent or empty value.
+    pub fn openai(value: Option<String>) -> Option<Self> {
+        value.filter(|v| !v.is_empty()).map(Self::OpenAi)
+    }
+
+    /// Another protocol's tier, `None` for an absent or empty value.
+    pub fn native(value: Option<String>) -> Option<Self> {
+        value.filter(|v| !v.is_empty()).map(Self::Native)
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::OpenAi(v) | Self::Native(v) => v,
+        }
+    }
+
+    /// The value an OpenAI-shape client body may carry.
+    pub fn openai_value(&self) -> Option<&str> {
+        match self {
+            Self::OpenAi(v) => Some(v),
+            Self::Native(_) => None,
+        }
+    }
+}
+
+/// The tier an Anthropic `usage` object reports: `speed` when it names
+/// something other than `"standard"` (fast mode), else `service_tier`.
+pub fn anthropic_service_tier(speed: Option<&str>, service_tier: Option<&str>) -> Option<String> {
+    speed
+        .filter(|v| !v.is_empty() && *v != "standard")
+        .or(service_tier.filter(|v| !v.is_empty()))
+        .map(str::to_owned)
+}
+
+/// The response header a Gemini upstream names its serving tier in.
+pub const GEMINI_SERVICE_TIER_HEADER: &str = "x-gemini-service-tier";
+
+/// The tier the `x-gemini-service-tier` response header names, verbatim.
+/// Only Google sends it, so it is read off any upstream response; it is the
+/// fallback for a response whose body reported no tier.
+pub fn gemini_header_service_tier(headers: &http::HeaderMap) -> Option<ServiceTier> {
+    ServiceTier::native(
+        headers
+            .get(GEMINI_SERVICE_TIER_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.trim().to_owned()),
+    )
+}
+
+/// Gemini `usageMetadata.serviceTier`, verbatim; an `unspecified` value (in
+/// any spelling, `SERVICE_TIER_UNSPECIFIED` included) reports nothing.
+pub fn gemini_usage_service_tier(value: Option<&str>) -> Option<ServiceTier> {
+    ServiceTier::native(
+        value
+            .filter(|v| !v.to_ascii_lowercase().ends_with("unspecified"))
+            .map(str::to_owned),
+    )
+}
+
+/// [`anthropic_service_tier`] over a raw Anthropic `usage` object.
+pub fn anthropic_usage_service_tier(usage: &serde_json::Value) -> Option<String> {
+    let field = |k: &str| usage.get(k).and_then(serde_json::Value::as_str);
+    anthropic_service_tier(field("speed"), field("service_tier"))
+}
+
+/// Full (non-streaming) chat response.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatResponse {
+    pub id: String,
+    pub model: String,
+    /// The first choice's message.
+    pub message: ChatMessage,
+    pub finish_reason: FinishReason,
+    /// The first choice's `logprobs`, verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logprobs: Option<Value>,
+    /// Every choice after the first (`n > 1`), in upstream order. A
+    /// renderer whose protocol has one answer per response reads only the
+    /// first choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_choices: Vec<ChatChoice>,
+    pub usage: UsageStats,
+    /// Not serialized: a cached response was served by no upstream, so a
+    /// cache hit reports no tier — and this type denies unknown fields, so
+    /// writing it would make every cache entry unreadable to a gateway
+    /// release without the field.
+    #[serde(skip)]
+    pub service_tier: Option<ServiceTier>,
+}
+
+/// One choice of a multi-choice response, past the first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatChoice {
+    pub index: u32,
+    pub message: ChatMessage,
+    pub finish_reason: FinishReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logprobs: Option<Value>,
+}
+
+impl ChatResponse {
+    /// Every choice's message, the first included.
+    pub fn messages(&self) -> impl Iterator<Item = &ChatMessage> {
+        std::iter::once(&self.message).chain(self.more_choices.iter().map(|c| &c.message))
+    }
+
+    /// [`Self::messages`], mutably.
+    pub fn messages_mut(&mut self) -> impl Iterator<Item = &mut ChatMessage> {
+        std::iter::once(&mut self.message)
+            .chain(self.more_choices.iter_mut().map(|c| &mut c.message))
+    }
+
+    /// Take `fallback` as the tier when the body reported none.
+    pub fn with_fallback_service_tier(mut self, fallback: Option<ServiceTier>) -> Self {
+        if self.service_tier.is_none() {
+            self.service_tier = fallback;
+        }
+        self
+    }
+
+    /// The client-visible output text that content/DLP output guardrails
+    /// must inspect: the assistant `content` plus any `tool_calls`
+    /// material (function names + arguments, and Anthropic `tool_use`
+    /// normalized into the same `extra["tool_calls"]` slot). Tool-call
+    /// output is rendered to clients but would otherwise bypass output
+    /// guardrails that only read `message.content` (#448).
+    ///
+    /// Reasoning/thinking content is intentionally NOT included — it is
+    /// left out of output-guardrail scope by design.
+    ///
+    /// Every choice is scanned: a multi-choice response renders them all.
+    pub fn guardrail_output_text(&self) -> String {
+        let mut out = String::new();
+        for message in self.messages() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&message.content_str());
+            if let Some(refusal) = message.extra.get("refusal").and_then(Value::as_str) {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(refusal);
+            }
+            for key in ["tool_calls", "function_call"] {
+                if let Some(calls) = message.extra.get(key).filter(|v| !v.is_null()) {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    // Serialize the whole tool-call payload so no function
+                    // name or argument can escape inspection regardless of
+                    // the provider-specific shape (tool-call ids left out).
+                    out.push_str(&crate::tool_calls::tool_calls_scan_text(calls));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// One streamed delta event.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatChunk {
+    pub id: String,
+    pub model: String,
+    /// The choice this delta belongs to (`n > 1`); `0` for the first. A
+    /// renderer whose protocol has one answer per response drops the
+    /// others.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub choice_index: u32,
+    pub delta: ChatDelta,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<FinishReason>,
+    /// The choice's streamed `logprobs`, verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logprobs: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageStats>,
+    /// The tier the upstream reported so far on this stream; see
+    /// [`ChatResponse::service_tier`] for why it is not serialized.
+    #[serde(skip)]
+    pub service_tier: Option<ServiceTier>,
+    /// Usage the upstream reported for the gateway's own accounting only,
+    /// ahead of the event that reports it to the caller (Claude's
+    /// `message_start` input and cache counts), so a stream that stops
+    /// before its end is accounted as far as the upstream reported. Never
+    /// serialized, and never rendered to a caller.
+    #[serde(skip)]
+    pub accounting_usage: Option<UsageStats>,
+}
+
+impl ChatChunk {
+    /// Take `fallback` as the tier when this chunk's body reported none.
+    pub fn with_fallback_service_tier(mut self, fallback: &Option<ServiceTier>) -> Self {
+        if self.service_tier.is_none() {
+            self.service_tier.clone_from(fallback);
+        }
+        self
+    }
+
+    /// Carries nothing for the caller but a finish reason or usage: no
+    /// delta payload of any kind.
+    pub fn has_no_payload(&self) -> bool {
+        let d = &self.delta;
+        d.role.is_none()
+            && d.content.is_none()
+            && d.tool_calls.is_none()
+            && d.reasoning_content.is_none()
+            && d.audio.is_none()
+            && d.extra.is_empty()
+            && self.logprobs.is_none()
+    }
+
+    /// This chunk as a renderer with one answer per response reads it: a
+    /// later choice's delta, finish and logprobs are left out, and only
+    /// what the stream as a whole reports (usage, tier) stays.
+    pub fn first_choice_only(&self) -> std::borrow::Cow<'_, ChatChunk> {
+        if self.choice_index == 0 {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        std::borrow::Cow::Owned(ChatChunk {
+            id: self.id.clone(),
+            model: self.model.clone(),
+            choice_index: 0,
+            delta: ChatDelta::default(),
+            finish_reason: None,
+            logprobs: None,
+            usage: self.usage.clone(),
+            service_tier: self.service_tier.clone(),
+            accounting_usage: self.accounting_usage.clone(),
+        })
+    }
+
+    /// The `include_usage` terminal frame: usage and nothing else.
+    pub fn is_usage_only(&self) -> bool {
+        self.usage.is_some() && self.finish_reason.is_none() && self.has_no_payload()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChatDelta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<serde_json::Value>>,
+    /// Reasoning-content slot the DP renders into `delta
+    /// .reasoning_content` on the customer-visible SSE chunk. Populated
+    /// by the Bridge after applying the
+    /// [`response.reasoning_field`](aibp_core::ResponseOverrides::reasoning_field)
+    /// path — issue #302 §5. `None` for upstreams that don't carry a
+    /// reasoning field or where cp-api didn't configure a path. Matches
+    /// DeepSeek's canonical `delta.reasoning_content` shape so the
+    /// emitter is a passthrough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_content: Option<String>,
+    /// OpenAI's streamed audio output (`delta.audio`: `id`, `transcript`,
+    /// `data`, `expires_at`), relayed as the upstream sent it — the
+    /// streaming counterpart of the non-stream `message.audio`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<serde_json::Value>,
+    /// Every other delta field an OpenAI-shape upstream streamed
+    /// (`refusal`, `function_call`, `annotations`, …), relayed as sent.
+    #[serde(default, flatten, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+// ─── Embeddings ──────────────────────────────────────────────────────────────
+
+/// The vector returned on one embedding object. Untagged enum so JSON
+/// round-trips OpenAI's documented `string | array` shape on the
+/// `embedding` field (issue #393):
+///
+///   - `Float(vec![0.1, 0.2, ...])` → JSON array of numbers; what
+///     OpenAI returns when the request carries
+///     `encoding_format: "float"`.
+///   - `Base64("BASE64STRING")` → JSON string; what OpenAI returns
+///     when the request carries `encoding_format: "base64"` (the
+///     SDK default). Stored verbatim — the gateway is a pure
+///     pass-through for this field so callers who chose `base64`
+///     for payload-size reasons see the same bytes the upstream
+///     returned.
+///
+/// The gateway does NOT translate between the two formats. If a
+/// future caller needs cross-format translation, that belongs at
+/// the dispatcher, not the wire layer.
+///
+/// Reference: <https://platform.openai.com/docs/api-reference/embeddings/object>.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EmbeddingVector {
+    Float(Vec<f32>),
+    Base64(String),
+}
+
+/// Single embedding object as returned by a provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingObject {
+    pub index: u32,
+    pub object: String,
+    pub embedding: EmbeddingVector,
+}
+
+/// Normalised embedding request.
+///
+/// The `input` is either a single string or a list of strings. We
+/// represent both as `Vec<String>` — single-string inputs are wrapped in
+/// a one-element vec by the proxy handler before passing to a Bridge.
+/// Per #162 / `docs/api-proxy.md` §4.4 ("both pass through"), the
+/// original wire shape is preserved through `input_was_single` so the
+/// bridge can serialise back to a single string when that's what the
+/// caller sent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingRequest {
+    /// The model name the caller addressed. Bridges take the upstream model
+    /// id from the target's [`crate::BridgeContext`], never from here, so one
+    /// request can be handed to every attempt without a per-target copy.
+    pub model: String,
+    /// Texts to embed. A single-string input is normalised to
+    /// `vec![text]` by the proxy handler; bridges consult
+    /// `input_was_single` to decide the upstream wire shape.
+    pub input: Vec<String>,
+    /// `true` iff the caller originally sent `input` as a single
+    /// string (not an array). Bridges that forward to upstreams
+    /// supporting both shapes (OpenAI does) MUST preserve this on
+    /// the wire, per docs §4.4 "both pass through". Defaults to
+    /// `false` when missing on round-trip deserialisation so older
+    /// callers / round-tripped requests that always wrote arrays
+    /// don't change behaviour silently.
+    #[serde(default)]
+    pub input_was_single: bool,
+    /// Optional encoding hint forwarded verbatim (`float` / `base64`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding_format: Option<String>,
+    /// Optional dimensions hint forwarded verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<u32>,
+    /// The caller's embedding purpose for providers that take one (Cohere's
+    /// `input_type`: `search_document`, `search_query`, `classification`,
+    /// `clustering`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_type: Option<String>,
+    /// The caller's requested embedding types for providers that take them
+    /// (Cohere's `embedding_types`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding_types: Option<serde_json::Value>,
+    /// The caller's `input` when it is token ids (`[1, 2]` or
+    /// `[[1, 2], [3]]`), verbatim; `input` is then empty. Only an
+    /// OpenAI-wire upstream takes it; any other refuses the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_input: Option<serde_json::Value>,
+    /// Every other field the caller sent (`user`, …), forwarded as is to
+    /// an OpenAI-wire upstream.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl EmbeddingRequest {
+    /// Refuse token-id input on an upstream that takes text only.
+    pub fn require_text_input(&self) -> Result<(), crate::BridgeError> {
+        match self.token_input {
+            Some(_) => Err(crate::BridgeError::InvalidRequest(
+                "`input` as token ids is not supported for this model; send text".into(),
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Normalised embedding response.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingResponse {
+    pub object: String,
+    pub model: String,
+    pub data: Vec<EmbeddingObject>,
+    pub usage: EmbeddingUsage,
+}
+
+/// Provenance of the token counters on an embedding response.
+///
+/// Embedding providers may return vectors without a complete usage block.
+/// `Reported` means the provider supplied the count needed to populate this
+/// input-only response's counters; `Unavailable` keeps an absent count from
+/// being mistaken for a provider-reported zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EmbeddingUsageSource {
+    Reported,
+    #[default]
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmbeddingUsage {
+    pub prompt_tokens: u32,
+    pub total_tokens: u32,
+    /// The upstream's own total, verbatim; `0` when it reported none. A
+    /// bridge fills `total_tokens` for the client from the prompt count, so
+    /// only this is what the usage event records — see
+    /// [`UsageStats::upstream_total_tokens`].
+    #[serde(skip)]
+    pub upstream_total_tokens: u32,
+    /// Internal provenance for telemetry. Client embedding response bodies
+    /// retain their established OpenAI-compatible `usage` shape.
+    #[serde(skip)]
+    pub source: EmbeddingUsageSource,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_part_slots_read_text_and_signature() {
+        let mistral = serde_json::json!({"type": "thinking", "signature": "s",
+            "thinking": [{"type": "text", "text": "a"}, {"type": "image", "url": "x"}]});
+        let slots = reasoning_part_slots(&mistral);
+        assert_eq!(slots.len(), 1);
+        assert_eq!((slots[0].text, slots[0].signed), ("a", true));
+
+        let databricks = serde_json::json!({"type": "reasoning", "summary": [
+            {"type": "summary_text", "text": "b", "signature": ""},
+            {"type": "summary_text", "text": "c", "signature": "s"}
+        ]});
+        let slots: Vec<(&str, bool)> = reasoning_part_slots(&databricks)
+            .into_iter()
+            .map(|s| (s.text, s.signed))
+            .collect();
+        assert_eq!(slots, [("b", false), ("c", true)]);
+
+        // Anthropic's shape holds the text itself.
+        let anthropic = serde_json::json!({"type": "thinking", "thinking": "a", "signature": "s"});
+        let slots: Vec<(&str, bool)> = reasoning_part_slots(&anthropic)
+            .into_iter()
+            .map(|s| (s.text, s.signed))
+            .collect();
+        assert_eq!(slots, [("a", true)]);
+        let unsigned = serde_json::json!({"type": "thinking", "thinking": "a", "signature": ""});
+        assert!(!reasoning_part_slots(&unsigned)[0].signed);
+        // A `summary` string is not a reasoning part.
+        assert!(!is_reasoning_part(
+            &serde_json::json!({"type": "reasoning", "summary": "a"})
+        ));
+    }
+
+    #[test]
+    fn a_turn_of_reasoning_parts_alone_is_reasoning_only() {
+        let msg = |v: serde_json::Value| -> ChatMessage { serde_json::from_value(v).unwrap() };
+        let thinking = serde_json::json!({"type": "thinking",
+            "thinking": [{"type": "text", "text": "t"}]});
+        assert!(
+            msg(serde_json::json!({"role": "assistant", "content": [thinking.clone()]}))
+                .is_reasoning_only()
+        );
+        assert!(msg(serde_json::json!({"role": "assistant",
+            "content": [{"type": "thinking", "thinking": "t", "signature": "s"}]}))
+        .is_reasoning_only());
+        assert!(msg(
+            serde_json::json!({"role": "assistant", "content": [{"type": "reasoning",
+            "summary": [{"type": "summary_text", "text": "t", "signature": "s"}]}]})
+        )
+        .is_reasoning_only());
+        // Beside text, a tool call, or with no text in it, it is not.
+        assert!(!msg(serde_json::json!({"role": "assistant",
+            "content": [thinking.clone(), {"type": "text", "text": "a"}]}))
+        .is_reasoning_only());
+        assert!(!msg(
+            serde_json::json!({"role": "assistant", "content": [thinking],
+            "tool_calls": [{"id": "c", "type": "function",
+                "function": {"name": "f", "arguments": "{}"}}]})
+        )
+        .is_reasoning_only());
+        assert!(!msg(
+            serde_json::json!({"role": "assistant", "content": [{"type": "thinking",
+            "thinking": [{"type": "text", "text": ""}]}]})
+        )
+        .is_reasoning_only());
+    }
+
+    #[test]
+    fn chat_format_round_trips_through_json() {
+        let f = ChatFormat {
+            gateway_strict_schema: false,
+            top_k: None,
+            thinking_budget_tokens: None,
+            model: "my-gpt4".into(),
+            messages: vec![
+                ChatMessage::system("you are helpful"),
+                ChatMessage::user("hi"),
+            ],
+            temperature: Some(0.2),
+            top_p: None,
+            max_tokens: Some(100),
+            stream: Some(true),
+            extra: serde_json::Map::new(),
+        };
+
+        let json = serde_json::to_string(&f).unwrap();
+        let back: ChatFormat = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.model, "my-gpt4");
+        assert_eq!(back.messages.len(), 2);
+        assert_eq!(back.temperature, Some(0.2));
+        assert!(back.is_streaming());
+    }
+
+    #[test]
+    fn extras_capture_unknown_top_level_fields() {
+        // `top_k` isn't a known field — it lands in `extra` so the Bridge
+        // can decide whether to forward it to the upstream provider.
+        let json = r#"{
+            "model": "my-gpt4",
+            "messages": [],
+            "top_k": 40
+        }"#;
+        let f: ChatFormat = serde_json::from_str(json).unwrap();
+        assert_eq!(f.extra.get("top_k").and_then(|v| v.as_u64()), Some(40));
+    }
+
+    #[test]
+    fn is_streaming_defaults_to_false_when_unset() {
+        let f = ChatFormat::new("m", vec![]);
+        assert!(!f.is_streaming());
+    }
+
+    #[test]
+    fn content_accepts_string() {
+        let m: ChatMessage = serde_json::from_str(r#"{"role": "user", "content": "hi"}"#).unwrap();
+        assert_eq!(m.content.as_deref(), Some("hi"));
+        assert!(m.content_blocks.is_none());
+    }
+
+    #[test]
+    fn chat_message_accepts_and_round_trips_developer_role() {
+        let m: ChatMessage = serde_json::from_str(
+            r#"{"role": "developer", "content": "Follow application instructions"}"#,
+        )
+        .expect("developer is a documented Chat Completions message role");
+
+        let value = serde_json::to_value(m).unwrap();
+        assert_eq!(value["role"], "developer");
+        assert_eq!(value["content"], "Follow application instructions");
+    }
+
+    #[test]
+    fn chat_message_rejects_unknown_and_mis_cased_roles() {
+        for role in ["Developer", "tool_result"] {
+            let raw = format!(r#"{{"role":"{role}","content":"x"}}"#);
+            assert!(
+                serde_json::from_str::<ChatMessage>(&raw).is_err(),
+                "role {role:?} must remain invalid"
+            );
+        }
+    }
+
+    #[test]
+    fn content_null_preserved_as_none() {
+        // #395: `content: null` (OpenAI's assistant-with-tool_calls shape)
+        // is preserved as `None` so it round-trips back to JSON `null`,
+        // not `""`.
+        let m: ChatMessage =
+            serde_json::from_str(r#"{"role": "assistant", "content": null}"#).unwrap();
+        assert_eq!(m.content, None);
+        assert!(m.content_blocks.is_none());
+    }
+
+    #[test]
+    fn content_accepts_typed_block_array_for_vision() {
+        // OpenAI vision request shape per
+        // <https://platform.openai.com/docs/guides/vision>.
+        let m: ChatMessage = serde_json::from_str(
+            r#"{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "What's in this image?"},
+                    {"type": "image_url", "image_url": {"url": "https://example.com/cat.jpg"}}
+                ]
+            }"#,
+        )
+        .unwrap();
+        // Concatenated text from text blocks (non-text blocks skipped).
+        assert_eq!(m.text().as_deref(), Some("What's in this image?"));
+        // Derived from the blocks, not stored beside them.
+        assert_eq!(m.content, None);
+        // Raw blocks preserved verbatim for forwarding.
+        let blocks = m.content_blocks.expect("blocks should be Some");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "text");
+        assert_eq!(blocks[1]["type"], "image_url");
+        assert_eq!(blocks[1]["image_url"]["url"], "https://example.com/cat.jpg");
+    }
+
+    #[test]
+    fn content_array_with_only_image_blocks_yields_empty_text_but_keeps_blocks() {
+        let m: ChatMessage = serde_json::from_str(
+            r#"{
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": "https://example.com/x.jpg"}}
+                ]
+            }"#,
+        )
+        .unwrap();
+        // An array of only non-text blocks yields empty-but-present text
+        // (the array form is never `null`); blocks are preserved.
+        assert_eq!(m.text().as_deref(), Some(""));
+        // Derived from the blocks, not stored beside them.
+        assert_eq!(m.content, None);
+        assert!(m.content_blocks.is_some());
+    }
+
+    #[test]
+    fn content_array_concatenates_multiple_text_blocks() {
+        let m: ChatMessage = serde_json::from_str(
+            r#"{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "line one\n"},
+                    {"type": "text", "text": "line two"}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(m.text().as_deref(), Some("line one\nline two"));
+        // Derived from the blocks, not stored beside them.
+        assert_eq!(m.content, None);
+    }
+
+    #[test]
+    fn a_block_array_message_serializes_with_its_text_as_before() {
+        // Content capture and the cache store the serialized request, so
+        // the derived text is written out as `content` exactly where the
+        // stored copy used to be.
+        let m: ChatMessage = serde_json::from_str(
+            r#"{"role":"user","content":[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"u"}},{"type":"text","text":"b"}],"name":"n"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_string(&m).unwrap(),
+            r#"{"role":"user","content":"ab","content_blocks":[{"text":"a","type":"text"},{"image_url":{"url":"u"},"type":"image_url"},{"text":"b","type":"text"}],"name":"n"}"#
+        );
+        // A stored `content` the blocks do not derive is kept as it is.
+        let explicit: ChatMessage = serde_json::from_str(
+            r#"{"role":"user","content":"","content_blocks":[{"type":"text","text":"x"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(explicit.content.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn content_blocks_round_trip_through_serialization() {
+        // Regression test for PR #184 audit (C2): without this, a
+        // cache store-then-load (or any debug serialise→deserialise)
+        // would silently drop `content_blocks` into `extra` and the
+        // OpenAI bridge would forward only the concatenated text,
+        // defeating vision. ChatMessageRaw must accept
+        // `content_blocks` on the wire.
+        let original: ChatMessage = serde_json::from_str(
+            r#"{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "describe"},
+                    {"type": "image_url", "image_url": {"url": "https://example.com/cat.jpg"}}
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert!(original.content_blocks.is_some());
+
+        // Serialise → string → deserialise. Blocks must survive.
+        let json = serde_json::to_string(&original).unwrap();
+        let round_tripped: ChatMessage = serde_json::from_str(&json).unwrap();
+        assert_eq!(round_tripped.content, original.content);
+        assert_eq!(round_tripped.content_blocks, original.content_blocks);
+        // `content_blocks` MUST NOT have leaked into `extra` (which
+        // would happen if ChatMessageRaw didn't capture the field).
+        assert!(!round_tripped.extra.contains_key("content_blocks"));
+    }
+
+    #[test]
+    fn finish_reason_known_variants_are_snake_case() {
+        let stop: FinishReason = serde_json::from_str(r#""stop""#).unwrap();
+        let content_filter: FinishReason = serde_json::from_str(r#""content_filter""#).unwrap();
+        assert_eq!(stop, FinishReason::Stop);
+        assert_eq!(content_filter, FinishReason::ContentFilter);
+    }
+
+    #[test]
+    fn usage_stats_saturates_total() {
+        let u = UsageStats::new(u32::MAX, 10);
+        assert_eq!(u.total_tokens, u32::MAX);
+    }
+
+    #[test]
+    fn usage_stats_with_cache_folds_cache_into_total() {
+        // #906: cache_creation / cache_read are input classes separate
+        // from prompt_tokens, so the total is prompt + completion +
+        // cache_creation + cache_read — not prompt + completion alone.
+        let u = UsageStats::with_cache(10, 4, 200, 800);
+        assert_eq!(u.prompt_tokens, 10);
+        assert_eq!(u.completion_tokens, 4);
+        assert_eq!(u.cache_creation_tokens, 200);
+        assert_eq!(u.cache_read_tokens, 800);
+        assert_eq!(u.total_tokens, 1014);
+        // No cache present degrades to the plain prompt + completion total.
+        assert_eq!(UsageStats::with_cache(10, 4, 0, 0).total_tokens, 14);
+    }
+
+    // ── Client-facing protocol projections ─────────────────────────
+    //
+    // The reporter's numbers from AIBP-Cloud#1447, used throughout so
+    // the same call is followed across every source shape: 40 uncached
+    // input + 30 cache write + 70 cache read + 10 output. Whoever
+    // reports it, the model processed 140 input tokens and 150 total.
+    const N: u32 = 40;
+    const W: u32 = 30;
+    const R: u32 = 70;
+    const O: u32 = 10;
+
+    /// What an Anthropic-shape upstream (anthropic, bedrock) stores.
+    fn anthropic_shape() -> UsageStats {
+        UsageStats::with_cache(N, O, W, R)
+    }
+
+    /// What an OpenAI-shape upstream (openai, azure, deepseek, gemini)
+    /// stores for the SAME call: no cache-write concept, and the read is
+    /// already inside `prompt_tokens`.
+    fn openai_shape() -> UsageStats {
+        UsageStats {
+            prompt_tokens: N + W + R,
+            completion_tokens: O,
+            total_tokens: N + W + R + O,
+            cached_prompt_tokens: R,
+            ..UsageStats::default()
+        }
+    }
+
+    #[test]
+    fn projections_agree_on_total_input_across_source_shapes() {
+        // The whole point of the projection layer: an OpenAI client and
+        // an Anthropic client, in front of EITHER upstream shape, must
+        // be told the model read the same 140 tokens.
+        for u in [anthropic_shape(), openai_shape()] {
+            assert_eq!(u.total_input_tokens(), N + W + R);
+            assert_eq!(u.openai_prompt_tokens(), N + W + R);
+            assert_eq!(
+                u.anthropic_input_tokens()
+                    + u.anthropic_cache_creation_input_tokens()
+                    + u.anthropic_cache_read_input_tokens(),
+                N + W + R,
+                "Anthropic's three input counters must sum to the same input"
+            );
+        }
+    }
+
+    #[test]
+    fn openai_projection_keeps_cached_a_subset_of_prompt() {
+        for u in [anthropic_shape(), openai_shape()] {
+            assert!(
+                u.openai_cached_tokens() <= u.openai_prompt_tokens(),
+                "cached_tokens > prompt_tokens is the contradiction #1447 reported"
+            );
+            assert_eq!(u.openai_cached_tokens(), R, "cache READ is the hit");
+            assert_eq!(
+                u.openai_total_tokens(),
+                u.openai_prompt_tokens() + u.completion_tokens,
+                "OpenAI clients decompose total into prompt + completion"
+            );
+            assert_eq!(u.openai_total_tokens(), N + W + R + O);
+        }
+    }
+
+    #[test]
+    fn anthropic_projection_keeps_input_free_of_cache() {
+        // The cache READ is reportable by both shapes, so it converts
+        // exactly either way.
+        for u in [anthropic_shape(), openai_shape()] {
+            assert_eq!(u.anthropic_cache_read_input_tokens(), R);
+        }
+        // OpenAI's raw write count is not Anthropic's additive creation
+        // count. Non-hit OpenAI input remains plain Anthropic input.
+        let ant = anthropic_shape();
+        assert_eq!(ant.anthropic_input_tokens(), N);
+        assert_eq!(ant.anthropic_cache_creation_input_tokens(), W);
+
+        let oai = openai_shape();
+        assert_eq!(oai.anthropic_input_tokens(), N + W);
+        assert_eq!(oai.anthropic_cache_creation_input_tokens(), 0);
+    }
+
+    /// `total_tokens` is only recomputed when the projection moved
+    /// tokens. Recomputing unconditionally erases whatever an upstream
+    /// counted outside `prompt + completion` — including the extreme
+    /// case of one that reports a bare total and no breakdown, which
+    /// would have rendered as `0`.
+    #[test]
+    fn openai_total_defers_to_the_upstream_unless_the_shape_converted() {
+        // Converted: the stored total was built under Anthropic
+        // accounting, so it must not be relayed as-is.
+        assert_eq!(anthropic_shape().openai_total_tokens(), N + W + R + O);
+        // …and a Bedrock-style total that EXCLUDES the cache is likewise
+        // recomputed rather than under-reported.
+        let bedrock_like = UsageStats {
+            prompt_tokens: N,
+            completion_tokens: O,
+            total_tokens: N + O,
+            cache_creation_tokens: W,
+            cache_read_tokens: R,
+            ..UsageStats::default()
+        };
+        assert_eq!(bedrock_like.openai_total_tokens(), N + W + R + O);
+
+        // Not converted: the upstream's own total stands, even when it
+        // exceeds prompt + completion because the provider is counting
+        // overhead we cannot see.
+        let with_overhead = UsageStats {
+            prompt_tokens: 1000,
+            completion_tokens: 400,
+            total_tokens: 1500,
+            ..UsageStats::default()
+        };
+        assert_eq!(with_overhead.openai_total_tokens(), 1500);
+
+        // The degenerate upstream: a total and nothing else.
+        let total_only = UsageStats {
+            total_tokens: 42,
+            ..UsageStats::default()
+        };
+        assert_eq!(total_only.openai_total_tokens(), 42);
+
+        // A missing total still falls back to the parts.
+        let no_total = UsageStats {
+            prompt_tokens: 7,
+            completion_tokens: 3,
+            ..UsageStats::default()
+        };
+        assert_eq!(no_total.openai_total_tokens(), 10);
+    }
+
+    /// The first turn of a cached conversation WRITES without reading.
+    /// Those tokens are billed input, so they are inside
+    /// `openai_prompt_tokens` — and if nothing names them the caller
+    /// sees an unexplained increase it cannot price, since a write costs
+    /// more than plain input.
+    #[test]
+    fn a_cache_write_without_a_read_is_still_reportable() {
+        let write_only = UsageStats::with_cache(N, O, W, 0);
+        assert_eq!(write_only.openai_prompt_tokens(), N + W);
+        assert_eq!(write_only.openai_cached_tokens(), 0, "a write is not a hit");
+        assert_eq!(write_only.anthropic_cache_creation_input_tokens(), W);
+        assert_eq!(write_only.openai_total_tokens(), N + W + O);
+    }
+
+    #[test]
+    fn projections_are_the_identity_without_any_cache() {
+        let u = UsageStats::new(N, O);
+        assert_eq!(u.openai_prompt_tokens(), N);
+        assert_eq!(u.openai_cached_tokens(), 0);
+        assert_eq!(u.openai_total_tokens(), N + O);
+        assert_eq!(u.anthropic_input_tokens(), N);
+        assert_eq!(u.anthropic_cache_read_input_tokens(), 0);
+        assert_eq!(u.anthropic_cache_creation_input_tokens(), 0);
+    }
+
+    #[test]
+    fn projections_sum_both_cache_families_on_a_mixed_aggregate() {
+        // An ensemble fans out to members on different providers, and
+        // `saturating_add` merges their usage into ONE client-facing
+        // record — the only place both cache representations co-occur.
+        // Picking whichever is non-zero (an easy shortcut when each
+        // upstream fills exactly one family) would silently drop a whole
+        // member's cache hit here.
+        let mixed = anthropic_shape().saturating_add(&openai_shape());
+        assert_eq!(mixed.openai_prompt_tokens(), 2 * (N + W + R));
+        assert_eq!(mixed.openai_cached_tokens(), 2 * R);
+        assert_eq!(mixed.openai_total_tokens(), 2 * (N + W + R + O));
+
+        // The Anthropic side sums to the same 2 × 140 of input, but
+        // splits it differently: that OpenAI member's non-hit input is
+        // all plain input. Only the Anthropic member contributes an
+        // additive cache-creation count.
+        assert_eq!(mixed.anthropic_input_tokens(), N + (W + N));
+        assert_eq!(mixed.anthropic_cache_read_input_tokens(), 2 * R);
+        assert_eq!(mixed.anthropic_cache_creation_input_tokens(), W);
+        assert_eq!(
+            mixed.anthropic_input_tokens()
+                + mixed.anthropic_cache_creation_input_tokens()
+                + mixed.anthropic_cache_read_input_tokens(),
+            2 * (N + W + R)
+        );
+    }
+
+    /// A cached response carries `UsageStats`, and a gateway release that
+    /// predates `modality` denies unknown fields: the field never reaches
+    /// the serialized form a shared cache stores.
+    #[test]
+    fn modality_stays_out_of_the_cached_form() {
+        let u = UsageStats {
+            modality: ModalityTokens {
+                prompt_audio_tokens: Some(0),
+                ..ModalityTokens::NONE
+            },
+            ..UsageStats::new(1, 2)
+        };
+        let json = serde_json::to_string(&u).unwrap();
+        assert!(!json.contains("modality"), "{json}");
+        let back: UsageStats = serde_json::from_str(&json).unwrap();
+        assert!(back.modality.is_empty());
+    }
+
+    #[test]
+    fn cache_creation_ttl_reads_only_a_reported_split() {
+        let split =
+            serde_json::json!({"ephemeral_5m_input_tokens": 20, "ephemeral_1h_input_tokens": 300});
+        assert_eq!(
+            CacheCreationTtl::from_anthropic(Some(&split)),
+            CacheCreationTtl {
+                cache_creation_5m_tokens: Some(20),
+                cache_creation_1h_tokens: Some(300),
+            }
+        );
+        assert!(CacheCreationTtl::from_anthropic(None).is_empty());
+        assert!(CacheCreationTtl::from_anthropic(Some(&serde_json::Value::Null)).is_empty());
+
+        assert_eq!(
+            CacheCreationTtl::from_converse_details([("5m", 20), ("1h", 300)], 320),
+            CacheCreationTtl {
+                cache_creation_5m_tokens: Some(20),
+                cache_creation_1h_tokens: Some(300),
+            }
+        );
+        // A breakdown that does not account for the whole write, or carries
+        // a lifetime this gateway does not know, is no split at all.
+        assert!(CacheCreationTtl::from_converse_details([("1h", 300)], 320).is_empty());
+        assert!(
+            CacheCreationTtl::from_converse_details([("1h", 300), ("24h", 20)], 320).is_empty()
+        );
+        assert!(CacheCreationTtl::from_converse_details([], 320).is_empty());
+
+        let one_hour = CacheCreationTtl {
+            cache_creation_5m_tokens: None,
+            cache_creation_1h_tokens: Some(300),
+        };
+        assert_eq!(
+            one_hour.accounting_for(300),
+            CacheCreationTtl {
+                cache_creation_5m_tokens: Some(0),
+                cache_creation_1h_tokens: Some(300),
+            }
+        );
+        assert!(one_hour.accounting_for(320).is_empty());
+        let zeros = CacheCreationTtl {
+            cache_creation_5m_tokens: Some(0),
+            cache_creation_1h_tokens: Some(0),
+        };
+        assert!(zeros.accounting_for(0).is_empty());
+    }
+
+    #[test]
+    fn usage_stats_saturating_add_sums_every_field() {
+        let a = UsageStats {
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            total_tokens: 15,
+            cached_prompt_tokens: 2,
+            cache_write_tokens: Some(3),
+            reasoning_tokens: 3,
+            cache_creation_tokens: 1,
+            cache_read_tokens: 4,
+            prompt_cache_hit_tokens: Some(2),
+            prompt_cache_miss_tokens: None,
+            upstream_total_tokens: 15,
+            reasoning_folded_into_completion: 3,
+            modality: ModalityTokens {
+                prompt_audio_tokens: Some(4),
+                ..ModalityTokens::NONE
+            },
+            cache_creation_ttl: CacheCreationTtl {
+                cache_creation_5m_tokens: Some(0),
+                cache_creation_1h_tokens: Some(1),
+            },
+            openai_details: OpenAiUsageDetails {
+                accepted_prediction_tokens: Some(2),
+                rejected_prediction_tokens: Some(0),
+                ..OpenAiUsageDetails::default()
+            },
+        };
+        let b = UsageStats {
+            prompt_tokens: 20,
+            completion_tokens: 7,
+            total_tokens: 27,
+            cached_prompt_tokens: 1,
+            cache_write_tokens: Some(5),
+            reasoning_tokens: 0,
+            cache_creation_tokens: 0,
+            cache_read_tokens: 6,
+            prompt_cache_hit_tokens: None,
+            prompt_cache_miss_tokens: Some(8),
+            upstream_total_tokens: 27,
+            reasoning_folded_into_completion: 0,
+            modality: ModalityTokens {
+                prompt_audio_tokens: Some(6),
+                completion_image_tokens: Some(1),
+                ..ModalityTokens::NONE
+            },
+            cache_creation_ttl: CacheCreationTtl::NONE,
+            openai_details: OpenAiUsageDetails {
+                accepted_prediction_tokens: Some(5),
+                prompt_text_tokens: Some(7),
+                ..OpenAiUsageDetails::default()
+            },
+        };
+        let sum = a.saturating_add(&b);
+        assert_eq!(
+            sum.openai_details,
+            OpenAiUsageDetails {
+                accepted_prediction_tokens: Some(7),
+                rejected_prediction_tokens: Some(0),
+                prompt_text_tokens: Some(7),
+                ..OpenAiUsageDetails::default()
+            }
+        );
+        assert_eq!(sum.cache_creation_ttl, a.cache_creation_ttl);
+        assert_eq!(
+            sum.modality,
+            ModalityTokens {
+                prompt_audio_tokens: Some(10),
+                prompt_image_tokens: None,
+                completion_audio_tokens: None,
+                completion_image_tokens: Some(1),
+            }
+        );
+        assert_eq!(sum.prompt_tokens, 30);
+        assert_eq!(sum.completion_tokens, 12);
+        assert_eq!(sum.total_tokens, 42);
+        assert_eq!(sum.cached_prompt_tokens, 3);
+        assert_eq!(sum.cache_write_tokens, Some(8));
+        assert_eq!(sum.reasoning_tokens, 3);
+        assert_eq!(sum.cache_creation_tokens, 1);
+        assert_eq!(sum.cache_read_tokens, 10);
+        // None + Some(8) = Some(8); Some(2) + None = Some(2). None + None stays None.
+        assert_eq!(sum.prompt_cache_hit_tokens, Some(2));
+        assert_eq!(sum.prompt_cache_miss_tokens, Some(8));
+        assert_eq!(sum.upstream_total_tokens, 42);
+        assert_eq!(sum.reasoning_folded_into_completion, 3);
+        assert_eq!(
+            UsageStats::default()
+                .saturating_add(&UsageStats::default())
+                .prompt_cache_hit_tokens,
+            None,
+        );
+        // Saturates instead of overflowing.
+        assert_eq!(
+            UsageStats::new(u32::MAX, 0)
+                .saturating_add(&UsageStats::new(10, 0))
+                .prompt_tokens,
+            u32::MAX,
+        );
+    }
+
+    /// An aggregate's upstream total is the upstreams' own only when every
+    /// contributor reported one. An ensemble member that reported none
+    /// (Anthropic) must zero the sum: a partial sum is a number no upstream
+    /// stated, and cp-api would read it as a billing identity.
+    #[test]
+    fn upstream_total_sums_only_when_every_contributor_reported_one() {
+        let reported = UsageStats {
+            upstream_total_tokens: 150,
+            ..UsageStats::new(100, 50)
+        };
+        let unreported = UsageStats::with_cache(10, 5, 0, 0);
+        assert_eq!(unreported.upstream_total_tokens, 0);
+        assert_eq!(
+            reported.saturating_add(&unreported).upstream_total_tokens,
+            0
+        );
+        assert_eq!(
+            unreported.saturating_add(&reported).upstream_total_tokens,
+            0
+        );
+        assert_eq!(
+            reported.saturating_add(&reported).upstream_total_tokens,
+            300
+        );
+    }
+
+    /// The streamed counterpart: cumulative frames keep the latest total,
+    /// but one usage frame without a total makes the stream's total
+    /// unreported, wherever it falls.
+    #[test]
+    fn stream_upstream_total_keeps_the_latest_only_while_every_frame_reports_one() {
+        let run = |frames: &[u32]| {
+            let mut acc = None;
+            for f in frames {
+                merge_stream_upstream_total(&mut acc, *f);
+            }
+            acc.unwrap_or(0)
+        };
+        assert_eq!(run(&[]), 0);
+        assert_eq!(run(&[120, 150]), 150);
+        assert_eq!(run(&[0, 150]), 0);
+        assert_eq!(run(&[120, 0]), 0);
+    }
+
+    #[test]
+    fn recorded_completion_removes_only_the_folded_reasoning() {
+        // prompt 100, candidates 20, thoughts 30, total 150: additive.
+        assert_eq!(recorded_completion_tokens(100, 50, 30, 30, 150), 20);
+        assert_eq!(recorded_completion_tokens(100, 50, 30, 0, 150), 50);
+        // #419 zeroes the completion (and reasoning) of a stream nobody
+        // received.
+        assert_eq!(recorded_completion_tokens(100, 0, 0, 30, 150), 0);
+        // Without the upstream's total nothing marks the reasoning as
+        // beside the completion, so the folded count stands.
+        assert_eq!(recorded_completion_tokens(100, 50, 30, 30, 0), 50);
+        // A total the unfolded row does not add up to reads as the subset
+        // shape too.
+        assert_eq!(recorded_completion_tokens(100, 50, 30, 30, 160), 50);
+        // A thinking-only frame whose total has not caught up (candidates
+        // 0, thoughts 30, total == prompt).
+        assert_eq!(recorded_completion_tokens(100, 30, 30, 30, 100), 30);
+    }
+
+    /// PR #442 audit MEDIUM-4 (forward-compat): an *old-shape*
+    /// `UsageStats` JSON — written before the #542 native cache fields
+    /// existed — must still deserialize cleanly into the new struct,
+    /// defaulting the new Option fields to `None`. This pins the
+    /// new-DP-reads-old-cache direction of a mixed-version rolling
+    /// deploy (the `ChatResponse` type is persisted to the Redis cache).
+    /// The reverse direction (old DP reading new-shape) is bounded +
+    /// documented in the PR body.
+    #[test]
+    fn usage_stats_deserializes_old_shape_without_native_cache_fields() {
+        let old = r#"{
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "total_tokens": 120,
+            "cached_prompt_tokens": 40,
+            "reasoning_tokens": 5,
+            "cache_creation_tokens": 0,
+            "cache_read_tokens": 0
+        }"#;
+        let u: UsageStats =
+            serde_json::from_str(old).expect("old-shape UsageStats must deserialize");
+        assert_eq!(u.prompt_tokens, 100);
+        assert_eq!(u.cached_prompt_tokens, 40);
+        assert_eq!(u.prompt_cache_hit_tokens, None);
+        assert_eq!(u.prompt_cache_miss_tokens, None);
+    }
+
+    #[test]
+    fn message_constructors_set_role() {
+        assert_eq!(ChatMessage::system("x").role, Role::System);
+        assert_eq!(ChatMessage::developer("x").role, Role::Developer);
+        assert_eq!(ChatMessage::user("x").role, Role::User);
+        assert_eq!(ChatMessage::assistant("x").role, Role::Assistant);
+    }
+
+    // ---- regression coverage for issue #110 -------------------------
+    // Standard OpenAI / LangChain SDKs replay full conversation history
+    // including assistant tool_calls / refusal / audio fields. Until
+    // this fix the gateway answered such requests with HTTP 422 because
+    // ChatMessage was deny_unknown_fields. The tests below pin the new
+    // contract: deserialise, round-trip on serialise, and accept null
+    // content.
+
+    #[test]
+    fn chat_message_accepts_assistant_with_tool_calls() {
+        let json = r#"{
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+                {"id": "call_1", "type": "function",
+                 "function": {"name": "get_weather", "arguments": "{}"}}
+            ]
+        }"#;
+        let m: ChatMessage = serde_json::from_str(json).expect("must accept tool_calls");
+        assert_eq!(m.role, Role::Assistant);
+        assert_eq!(m.content, None); // null preserved as None (#395)
+        assert!(m.extra.contains_key("tool_calls"));
+    }
+
+    #[test]
+    fn chat_message_accepts_refusal_field() {
+        // OpenAI added `refusal` 2024-08 for safety-refused completions.
+        let json = r#"{
+            "role": "assistant",
+            "content": "",
+            "refusal": "I can't help with that."
+        }"#;
+        let m: ChatMessage = serde_json::from_str(json).expect("must accept refusal");
+        assert_eq!(
+            m.extra.get("refusal").and_then(|v| v.as_str()),
+            Some("I can't help with that.")
+        );
+    }
+
+    #[test]
+    fn chat_message_accepts_audio_field() {
+        // 4o-audio outputs include an `audio` block on assistant messages.
+        let json = r#"{
+            "role": "assistant",
+            "content": "",
+            "audio": {"id": "audio_1", "data": "...", "transcript": "hi"}
+        }"#;
+        let m: ChatMessage = serde_json::from_str(json).expect("must accept audio");
+        assert!(m.extra.get("audio").and_then(|v| v.as_object()).is_some());
+    }
+
+    #[test]
+    fn chat_message_accepts_null_content() {
+        // The OpenAI assistant-with-tool_calls shape uses content: null;
+        // we preserve it as `None` (#395) so it round-trips to JSON null.
+        // Bridges that can't accept null (Anthropic, Gemini) read
+        // `content_str()` which maps `None → ""`.
+        let json = r#"{"role": "assistant", "content": null}"#;
+        let m: ChatMessage = serde_json::from_str(json).expect("must accept null content");
+        assert_eq!(m.content, None);
+        assert_eq!(m.content_str(), "");
+    }
+
+    #[test]
+    fn chat_message_round_trips_full_openai_history_with_tool_calls() {
+        // Full history shape the OpenAI SDK replays after a tool round.
+        let json = r#"[
+            {"role": "user", "content": "weather?"},
+            {"role": "assistant", "content": null,
+             "tool_calls": [{"id": "c1", "type": "function",
+                             "function": {"name": "w", "arguments": "{}"}}]},
+            {"role": "tool", "content": "75F", "tool_call_id": "c1"},
+            {"role": "user", "content": "tomorrow?"}
+        ]"#;
+        let msgs: Vec<ChatMessage> =
+            serde_json::from_str(json).expect("OpenAI replay history must parse");
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[1].role, Role::Assistant);
+        assert!(msgs[1].extra.contains_key("tool_calls"));
+        assert_eq!(msgs[2].tool_call_id.as_deref(), Some("c1"));
+
+        // Re-serialise; tool_calls survives via the flatten extra map.
+        let back = serde_json::to_string(&msgs).unwrap();
+        assert!(
+            back.contains("\"tool_calls\""),
+            "tool_calls must round-trip through Serialize: {back}"
+        );
+    }
+
+    #[test]
+    fn chat_chunk_omits_optional_fields_on_wire() {
+        let chunk = ChatChunk {
+            choice_index: 0,
+            logprobs: None,
+            id: "cmpl-1".into(),
+            model: "m".into(),
+            delta: ChatDelta {
+                extra: Default::default(),
+                role: None,
+                content: Some("hello".into()),
+                tool_calls: None,
+                reasoning_content: None,
+                audio: None,
+            },
+            finish_reason: None,
+            usage: None,
+            service_tier: None,
+            accounting_usage: None,
+        };
+        let json = serde_json::to_string(&chunk).unwrap();
+        assert!(!json.contains("\"finish_reason\""));
+        assert!(!json.contains("\"usage\""));
+        assert!(json.contains("\"content\":\"hello\""));
+    }
+}
