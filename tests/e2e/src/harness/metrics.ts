@@ -46,3 +46,30 @@ export async function scrapeMetrics(
  * about, and pinning the whole tuple would break the test the next time one
  * is added.
  */
+export function sumMetric(
+  samples: MetricSample[],
+  name: string,
+  want: Record<string, string> | ((labels: Record<string, string>) => boolean) = {},
+): number {
+  const matches =
+    typeof want === "function"
+      ? want
+      : (labels: Record<string, string>) =>
+          Object.entries(want).every(([k, v]) => labels[k] === v);
+  return samples
+    .filter((s) => s.name === name && matches(s.labels))
+    .reduce((acc, s) => acc + s.value, 0);
+}
+
+/**
+ * `sumMetric(after) - sumMetric(before)` — the shape every assertion on
+ * these counters should take.
+ */
+export function metricDelta(
+  before: MetricSample[],
+  after: MetricSample[],
+  name: string,
+  want: Record<string, string> | ((labels: Record<string, string>) => boolean) = {},
+): number {
+  return sumMetric(after, name, want) - sumMetric(before, name, want);
+}

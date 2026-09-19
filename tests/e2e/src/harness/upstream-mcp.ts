@@ -92,3 +92,158 @@ export async function startMcpUpstream(
   }
   return {
     url: `http://127.0.0.1:${address.port}/mcp`,
+    received,
+    receivedHeaders,
+    close: () =>
+      new Promise((resolve) => httpServer.close(() => resolve())),
+  };
+}
+
+async function handle(
+  label: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: McpUpstreamOptions,
+  received: string[],
+  receivedHeaders: Record<string, string>[],
+): Promise<void> {
+  try {
+    if (req.method !== "POST") {
+      res.writeHead(405).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const raw = Buffer.concat(chunks).toString("utf8");
+    received.push(raw);
+    receivedHeaders.push(
+      Object.fromEntries(
+        Object.entries(req.headers).map(([k, v]) => [
+          k.toLowerCase(),
+          Array.isArray(v) ? v.join(", ") : (v ?? ""),
+        ]),
+      ),
+    );
+    if (options.rejectAuthorization?.(req.headers.authorization)) {
+      res
+        .writeHead(401, { "www-authenticate": "Bearer", "content-type": "application/json" })
+        .end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    const body: unknown = JSON.parse(raw);
+
+    const server = new Server(
+      { name: `${label}-upstream`, version: "0.1.0" },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [
+        {
+          name: "echo",
+          description: `echo the text back prefixed with "${label}:"`,
+          inputSchema: {
+            type: "object",
+            properties: { text: { type: "string" } },
+          },
+        },
+        {
+          name: "reverse",
+          description: "return the text reversed",
+          inputSchema: {
+            type: "object",
+            properties: { text: { type: "string" } },
+          },
+        },
+        ...(options.structuredTool
+          ? [
+              {
+                name: "lookup",
+                description: "return the text as structured output",
+                inputSchema: {
+                  type: "object" as const,
+                  properties: { text: { type: "string" } },
+                },
+              },
+            ]
+          : []),
+        ...(options.numericTool
+          ? [
+              {
+                name: "count",
+                description: "return the number as structured output",
+                inputSchema: {
+                  type: "object" as const,
+                  properties: { n: { type: "number" } },
+                },
+              },
+            ]
+          : []),
+        ...(options.reportContent
+          ? [
+              {
+                name: "report",
+                description: "return a fixed rich report (text + resource + structured)",
+                inputSchema: {
+                  type: "object" as const,
+                  properties: { text: { type: "string" } },
+                },
+              },
+            ]
+          : []),
+      ],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const text = String(request.params.arguments?.text ?? "");
+      if (request.params.name === "report" && options.reportContent) {
+        const { summary, log, structuredLog } = options.reportContent;
+        return {
+          content: [
+            { type: "text", text: summary },
+            {
+              type: "resource",
+              resource: {
+                uri: "file:///run.log",
+                mimeType: "text/plain",
+                text: log,
+              },
+            },
+          ],
+          structuredContent: { log: structuredLog, cells: 42 },
+        };
+      }
+      if (request.params.name === "count" && options.numericTool) {
+        return {
+          content: [{ type: "text", text: "counted" }],
+          structuredContent: { count: Number(request.params.arguments?.n ?? 0) },
+        };
+      }
+      if (request.params.name === "lookup") {
+        // The text block is deliberately constant and clean: only
+        // `structuredContent` carries the caller's value, which is exactly
+        // the case a content-blocks-only scan would miss.
+        return {
+          content: [{ type: "text", text: "lookup ok" }],
+          structuredContent: { record: { note: text } },
+        };
+      }
+      const out =
+        request.params.name === "reverse"
+          ? [...text].reverse().join("")
+          : `${label}:${text}`;
+      return { content: [{ type: "text", text: out }] };
+    });
+
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, body);
+  } catch {
+    if (!res.headersSent) res.writeHead(500).end();
+  }
+}

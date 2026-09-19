@@ -40,3 +40,40 @@ impl From<StoreError> for AdminError {
     fn from(e: StoreError) -> Self {
         AdminError::Store(e.to_string())
     }
+}
+
+impl IntoResponse for AdminError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let body = ErrorBody {
+            error_msg: self.to_string(),
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_codes_match_spec_admin_envelope_rules() {
+        assert_eq!(AdminError::Unauthorized.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(AdminError::NotFound.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            AdminError::Store("boom".into()).status(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    }
+
+    #[test]
+    fn error_body_uses_error_msg_field_not_openai_shape() {
+        let body = ErrorBody {
+            error_msg: "missing field".into(),
+        };
+        let json = serde_json::to_value(&body).unwrap();
+        assert_eq!(json["error_msg"], "missing field");
+        // No top-level `error` object (that's the proxy envelope).
+        assert!(json.get("error").is_none());
+    }
+}
