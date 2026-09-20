@@ -42,3 +42,37 @@ impl ExpBackoff {
     /// Reset the backoff after a successful reconnect so the next failure
     /// restarts at `base_ms`.
     pub fn reset(&mut self) {
+        self.current_ms = self.base_ms;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubles_then_saturates_at_max() {
+        let mut b = ExpBackoff::new(1_000, 60_000);
+        let seq: Vec<u64> = (0..8).map(|_| b.next_delay().as_millis() as u64).collect();
+        assert_eq!(
+            seq,
+            vec![1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]
+        );
+    }
+
+    #[test]
+    fn reset_returns_to_base() {
+        let mut b = ExpBackoff::new(500, 8_000);
+        b.next_delay();
+        b.next_delay();
+        b.reset();
+        assert_eq!(b.next_delay().as_millis() as u64, 500);
+    }
+
+    #[test]
+    fn default_matches_spec_1s_to_60s() {
+        let b = ExpBackoff::default();
+        assert_eq!(b.base_ms, BASE_MS);
+        assert_eq!(b.max_ms, MAX_MS);
+    }
+}

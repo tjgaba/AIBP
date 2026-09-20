@@ -38,3 +38,32 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as isize, Ordering::Relaxed);
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+/// Both validator sets together. They measure about 4 MiB; the bound leaves
+/// room for new resources while catching a partial return of per-`$ref` copies.
+const MAX_LIVE_BYTES: isize = 8 * 1024 * 1024;
+
+#[test]
+fn compiled_validators_stay_small() {
+    let before = LIVE.load(Ordering::Relaxed);
+    let strict = &*SCHEMAS;
+    let lenient = &*LENIENT_SCHEMAS;
+    let held = LIVE.load(Ordering::Relaxed) - before;
+    // Keep both alive until after the measurement.
+    std::hint::black_box((strict, lenient));
+    eprintln!(
+        "compiled validators hold {:.1} MiB",
+        held as f64 / 1048576.0
+    );
+    assert!(
+        held <= MAX_LIVE_BYTES,
+        "compiled validators hold {held} bytes, over the {MAX_LIVE_BYTES}-byte bound"
+    );
+}
