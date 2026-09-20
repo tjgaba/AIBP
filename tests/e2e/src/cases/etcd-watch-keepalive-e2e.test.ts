@@ -37,3 +37,25 @@ describe("etcd watch over a silently dead connection", () => {
     const prefix = `/aibp-e2e-watch-keepalive-${randomUUID()}`;
     seed = new SeedClient(etcd, prefix);
     await seed.createApiKey({ key_hash: hash("sk-wk-e2e-first"), allowed_models: ["*"] });
+    app = await spawnApp({ etcdPrefix: prefix, extra: { etcd: { endpoints: [relay.endpoint], prefix } } });
+    await waitConfigPropagation(
+      async () => (await new ProxyClient(app!.proxyUrl, "sk-wk-e2e-first").listModels()).status === 200,
+    );
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await relay?.stop();
+  });
+
+  test("a change made after the connection went dark still arrives", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    relay!.blackholeEstablished();
+    await seed!.createApiKey({ key_hash: hash("sk-wk-e2e-second"), allowed_models: ["*"] });
+    await waitConfigPropagation(
+      async () => (await new ProxyClient(app!.proxyUrl, "sk-wk-e2e-second").listModels()).status === 200,
+      60_000,
+    );
+    expect((await new ProxyClient(app!.proxyUrl, "sk-wk-e2e-second").listModels()).status).toBe(200);
+  }, 90_000);
+});
