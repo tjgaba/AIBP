@@ -87,3 +87,149 @@ describe("vision input e2e: OpenAI-native image content blocks pass through to u
       },
     });
     app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "vision-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "vision-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["vision-e2e"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("remote image_url + text blocks reach upstream byte-for-byte", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await client.chat.completions.create({
+          model: "vision-e2e",
+          messages: [{ role: "user", content: "ready-probe" }],
+        });
+        return r.choices[0]?.message.role === "assistant";
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    // OpenAI vision request shape: content is an array of typed
+    // blocks instead of a bare string. Per
+    // <https://platform.openai.com/docs/guides/vision>.
+    const completion = await client.chat.completions.create({
+      model: "vision-e2e",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "What's in this image?" },
+            { type: "image_url", image_url: { url: REMOTE_IMAGE_URL } },
+          ],
+        },
+      ],
+    });
+
+    expect(completion.choices[0]?.message.role).toBe("assistant");
+    expect(completion.choices[0]?.message.content).toBe(
+      "I see a 1x1 transparent pixel.",
+    );
+
+    const testCalls = upstream.receivedRequests
+      .slice(baseline)
+      .filter((r) => r.path === "/v1/chat/completions");
+    expect(testCalls).toHaveLength(1);
+
+    // Wire-shape contract: content array reaches upstream with
+    // both blocks intact. A regression that flattened to a bare
+    // string (e.g. concatenating text and discarding the image)
+    // would break vision entirely.
+    const sentBody = JSON.parse(testCalls[0]!.body) as {
+      messages?: Array<{
+        role?: string;
+        content?: Array<{ type?: string; text?: string; image_url?: { url?: string } }>;
+      }>;
+    };
+    const userMessage = sentBody.messages?.[0];
+    expect(userMessage?.role).toBe("user");
+    expect(Array.isArray(userMessage?.content)).toBe(true);
+    expect(userMessage?.content).toHaveLength(2);
+    expect(userMessage?.content?.[0]?.type).toBe("text");
+    expect(userMessage?.content?.[0]?.text).toBe("What's in this image?");
+    expect(userMessage?.content?.[1]?.type).toBe("image_url");
+    // The remote URL must reach upstream verbatim — a regression
+    // that re-encoded, signed, or proxied the URL would break
+    // upstream's ability to fetch the image.
+    expect(userMessage?.content?.[1]?.image_url?.url).toBe(REMOTE_IMAGE_URL);
+  });
+
+  test("base64 data-URL image reaches upstream byte-for-byte", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    const baseline = upstream.receivedRequests.length;
+
+    // Base64 data-URL form. Common path for callers who don't
+    // want to host images on a public URL.
+    await client.chat.completions.create({
+      model: "vision-e2e",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Describe the embedded image." },
+            { type: "image_url", image_url: { url: TINY_PNG_DATA_URL } },
+          ],
+        },
+      ],
+    });
+
+    const testCalls = upstream.receivedRequests
+      .slice(baseline)
+      .filter((r) => r.path === "/v1/chat/completions");
+    expect(testCalls).toHaveLength(1);
+
+    // The base64 payload must reach upstream byte-for-byte. A
+    // regression that re-encoded the base64 (e.g. unwrapped + re-
+    // wrapped through internal buffers) could corrupt the image.
+    const sentBody = JSON.parse(testCalls[0]!.body) as {
+      messages?: Array<{
+        content?: Array<{ type?: string; image_url?: { url?: string } }>;
+      }>;
+    };
+    const imageBlock = sentBody.messages?.[0]?.content?.[1];
+    expect(imageBlock?.type).toBe("image_url");
+    expect(imageBlock?.image_url?.url).toBe(TINY_PNG_DATA_URL);
+  });
+});

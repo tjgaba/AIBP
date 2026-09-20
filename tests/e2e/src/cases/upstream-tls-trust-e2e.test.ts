@@ -77,3 +77,198 @@ function makePki(): Pki {
   openssl(["genrsa", "-out", p("ca.key"), "2048"]);
   openssl([
     "req", "-x509", "-new", "-key", p("ca.key"),
+    "-out", p("ca.crt"), "-days", "1", "-sha256",
+    "-subj", "/CN=aibp-e2e-private-ca",
+  ]);
+
+  openssl(["genrsa", "-out", p("server.key"), "2048"]);
+  openssl([
+    "req", "-new", "-key", p("server.key"), "-out", p("server.csr"),
+    "-subj", "/CN=127.0.0.1",
+  ]);
+  writeFileSync(p("ext.cnf"), "subjectAltName=IP:127.0.0.1\n", "utf8");
+  openssl([
+    "x509", "-req", "-in", p("server.csr"),
+    "-CA", p("ca.crt"), "-CAkey", p("ca.key"), "-CAcreateserial",
+    "-out", p("server.crt"), "-days", "1", "-sha256",
+    "-extfile", p("ext.cnf"),
+  ]);
+
+  const read = (name: string) =>
+    execFileSync("cat", [p(name)]).toString("utf8");
+  return {
+    dir,
+    caCertPath: p("ca.crt"),
+    serverKey: read("server.key"),
+    serverCert: read("server.crt"),
+  };
+}
+
+function opensslAvailable(): boolean {
+  try {
+    execFileSync("openssl", ["version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("outbound TLS trust (#860)", () => {
+  let pki: Pki | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+  let haveOpenssl = false;
+  const apps: SpawnedApp[] = [];
+
+  beforeAll(async () => {
+    etcdReachable = await new EtcdClient().ping();
+    haveOpenssl = opensslAvailable();
+    if (!etcdReachable || !haveOpenssl) return;
+
+    pki = makePki();
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: REPLY,
+      tls: { key: pki.serverKey, cert: pki.serverCert },
+    });
+  });
+
+  afterAll(async () => {
+    await Promise.all(apps.map((a) => a.exit()));
+    await upstream?.close();
+  });
+
+  /** Boot a gateway with the given `upstream.tls` block, seeded to route to the mock. */
+  async function gatewayFor(
+    tls: Record<string, unknown> | undefined,
+    extraEnv?: Record<string, string>,
+  ): Promise<SpawnedApp> {
+    const app = await spawnApp({
+      ...(tls ? { extra: { upstream: { tls } } } : {}),
+      ...(extraEnv ? { extraEnv } : {}),
+    });
+    apps.push(app);
+    const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [MODEL],
+    });
+    const pk = await seed.createProviderKey({
+      display_name: `private-ca-pk-${app.etcdPrefix}`,
+      secret: "sk-mock",
+      api_base: upstream!.baseUrl,
+    });
+    await seed.createModel({
+      display_name: MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    return app;
+  }
+
+  async function chat(app: SpawnedApp): Promise<{ status: number; body: string }> {
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+    return { status: res.status, body: await res.text() };
+  }
+
+  /**
+   * Poll until the seeded key and model have propagated far enough that
+   * the request reaches upstream dispatch — which is the only point
+   * where a TLS decision is observable. 401/403/404 all mean the
+   * snapshot is still catching up; 200 and 502 are both "dispatch ran",
+   * and which one it is is exactly what each test asserts.
+   */
+  async function settle(app: SpawnedApp): Promise<void> {
+    await waitConfigPropagation(async () => {
+      try {
+        const { status } = await chat(app);
+        return status === 200 || status === 502;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  test("without any TLS config the private CA is rejected, and the error says so", async (ctx) => {
+    if (!etcdReachable || !haveOpenssl) {
+      ctx.skip();
+      return;
+    }
+    const app = await gatewayFor(undefined);
+    await settle(app);
+
+    const { status, body } = await chat(app);
+    expect(status).toBe(502);
+    // The whole complaint in the issue is that the operator cannot tell
+    // a trust problem from any other transport failure.
+    expect(body.toLowerCase()).toContain("certificate");
+  });
+
+  test("upstream.tls.ca_file makes the private CA trusted", async (ctx) => {
+    if (!etcdReachable || !haveOpenssl) {
+      ctx.skip();
+      return;
+    }
+    const app = await gatewayFor({ ca_file: pki!.caCertPath });
+    await settle(app);
+
+    const { status, body } = await chat(app);
+    expect(status).toBe(200);
+    expect(JSON.parse(body).choices[0].message.content).toBe("trusted");
+  });
+
+  test("upstream.tls.verify false accepts the certificate with no CA configured", async (ctx) => {
+    if (!etcdReachable || !haveOpenssl) {
+      ctx.skip();
+      return;
+    }
+    const app = await gatewayFor({ verify: false });
+    await settle(app);
+
+    expect((await chat(app)).status).toBe(200);
+  });
+
+  test("SSL_CERT_FILE is still honoured", async (ctx) => {
+    if (!etcdReachable || !haveOpenssl) {
+      ctx.skip();
+      return;
+    }
+    // The mechanism the issue asks to have documented. It worked only
+    // because reqwest's native-roots feature arrived transitively from
+    // `object_store`'s cloud features; that feature is now declared
+    // outright, and this pins the behaviour so removing an unrelated
+    // dependency cannot silently take it away again.
+    //
+    // The additive half — that a private CA here does not displace the
+    // built-in roots — is not asserted: it needs a real public host, and
+    // these specs stay offline. It follows from reqwest loading the
+    // webpki set alongside the native one.
+    const app = await gatewayFor(undefined, { SSL_CERT_FILE: pki!.caCertPath });
+    await settle(app);
+
+    expect((await chat(app)).status).toBe(200);
+  });
+
+  test("a ca_file that is not a certificate fails the boot instead of trusting nothing", async (ctx) => {
+    if (!etcdReachable || !haveOpenssl) {
+      ctx.skip();
+      return;
+    }
+    const bogus = join(pki!.dir, "not-a-cert.pem");
+    writeFileSync(bogus, "this is not a certificate\n", "utf8");
+
+    await expect(
+      spawnApp({ extra: { upstream: { tls: { ca_file: bogus } } } }),
+    ).rejects.toThrow();
+  });
+});
