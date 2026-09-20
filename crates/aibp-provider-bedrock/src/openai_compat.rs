@@ -142,3 +142,4 @@ pub(crate) fn serves(req: &ChatFormat, model_id: &str) -> bool {
 /// Shape the OpenAI body for this endpoint. Every parameter goes out as
 /// the caller sent it, including ones AWS refuses for the model, so the
 /// caller gets AWS's own error; only `max_tokens` is sent as
+/// `max_completion_tokens`, which every model here accepts and GPT 5.6

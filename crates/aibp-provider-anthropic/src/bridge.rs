@@ -298,3 +298,5 @@ fn build_request_headers(
     api_key_str: &str,
     api_version: &'static str,
     request_id: &str,
+    sse: bool,
+    hdr: &aibp_gateway::UpstreamHeaderContext<'_>,
