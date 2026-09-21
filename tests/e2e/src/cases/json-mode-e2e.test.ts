@@ -59,3 +59,7 @@ const UPSTREAM_JSON_REPLY = JSON.stringify({
   city: "San Francisco",
   population: 815201,
   region: "California",
+});
+
+describe("json mode e2e: response_format passthrough on /v1/chat/completions", () => {
+  let app: SpawnedApp | undefined;

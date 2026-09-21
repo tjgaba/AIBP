@@ -227,3 +227,5 @@ export interface SpawnedApp {
   metricsUrl: string;
   /**
    * Diagnostics listener URL (`GET /debug/pprof/heap`). Nothing listens
+   * there when `debug.enabled` is false.
+   */
