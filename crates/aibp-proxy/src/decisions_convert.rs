@@ -363,3 +363,6 @@ fn systemone_question(name: &str, q: &Json) -> Result<Question, String> {
                 ))
             }
         },
+        Some("score") => match q.get("criteria") {
+            Some(Json::Array(levels)) if !levels.is_empty() => Kind::Score(
+                levels

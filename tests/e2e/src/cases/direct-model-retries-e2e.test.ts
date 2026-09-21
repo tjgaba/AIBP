@@ -62,3 +62,4 @@ describe("direct model retries e2e: a model outside a group has a retry budget",
     });
 
     // Direct model: no `routing` block, no explicit `retries` → inherits the
+    // deployment default. This is the configuration that used to be pinned

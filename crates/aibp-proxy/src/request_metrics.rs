@@ -235,3 +235,7 @@ fn is_ensemble(snap: &AibpSnapshot, requested_model: &str) -> bool {
 /// is the attempt whose error the caller was actually served, which is the
 /// same attempt the access log's routing telemetry ends on.
 ///
+/// Still `unknown` for a request that failed BEFORE selecting a target —
+/// model-not-found, an input guardrail block, a budget refusal. Those
+/// never reached a provider, so there is nothing to attribute and the
+/// placeholder is the honest answer.
