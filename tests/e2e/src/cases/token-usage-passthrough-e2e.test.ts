@@ -44,3 +44,5 @@ describe("token usage e2e: upstream usage block reaches client byte-for-byte", (
   let upstream: OpenAiUpstream | undefined;
   let seed: SeedClient | undefined;
   let etcdReachable = false;
+
+  beforeAll(async () => {

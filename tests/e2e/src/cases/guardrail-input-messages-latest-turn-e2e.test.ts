@@ -160,3 +160,7 @@ describe("guardrail input_messages: latest_turn (AIBP-Cloud#1558)", () => {
       input_messages: "latest_turn",
       fail_open: false,
       kind: "custom",
+      script: MASK_SCRIPT,
+      timeout_ms: 5000,
+    });
+

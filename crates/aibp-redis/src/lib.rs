@@ -598,3 +598,5 @@ impl Breaker {
         if st.prober != Some(claim) || st.generation != seen {
             return false;
         }
+        st.open_until = None;
+        st.prober = None;
