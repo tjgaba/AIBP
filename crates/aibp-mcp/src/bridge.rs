@@ -359,3 +359,6 @@ impl McpUpstream {
         self
     }
 
+    /// Set Bearer auth (raw token, no `Bearer ` prefix).
+    pub fn with_bearer(mut self, token: impl Into<String>) -> Self {
+        self.auth = McpAuth::Bearer(token.into());

@@ -1278,3 +1278,7 @@ async fn run(mut cfg: Config) -> anyhow::Result<()> {
     // mutations (`/guardrails` and `/guardrail_attachments` CRUD)
     // take effect within one watch tick. Empty attachment table →
     // every resolved chain is empty (no-op). See
+    // `aibp_guardrails::LiveGuardrailIndex`.
+    //
+    // `bedrock_endpoint_url` is the deployment-wide override for
+    // kind=bedrock guardrails; empty string is normalized to

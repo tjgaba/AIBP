@@ -70,3 +70,6 @@ describe("x-aibp-api-key + oauth_delegate e2e", () => {
       body: JSON.stringify({
         model: MODEL,
         messages: [{ role: "user", content: "probe" }],
+      }),
+    });
+

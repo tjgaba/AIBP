@@ -205,3 +205,7 @@ impl CacheTtl {
         match self {
             CacheTtl::FiveMinutes => "5m",
             CacheTtl::OneHour => "1h",
+        }
+    }
+}
+
