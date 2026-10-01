@@ -128,3 +128,6 @@ async function collectUsageSpans(
   requestId: string,
   timeoutMs = 10_000,
 ): Promise<Array<Record<string, string>>> {
+  const matches = () =>
+    recv.spanAttrs.filter(
+      (a) =>

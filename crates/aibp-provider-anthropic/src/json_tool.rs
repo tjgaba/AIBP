@@ -108,3 +108,7 @@ pub fn unwrap(message: &mut Value) {
     let json_blocks: Vec<Value> = content
         .iter()
         .filter(|b| is_json_tool(b))
+        .map(as_text)
+        .collect();
+    content.retain(|b| !is_json_tool(b) && b.get("type").and_then(Value::as_str) != Some("text"));
+    content.extend(json_blocks);
