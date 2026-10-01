@@ -146,3 +146,7 @@ class AccountsUpstream {
       role: "assistant",
       status: "completed",
       content: [{ type: "output_text", text: `answer from ${account}`, annotations: [] }],
+    };
+    const response = {
+      id,
+      object: "response",
