@@ -177,3 +177,349 @@ impl SnapshotCache {
                 "snapshot cache format mismatch; ignoring",
             );
             return None;
+        }
+        let entries: Result<Vec<_>, _> = cached
+            .entries
+            .into_iter()
+            .map(|e| {
+                B64.decode(&e.value_b64).map(|value| RawEntry {
+                    key: e.key,
+                    value,
+                    revision: e.revision,
+                })
+            })
+            .collect();
+        let stale: Result<Vec<_>, _> = cached
+            .stale
+            .into_iter()
+            .map(|s| {
+                B64.decode(&s.value_b64).map(|value| {
+                    StaleServing::new(
+                        RawEntry {
+                            key: s.key,
+                            value,
+                            revision: s.revision,
+                        },
+                        s.since_unix_secs,
+                    )
+                })
+            })
+            .collect();
+        match (entries, stale) {
+            (Ok(entries), Ok(stale)) => Some(CachedSnapshot {
+                entries,
+                revision: cached.revision,
+                stale,
+            }),
+            (Err(e), _) | (_, Err(e)) => {
+                tracing::warn!(error = %e, "snapshot cache entry decode failed; ignoring");
+                None
+            }
+        }
+    }
+
+    /// Write the given entries + revision + pinned last-known-good values
+    /// atomically. Errors are logged-and-swallowed because losing the
+    /// cache is not worth blowing up an otherwise-healthy DP — at worst
+    /// the next restart rebuilds from etcd.
+    pub async fn store(&self, entries: &[RawEntry], revision: i64, stale: &[StaleServing]) {
+        if !self.is_enabled() {
+            return;
+        }
+        let ticket = self.ticket();
+        let entries: Vec<_> = entries.iter().map(encode_entry).collect();
+        let stale: Vec<_> = stale.iter().map(encode_stale).collect();
+        self.store_encoded(ticket, &entries, revision, &stale).await;
+    }
+
+    /// Reserve the next position in apply order. Take it while the
+    /// snapshot being written is captured.
+    pub(crate) fn ticket(&self) -> WriteTicket {
+        WriteTicket(self.inner.next_ticket.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    pub(crate) async fn store_encoded(
+        &self,
+        ticket: WriteTicket,
+        entries: &[Arc<[u8]>],
+        revision: i64,
+        stale: &[Arc<[u8]>],
+    ) {
+        let Some(path) = self.inner.path.as_ref() else {
+            return;
+        };
+        let mut committed = self.inner.write_lock.lock().await;
+        // A write that lost the serialisation race to a LATER capture has
+        // nothing to add: committing it would roll the cache back to a
+        // snapshot the gateway has already moved past, and the next
+        // restart would then serve it.
+        if ticket.0 <= *committed {
+            return;
+        }
+        if let Err(e) = atomic_write(path, entries, revision, stale).await {
+            tracing::warn!(error = %e, path = %path.display(), "snapshot cache write failed");
+            return;
+        }
+        *committed = ticket.0;
+    }
+}
+
+pub(crate) fn encode_entry(entry: &RawEntry) -> Arc<[u8]> {
+    serde_json::to_vec(&CachedEntry {
+        key: entry.key.clone(),
+        value_b64: B64.encode(&entry.value),
+        revision: entry.revision,
+    })
+    .expect("snapshot entries contain only strings and integers")
+    .into()
+}
+
+pub(crate) fn encode_stale(stale: &StaleServing) -> Arc<[u8]> {
+    serde_json::to_vec(&CachedStaleEntry {
+        key: stale.entry.key.clone(),
+        value_b64: B64.encode(&stale.entry.value),
+        revision: stale.entry.revision,
+        since_unix_secs: stale.since_unix_secs,
+    })
+    .expect("stale entries contain only strings and integers")
+    .into()
+}
+
+/// Preserve the v1 JSON envelope while writing shared records through a
+/// bounded buffer. No full-snapshot byte buffer is assembled per apply.
+async fn atomic_write(
+    path: &Path,
+    entries: &[Arc<[u8]>],
+    revision: i64,
+    stale: &[Arc<[u8]>],
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        let mut writer = BufWriter::with_capacity(64 * 1024, tokio::fs::File::create(&tmp).await?);
+        writer
+            .write_all(
+                format!(r#"{{"version":{FORMAT_VERSION},"revision":{revision},"entries":["#)
+                    .as_bytes(),
+            )
+            .await?;
+        write_records(&mut writer, entries).await?;
+        writer.write_all(b"],\"stale\":[").await?;
+        write_records(&mut writer, stale).await?;
+        writer.write_all(b"]}").await?;
+        writer.flush().await?;
+        writer.get_ref().sync_all().await?;
+    }
+    tokio::fs::rename(&tmp, path).await
+}
+
+async fn write_records(
+    writer: &mut BufWriter<tokio::fs::File>,
+    records: &[Arc<[u8]>],
+) -> std::io::Result<()> {
+    for (index, record) in records.iter().enumerate() {
+        if index > 0 {
+            writer.write_all(b",").await?;
+        }
+        writer.write_all(record).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn entry(key: &str, value: &[u8], rev: i64) -> RawEntry {
+        RawEntry {
+            key: key.into(),
+            value: value.to_vec(),
+            revision: rev,
+        }
+    }
+
+    #[tokio::test]
+    async fn round_trips_entries() {
+        let dir = tempdir().unwrap();
+        let cache = SnapshotCache::new(dir.path().join("snap.json"));
+        let entries = vec![
+            entry("/aibp/models/m-1", br#"{"name":"m1"}"#, 7),
+            entry("/aibp/api_keys/k-1", b"\xff\x00\x01raw", 8),
+        ];
+        cache.store(&entries, 42, &[]).await;
+
+        let cached = cache.load().expect("cache file exists");
+        assert_eq!(cached.revision, 42);
+        assert_eq!(cached.entries, entries);
+        assert!(cached.stale.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_write_that_lost_its_race_cannot_roll_the_cache_back() {
+        // The supervisor captures a snapshot per apply and spawns its
+        // write, so the write for an earlier apply can reach the lock
+        // after a later one. Committing it would roll the cache back to a
+        // snapshot the gateway has already moved past, and the next
+        // restart would serve it.
+        let dir = tempdir().unwrap();
+        let cache = SnapshotCache::new(dir.path().join("snap.json"));
+
+        let older = [encode_entry(&entry(
+            "/aibp/models/m-1",
+            br#"{"name":"old"}"#,
+            8,
+        ))];
+        let newer_entry = entry("/aibp/models/m-1", br#"{"name":"new"}"#, 9);
+        let older_ticket = cache.ticket();
+        let newer_ticket = cache.ticket();
+        cache
+            .store_encoded(newer_ticket, &[encode_entry(&newer_entry)], 9, &[])
+            .await;
+        cache.store_encoded(older_ticket, &older, 8, &[]).await;
+
+        let cached = cache.load().expect("cache file exists");
+        assert_eq!(
+            cached.revision, 9,
+            "the older apply must not overwrite the newer one"
+        );
+        assert_eq!(cached.entries, vec![newer_entry]);
+    }
+
+    #[tokio::test]
+    async fn a_late_write_at_the_same_revision_cannot_restore_a_deleted_row() {
+        // A delete flushes at the current revision floor, so the capture
+        // before it and the capture after it share a revision. If the
+        // earlier one lands last, the deleted row comes back on restart.
+        let dir = tempdir().unwrap();
+        let cache = SnapshotCache::new(dir.path().join("snap.json"));
+
+        let before_delete = [encode_entry(&entry(
+            "/aibp/models/m-1",
+            br#"{"name":"m1"}"#,
+            9,
+        ))];
+        let before_ticket = cache.ticket();
+        let after_ticket = cache.ticket();
+        cache.store_encoded(after_ticket, &[], 9, &[]).await;
+        cache
+            .store_encoded(before_ticket, &before_delete, 9, &[])
+            .await;
+
+        let cached = cache.load().expect("cache file exists");
+        assert!(
+            cached.entries.is_empty(),
+            "the deleted row must stay deleted: {:?}",
+            cached.entries,
+        );
+    }
+
+    #[tokio::test]
+    async fn a_write_at_the_same_revision_still_commits() {
+        // Same-revision captures carry different content, so a later one
+        // must still replace the earlier.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("snap.json");
+        let cache = SnapshotCache::new(&path);
+
+        let before = vec![entry("/aibp/models/m-1", br#"{"name":"m1"}"#, 9)];
+        cache.store(&before, 9, &[]).await;
+        cache.store(&[], 9, &[]).await;
+
+        let cached = cache.load().expect("cache file exists");
+        assert!(
+            cached.entries.is_empty(),
+            "a same-revision write must still commit",
+        );
+    }
+
+    #[tokio::test]
+    async fn round_trips_stale_entries() {
+        let dir = tempdir().unwrap();
+        let cache = SnapshotCache::new(dir.path().join("snap.json"));
+        let entries = vec![entry("/aibp/models/m-1", br#"{"bad":true}"#, 9)];
+        let stale = vec![StaleServing::new(
+            entry("/aibp/models/m-1", br#"{"name":"last-good"}"#, 7),
+            1_770_000_000,
+        )];
+        cache.store(&entries, 9, &stale).await;
+
+        let cached = cache.load().expect("cache file exists");
+        assert_eq!(cached.stale, stale);
+    }
+
+    /// A pre-#871 cache file (no `stale` section) must keep loading.
+    #[tokio::test]
+    async fn legacy_file_without_stale_section_loads() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("snap.json");
+        let legacy = serde_json::json!({
+            "version": 1,
+            "revision": 5,
+            "entries": [
+                {"key": "/aibp/models/m-1", "value_b64": B64.encode(br#"{"a":1}"#), "revision": 5}
+            ],
+        });
+        tokio::fs::write(&path, serde_json::to_vec(&legacy).unwrap())
+            .await
+            .unwrap();
+        let cached = SnapshotCache::new(&path).load().expect("legacy file loads");
+        assert_eq!(cached.entries.len(), 1);
+        assert!(cached.stale.is_empty());
+    }
+
+    #[tokio::test]
+    async fn missing_file_returns_none() {
+        let dir = tempdir().unwrap();
+        let cache = SnapshotCache::new(dir.path().join("never-written.json"));
+        assert!(cache.load().is_none());
+    }
+
+    #[tokio::test]
+    async fn disabled_cache_is_a_noop() {
+        let cache = SnapshotCache::disabled();
+        cache.store(&[entry("/a", b"x", 1)], 1, &[]).await;
+        assert!(cache.load().is_none());
+    }
+
+    #[tokio::test]
+    async fn corrupt_file_is_treated_as_cache_miss() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("snap.json");
+        tokio::fs::write(&path, b"this is not json").await.unwrap();
+        let cache = SnapshotCache::new(&path);
+        assert!(cache.load().is_none());
+    }
+
+    #[tokio::test]
+    async fn unknown_format_version_is_ignored() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("snap.json");
+        let bogus = serde_json::json!({
+            "version": 99,
+            "revision": 1,
+            "entries": [],
+        });
+        tokio::fs::write(&path, serde_json::to_vec(&bogus).unwrap())
+            .await
+            .unwrap();
+        let cache = SnapshotCache::new(&path);
+        assert!(cache.load().is_none());
+    }
+
+    #[tokio::test]
+    async fn store_overwrites_atomically() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("snap.json");
+        let cache = SnapshotCache::new(&path);
+        cache.store(&[entry("/a", b"v1", 1)], 1, &[]).await;
+        cache.store(&[entry("/a", b"v2", 2)], 2, &[]).await;
+        let cached = cache.load().unwrap();
+        assert_eq!(cached.revision, 2);
+        assert_eq!(cached.entries[0].value, b"v2".to_vec());
+    }
+}

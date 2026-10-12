@@ -300,3 +300,1082 @@ fn build_request_headers(
     request_id: &str,
     sse: bool,
     hdr: &aibp_gateway::UpstreamHeaderContext<'_>,
+) -> Result<reqwest::header::HeaderMap, BridgeError> {
+    use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+
+    let mut headers = HeaderMap::new();
+    // Suppressed when the operator forwards the caller's own credential
+    // into this slot: two `x-api-key` values would let the upstream pick.
+    if !aibp_gateway::ForwardedClientHeaders::resolve(hdr).claims("x-api-key") {
+        let key = HeaderValue::from_str(api_key_str).map_err(|e| {
+            BridgeError::InvalidUpstreamCredentials(format!(
+                "api key contains invalid header chars: {e}"
+            ))
+        })?;
+        headers.insert(HeaderName::from_static("x-api-key"), key);
+    }
+    headers.insert(
+        HeaderName::from_static("anthropic-version"),
+        HeaderValue::from_static(api_version),
+    );
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let rid = HeaderValue::from_str(request_id).map_err(|e| {
+        BridgeError::Config(format!("request_id contains invalid header chars: {e}"))
+    })?;
+    headers.insert(HeaderName::from_static("x-aibp-request-id"), rid);
+    if sse {
+        headers.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("text/event-stream"),
+        );
+    }
+    aibp_gateway::apply_request_headers(&mut headers, hdr);
+    Ok(headers)
+}
+
+/// The wire bytes of a translated request, built where the translation is
+/// a temporary so it is gone before the upstream is awaited — see
+/// [`aibp_gateway::json_body`].
+fn outbound_bytes<T: serde::Serialize>(body: &T) -> Result<bytes::Bytes, BridgeError> {
+    aibp_gateway::json_body(body)
+        .map_err(|e| BridgeError::Config(format!("serialize request body: {e}")))
+}
+
+#[async_trait]
+impl Bridge for AnthropicBridge {
+    fn name(&self) -> &'static str {
+        "anthropic"
+    }
+
+    fn wire_protocol(&self) -> &'static str {
+        aibp_core::Adapter::Anthropic.wire_protocol()
+    }
+
+    fn reads_cache_markers(&self, _ctx: &BridgeContext) -> bool {
+        true
+    }
+
+    async fn chat(
+        &self,
+        req: &ChatFormat,
+        ctx: &BridgeContext,
+    ) -> Result<ChatResponse, BridgeError> {
+        self.chat_cow(std::borrow::Cow::Borrowed(req), ctx).await
+    }
+
+    async fn chat_cow(
+        &self,
+        req: std::borrow::Cow<'_, ChatFormat>,
+        ctx: &BridgeContext,
+    ) -> Result<ChatResponse, BridgeError> {
+        let req = aibp_gateway::tool_calls::chat_without_thought_signatures(req);
+        let (req, legacy) = aibp_gateway::tool_calls::legacy_functions_as_tools(req)?;
+        let key = api_key(ctx)?;
+        let upstream = upstream_model(ctx)?;
+
+        let fetched = fetch_media_urls(&req, ctx, Encoding::Base64, |m| {
+            anthropic_needs_fetch(m, MediaUrls::Accepted)
+        })
+        .await?;
+        let charged = fetched.charge(ctx);
+        let ctx = &*charged;
+        let body = {
+            let (system, messages) = split_system_with(&req, MediaUrls::Accepted, &fetched)
+                .map_err(|e| BridgeError::InvalidRequest(e.to_string()))?;
+            let mut body = build_request(&req, upstream, system, messages, false)?;
+            apply_auto_prompt_caching(&mut body, &ctx.model);
+            outbound_bytes(&body)?
+        };
+        let synthetic_json_tool = matches!(
+            structured_output_for(&req, upstream),
+            StructuredOutput::Tool(_)
+        );
+        // The owned request is not needed past its wire bytes.
+        drop(req);
+        let url = cached_endpoint_url(
+            &ctx.provider_key_id,
+            "anthropic/messages",
+            &[
+                declared_messages_base(ctx),
+                ctx.provider_key.api_base.as_deref().unwrap_or(""),
+                &ctx.provider_key.provider,
+            ],
+            || Ok(format!("{}/v1/messages", resolve_base(ctx)?)),
+        )?;
+        let client = self.client_for(ctx);
+        let api_version = self.api_version;
+        let started = Instant::now();
+        let request_id = ctx.request_id.clone();
+        let headers =
+            build_request_headers(key, api_version, &request_id, false, &ctx.header_ctx())?;
+
+        with_deadline(ctx.deadline, started, async move {
+            let resp = url
+                .post_on(&client)
+                .headers(headers)
+                .body(body)
+                .send()
+                .await
+                .map_err(aibp_gateway::send_error)?;
+
+            aibp_gateway::note_upstream_response(resp.headers());
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(map_http_error(status, resp).await);
+            }
+
+            let parsed: AnthropicResponse = crate::wire::decode_success_body(resp).await?;
+            let mut chat = response_into_chat_response(parsed);
+            if synthetic_json_tool {
+                unwrap_json_tool_call(&mut chat);
+            }
+            Ok(legacy.reply(chat))
+        })
+        .await
+    }
+
+    async fn chat_stream(
+        &self,
+        req: &ChatFormat,
+        ctx: &BridgeContext,
+    ) -> Result<ChatChunkStream, BridgeError> {
+        self.chat_stream_cow(std::borrow::Cow::Borrowed(req), ctx)
+            .await
+    }
+
+    async fn chat_stream_cow(
+        &self,
+        req: std::borrow::Cow<'_, ChatFormat>,
+        ctx: &BridgeContext,
+    ) -> Result<ChatChunkStream, BridgeError> {
+        let req = aibp_gateway::tool_calls::chat_without_thought_signatures(req);
+        let (req, legacy) = aibp_gateway::tool_calls::legacy_functions_as_tools(req)?;
+        let key = api_key(ctx)?;
+        let upstream = upstream_model(ctx)?;
+
+        // The tool path's JSON only exists once the synthetic tool call
+        // has been assembled, so it cannot be streamed as it arrives.
+        // Run the request non-streaming and fake-stream the translated
+        // result: the client sees an ordinary chunk sequence, and usage
+        // rides its own terminal chunk exactly as on a real stream.
+        if matches!(
+            structured_output_for(&req, upstream),
+            StructuredOutput::Tool(_)
+        ) {
+            // The leg is not streaming, so it runs under the budget a
+            // non-streaming call would have got — the streaming budget
+            // this context carries bounds a chunk gap, not a completion.
+            let chunks = response_into_fake_stream_chunks(
+                self.chat_cow(req, &ctx.non_streaming_ctx()).await?,
+            );
+            return Ok(
+                legacy.reply_stream(Box::pin(futures::stream::iter(chunks.into_iter().map(Ok))))
+            );
+        }
+
+        let fetched = fetch_media_urls(&req, ctx, Encoding::Base64, |m| {
+            anthropic_needs_fetch(m, MediaUrls::Accepted)
+        })
+        .await?;
+        let charged = fetched.charge(ctx);
+        let ctx = &*charged;
+        let body = {
+            let (system, messages) = split_system_with(&req, MediaUrls::Accepted, &fetched)
+                .map_err(|e| BridgeError::InvalidRequest(e.to_string()))?;
+            let mut body = build_request(&req, upstream, system, messages, true)?;
+            apply_auto_prompt_caching(&mut body, &ctx.model);
+            outbound_bytes(&body)?
+        };
+        // The owned request is not needed past its wire bytes.
+        drop(req);
+        let url = cached_endpoint_url(
+            &ctx.provider_key_id,
+            "anthropic/messages",
+            &[
+                declared_messages_base(ctx),
+                ctx.provider_key.api_base.as_deref().unwrap_or(""),
+                &ctx.provider_key.provider,
+            ],
+            || Ok(format!("{}/v1/messages", resolve_base(ctx)?)),
+        )?;
+        let client = self.client_for(ctx);
+        let api_version = self.api_version;
+        let started = Instant::now();
+        let request_id = ctx.request_id.clone();
+        let headers =
+            build_request_headers(key, api_version, &request_id, true, &ctx.header_ctx())?;
+
+        let resp = with_deadline(ctx.deadline, started, async move {
+            url.post_on(&client)
+                .headers(headers)
+                .body(body)
+                .send()
+                .await
+                .map_err(aibp_gateway::send_error)
+        })
+        .await?;
+
+        aibp_gateway::note_upstream_response(resp.headers());
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(map_http_error(status, resp).await);
+        }
+
+        let byte_stream = resp.bytes_stream();
+        let stream = build_chunk_stream(byte_stream);
+        Ok(legacy.reply_stream(Box::pin(stream)))
+    }
+}
+
+fn build_chunk_stream<S>(
+    byte_stream: S,
+) -> impl futures::Stream<Item = Result<ChatChunk, BridgeError>> + Send
+where
+    S: futures::Stream<Item = reqwest::Result<bytes::Bytes>> + Send + 'static,
+{
+    async_stream::try_stream! {
+        let mut decoder = SseDecoder::new();
+        let mut stream = Box::pin(byte_stream);
+        let mut state = StreamState::default();
+
+        loop {
+            // At EOF, `finish` flushes a last frame the upstream never
+            // terminated, and reports a frame that outgrew the bound after
+            // the last events were returned.
+            let (events, eof) = match stream.next().await {
+                Some(next) => {
+                    let chunk = next.map_err(|e| BridgeError::Transport(aibp_gateway::transport_error_message(&e)))?;
+                    (decoder.feed(chunk.as_ref()).map_err(|e| BridgeError::UpstreamDecode(e.to_string()))?, false)
+                }
+                None => (
+                    decoder.finish().map_err(|e| BridgeError::UpstreamDecode(e.to_string()))?.into_iter().collect(),
+                    true,
+                ),
+            };
+            for event in events {
+                let SseEvent::Data(payload) = event else { continue };
+                let parsed: AnthropicStreamEvent = serde_json::from_str(&payload)
+                    .map_err(|e| BridgeError::UpstreamDecode(e.to_string()))?;
+                if let AnthropicStreamEvent::Error { error } = &parsed {
+                    Err(crate::wire::stream_error_into_bridge_error(error))?;
+                }
+                if let Some(c) = state.next_chunk(&parsed) {
+                    yield c;
+                }
+                if StreamState::is_terminal(&parsed) {
+                    return;
+                }
+            }
+            if eof {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aibp_core::{Model, ProviderKey};
+    use aibp_gateway::{ChatMessage, FinishReason, Role};
+    use std::sync::Arc;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn collect_stream(chunks: Vec<Vec<u8>>) -> Vec<Result<ChatChunk, BridgeError>> {
+        let bytes = futures::stream::iter(
+            chunks
+                .into_iter()
+                .map(|c| Ok::<_, reqwest::Error>(bytes::Bytes::from(c))),
+        );
+        build_chunk_stream(bytes).collect().await
+    }
+
+    fn sse(event: &str, data: serde_json::Value) -> String {
+        format!("event: {event}\ndata: {data}\n\n")
+    }
+
+    /// A last chunk that completes a frame and then outgrows the frame bound
+    /// fails the stream once the body ends, rather than ending it cleanly on
+    /// truncated output.
+    #[tokio::test]
+    async fn stream_fails_when_the_last_chunk_ends_in_an_oversized_frame() {
+        let mut last = sse(
+            "content_block_delta",
+            serde_json::json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}),
+        )
+        .into_bytes();
+        last.extend(b"data: ");
+        last.extend(std::iter::repeat_n(
+            b'x',
+            aibp_gateway::sse::MAX_SSE_FRAME_BYTES,
+        ));
+        let items = collect_stream(vec![last]).await;
+        assert!(
+            matches!(items.last(), Some(Err(BridgeError::UpstreamDecode(_)))),
+            "{:?}",
+            items.iter().map(|i| i.is_ok()).collect::<Vec<_>>()
+        );
+    }
+
+    /// A last frame the upstream never terminated is still read.
+    #[tokio::test]
+    async fn stream_reads_an_unterminated_last_frame() {
+        let mut body = sse(
+            "content_block_delta",
+            serde_json::json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}),
+        );
+        body.push_str(&format!(
+            "event: message_delta\ndata: {}",
+            serde_json::json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}})
+        ));
+        let items = collect_stream(vec![body.into_bytes()]).await;
+        let chunks: Vec<ChatChunk> = items.into_iter().map(Result::unwrap).collect();
+        assert_eq!(
+            chunks.last().and_then(|c| c.finish_reason.clone()),
+            Some(FinishReason::Stop)
+        );
+    }
+
+    fn sample_model() -> Arc<Model> {
+        Arc::new(
+            serde_json::from_str(
+                r#"{
+                    "display_name": "my-claude",
+                    "provider": "anthropic",
+                    "model_name": "claude-sonnet-4-5",
+                    "provider_key_id": "11111111-1111-1111-1111-111111111111"
+                }"#,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn sample_provider_key(base: &str) -> Arc<ProviderKey> {
+        let cfg = format!(
+            r#"{{"display_name":"anthropic-prod","secret":"sk-ant-test","api_base":"{base}"}}"#
+        );
+        Arc::new(serde_json::from_str(&cfg).unwrap())
+    }
+
+    fn sample_ctx(base: &str) -> BridgeContext {
+        BridgeContext::new("req-1", sample_model(), sample_provider_key(base))
+    }
+
+    /// A ctx whose Model has `auto_prompt_caching` set to the given JSON
+    /// (e.g. `{"enabled":true,"ttl":"1h"}` or `{"enabled":false}`).
+    fn caching_ctx(base: &str, apc: serde_json::Value) -> BridgeContext {
+        let model: Model = serde_json::from_value(serde_json::json!({
+            "display_name": "my-claude",
+            "provider": "anthropic",
+            "model_name": "claude-sonnet-4-5",
+            "provider_key_id": "11111111-1111-1111-1111-111111111111",
+            "auto_prompt_caching": apc,
+        }))
+        .unwrap();
+        BridgeContext::new("req-1", Arc::new(model), sample_provider_key(base))
+    }
+
+    /// Capture the single body the bridge POSTed to the mock upstream.
+    async fn captured_body(server: &MockServer) -> serde_json::Value {
+        let reqs = server.received_requests().await.unwrap();
+        assert_eq!(reqs.len(), 1, "expected exactly one upstream request");
+        serde_json::from_slice(&reqs[0].body).unwrap()
+    }
+
+    /// Mount a minimal non-streaming 200 so `chat` completes.
+    async fn mount_ok_nonstream(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "msg_x", "type": "message", "role": "assistant",
+                "model": "claude-sonnet-4-5",
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1}
+            })))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_small_stream_budget_does_not_cut_the_fake_stream_leg() {
+        // On a streaming dispatch the deadline is the streaming budget,
+        // which bounds a chunk gap rather than a whole completion. The
+        // tool route's upstream leg is not streaming, so it runs under
+        // the end-to-end budget carried beside it.
+        let server = MockServer::builder().start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(250))
+                    .set_body_json(serde_json::json!({
+                        "id": "msg_json",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "claude-3-5-haiku-20241022",
+                        "content": [{
+                            "type": "tool_use",
+                            "id": "toolu_json",
+                            "name": "json_tool_call",
+                            "input": {"name": "Ada"},
+                        }],
+                        "stop_reason": "tool_use",
+                        "usage": {"input_tokens": 9, "output_tokens": 4},
+                    })),
+            )
+            .mount(&server)
+            .await;
+
+        let model: Model = serde_json::from_value(serde_json::json!({
+            "display_name": "my-claude",
+            "provider": "anthropic",
+            // Older family: takes the tool route, which cannot stream.
+            "model_name": "claude-3-5-haiku-20241022",
+            "provider_key_id": "11111111-1111-1111-1111-111111111111",
+        }))
+        .unwrap();
+        let ctx = BridgeContext::new("req-1", Arc::new(model), sample_provider_key(&server.uri()))
+            .with_deadline(std::time::Duration::from_millis(50))
+            .with_non_streaming_deadline(Some(std::time::Duration::from_secs(30)));
+
+        let mut req = ChatFormat::new("my-claude", vec![ChatMessage::user("who is Ada")]);
+        req.stream = Some(true);
+        req.extra.insert(
+            "response_format".into(),
+            serde_json::json!({
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "person",
+                    "schema": {"type": "object", "properties": {"name": {"type": "string"}}},
+                    "strict": true,
+                },
+            }),
+        );
+
+        let stream = AnthropicBridge::new()
+            .chat_stream(&req, &ctx)
+            .await
+            .expect("the fake-stream leg must not be cut by the chunk-gap budget");
+        let chunks: Vec<ChatChunk> = futures::StreamExt::collect::<Vec<_>>(stream)
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            chunks[1].delta.content.as_deref(),
+            Some(r#"{"name":"Ada"}"#)
+        );
+    }
+
+    #[tokio::test]
+    async fn non_streaming_injects_breakpoints_when_enabled() {
+        let server = MockServer::builder().start().await;
+        mount_ok_nonstream(&server).await;
+        let ctx = caching_ctx(
+            &server.uri(),
+            serde_json::json!({"enabled": true, "ttl": "1h"}),
+        );
+        // req() is system("you are helpful") + user("hi") — no markers.
+        AnthropicBridge::new().chat(&req(), &ctx).await.unwrap();
+
+        let body = captured_body(&server).await;
+        assert_eq!(
+            body["system"],
+            serde_json::json!([
+                {"type": "text", "text": "you are helpful",
+                 "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            ])
+        );
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs.last().unwrap()["content"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["cache_control"],
+            serde_json::json!({"type": "ephemeral", "ttl": "1h"})
+        );
+    }
+
+    #[tokio::test]
+    async fn non_streaming_does_not_inject_when_disabled() {
+        // Field present but enabled:false must inject nothing — distinct
+        // from the field-absent case sample_ctx covers.
+        let server = MockServer::builder().start().await;
+        mount_ok_nonstream(&server).await;
+        let ctx = caching_ctx(&server.uri(), serde_json::json!({"enabled": false}));
+        AnthropicBridge::new().chat(&req(), &ctx).await.unwrap();
+
+        let body = captured_body(&server).await;
+        // Plain-string system, no markers anywhere.
+        assert_eq!(body["system"], serde_json::json!("you are helpful"));
+        assert!(body["messages"][0]["content"][0]
+            .get("cache_control")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn streaming_injects_breakpoints_when_enabled() {
+        // The streaming path must inject identically to the
+        // non-streaming path (handler-families lockstep). Capture the
+        // outbound body, not just the streamed chunks.
+        let server = MockServer::builder().start().await;
+        let sse = "\
+event: message_start\n\
+data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"model\":\"claude-sonnet-4-5\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1}}}\n\n\
+event: message_stop\n\
+data: {\"type\":\"message_stop\"}\n\n";
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&server)
+            .await;
+        let ctx = caching_ctx(
+            &server.uri(),
+            serde_json::json!({"enabled": true, "ttl": "1h"}),
+        );
+        let mut stream = AnthropicBridge::new()
+            .chat_stream(&req(), &ctx)
+            .await
+            .unwrap();
+        while stream.next().await.is_some() {}
+
+        let body = captured_body(&server).await;
+        assert_eq!(
+            body["system"][0]["cache_control"],
+            serde_json::json!({"type": "ephemeral", "ttl": "1h"})
+        );
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs.last().unwrap()["content"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["cache_control"],
+            serde_json::json!({"type": "ephemeral", "ttl": "1h"})
+        );
+    }
+
+    fn req() -> ChatFormat {
+        ChatFormat::new(
+            "my-claude",
+            vec![
+                ChatMessage::system("you are helpful"),
+                ChatMessage::user("hi"),
+            ],
+        )
+    }
+
+    #[tokio::test]
+    async fn non_streaming_happy_path() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .and(header("x-api-key", "sk-ant-test"))
+            .and(header("anthropic-version", "2023-06-01"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "msg_01",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-5",
+                "content": [{"type": "text", "text": "hello back"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 2, "output_tokens": 3}
+            })))
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let resp = bridge.chat(&req(), &ctx).await.unwrap();
+
+        assert_eq!(resp.id, "msg_01");
+        assert_eq!(resp.message.role, Role::Assistant);
+        assert_eq!(resp.message.content_str(), "hello back");
+        assert_eq!(resp.finish_reason, FinishReason::Stop);
+        assert_eq!(resp.usage.prompt_tokens, 2);
+        assert_eq!(resp.usage.completion_tokens, 3);
+        assert_eq!(resp.usage.total_tokens, 5);
+    }
+
+    #[tokio::test]
+    async fn non_streaming_400_bad_request_surfaces_message() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                r#"{"error":{"type":"invalid_request","message":"bad"}}"#.as_bytes(),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let err = bridge.chat(&req(), &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status,
+                message,
+                parsed,
+                ..
+            } => {
+                assert_eq!(status, 400);
+                // After #322: bridge parses Anthropic envelope into a
+                // structured view; `message` is now the upstream's
+                // `error.message`, not the raw JSON body.
+                assert_eq!(message, "bad");
+                let parsed = parsed.expect("envelope parsed");
+                assert_eq!(parsed.kind.as_deref(), Some("invalid_request"));
+                assert_eq!(parsed.message.as_deref(), Some("bad"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    /// Issue #543 (audit MEDIUM): the shared `capture_upstream_error_http`
+    /// no longer gates parsing on Content-Type, so the Anthropic bridge
+    /// must ALSO surface the parsed envelope when the upstream labels a
+    /// JSON error body with a non-`application/json` Content-Type. Guards
+    /// the shared-fn change on the Anthropic side.
+    #[tokio::test]
+    async fn non_streaming_400_non_json_content_type_still_surfaces_message() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                r#"{"error":{"type":"invalid_request","message":"bad"}}"#.as_bytes(),
+                "text/plain",
+            ))
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let err = bridge.chat(&req(), &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status,
+                message,
+                parsed,
+                ..
+            } => {
+                assert_eq!(status, 400);
+                assert_eq!(message, "bad");
+                let parsed = parsed.expect("envelope must parse regardless of Content-Type");
+                assert_eq!(parsed.kind.as_deref(), Some("invalid_request"));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn non_streaming_decode_error_on_malformed_body() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not-json"))
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let err = bridge.chat(&req(), &ctx).await.unwrap_err();
+        assert!(matches!(err, BridgeError::UpstreamDecode(_)));
+    }
+
+    #[tokio::test]
+    async fn deadline_elapses_to_timeout_error() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_secs(5))
+                    .set_body_json(serde_json::json!({
+                        "id": "x",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "x",
+                        "content": []
+                    })),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri()).with_deadline(Duration::from_millis(50));
+        let err = bridge.chat(&req(), &ctx).await.unwrap_err();
+        assert!(matches!(err, BridgeError::Timeout { .. }));
+    }
+
+    #[tokio::test]
+    async fn missing_api_key_is_a_credentials_error() {
+        let mut pk: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"empty","secret":"placeholder"}"#).unwrap();
+        pk.api_key.clear();
+
+        let bridge = AnthropicBridge::new();
+        let ctx = BridgeContext::new("req-1", sample_model(), Arc::new(pk));
+        let err = bridge.chat(&req(), &ctx).await.unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidUpstreamCredentials(_)));
+        assert_eq!(err.http_status(), 401);
+        assert_eq!(err.error_type(), "authentication_error");
+    }
+
+    #[tokio::test]
+    async fn secret_with_control_chars_is_credentials_error() {
+        // A non-empty secret that can't be an x-api-key header value
+        // (control bytes) is a customer-fixable credential problem —
+        // a 401 authentication_error, not a 500 (#367 follow-up).
+        let pk: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"bad","secret":"sk-live\n-injected"}"#)
+                .unwrap();
+        let bridge = AnthropicBridge::new();
+        let ctx = BridgeContext::new("req-1", sample_model(), Arc::new(pk));
+        let err = bridge.chat(&req(), &ctx).await.unwrap_err();
+        match &err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(msg.contains("invalid header characters"), "got {msg}");
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+        assert_eq!(err.http_status(), 401);
+    }
+
+    #[tokio::test]
+    async fn tool_role_without_tool_call_id_is_rejected_as_a_request_error() {
+        // Tool role IS supported (translates to Anthropic
+        // `{role:"user", content:[{type:"tool_result", ...}]}`)
+        // when paired with a tool_call_id. Without one, there's no
+        // way to pair the result with its originating tool_use, so
+        // the request is refused.
+        let server = MockServer::builder().start().await;
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let req = ChatFormat::new(
+            "my-claude",
+            vec![ChatMessage {
+                role: Role::Tool,
+                content: Some("tool output".into()),
+                content_blocks: None,
+                name: None,
+                tool_call_id: None,
+                extra: serde_json::Map::new(),
+            }],
+        );
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidRequest(_)));
+    }
+
+    #[tokio::test]
+    async fn streaming_happy_path_emits_text_deltas_then_finish() {
+        let server = MockServer::builder().start().await;
+        let sse = "\
+event: message_start\n\
+data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stream\",\"model\":\"claude-sonnet-4-5\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1}}}\n\n\
+event: content_block_start\n\
+data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hel\"}}\n\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n\
+event: content_block_stop\n\
+data: {\"type\":\"content_block_stop\",\"index\":0}\n\n\
+event: message_delta\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n\
+event: message_stop\n\
+data: {\"type\":\"message_stop\"}\n\n";
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let mut stream = bridge.chat_stream(&req(), &ctx).await.unwrap();
+
+        let mut chunks = Vec::new();
+        while let Some(item) = stream.next().await {
+            chunks.push(item.unwrap());
+        }
+        // Expect: two text deltas, then one message_delta finish chunk.
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].id, "msg_stream");
+        assert_eq!(chunks[0].delta.content.as_deref(), Some("hel"));
+        assert_eq!(chunks[1].delta.content.as_deref(), Some("lo"));
+        assert_eq!(chunks[2].finish_reason, Some(FinishReason::Stop));
+        assert_eq!(chunks[2].usage.as_ref().unwrap().completion_tokens, 5);
+    }
+
+    /// AIBP-Cloud#952: some relay backends omit usage from
+    /// `message_start` and report input/cache counts only on the
+    /// terminal `message_delta`. The bridge must harvest them there
+    /// (pre-fix the final usage carried prompt_tokens=0).
+    #[tokio::test]
+    async fn streaming_harvests_input_tokens_from_message_delta() {
+        let server = MockServer::builder().start().await;
+        let sse = "\
+event: message_start\n\
+data: {\"type\":\"message_start\",\"message\":{\"id\":\"gen_952\",\"model\":\"claude-sonnet-4-5\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"stop_reason\":null}}\n\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n\
+event: message_delta\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":37,\"cache_creation_input_tokens\":4,\"cache_read_input_tokens\":9,\"output_tokens\":5}}\n\n\
+event: message_stop\n\
+data: {\"type\":\"message_stop\"}\n\n";
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let mut stream = bridge.chat_stream(&req(), &ctx).await.unwrap();
+
+        let mut chunks = Vec::new();
+        while let Some(item) = stream.next().await {
+            chunks.push(item.unwrap());
+        }
+        let usage = chunks
+            .last()
+            .and_then(|c| c.usage.as_ref())
+            .expect("finish chunk must carry usage");
+        assert_eq!(
+            usage.prompt_tokens, 37,
+            "input_tokens reported only on message_delta must be harvested (#952)",
+        );
+        assert_eq!(usage.completion_tokens, 5);
+        assert_eq!(usage.cache_creation_tokens, 4);
+        assert_eq!(usage.cache_read_tokens, 9);
+    }
+
+    #[tokio::test]
+    async fn streaming_upstream_error_surfaces_before_stream_start() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("oops"))
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        match bridge.chat_stream(&req(), &ctx).await {
+            Ok(_) => panic!("expected upstream error"),
+            Err(BridgeError::UpstreamStatus { status: 500, .. }) => {}
+            Err(other) => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    /// AIBP-Cloud#1222 scenario 3: Anthropic reports mid-stream
+    /// failures as an in-band `event: error` frame inside the 200
+    /// stream. Pre-fix the frame deserialized into the `Other`
+    /// catch-all and was silently swallowed — the truncated stream
+    /// then looked like a clean completion.
+    #[tokio::test]
+    async fn streaming_in_band_error_event_surfaces_as_typed_error() {
+        let server = MockServer::builder().start().await;
+        let sse = "\
+event: message_start\n\
+data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stream\",\"model\":\"claude-sonnet-4-5\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":1}}}\n\n\
+event: content_block_delta\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hel\"}}\n\n\
+event: error\n\
+data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n";
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(sse),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge = AnthropicBridge::new();
+        let ctx = sample_ctx(&server.uri());
+        let mut stream = bridge.chat_stream(&req(), &ctx).await.unwrap();
+
+        let first = stream.next().await.expect("delta before the error");
+        assert_eq!(first.unwrap().delta.content.as_deref(), Some("hel"));
+        let err = stream
+            .next()
+            .await
+            .expect("error event must surface, not be swallowed")
+            .unwrap_err();
+        match err {
+            BridgeError::UpstreamInBand {
+                status,
+                message,
+                parsed,
+                wire,
+            } => {
+                // 529 is the documented HTTP status for overloaded_error.
+                assert_eq!(status, Some(529));
+                assert_eq!(message, "Overloaded");
+                assert_eq!(
+                    parsed.expect("view").kind.as_deref(),
+                    Some("overloaded_error")
+                );
+                assert!(matches!(wire, aibp_gateway::UpstreamWire::Anthropic));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(stream.next().await.is_none(), "stream ends after the error");
+    }
+
+    #[test]
+    fn resolve_base_honours_override() {
+        // Default path: ProviderKey has no api_base → falls back to
+        // ANTHROPIC_DEFAULT_BASE.
+        let pk_default: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"x","secret":"k"}"#).unwrap();
+        let ctx = BridgeContext::new("rid", sample_model(), Arc::new(pk_default));
+        assert!(!resolve_base(&ctx).unwrap().is_empty());
+
+        // api_base override: trailing slash stripped.
+        let pk_override: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"x","secret":"k","api_base":"https://proxy.example.com/"}"#,
+        )
+        .unwrap();
+        let ctx = BridgeContext::new("rid", sample_model(), Arc::new(pk_override));
+        assert_eq!(resolve_base(&ctx).unwrap(), "https://proxy.example.com");
+    }
+
+    fn pk_with_base(api_base: &str) -> ProviderKey {
+        let cfg = format!(r#"{{"display_name":"x","secret":"k","api_base":"{api_base}"}}"#);
+        serde_json::from_str(&cfg).unwrap()
+    }
+
+    /// All four Anthropic api_base forms a real operator might paste must
+    /// collapse to the canonical bare host. The bridge appends
+    /// `/v1/messages` itself at request time.
+    #[test]
+    fn anthropic_api_base_tolerance_bare_host_v1_and_full_messages_path() {
+        let canonical = "https://api.anthropic.com";
+
+        for form in [
+            "https://api.anthropic.com",
+            "https://api.anthropic.com/",
+            "https://api.anthropic.com/v1",
+            "https://api.anthropic.com/v1/",
+            "https://api.anthropic.com/v1/messages",
+            "https://api.anthropic.com/v1/messages/",
+            "  https://api.anthropic.com  ",
+        ] {
+            let pk = pk_with_base(form);
+            let ctx = BridgeContext::new("rid", sample_model(), Arc::new(pk));
+            assert_eq!(
+                resolve_base(&ctx).unwrap(),
+                canonical,
+                "form {form:?} should normalize to {canonical}",
+            );
+        }
+    }
+
+    /// Same normalization applies to a custom proxy host — operator pastes
+    /// whichever form their proxy URL takes, all converge to the bare
+    /// host the bridge can append `/v1/messages` to.
+    #[test]
+    fn anthropic_api_base_tolerance_custom_proxy_host() {
+        let canonical = "https://proxy.example.com";
+
+        for form in [
+            "https://proxy.example.com",
+            "https://proxy.example.com/v1",
+            "https://proxy.example.com/v1/messages",
+        ] {
+            let pk = pk_with_base(form);
+            let ctx = BridgeContext::new("rid", sample_model(), Arc::new(pk));
+            assert_eq!(resolve_base(&ctx).unwrap(), canonical);
+        }
+    }
+
+    /// Family-bridge safety: when `AnthropicBridge` serves a non-anthropic
+    /// vendor with empty `api_base` it MUST refuse rather than fall back
+    /// to `ANTHROPIC_DEFAULT_BASE` — that fallback would silently route
+    /// the vendor's API key to `api.anthropic.com`. Mirror of the OpenAI
+    /// guard in `crates/aibp-provider-openai/src/bridge.rs`.
+    #[test]
+    fn family_bridge_refuses_non_anthropic_vendor_with_empty_api_base() {
+        for vendor in [
+            "bedrock-anthropic",
+            "vertex-anthropic",
+            "BedrockAnthropic",
+            " bedrock-anthropic ",
+        ] {
+            let pk: ProviderKey = serde_json::from_str(&format!(
+                r#"{{"display_name":"x","secret":"k","provider":"{vendor}","adapter":"anthropic"}}"#
+            ))
+            .unwrap();
+            let ctx = BridgeContext::new("rid", sample_model(), Arc::new(pk));
+            let err = resolve_base(&ctx).unwrap_err();
+            match err {
+                BridgeError::InvalidUpstreamConfig(msg) => {
+                    assert!(
+                        msg.contains("base URL") && msg.contains(vendor.trim()),
+                        "vendor {vendor:?}: error must name vendor + base URL; got: {msg}",
+                    );
+                    // Sensitive-info-leakage guard: internal product
+                    // taxonomy must not leak into the customer-visible
+                    // 500 body. Those identifiers go to tracing only.
+                    for forbidden in ["cp-api", "adapter_map", "provider_metadata"] {
+                        assert!(
+                            !msg.contains(forbidden),
+                            "vendor {vendor:?}: error body must not leak \
+                             internal-product taxonomy {forbidden:?}; got: {msg}",
+                        );
+                    }
+                }
+                other => {
+                    panic!("vendor {vendor:?}: expected InvalidUpstreamConfig, got {other:?}")
+                }
+            }
+        }
+    }
+
+    /// Pure-anthropic PK without `api_base` falls back to
+    /// `ANTHROPIC_DEFAULT_BASE` — the historical legacy behavior. The
+    /// safety check above only fires for non-anthropic vendors.
+    #[test]
+    fn family_bridge_allows_anthropic_vendor_with_empty_api_base() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"a","secret":"sk-a","provider":"anthropic","adapter":"anthropic"}"#,
+        )
+        .unwrap();
+        let ctx = BridgeContext::new("rid", sample_model(), Arc::new(pk));
+        assert_eq!(resolve_base(&ctx).unwrap(), ANTHROPIC_DEFAULT_BASE);
+    }
+
+    /// Pre-Phase-A PK carries an empty `provider` string. The safety
+    /// check must NOT fire here — those rows route via the compat
+    /// shim in `crates/aibp-proxy/src/dispatch.rs::resolve_bridge`
+    /// to the specialized "anthropic" bridge. The bridge itself must
+    /// tolerate the legacy shape so the compat path doesn't 500.
+    #[test]
+    fn family_bridge_allows_legacy_empty_provider_with_empty_api_base() {
+        let pk: ProviderKey = serde_json::from_str(r#"{"display_name":"x","secret":"k"}"#).unwrap();
+        let ctx = BridgeContext::new("rid", sample_model(), Arc::new(pk));
+        assert_eq!(resolve_base(&ctx).unwrap(), ANTHROPIC_DEFAULT_BASE);
+    }
+}
