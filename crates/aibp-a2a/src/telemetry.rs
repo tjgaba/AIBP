@@ -286,3 +286,656 @@ impl A2aCallFacts {
 }
 
 /// The text a caller sent an agent: every text part of the request's message,
+/// newline-joined.
+///
+/// A `Part` carries its text under `text` in both wire versions (0.3 tags the
+/// part with `kind`, 1.0 uses a protobuf `oneof` whose set field has the same
+/// name), so one reader serves both. File and data parts contribute nothing —
+/// their bytes are not language, and a base64 blob would wreck both the token
+/// estimate and any captured content it lands in.
+///
+/// `push` bounds the buffer; a request body has no size limit by default, and
+/// the result is retained for the lifetime of a streamed call.
+pub fn request_text(request: &Value, push: impl Fn(&mut String, &str)) -> String {
+    let mut buf = String::new();
+    if let Some(message) = request.pointer("/params/message") {
+        collect_part_text(message, &mut buf, &push);
+    }
+    buf
+}
+
+/// The text an agent produced on one call, kept as two segments because the
+/// protocol updates them by two different rules.
+///
+/// Artifacts are the answer, delivered in chunks that may continue one
+/// another. Statements — a Message, or the message an agent attaches to a
+/// status update — are what it says ABOUT the task: "still working", "report
+/// generated". Keeping them apart is not tidiness. A single buffer forces one
+/// rule on both, and either choice is wrong: appending multiplies an answer
+/// that the agent resends as the task progresses, while replacing lets a
+/// one-line progress note wipe a report that took a thousand chunks to build.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ResultText {
+    /// The artifact currently being streamed. `append` is scoped to one
+    /// artifact id by the specification ("appended to a previously sent
+    /// artifact with the same ID"), so a chunk for a DIFFERENT artifact opens
+    /// a new segment rather than discarding what came before.
+    artifact_id: String,
+    /// The answer so far.
+    artifacts: String,
+    /// The agent's latest word about the task. Only ever the latest: a
+    /// progress note supersedes the one before it and restates nothing.
+    statement: String,
+}
+
+impl ResultText {
+    /// Read one response envelope — or one streamed event — for the words it
+    /// carries.
+    ///
+    /// `push` bounds each segment; an A2A task may stream for hours, and past
+    /// the bound the text becomes a prefix rather than the buffer growing
+    /// without limit.
+    pub fn observe(&mut self, response: &Value, push: impl Fn(&mut String, &str)) {
+        let Some(result) = response.get("result") else {
+            return;
+        };
+        let payload = unwrap_payload(result);
+
+        // An artifact update: one chunk of the answer, appended or standalone
+        // per the event's own flag, scoped to the artifact it names.
+        if let Some(artifact) = payload.get("artifact") {
+            let mut fresh = String::new();
+            collect_part_text(artifact, &mut fresh, &push);
+            if fresh.is_empty() {
+                return;
+            }
+            let id = str_field(artifact, "artifactId").unwrap_or_default();
+            if id == self.artifact_id {
+                // The same artifact again. Without `append` it is a
+                // replacement of itself, not a continuation.
+                if payload.get("append").and_then(Value::as_bool) != Some(true) {
+                    self.artifacts.clear();
+                }
+            } else {
+                id.clone_into(&mut self.artifact_id);
+                if !self.artifacts.is_empty() {
+                    push(&mut self.artifacts, "\n");
+                }
+            }
+            push(&mut self.artifacts, &fresh);
+            return;
+        }
+
+        // A Task snapshot carries the complete artifact set, so it replaces
+        // that segment outright — it restates the chunks rather than adding
+        // to them.
+        if let Some(artifacts) = payload.get("artifacts").and_then(Value::as_array) {
+            let mut fresh = String::new();
+            for artifact in artifacts {
+                collect_part_text(artifact, &mut fresh, &push);
+            }
+            if !fresh.is_empty() {
+                self.artifacts.clear();
+                self.artifact_id.clear();
+                push(&mut self.artifacts, &fresh);
+            }
+        }
+
+        // ...and whatever the agent says about the task replaces only the
+        // previous such statement.
+        let mut fresh = String::new();
+        collect_part_text(payload, &mut fresh, &push);
+        if let Some(message) = payload.pointer("/status/message") {
+            collect_part_text(message, &mut fresh, &push);
+        }
+        if !fresh.is_empty() {
+            self.statement.clear();
+            push(&mut self.statement, &fresh);
+        }
+    }
+
+    /// Everything the agent produced, for counting or capture. Empty when it
+    /// produced nothing.
+    pub fn joined(&self) -> String {
+        match (self.artifacts.is_empty(), self.statement.is_empty()) {
+            (true, _) => self.statement.clone(),
+            (_, true) => self.artifacts.clone(),
+            _ => format!("{}\n{}", self.artifacts, self.statement),
+        }
+    }
+}
+
+/// Append every text part of a parts-bearing object (a message or an
+/// artifact), through the caller's bounding `push`.
+fn collect_part_text(owner: &Value, buf: &mut String, push: &impl Fn(&mut String, &str)) {
+    let Some(parts) = owner.get("parts").and_then(Value::as_array) else {
+        return;
+    };
+    for part in parts {
+        if let Some(text) = str_field(part, "text") {
+            if !buf.is_empty() {
+                push(buf, "\n");
+            }
+            push(buf, text);
+        }
+    }
+}
+
+/// The 1.0 payload `oneof` field names, in `SendMessageResponse` /
+/// `StreamResponse` order.
+const V1_PAYLOAD_KEYS: [&str; 4] = ["task", "message", "statusUpdate", "artifactUpdate"];
+
+/// Reach the Task / Message / update event a `result` carries.
+///
+/// 0.3 puts the object directly at `result`, tagged with `kind`. 1.0's
+/// `SendMessage` and streaming responses instead wrap it in a `oneof payload`,
+/// which protobuf JSON renders as the set field's own name — so the same task
+/// arrives as `{"task": {…}}` there. Reading only the 0.3 shape found nothing
+/// at all on 1.0, which is the DEFAULT version for a registered agent.
+///
+/// A `kind` settles it as 0.3 outright; no 1.0 payload has one. Anything else
+/// is returned untouched, which is also right for the 1.0 operations that
+/// answer with a bare `Task` (`GetTask`, `CancelTask` define no wrapper).
+fn unwrap_payload(result: &Value) -> &Value {
+    if result.get("kind").is_some() {
+        return result;
+    }
+    V1_PAYLOAD_KEYS
+        .iter()
+        .find_map(|key| result.get(*key).filter(|value| value.is_object()))
+        .unwrap_or(result)
+}
+
+/// A non-empty string field, or `None` — an absent field and an empty one are
+/// the same "nothing was said" to a caller accumulating facts, and an empty
+/// string must never overwrite an id read earlier in the call.
+fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn both_wire_vocabularies_map_to_one_operation() {
+        // The whole point: a gateway fronting a 0.3 agent and a 1.0 agent must
+        // aggregate their identical operations as one, not as two.
+        for (v03, v10) in [
+            ("message/send", "SendMessage"),
+            ("message/stream", "SendStreamingMessage"),
+            ("tasks/get", "GetTask"),
+            ("tasks/cancel", "CancelTask"),
+            ("tasks/resubscribe", "SubscribeToTask"),
+            (
+                "tasks/pushNotificationConfig/set",
+                "CreateTaskPushNotificationConfig",
+            ),
+            (
+                "tasks/pushNotificationConfig/get",
+                "GetTaskPushNotificationConfig",
+            ),
+            (
+                "tasks/pushNotificationConfig/list",
+                "ListTaskPushNotificationConfigs",
+            ),
+            (
+                "tasks/pushNotificationConfig/delete",
+                "DeleteTaskPushNotificationConfig",
+            ),
+            ("agent/getAuthenticatedExtendedCard", "GetExtendedAgentCard"),
+        ] {
+            assert_eq!(canonical_operation(v03), v03, "0.3 name is the canonical");
+            assert_eq!(
+                canonical_operation(v10),
+                v03,
+                "{v10} must canonicalise to {v03}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_1_0_only_operation_has_no_0_3_spelling_to_accept() {
+        // `ListTasks` was added in 1.0, so `tasks/list` is a name this
+        // gateway's own vocabulary uses — not a method any version defines.
+        // Accepting it on the wire would invent a 0.3 method.
+        assert_eq!(canonical_operation("ListTasks"), "tasks/list");
+        assert_eq!(canonical_operation("tasks/list"), UNKNOWN_OPERATION);
+    }
+
+    #[test]
+    fn an_unrecognised_method_is_bounded() {
+        // A caller picks the method, so this is the cardinality gate.
+        for method in ["", "message/sendx", "../../etc/passwd", "SendMessage "] {
+            assert_eq!(canonical_operation(method), UNKNOWN_OPERATION);
+        }
+    }
+
+    #[test]
+    fn streaming_is_decided_on_the_canonical_operation() {
+        for method in [
+            "message/stream",
+            "SendStreamingMessage",
+            "tasks/resubscribe",
+            "SubscribeToTask",
+        ] {
+            assert!(is_streaming_operation(canonical_operation(method)));
+        }
+        for method in ["message/send", "SendMessage", "tasks/get", "GetTask", ""] {
+            assert!(!is_streaming_operation(canonical_operation(method)));
+        }
+    }
+
+    #[test]
+    fn task_states_normalise_across_versions() {
+        for (v10, v03) in [
+            ("TASK_STATE_SUBMITTED", "submitted"),
+            ("TASK_STATE_WORKING", "working"),
+            ("TASK_STATE_INPUT_REQUIRED", "input-required"),
+            ("TASK_STATE_COMPLETED", "completed"),
+            ("TASK_STATE_CANCELED", "canceled"),
+            ("TASK_STATE_FAILED", "failed"),
+            ("TASK_STATE_REJECTED", "rejected"),
+            ("TASK_STATE_AUTH_REQUIRED", "auth-required"),
+        ] {
+            assert_eq!(normalize_task_state(v10), v03);
+            assert_eq!(normalize_task_state(v03), v03);
+        }
+        // Unspecified and anything an upstream invents are bounded, so a
+        // task-state metric cannot be blown up from the far side.
+        for state in ["TASK_STATE_UNSPECIFIED", "", "wat", "unknown"] {
+            assert_eq!(normalize_task_state(state), UNKNOWN_TASK_STATE);
+        }
+    }
+
+    #[test]
+    fn a_send_that_continues_a_task_is_read_from_the_request() {
+        // Recorded before the upstream is contacted, so a call that fails
+        // outright still says which task the caller was asking about.
+        let mut facts = A2aCallFacts::default();
+        facts.observe_request(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "message/send",
+            "params": {"message": {"taskId": "t-1", "contextId": "c-1", "role": "user"}}
+        }));
+        assert_eq!(facts.task_id, "t-1");
+        assert_eq!(facts.context_id, "c-1");
+        assert_eq!(facts.task_state, "");
+    }
+
+    #[test]
+    fn task_operations_name_their_subject_in_either_version() {
+        // `GetTaskRequest` / `CancelTaskRequest` / `SubscribeToTaskRequest`
+        // all carry the task as `id` in both wire versions.
+        for method in ["tasks/get", "GetTask", "tasks/cancel", "tasks/resubscribe"] {
+            let mut facts = A2aCallFacts::default();
+            facts.observe_request(&json!({"method": method, "params": {"id": "t-7"}}));
+            assert_eq!(facts.task_id, "t-7", "{method} names its task");
+        }
+
+        // The push-notification operations name the parent task instead — and
+        // in 1.0 they carry the CONFIG's id in `params.id` right next to it.
+        // Reading `id` last would file the call under a task that does not
+        // exist, so an explicit `taskId` has to win.
+        let mut v10_cfg = A2aCallFacts::default();
+        v10_cfg.observe_request(&json!({
+            "method": "GetTaskPushNotificationConfig",
+            "params": {"taskId": "t-8", "id": "cfg-9"}
+        }));
+        assert_eq!(v10_cfg.task_id, "t-8");
+
+        // 0.3 spells the same request with the TASK in `id`, so the fallback
+        // still has to fire when no `taskId` is present.
+        let mut v03_cfg = A2aCallFacts::default();
+        v03_cfg.observe_request(&json!({
+            "method": "tasks/pushNotificationConfig/get",
+            "params": {"id": "t-8", "pushNotificationConfigId": "cfg-9"}
+        }));
+        assert_eq!(v03_cfg.task_id, "t-8");
+    }
+
+    #[test]
+    fn a_task_result_yields_the_task_and_its_state() {
+        let mut facts = A2aCallFacts::default();
+        facts.observe_result(&json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": {
+                "kind": "task", "id": "t-2", "contextId": "c-2",
+                "status": {"state": "working"}
+            }
+        }));
+        assert_eq!(facts.task_id, "t-2");
+        assert_eq!(facts.context_id, "c-2");
+        assert_eq!(facts.task_state, "working");
+    }
+
+    #[test]
+    fn a_message_result_is_not_mistaken_for_a_task() {
+        // An agent may answer `message/send` with a bare Message rather than a
+        // Task. It carries a context but no task and no state, and none of
+        // those may be invented for it.
+        let mut facts = A2aCallFacts::default();
+        facts.observe_result(&json!({
+            "result": {"kind": "message", "messageId": "m-1", "role": "agent", "contextId": "c-3"}
+        }));
+        assert_eq!(facts.task_id, "");
+        assert_eq!(facts.context_id, "c-3");
+        assert_eq!(facts.task_state, "");
+    }
+
+    #[test]
+    fn a_1_0_result_is_read_through_its_payload_wrapper() {
+        // 1.0 — the DEFAULT version for a registered agent — wraps the object
+        // in the response's `oneof payload`, which protobuf JSON renders as
+        // the set field's name. Reading only 0.3's flat shape found nothing at
+        // all here, so every field this module exists to record came back
+        // empty on the default version.
+        let mut send = A2aCallFacts::default();
+        send.observe_result(&json!({
+            "jsonrpc": "2.0", "id": 1,
+            "result": {"task": {
+                "id": "t-10", "contextId": "c-10",
+                "status": {"state": "TASK_STATE_COMPLETED"}
+            }}
+        }));
+        assert_eq!(send.task_id, "t-10");
+        assert_eq!(send.context_id, "c-10");
+        assert_eq!(send.task_state, "completed");
+
+        // The streaming wrapper has two more variants.
+        let mut status = A2aCallFacts::default();
+        status.observe_result(&json!({
+            "result": {"statusUpdate": {
+                "taskId": "t-11", "contextId": "c-11",
+                "status": {"state": "TASK_STATE_WORKING"}
+            }}
+        }));
+        assert_eq!(status.task_id, "t-11");
+        assert_eq!(status.task_state, "working");
+
+        let mut artifact = A2aCallFacts::default();
+        artifact.observe_result(&json!({
+            "result": {"artifactUpdate": {"taskId": "t-12", "contextId": "c-12"}}
+        }));
+        assert_eq!(artifact.task_id, "t-12");
+        assert_eq!(artifact.context_id, "c-12");
+
+        // A 1.0 Message payload still yields its context and no task.
+        let mut message = A2aCallFacts::default();
+        message.observe_result(&json!({
+            "result": {"message": {"messageId": "m-2", "contextId": "c-13", "role": "agent"}}
+        }));
+        assert_eq!(message.task_id, "");
+        assert_eq!(message.context_id, "c-13");
+    }
+
+    #[test]
+    fn a_1_0_bare_task_result_is_read_without_a_wrapper() {
+        // `GetTask` and `CancelTask` define no response wrapper — they answer
+        // with the Task itself, so the unwrapping must not require one.
+        let mut facts = A2aCallFacts::default();
+        facts.observe_result(&json!({
+            "result": {"id": "t-14", "contextId": "c-14", "status": {"state": "TASK_STATE_CANCELED"}}
+        }));
+        assert_eq!(facts.task_id, "t-14");
+        assert_eq!(facts.context_id, "c-14");
+        assert_eq!(facts.task_state, "canceled");
+    }
+
+    #[test]
+    fn a_stream_records_the_last_state_the_caller_saw() {
+        // Streamed status updates carry `taskId`, not `id`, and the state
+        // advances event by event. The recorded state is the last one the
+        // upstream reported — including when the caller walks away mid-task,
+        // where inventing a terminal state would be a lie.
+        let mut facts = A2aCallFacts::default();
+        for state in ["submitted", "working", "input-required"] {
+            facts.observe_result(&json!({
+                "result": {
+                    "kind": "status-update", "taskId": "t-4", "contextId": "c-4",
+                    "status": {"state": state}, "final": false
+                }
+            }));
+        }
+        assert_eq!(facts.task_id, "t-4");
+        assert_eq!(facts.context_id, "c-4");
+        assert_eq!(facts.task_state, "input-required");
+    }
+
+    #[test]
+    fn an_error_envelope_leaves_the_request_facts_standing() {
+        // A JSON-RPC error carries no `result`; the task the caller named in
+        // the request must survive, so a failed `tasks/get` is still
+        // attributable to its task.
+        let mut facts = A2aCallFacts::default();
+        facts.observe_request(&json!({"method": "tasks/get", "params": {"id": "t-5"}}));
+        facts.observe_result(&json!({
+            "jsonrpc": "2.0", "id": 1,
+            "error": {"code": -32001, "message": "task not found"}
+        }));
+        assert_eq!(facts.task_id, "t-5");
+        assert_eq!(facts.task_state, "");
+    }
+
+    /// The bounded push the proxy passes in; unbounded here so what is under
+    /// test is the append/replace rule, not the cap.
+    fn push(buf: &mut String, s: &str) {
+        buf.push_str(s);
+    }
+
+    fn observed(events: &[Value]) -> String {
+        let mut text = ResultText::default();
+        for event in events {
+            text.observe(event, push);
+        }
+        text.joined()
+    }
+
+    fn artifact_chunk(id: &str, text: &str, append: Option<bool>) -> Value {
+        let mut event = json!({"result": {"kind": "artifact-update", "taskId": "t",
+            "artifact": {"artifactId": id, "parts": [{"text": text}]}}});
+        if let Some(append) = append {
+            event["result"]["append"] = json!(append);
+        }
+        event
+    }
+
+    fn status(state: &str, note: Option<&str>) -> Value {
+        let mut st = json!({"state": state});
+        if let Some(note) = note {
+            st["message"] = json!({"role": "agent", "parts": [{"text": note}]});
+        }
+        json!({"result": {"kind": "status-update", "taskId": "t", "status": st}})
+    }
+
+    #[test]
+    fn text_is_read_from_parts_in_both_versions() {
+        // 0.3 tags each part with `kind`, 1.0 sets a protobuf oneof — both
+        // put the words under `text`, and neither file nor data parts carry
+        // language worth counting.
+        let v03 = request_text(
+            &json!({"params": {"message": {"role": "user", "parts": [
+                {"kind": "text", "text": "invoice 42"},
+                {"kind": "file", "file": {"bytes": "AAAA", "mimeType": "application/pdf"}},
+                {"kind": "text", "text": "please summarise"}
+            ]}}}),
+            push,
+        );
+        assert_eq!(v03, "invoice 42\nplease summarise");
+
+        let v10 = request_text(
+            &json!({"params": {"message": {"role": "user", "parts": [
+                {"text": "invoice 42"},
+                {"raw": "AAAA", "mediaType": "application/pdf"},
+                {"text": "please summarise"}
+            ]}}}),
+            push,
+        );
+        assert_eq!(v10, "invoice 42\nplease summarise");
+
+        assert_eq!(request_text(&json!({"params": {"id": "t-1"}}), push), "");
+        assert_eq!(
+            request_text(
+                &json!({"params": {"message": {"parts": [{"data": {"a": 1}}]}}}),
+                push
+            ),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_progress_note_between_chunks_does_not_erase_the_answer() {
+        // The reference pattern: artifact chunks with `update_status(working,
+        // message=…)` interleaved, finished by `complete(message=…)`. A single
+        // buffer replaced by every statement keeps only the closing note and
+        // loses the whole report.
+        let text = observed(&[
+            artifact_chunk("report", "the first half", None),
+            status("working", Some("still working")),
+            artifact_chunk("report", " and the second", Some(true)),
+            status("completed", Some("Report generated.")),
+        ]);
+        assert!(
+            text.contains("the first half and the second"),
+            "the answer survives the notes around it: {text}"
+        );
+        assert!(text.contains("Report generated."));
+        assert!(
+            !text.contains("still working"),
+            "only the LAST statement is kept: {text}"
+        );
+    }
+
+    #[test]
+    fn append_is_scoped_to_one_artifact() {
+        // "appended to a previously sent artifact with the same ID" — a chunk
+        // for a different artifact opens a new segment instead of discarding
+        // the one before it.
+        let text = observed(&[
+            artifact_chunk("summary", "the summary", None),
+            artifact_chunk("table", "the table", None),
+        ]);
+        assert!(text.contains("the summary"), "{text}");
+        assert!(text.contains("the table"), "{text}");
+    }
+
+    #[test]
+    fn a_resent_artifact_replaces_itself() {
+        // Without `append` a chunk for the same artifact is a replacement, so
+        // an agent that resends its answer is not counted twice.
+        let text = observed(&[
+            artifact_chunk("report", "the answer", None),
+            artifact_chunk("report", "the answer", None),
+        ]);
+        assert_eq!(text, "the answer");
+    }
+
+    #[test]
+    fn an_appending_chunk_continues_the_previous_one() {
+        let text = observed(&[
+            artifact_chunk("r", "Hello", Some(false)),
+            artifact_chunk("r", ", world", Some(true)),
+            artifact_chunk("r", "!", Some(true)),
+        ]);
+        assert_eq!(text, "Hello, world!");
+    }
+
+    #[test]
+    fn a_task_snapshot_restates_its_artifacts_rather_than_adding_to_them() {
+        // A terminal Task carries the complete set the chunks already
+        // delivered; adding it would report the answer twice.
+        let text = observed(&[
+            artifact_chunk("r", "the answer", None),
+            json!({"result": {"kind": "task", "id": "t", "status": {"state": "completed"},
+                   "artifacts": [{"artifactId": "r", "parts": [{"text": "the answer"}]}]}}),
+        ]);
+        assert_eq!(text, "the answer");
+    }
+
+    #[test]
+    fn a_1_0_wrapped_result_yields_its_text_too() {
+        // The payload wrapper has to be seen through here as well, or the
+        // default wire version contributes no text at all.
+        let mut message = ResultText::default();
+        message.observe(
+            &json!({"result": {"message": {"role": "agent", "parts": [{"text": "done"}]}}}),
+            push,
+        );
+        assert_eq!(message.joined(), "done");
+
+        let mut streamed = ResultText::default();
+        streamed.observe(
+            &json!({"result": {"statusUpdate": {"taskId": "t", "status": {
+                "state": "TASK_STATE_COMPLETED",
+                "message": {"parts": [{"text": "finished"}]}
+            }}}}),
+            push,
+        );
+        assert_eq!(streamed.joined(), "finished");
+
+        let mut artifact = ResultText::default();
+        artifact.observe(
+            &json!({"result": {"artifactUpdate": {"taskId": "t",
+                   "artifact": {"artifactId": "r", "parts": [{"text": "chunk"}]}}}}),
+            push,
+        );
+        assert_eq!(artifact.joined(), "chunk");
+    }
+
+    #[test]
+    fn an_event_with_no_text_leaves_what_came_before() {
+        // A bare progress ping must not wipe the answer already collected.
+        let text = observed(&[
+            artifact_chunk("r", "answer", None),
+            status("working", None),
+            json!({"error": {"code": -1, "message": "x"}}),
+        ]);
+        assert_eq!(text, "answer");
+    }
+
+    #[test]
+    fn the_terminal_event_is_recognised_in_both_versions() {
+        // The moment a caller stops reading. 0.3 marks it with `final`; 1.0's
+        // status-update has no such field, so only the task's own state says
+        // so — and both spellings of that state have to work.
+        for terminal in [
+            json!({"result": {"kind": "status-update", "taskId": "t", "final": true,
+                              "status": {"state": "input-required"}}}),
+            json!({"result": {"kind": "task", "id": "t", "status": {"state": "completed"}}}),
+            json!({"result": {"statusUpdate": {"taskId": "t",
+                              "status": {"state": "TASK_STATE_FAILED"}}}}),
+            json!({"result": {"task": {"id": "t", "status": {"state": "TASK_STATE_CANCELED"}}}}),
+        ] {
+            assert!(is_stream_end(&terminal), "{terminal} ends the stream");
+        }
+        // A task still running does not, nor does an event with no state at
+        // all (an artifact chunk), nor an error envelope.
+        for ongoing in [
+            json!({"result": {"kind": "status-update", "taskId": "t", "final": false,
+                              "status": {"state": "working"}}}),
+            json!({"result": {"statusUpdate": {"taskId": "t",
+                              "status": {"state": "TASK_STATE_SUBMITTED"}}}}),
+            json!({"result": {"artifactUpdate": {"taskId": "t"}}}),
+            json!({"error": {"code": -32000, "message": "boom"}}),
+        ] {
+            assert!(
+                !is_stream_end(&ongoing),
+                "{ongoing} does not end the stream"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_id_never_erases_one_already_seen() {
+        let mut facts = A2aCallFacts::default();
+        facts.observe_request(&json!({"method": "message/send", "params": {
+            "message": {"taskId": "t-6", "contextId": "c-6"}
+        }}));
+        facts.observe_result(&json!({"result": {"taskId": "", "contextId": null}}));
+        assert_eq!(facts.task_id, "t-6");
+        assert_eq!(facts.context_id, "c-6");
+    }
+}
