@@ -93,3 +93,195 @@ async function startJobsUpstream(): Promise<JobsUpstream> {
           }),
         );
       }
+      if (req.method === "GET" && path === "/v1/files/file-e2e-in/content") {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/octet-stream");
+        return res.end(STORED);
+      }
+      if (req.method === "POST" && path === "/v1/batches") {
+        batches.push(raw);
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        return res.end(
+          JSON.stringify({
+            id: "batch-e2e",
+            object: "batch",
+            status: "validating",
+          }),
+        );
+      }
+      res.statusCode = 404;
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    uploads,
+    batches,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+/** Hand-built multipart so the `file` part's bytes survive verbatim.
+ *  `purpose` is omitted entirely when null. */
+function multipartUpload(
+  boundary: string,
+  model: string,
+  purpose: string | null,
+  file: Buffer,
+  filename: string,
+): Buffer {
+  const purposePart =
+    purpose === null
+      ? ""
+      : `--${boundary}\r\ncontent-disposition: form-data; name="purpose"\r\n\r\n${purpose}\r\n`;
+  return Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\ncontent-disposition: form-data; name="model"\r\n\r\n${model}\r\n` +
+        purposePart +
+        `--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="${filename}"\r\n` +
+        `content-type: application/jsonl\r\n\r\n`,
+      "utf8",
+    ),
+    file,
+    Buffer.from(`\r\n--${boundary}--\r\n`, "utf8"),
+  ]);
+}
+
+const MODEL = "files-guardrail-scope";
+
+let app: SpawnedApp | undefined;
+let upstream: JobsUpstream | undefined;
+let etcdReachable = false;
+
+const upload = (
+  purpose: string | null,
+  file: Buffer = BLOB,
+  filename = "input.jsonl",
+) =>
+  fetch(`${app!.proxyUrl}/v1/files`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${KEY}`,
+      "content-type": "multipart/form-data; boundary=XFILESSCOPEX",
+    },
+    body: multipartUpload("XFILESSCOPEX", MODEL, purpose, file, filename),
+  });
+
+describe("files: the surface is not guardrail-screened", () => {
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startJobsUpstream();
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    const pk = await seed.createProviderKey({
+      display_name: `${MODEL}-pk`,
+      secret: "sk-upstream-files",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: MODEL,
+      provider: "openai",
+      model_name: "gpt-4o",
+      provider_key_id: pk.id,
+    });
+    await seed.createGuardrail(guardrail);
+    // Written LAST: the key authenticating implies every row above it
+    // landed (etcd applies in revision order).
+    await seed.createApiKey({ key_hash: sha256(KEY), allowed_models: ["*"] });
+
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${KEY}` },
+      });
+      if (res.status !== 200) {
+        await res.text();
+        return false;
+      }
+      const body = (await res.json()) as { data?: Array<{ id?: string }> };
+      return (body.data ?? []).some((m) => m.id === MODEL);
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  // Every class of declared `purpose`: contractually JSONL, legitimately
+  // binary, and none at all.
+  for (const purpose of ["batch", "assistants", null]) {
+    test(`an upload with purpose=${purpose ?? "(none)"} is forwarded`, async (ctx) => {
+      if (!etcdReachable) {
+        ctx.skip();
+        return;
+      }
+      const before = upstream!.uploads.length;
+      const res = await upload(purpose);
+      expect(res.status).toBe(200);
+      await res.json();
+      expect(upstream!.uploads).toHaveLength(before + 1);
+      expect(upstream!.uploads[before].includes(BLOB)).toBe(true);
+    });
+  }
+
+  test("the upload response is relayed even when it matches", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    // The upstream echoes the filename, so the response body carries the
+    // blocked term on the way back.
+    const res = await upload("batch", BLOB, `${BLOCKED_TERM}.jsonl`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { filename?: string };
+    expect(body.filename).toBe(`${BLOCKED_TERM}.jsonl`);
+  });
+
+  test("a download relays the stored bytes verbatim", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    const uploaded = (await (await upload("batch")).json()) as { id: string };
+    const res = await fetch(
+      `${app!.proxyUrl}/v1/files/${encodeURIComponent(uploaded.id)}/content`,
+      { headers: { authorization: `Bearer ${KEY}` } },
+    );
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer()).equals(STORED)).toBe(true);
+  });
+
+  // The scope boundary: `/v1/batches` carries a serialised JSON request
+  // body, not a caller's blob, and the input chain still runs over it.
+  test("a batch create is still screened", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    const uploaded = (await (await upload("batch")).json()) as { id: string };
+    const before = upstream!.batches.length;
+    const res = await fetch(`${app!.proxyUrl}/v1/batches`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${KEY}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        input_file_id: uploaded.id,
+        endpoint: "/v1/chat/completions",
+        completion_window: "24h",
+        metadata: { note: BLOCKED_TERM },
+      }),
+    });
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error?: { type?: string } };
+    expect(body.error?.type).toBe("content_filter");
+    expect(upstream!.batches).toHaveLength(before);
+  });
+});

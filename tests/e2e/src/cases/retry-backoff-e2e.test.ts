@@ -46,3 +46,145 @@ describe("retry backoff e2e: same-target retries wait before re-hitting upstream
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    // Every request to this upstream returns a retryable 503.
+    upstream = await startOpenAiUpstream({
+      status: 503,
+      errorBody: { error: { message: "always down", type: "server_error" } },
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "retry-backoff-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "retry-backoff-target",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    // Single-target router with retries=2: the same target is attempted
+    // three times, so the two inter-retry backoffs are the only delay.
+    await seed.createModel({
+      display_name: "retry-backoff-router",
+      routing: {
+        strategy: "failover",
+        targets: [{ model: "retry-backoff-target" }],
+        retries: 2,
+      },
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["retry-backoff-router"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("retries=2 against an always-503 upstream waits for the backoff floor", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Wait until the router is active: a probe actually reaches the upstream
+    // (status-agnostic — before the router/model/key propagate, the probe
+    // 404s at the gateway and never hits the upstream).
+    await waitConfigPropagation(async () => {
+      const before = upstream!.receivedRequests.length;
+      try {
+        await client.chat.completions.create({
+          model: "retry-backoff-router",
+          messages: [{ role: "user", content: "probe" }],
+        });
+      } catch {
+        // expected: upstream is always 503.
+      }
+      return upstream!.receivedRequests.length > before;
+    });
+
+    const hitsBefore = upstream.receivedRequests.length;
+    const start = Date.now();
+    let caught: unknown;
+    try {
+      await client.chat.completions.create({
+        model: "retry-backoff-router",
+        messages: [{ role: "user", content: "drive the retries" }],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    const elapsed = Date.now() - start;
+
+    // The request exhausts its retries and fails.
+    expect(caught).toBeInstanceOf(APIError);
+    // Three attempts to the single target (initial + 2 retries).
+    expect(upstream.receivedRequests.length - hitsBefore).toBe(3);
+    // ...and the two inter-retry backoffs make it take at least the floor.
+    expect(elapsed).toBeGreaterThanOrEqual(MIN_EXPECTED_MS);
+  });
+
+  // AIBP-Cloud#1119: the streaming dispatch loop walked the target list
+  // once and never read `routing.retries`, so a retryable failure went
+  // straight to fail-over — and with a single target (this router) the
+  // request just failed. Same router, same upstream, `stream: true`: the
+  // attempt count and the backoff floor must match the non-streaming case.
+  test("retries=2 applies to streaming requests too", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    await waitConfigPropagation(async () => {
+      const before = upstream!.receivedRequests.length;
+      try {
+        await client.chat.completions.create({
+          model: "retry-backoff-router",
+          messages: [{ role: "user", content: "probe" }],
+        });
+      } catch {
+        // expected: upstream is always 503.
+      }
+      return upstream!.receivedRequests.length > before;
+    });
+
+    const hitsBefore = upstream.receivedRequests.length;
+    const start = Date.now();
+    let caught: unknown;
+    try {
+      const stream = await client.chat.completions.create({
+        model: "retry-backoff-router",
+        messages: [{ role: "user", content: "drive the streaming retries" }],
+        stream: true,
+      });
+      for await (const _chunk of stream) {
+        // Drain; the upstream never gets far enough to emit one.
+      }
+    } catch (e) {
+      caught = e;
+    }
+    const elapsed = Date.now() - start;
+
+    expect(caught).toBeInstanceOf(APIError);
+    // Pre-fix this was 1: streaming attempted the single target once.
+    expect(upstream.receivedRequests.length - hitsBefore).toBe(3);
+    expect(elapsed).toBeGreaterThanOrEqual(MIN_EXPECTED_MS);
+  });
+});
