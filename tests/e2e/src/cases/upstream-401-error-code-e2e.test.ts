@@ -55,3 +55,90 @@ describe("upstream 401 error.code preserved across Content-Type (#543)", () => {
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    // Upstream returns the canonical OpenAI 401 JSON body but labels it
+    // `text/plain` — the exact shape #543 was surfaced on.
+    upstream = await startOpenAiUpstream({
+      status: 401,
+      errorBody: OPENAI_401_BODY,
+      errorContentType: "text/plain",
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "err401-pk",
+      secret: "sk-mock-bad",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "err401-gpt",
+      provider: "openai",
+      model_name: "gpt-4o",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["err401-gpt"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("401 with non-JSON content-type still surfaces error.code (#543)", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    // Propagation probe via /v1/models: a bare "chat returns 401" gate
+    // would also match the gateway's own unknown-key 401 while the caller
+    // key is still propagating — which carries no upstream error.code and
+    // is exactly what this case must NOT confuse with the upstream's 401.
+    await waitConfigPropagation(async () => {
+      try {
+        const models = await fetch(`${app!.proxyUrl}/v1/models`, {
+          headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+        });
+        if (models.status !== 200) return false;
+        const ids =
+          ((await models.json()) as { data?: Array<{ id?: string }> }).data?.map(
+            (m) => m.id,
+          ) ?? [];
+        return ids.includes("err401-gpt");
+      } catch {
+        return false;
+      }
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      },
+      body: JSON.stringify({
+        model: "err401-gpt",
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+
+    // DP forwards the upstream 401 status.
+    expect(res.status).toBe(401);
+
+    const body = (await res.json()) as {
+      error?: { message?: string; type?: string; code?: string };
+    };
+    expect(body.error, JSON.stringify(body)).toBeDefined();
+    // The fix: `code` is preserved (pre-#543 it was empty/absent).
+    expect(body.error!.code).toBe("invalid_api_key");
+    // `message` is the clean upstream message, NOT the raw
+    // JSON-stringified body.
+    expect(body.error!.message).toContain("Incorrect API key provided");
+    expect(body.error!.message).not.toContain('"error"');
+  });
+});
