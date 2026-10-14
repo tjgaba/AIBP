@@ -92,3 +92,168 @@ describe("guardrail phase applicability e2e: samples only on attached hooks", ()
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
+
+    moderation = await startModerationMock();
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "chatcmpl-phase",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "deepseek-chat",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "a clean reply" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+      },
+    });
+    // The mock answers in one shape per instance, so streaming requests get
+    // their own upstream and model.
+    streamUpstream = await startOpenAiUpstream({
+      streamEvents: [
+        chunk({ role: "assistant" }),
+        chunk({ content: "a clean reply" }),
+        chunk({}, { finish_reason: "stop" }),
+        "[DONE]",
+      ],
+    });
+
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    for (const [model, up] of [
+      [MODEL, upstream],
+      [MODEL_STREAM, streamUpstream],
+    ] as const) {
+      const pk = await seed.createProviderKey({
+        display_name: `${model}-pk`,
+        provider: "deepseek",
+        adapter: "openai",
+        secret: "sk-mock",
+        api_base: `${up.baseUrl}/v1`,
+      });
+      await seed.createModel({
+        display_name: model,
+        provider: "deepseek",
+        model_name: "deepseek-chat",
+        provider_key_id: pk.id,
+      });
+    }
+    const never = [{ kind: "literal", value: "never-matches-phase-marker" }];
+    await seed.createGuardrail({
+      name: IN_KW,
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: never,
+    });
+    await seed.createGuardrail({
+      name: OUT_KW,
+      enabled: true,
+      hook_point: "output",
+      kind: "keyword",
+      patterns: never,
+    });
+    await seed.createGuardrail({
+      name: BOTH_KW,
+      enabled: true,
+      hook_point: "both",
+      kind: "keyword",
+      patterns: never,
+    });
+    await seed.createGuardrail({
+      name: IN_MOD,
+      enabled: true,
+      hook_point: "input",
+      fail_open: false,
+      kind: "openai_moderation",
+      api_key: "sk-moderation-key",
+      endpoint: moderation.baseUrl,
+    });
+    await seed.createApiKey({ key_hash: hash(CALLER), allowed_models: [MODEL, MODEL_STREAM] });
+
+    const proxy = new ProxyClient(app.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await streamUpstream?.close();
+    await moderation?.close();
+  });
+
+  const scrape = async (): Promise<string> => {
+    const res = await fetch(`${app!.metricsUrl}/metrics`);
+    expect(res.status).toBe(200);
+    return res.text();
+  };
+
+  const cases = [
+    {
+      name: "chat, non-streaming",
+      path: "/v1/chat/completions",
+      body: { model: MODEL, messages: [{ role: "user", content: "hello" }] },
+    },
+    {
+      name: "chat, streaming",
+      path: "/v1/chat/completions",
+      body: { model: MODEL_STREAM, stream: true, messages: [{ role: "user", content: "hello" }] },
+    },
+    {
+      name: "messages, streaming",
+      path: "/v1/messages",
+      body: {
+        model: MODEL_STREAM,
+        stream: true,
+        max_tokens: 16,
+        messages: [{ role: "user", content: "hello" }],
+      },
+    },
+    {
+      name: "responses, non-streaming",
+      path: "/v1/responses",
+      body: { model: MODEL, input: "hello" },
+    },
+  ];
+
+  for (const c of cases) {
+    test(`${c.name}: each guardrail records only the phases it is attached to`, async (ctx) => {
+      if (!etcdReachable || !app) {
+        ctx.skip();
+        return;
+      }
+      const before = await scrape();
+      const res = await fetch(`${app.proxyUrl}${c.path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${CALLER}`,
+          "anthropic-version": "2023-06-01",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(c.body),
+      });
+      const text = await res.text();
+      expect(res.status, text).toBe(200);
+      expect(text).toContain("a clean reply");
+      const after = await scrape();
+
+      const grew = (guardrail: string, phase: string) =>
+        latencyCount(after, { guardrail, phase }) >
+        latencyCount(before, { guardrail, phase });
+      const absent = (guardrail: string, phase: string) =>
+        latencyCount(after, { guardrail, phase }) === 0;
+
+      for (const g of [IN_KW, IN_MOD]) {
+        expect(grew(g, "input"), `${g} input`).toBe(true);
+        expect(absent(g, "output"), `${g} has no output series`).toBe(true);
+      }
+      expect(grew(OUT_KW, "output"), `${OUT_KW} output`).toBe(true);
+      expect(absent(OUT_KW, "input"), `${OUT_KW} has no input series`).toBe(true);
+      expect(grew(BOTH_KW, "input"), `${BOTH_KW} input`).toBe(true);
+      expect(grew(BOTH_KW, "output"), `${BOTH_KW} output`).toBe(true);
+    });
+  }
+});
