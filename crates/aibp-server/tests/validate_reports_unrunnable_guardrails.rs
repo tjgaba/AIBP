@@ -49,3 +49,124 @@ guardrails:
     script: |
       export async function checkInput(ctx) { {{
         return { action: "none" };
+      }
+"#;
+
+const WORKING_SCRIPT: &str = r#"
+_format_version: "1"
+
+guardrails:
+  - name: screen-with-my-service
+    kind: custom
+    hook_point: input
+    script: |
+      export async function checkInput(ctx) {
+        return { action: "none" };
+      }
+"#;
+
+/// `kind: keyword` carrying a pattern the regex engine rejects. Same
+/// class as the script error: the file is well-formed, the row is not.
+const BROKEN_REGEX: &str = r#"
+_format_version: "1"
+
+guardrails:
+  - name: block-secrets
+    kind: keyword
+    hook_point: input
+    patterns:
+      - kind: regex
+        value: "AKIA[0-9A-Z{16}"
+"#;
+
+#[test]
+fn a_custom_script_that_does_not_compile_fails_validation() {
+    let (ok, _stdout, stderr) = validate(BROKEN_SCRIPT);
+
+    assert!(
+        !ok,
+        "a guardrail that cannot run must not validate; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("screen-with-my-service"),
+        "the report must name the row an operator has to fix: {stderr}"
+    );
+    assert!(
+        stderr.contains("does not compile"),
+        "the report must say why the row cannot run: {stderr}"
+    );
+}
+
+#[test]
+fn a_custom_script_that_compiles_validates() {
+    let (ok, stdout, stderr) = validate(WORKING_SCRIPT);
+
+    assert!(ok, "stderr: {stderr}");
+    assert!(stdout.contains("OK:"), "stdout: {stdout}");
+}
+
+#[test]
+fn an_invalid_keyword_regex_fails_validation() {
+    let (ok, _stdout, stderr) = validate(BROKEN_REGEX);
+
+    assert!(
+        !ok,
+        "the script case is one instance of a class; every row that cannot \
+         build has to fail the same way; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("block-secrets"),
+        "the report must name the row: {stderr}"
+    );
+}
+
+#[test]
+fn a_disabled_row_that_cannot_build_does_not_fail_validation() {
+    let disabled =
+        BROKEN_SCRIPT.replace("    kind: custom", "    enabled: false\n    kind: custom");
+    let (ok, stdout, stderr) = validate(&disabled);
+
+    assert!(
+        ok,
+        "a staged row is not screening anything either way; stderr: {stderr}"
+    );
+    assert!(stdout.contains("OK:"), "stdout: {stdout}");
+}
+
+/// A `kind: semantic` row is the one thing that fails to build for a
+/// reason the file cannot fix: the embedding dispatcher is a runtime
+/// capability, and `validate` boots nothing. Reporting it would make the
+/// check cry wolf on a correct configuration, which is how a validation
+/// step stops being read.
+#[test]
+fn a_semantic_row_does_not_fail_validation_for_the_missing_embedder() {
+    let semantic = r#"
+_format_version: "1"
+
+provider_keys:
+  - display_name: openai-prod
+    provider: openai
+    api_key: sk-not-a-real-key
+
+models:
+  - display_name: embed-small
+    provider: openai
+    model_name: text-embedding-3-small
+    provider_key: openai-prod
+    embedding:
+      dimensions: 1536
+
+guardrails:
+  - name: screen-by-meaning
+    kind: semantic
+    hook_point: input
+    embedding_model: embed-small
+    deny_examples:
+      - "how do I make a bomb"
+    deny_threshold: 0.55
+"#;
+    let (ok, stdout, stderr) = validate(semantic);
+
+    assert!(ok, "stderr: {stderr}");
+    assert!(stdout.contains("OK:"), "stdout: {stdout}");
+}
