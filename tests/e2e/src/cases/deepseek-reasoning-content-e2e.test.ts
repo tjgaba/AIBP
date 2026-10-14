@@ -74,3 +74,80 @@ describe("deepseek reasoning_content passthrough on /v1/chat/completions (#466)"
     app = await spawnApp();
     seed = new SeedClient(etcd, app.etcdPrefix);
 
+    // DeepSeek dispatches through the OpenAI-compat family bridge.
+    const pk = await seed.createProviderKey({
+      display_name: "ds-reasoning-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+      provider: "deepseek",
+      adapter: "openai",
+    });
+    await seed.createModel({
+      display_name: "ds-reasoner",
+      provider: "deepseek",
+      model_name: "deepseek-reasoner",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["ds-reasoner"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("non-streaming response surfaces choices[0].message.reasoning_content (#466)", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${CALLER_PLAINTEXT}`,
+          },
+          body: JSON.stringify({
+            model: "ds-reasoner",
+            messages: [{ role: "user", content: "probe" }],
+          }),
+        });
+        return r.ok;
+      } catch {
+        return false;
+      }
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      },
+      body: JSON.stringify({
+        model: "ds-reasoner",
+        messages: [{ role: "user", content: "What is 6 times 7?" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+
+    const body = (await res.json()) as {
+      choices: { message: Record<string, unknown> }[];
+    };
+    const message = body.choices[0]?.message;
+    expect(message, JSON.stringify(body)).toBeDefined();
+    // Final answer still byte-for-byte.
+    expect(message.content).toBe(FINAL_ANSWER);
+    // Reasoning trace now surfaced (pre-#466 this was dropped).
+    expect(
+      message.reasoning_content,
+      `reasoning_content missing from message: ${JSON.stringify(message)}`,
+    ).toBe(REASONING_TEXT);
+  });
+});
