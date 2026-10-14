@@ -71,3 +71,82 @@ admin:
   admin_keys:
     - "aibp-admin-dummy"
 EOF
+cat > "$OUT/resources.yaml" <<EOF
+_format_version: "1"
+provider_keys:
+  - display_name: mock-openai
+    provider: openai
+    adapter: openai
+    api_base: "http://127.0.0.1:$MOCK_PORT/v1"
+    api_key: "sk-mock"
+models:
+  - display_name: gpt-4o-mini
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: mock-openai
+api_keys:
+  - display_name: bench
+    key_env: BENCH_AIBP_KEY
+    allowed_models: ["*"]
+EOF
+
+start_gateway() {
+    echo "== gateway ==" >&2
+    # aibp reads AIBP_* environment variables as config overrides; nothing
+    # from the harness environment may leak into the measured process.
+    while read -r v; do unset "$v"; done < <(compgen -v | grep '^AIBP_' || true)
+    BENCH_AIBP_KEY=bench-token taskset -c "$GW_CORES" "$BIN" --config "$OUT/config.yaml" \
+        > "$OUT/gateway.log" 2>&1 &
+    GW_PID=$!
+    # Readiness posts $BODY, so a gateway that cannot carry the large payload
+    # end to end fails here, before anything is measured.
+    wait_http_200 "http://127.0.0.1:$GW_PORT$REQ_PATH" "gateway"
+    assert_listener "$GW_PORT" "$GW_PID" "gateway"
+    sleep 3
+    RSS_IDLE=$(rss_kb "$GW_PID")
+    TPC_WORKERS=$(ps -T -p "$GW_PID" | grep -c 'tpc-' || true)
+    echo "  pid=$GW_PID idle_rss=${RSS_IDLE}kB tpc_workers=$TPC_WORKERS" >&2
+    local gw_nproc
+    gw_nproc=$(taskset -c "$GW_CORES" nproc)
+    [ "$TPC_WORKERS" -eq "$gw_nproc" ] ||
+        { echo "FATAL: expected $gw_nproc tpc- workers under the $GW_CORES affinity, got $TPC_WORKERS"; exit 1; }
+}
+
+write_meta() {
+    cat > "$OUT/meta.json" <<EOF
+{
+  "kind": "decay",
+  "commit": "${BENCH_SRC_COMMIT:-unknown}",
+  "dirty_files": ${BENCH_SRC_DIRTY:-0},
+  "timestamp_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "rig": $(meta_rig_json),
+  "cores": $(meta_cores_json),
+  "instruments": $(meta_instruments_json),
+  "method": {
+    "burst_conc": $DECAY_CONC, "burst_s": $DECAY_BURST_S, "decay_s": $DECAY_S,
+    "body_bytes": ${#BODY}, "path": "$REQ_PATH",
+    "status_hz": 2, "smaps_hz": 1
+  },
+  "gateway": {
+    "binary_sha256": "$(sha256sum "$BIN" | cut -d' ' -f1)",
+    "rss_idle_kb": $RSS_IDLE,
+    "tpc_workers": $TPC_WORKERS
+  }
+}
+EOF
+}
+
+# ---- burst + decay ----------------------------------------------------------
+# Mock first: gateway readiness posts through to the upstream, so without a
+# mock the gateway answers 502 and never reads as ready.
+
+start_mock 0
+start_gateway
+write_meta
+
+decay_leg "$DECAY_CONC" "$DECAY_BURST_S" "$DECAY_S"
+
+[ "$HARNESS_RC" = 0 ] ||
+    echo "FATAL: decay run incomplete - do not read a curve out of it" >&2
+echo "== done: $OUT ==" >&2
+exit "$HARNESS_RC"

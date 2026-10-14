@@ -92,3 +92,236 @@ export class EtcdClient {
    * complete in ~8ms and prove only that it was closed 8ms ago.
    */
   async ping(timeoutMs = 1000): Promise<boolean> {
+    const attempts = onCI() ? 3 : 1;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      if (await this.reachable(timeoutMs * attempt)) return true;
+      if (attempt < attempts) await new Promise((r) => setTimeout(r, 500 * attempt));
+    }
+    if (onCI()) {
+      throw new Error(
+        `etcd not reachable at ${this.endpoint} after ${attempts} attempts. ` +
+          "On CI this fails the run instead of skipping the test, because a " +
+          "skipped file contributes no assertions and the leg still reports green.",
+      );
+    }
+    return false;
+  }
+
+  /**
+   * The raw probe: true when the endpoint answers as etcd.
+   *
+   * Beyond a 200 status we also confirm the response is JSON containing the
+   * expected `header.cluster_id` field. A stray Docker port-mapping or a
+   * dev-tool's "service unavailable" HTML page can return 200 to anything
+   * on port 2379 and we don't want to misidentify those as etcd.
+   *
+   * Used directly by the global setup, which needs to report EVERY dead
+   * endpoint rather than throw on the first.
+   */
+  async reachable(timeoutMs = 1000): Promise<boolean> {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await harnessRequest(`${this.endpoint}/v3/maintenance/status`, {
+        method: "POST",
+        body: "{}",
+        headers: { "content-type": "application/json" },
+        signal: ctrl.signal,
+      });
+      // The timer stays armed until the BODY is consumed, not just until
+      // the headers land. The 200 this method distrusts is exactly the
+      // kind that can come from something that is not etcd, and one that
+      // then never finishes its body would hang here forever with the
+      // abort disarmed — blocking the global setup that probes every
+      // endpoint at once, or a case file's beforeAll.
+      if (res.statusCode !== 200) {
+        await res.body.dump();
+        return false;
+      }
+      const text = await res.body.text();
+      try {
+        const parsed = JSON.parse(text) as { header?: { cluster_id?: string } };
+        return typeof parsed.header?.cluster_id === "string";
+      } catch {
+        return false;
+      }
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  /**
+   * Put a single key/value (etcd v3 `/v3/kv/put`). Used to seed
+   * resources the Admin API doesn't expose (e.g. rate_limit_policies),
+   * written under `<prefix>/<kind>/<id>` so the DP loader picks them up.
+   */
+  async put(key: string, value: string): Promise<void> {
+    const res = await harnessRequest(`${this.endpoint}/v3/kv/put`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        key: Buffer.from(key, "utf8").toString("base64"),
+        value: Buffer.from(value, "utf8").toString("base64"),
+      }),
+    });
+    if (res.statusCode >= 300) {
+      const body = await res.body.text();
+      throw new Error(`etcd put failed (${res.statusCode}): ${body}`);
+    }
+    // An unread body holds its connection; a spec that writes in a loop
+    // would run the pool dry.
+    await res.body.dump();
+  }
+
+  /**
+   * Put many key/values in as few round trips as etcd allows (etcd v3
+   * `/v3/kv/txn`, whose `success` branch applies every op atomically).
+   *
+   * etcd caps a transaction at 128 operations (`--max-txn-ops`) and a
+   * whole request at 1.5 MiB (`--max-request-bytes`), so entries are sent
+   * in chunks of 128 and callers with large values may need smaller ones.
+   * For a fixture of tens of thousands of keys, one `put` per key is tens
+   * of thousands of round trips.
+   */
+  async putMany(entries: Array<[key: string, value: string]>): Promise<void> {
+    const CHUNK = 128;
+    for (let i = 0; i < entries.length; i += CHUNK) {
+      const ops = entries.slice(i, i + CHUNK).map(([key, value]) => ({
+        requestPut: {
+          key: Buffer.from(key, "utf8").toString("base64"),
+          value: Buffer.from(value, "utf8").toString("base64"),
+        },
+      }));
+      const res = await harnessRequest(`${this.endpoint}/v3/kv/txn`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ success: ops }),
+      });
+      if (res.statusCode >= 300) {
+        const body = await res.body.text();
+        throw new Error(`etcd txn failed (${res.statusCode}): ${body}`);
+      }
+      await res.body.dump();
+    }
+  }
+
+  /** Read one key's value (etcd v3 `/v3/kv/range`); undefined when absent. */
+  async get(key: string): Promise<string | undefined> {
+    const res = await harnessRequest(`${this.endpoint}/v3/kv/range`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: Buffer.from(key, "utf8").toString("base64") }),
+    });
+    if (res.statusCode >= 300) {
+      const body = await res.body.text();
+      throw new Error(`etcd range failed (${res.statusCode}): ${body}`);
+    }
+    const parsed = JSON.parse(await res.body.text()) as {
+      kvs?: Array<{ value: string }>;
+    };
+    const v = parsed.kvs?.[0]?.value;
+    return v === undefined ? undefined : Buffer.from(v, "base64").toString("utf8");
+  }
+
+  /**
+   * Delete exactly one key (etcd v3 `/v3/kv/deleterange`). With
+   * `range_end` omitted the DeleteRange request applies to only `key`
+   * — the single-key form of the same RPC `deletePrefix` uses.
+   */
+  async delete(key: string): Promise<void> {
+    const res = await harnessRequest(`${this.endpoint}/v3/kv/deleterange`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: Buffer.from(key, "utf8").toString("base64") }),
+    });
+    if (res.statusCode >= 300) {
+      const body = await res.body.text();
+      throw new Error(`etcd deleterange failed (${res.statusCode}): ${body}`);
+    }
+    // An unread body holds its connection; a spec that writes in a loop
+    // would run the pool dry.
+    await res.body.dump();
+  }
+
+  /** The store's current revision (the header of an empty range read). */
+  async currentRevision(): Promise<number> {
+    const res = await harnessRequest(`${this.endpoint}/v3/kv/range`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: Buffer.from("\0", "utf8").toString("base64"), count_only: true }),
+    });
+    const text = await res.body.text();
+    if (res.statusCode >= 300) throw new Error(`etcd range failed (${res.statusCode}): ${text}`);
+    return Number((JSON.parse(text) as { header: { revision: string } }).header.revision);
+  }
+
+  /**
+   * Discard every revision older than `revision` (etcd v3
+   * `/v3/kv/compaction`). A watch that still has to catch up from before
+   * it is cancelled by etcd with the compaction revision.
+   */
+  async compact(revision: number): Promise<void> {
+    const res = await harnessRequest(`${this.endpoint}/v3/kv/compaction`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ revision: String(revision), physical: true }),
+    });
+    const text = await res.body.text();
+    if (res.statusCode >= 300) throw new Error(`etcd compaction failed (${res.statusCode}): ${text}`);
+  }
+
+  /**
+   * How many responses etcd has handed to watch streams, on every stream
+   * in the cluster (`grpc_server_msg_sent_total` for `Watch`). Monotonic,
+   * so a delta over an interval is exact; a send counts once gRPC has
+   * taken the message, which stops when the stream's flow-control window
+   * is full.
+   */
+  async watchResponsesSent(): Promise<number> {
+    const res = await harnessRequest(`${this.endpoint}/metrics`, { method: "GET" });
+    const text = await res.body.text();
+    if (res.statusCode >= 300) throw new Error(`etcd /metrics failed (${res.statusCode})`);
+    const m =
+      /^grpc_server_msg_sent_total\{grpc_method="Watch",grpc_service="etcdserverpb\.Watch",grpc_type="bidi_stream"\} (\S+)$/m.exec(
+        text,
+      );
+    if (!m) throw new Error("etcd /metrics carries no grpc_server_msg_sent_total for Watch");
+    return Number(m[1]);
+  }
+
+  /** Delete every key under `prefix` (range delete in etcd v3 semantics). */
+  async deletePrefix(prefix: string): Promise<void> {
+    const key = Buffer.from(prefix, "utf8").toString("base64");
+    const rangeEnd = prefixRangeEnd(prefix).toString("base64");
+    const res = await harnessRequest(`${this.endpoint}/v3/kv/deleterange`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key, range_end: rangeEnd }),
+    });
+    if (res.statusCode >= 300) {
+      const body = await res.body.text();
+      throw new Error(`etcd deleterange failed (${res.statusCode}): ${body}`);
+    }
+    // An unread body holds its connection; a spec that writes in a loop
+    // would run the pool dry.
+    await res.body.dump();
+  }
+}
+
+/**
+ * Calculate the etcd "range end" for a prefix scan: the prefix with its
+ * last byte incremented by one. Returned as a Buffer because the
+ * incremented byte may not be valid UTF-8.
+ */
+function prefixRangeEnd(prefix: string): Buffer {
+  const bytes = Array.from(Buffer.from(prefix, "utf8"));
+  for (let i = bytes.length - 1; i >= 0; i--) {
+    if (bytes[i] < 0xff) {
+      const head = bytes.slice(0, i);
+      return Buffer.from([...head, bytes[i] + 1]);
+    }
+  }
+  return Buffer.from([0]);
+}
