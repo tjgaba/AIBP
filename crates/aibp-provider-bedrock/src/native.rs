@@ -110,3 +110,7 @@ impl BedrockBridge {
                 match resp.body.recv().await {
                     Ok(Some(event)) => {
                         if let Some(frame) = event_bytes(event) {
+                            yield Ok(frame);
+                        }
+                    }
+                    Ok(None) => break,

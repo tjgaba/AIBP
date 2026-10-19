@@ -61,3 +61,7 @@ esac
 STUB
 
 # The stubbed curl serves registry tokens, manifests and cosign payloads.
+cat > "$root/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+url="${*: -1}"
+case "$url" in

@@ -121,3 +121,4 @@
           ]
         },
         "rpd": {
+          "description": "Requests per 86,400-second window.",
