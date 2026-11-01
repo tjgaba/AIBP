@@ -38,3 +38,29 @@ describe("configured upstream URL with userinfo is used as configured", () => {
       adapter: "azure-openai",
       secret: "az-key",
       api_base: upstream.baseUrl.replace("http://", "http://proxy-user:proxy-pw@"),
+    });
+    await seed.createModel({
+      display_name: MODEL,
+      provider: "azure-openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({ key_hash: CALLER_HASH, allowed_models: [MODEL] });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("the chat request reaches the upstream", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) return ctx.skip();
+    const client = new ProxyClient(app.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await client.listModels()).status === 200);
+
+    const res = await client.chat({ model: MODEL, messages: [{ role: "user", content: "hi" }] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const hit = upstream.receivedRequests.find((r) => r.path.includes("/chat/completions"));
+    expect(hit, JSON.stringify(upstream.receivedRequests.map((r) => r.path))).toBeDefined();
+  });
+});
