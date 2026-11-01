@@ -49,3 +49,63 @@ api_keys:
 }
 
 describe("smoke: file-based resources → proxy read", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+
+  beforeAll(async () => {
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp({ resourcesFile: smokeResources(upstream.baseUrl) });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("a Model + ApiKey defined in resources.yaml are visible to /v1/models", async () => {
+    if (!app || !upstream) throw new Error("setup failed");
+
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    const { status, body } = await proxy.listModels();
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      object: "list",
+      data: expect.arrayContaining([expect.objectContaining({ id: "smoke-gpt" })]),
+    });
+  });
+
+  test("a chat completion forwards to the mock upstream", async () => {
+    if (!app || !upstream) throw new Error("setup failed");
+
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    const baseline = upstream.receivedRequests.length;
+    const { status, body } = await proxy.chat({
+      model: "smoke-gpt",
+      messages: [{ role: "user", content: "hello" }],
+    });
+
+    if (status !== 200) {
+      throw new Error(
+        `chat returned ${status}: ${JSON.stringify(body)}\n  upstream paths: ${JSON.stringify(upstream.receivedRequests.map((r) => r.path))}`,
+      );
+    }
+    expect(body).toMatchObject({
+      object: "chat.completion",
+      choices: expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.objectContaining({ role: "assistant" }),
+        }),
+      ]),
+    });
+
+    // Test call hit the upstream exactly once at the OpenAI Chat
+    // Completions path. `some()` would let a regression that double-
+    // fires (or short-circuits and leaks through a stray route)
+    // silently pass.
+    const testCalls = upstream.receivedRequests
+      .slice(baseline)
+      .filter((r) => r.path === "/v1/chat/completions");
+    expect(testCalls).toHaveLength(1);
+    expect(testCalls[0]?.method).toBe("POST");
+  });
+});

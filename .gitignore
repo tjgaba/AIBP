@@ -31,3 +31,19 @@ coverage/
 # Local runtime / test artifacts
 /tmp
 /.claude-local
+/test-results
+/playwright-report
+/etcd-data
+.env
+.env.*
+!.env.example
+
+# Filled-in real-cloud objstore credentials (template: real-cloud.env.example)
+/crates/aibp-obs/tests/real-cloud.env
+
+# Local benchmark results collected by bench/onthebench/bench.sh
+/bench-results/
+
+# Binaries staged for the container image (scripts/build-image-binary.sh)
+/bin
+/target-pgo-data
