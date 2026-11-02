@@ -42,3 +42,60 @@ impl ErrorRedactor {
             .unwrap_or(self.rules.len());
         self.rules.insert(at, (needle, replacement));
     }
+
+    /// `text` with every configured secret replaced.
+    ///
+    /// The sinks cap their own detail before it gets here, always by
+    /// cutting the end off, so a secret the cut went through survives only
+    /// as a prefix at the very end of `text`; that tail is replaced too once
+    /// it is long enough to mean anything, so an error that merely ends in
+    /// a secret's first character keeps it.
+    pub fn redact(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        for (needle, replacement) in &self.rules {
+            if out.contains(needle.as_str()) {
+                out = out.replace(needle.as_str(), replacement);
+            }
+        }
+        let cut = self
+            .rules
+            .iter()
+            .filter_map(|(needle, replacement)| {
+                let longest = needle
+                    .char_indices()
+                    .map(|(i, _)| &needle[..i])
+                    .rfind(|p| p.len() >= MIN_CUT_PREFIX && out.ends_with(p))?;
+                Some((longest.len(), *replacement))
+            })
+            .max_by_key(|(len, _)| *len);
+        if let Some((len, replacement)) = cut {
+            out.truncate(out.len() - len);
+            out.push_str(replacement);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ErrorRedactor;
+
+    #[test]
+    fn a_secret_cut_off_at_the_end_of_the_text_is_replaced() {
+        let r = ErrorRedactor::default().secret("otlp-header-token");
+        assert_eq!(
+            r.redact("HTTP 401: rejected otlp-hea"),
+            "HTTP 401: rejected ***"
+        );
+        assert_eq!(r.redact("HTTP 401: rejected"), "HTTP 401: rejected");
+        assert_eq!(r.redact("HTTP 401: invalid o"), "HTTP 401: invalid o");
+    }
+
+    #[test]
+    fn a_secret_containing_another_is_replaced_whole() {
+        let r = ErrorRedactor::default()
+            .secret("tok")
+            .secret("Bearer tok-long");
+        assert_eq!(r.redact("echo: Bearer tok-long / tok"), "echo: *** / ***");
+    }
+}

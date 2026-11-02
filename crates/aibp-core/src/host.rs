@@ -12,3 +12,12 @@ pub fn matches(hosts: &[String], host: &str) -> bool {
                 Some(head) => {
                     head.ends_with('.')
                         && !head[..head.len() - 1].is_empty()
+                        && !head[..head.len() - 1].contains('.')
+                }
+                None => false,
+            }
+        } else {
+            p == host
+        }
+    })
+}
