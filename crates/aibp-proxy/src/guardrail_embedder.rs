@@ -72,3 +72,138 @@ impl GuardrailEmbedder for ProxyGuardrailEmbedder {
         if texts.is_empty() {
             // No call, so nothing resolved and nothing to name. Safe
             // because a caller with no texts also produces no score: the
+            // semantic guardrail's report is driven by the candidates it
+            // judged, and an empty batch judges none. A score carrying an
+            // empty `embedding_model` would be dropped whole downstream
+            // rather than shown without one.
+            return Ok(Embedded {
+                model: String::new(),
+                vectors: Vec::new(),
+            });
+        }
+        let snapshot = self.snapshot.load();
+        // Resolved per call against the live table, so a rename of the
+        // embedding model takes effect on the next screened request
+        // without the guardrail row being rewritten or its chain rebuilt.
+        let alias = aibp_core::models::resolve_model_ref(&snapshot, model_alias, model_id);
+        let unresolved = || EmbedError {
+            model: Some(alias.to_string()),
+            ..EmbedFailure::Unresolved.into()
+        };
+        let Some(entry) = snapshot.models.get_by_name(&alias) else {
+            return Err(unresolved());
+        };
+        // The alias must name an EMBEDDING model. A chat model would
+        // answer the dispatch with a completion, not a vector, and the
+        // resulting error would read as a provider outage rather than
+        // the configuration mistake it is.
+        let Some(dimensions) = embedding_dimensions(&entry.value) else {
+            return Err(unresolved());
+        };
+
+        // Cache lookup first, so a fully warm example set costs no call.
+        let mut cached: Vec<Option<Vec<f32>>> = Vec::with_capacity(texts.len());
+        let mut misses: Vec<String> = Vec::new();
+        for text in texts {
+            let hit = if cacheable {
+                self.cache
+                    .get(&entry.id, dimensions, text)
+                    .map(|v| v.as_ref().clone())
+            } else {
+                None
+            };
+            if hit.is_none() {
+                misses.push(text.clone());
+            }
+            cached.push(hit);
+        }
+        if misses.is_empty() {
+            return Ok(Embedded {
+                model: entry.value.display_name.clone(),
+                vectors: cached.into_iter().map(Option::unwrap).collect(),
+            });
+        }
+
+        let fetched = crate::semantic::embed_texts(
+            &self.hub,
+            &snapshot,
+            &entry,
+            Some(timeout),
+            "guardrail-semantic",
+            aibp_obs::GatewayEmbeddingPurpose::Guardrail,
+            &misses,
+        )
+        .await
+        .map_err(|e| EmbedError {
+            model: Some(entry.value.display_name.clone()),
+            ..classify(e)
+        })?;
+        if fetched.len() != misses.len() {
+            return Err(EmbedError {
+                model: Some(entry.value.display_name.clone()),
+                ..EmbedFailure::Upstream.into()
+            });
+        }
+
+        if cacheable {
+            for (text, vector) in misses.iter().zip(fetched.iter()) {
+                self.cache
+                    .insert(&entry.id, dimensions, text, Arc::new(vector.clone()));
+            }
+        }
+
+        // Re-interleave: `fetched` is in `misses` order, which is the
+        // order the `None` holes appear in.
+        let mut fetched = fetched.into_iter();
+        Ok(Embedded {
+            model: entry.value.display_name.clone(),
+            vectors: cached
+                .into_iter()
+                .map(|slot| match slot {
+                    Some(v) => v,
+                    None => fetched.next().expect("miss count checked above"),
+                })
+                .collect(),
+        })
+    }
+}
+
+/// The declared output dimension of an `embedding`-kind Model, or `None`
+/// when the alias is not one.
+fn embedding_dimensions(model: &Model) -> Option<u32> {
+    model.embedding.as_ref().map(|e| e.dimensions)
+}
+
+/// Map a dispatch failure onto the guardrail's bounded failure
+/// vocabulary.
+///
+/// The distinction that matters operationally is deadline-vs-everything
+/// else: a timeout says raise `timeout_ms` or move the embedding model
+/// closer, while the rest say the model or its credential is wrong.
+/// Both land on the same fail-open/fail-closed decision, so mis-binning
+/// one can only mislabel a log line, never change a verdict.
+///
+/// The error itself rides along for the guardrail's failure log, which is
+/// the only place it is reported: nothing on the dispatch path logs it. Its
+/// text is [`crate::semantic::embed_failure_text`], which keeps anything an
+/// upstream response said out of it (#153).
+fn classify(err: EmbedTextsError) -> EmbedError {
+    let failure = match &err {
+        EmbedTextsError::Dispatch(ProxyError::Bridge(BridgeError::Timeout { .. })) => {
+            EmbedFailure::Timeout
+        }
+        // No bridge for the provider key, or the model has no provider /
+        // upstream model name — configuration, not an outage.
+        EmbedTextsError::Dispatch(
+            ProxyError::ProviderUnavailable | ProxyError::InvalidRequest(_),
+        ) => EmbedFailure::Unresolved,
+        EmbedTextsError::Dispatch(_) | EmbedTextsError::UnusableResponse(_) => {
+            EmbedFailure::Upstream
+        }
+    };
+    EmbedError {
+        failure,
+        error: Some(crate::semantic::embed_failure_text(&err)),
+        model: None,
+    }
+}
