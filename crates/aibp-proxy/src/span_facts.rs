@@ -74,3 +74,123 @@ pub(crate) fn upstream_facts(
 }
 
 /// A passthrough route relays to its own `target_url`; the ProviderKey it
+/// may name only supplies the credential, so it says which provider but not
+/// where. A `preserve_host` route relays to whatever host the caller
+/// addressed, which no resource records — no address then.
+fn passthrough_facts(
+    snap: &AibpSnapshot,
+    event: &UsageEvent,
+    provider_key_id: &str,
+) -> Option<UpstreamFacts> {
+    let route = snap
+        .passthrough_routes
+        .get_by_name(&event.passthrough_route_name)?;
+    let route = &route.value;
+    let facts = UpstreamFacts {
+        provider_name: snap
+            .provider_keys
+            .get_by_id(provider_key_id)
+            .map(|pk| genai_provider_name(&pk.value.provider, pk.value.adapter))
+            .unwrap_or_default(),
+        ..UpstreamFacts::default()
+    };
+    Some(match route.target_url.as_deref() {
+        Some(target) if !route.preserve_host => facts.with_base_url(target),
+        _ => facts,
+    })
+}
+
+/// The model name sent upstream. A wildcard row's own `model_name` is a
+/// template; the concrete name is the one the caller's alias substitutes
+/// into it, exactly as `model_resolve::resolve_model` built it for
+/// dispatch.
+fn request_model(model: &Model, event: &UsageEvent) -> Option<String> {
+    if !model.display_name.contains('*') {
+        return model.model_name.clone();
+    }
+    // A routing target names the row itself, not a concrete alias, so only
+    // a direct request carries the name the template was filled from.
+    if !event.attempt_model.is_empty() {
+        return None;
+    }
+    crate::model_resolve::wildcard_upstream_model(model, &event.requested_model)
+}
+
+/// The base URL the attempt was sent to, by the same resolution the
+/// dispatch paths use. `None` where the upstream URL is not a function of
+/// the key alone (Bedrock's and Vertex's regional endpoints) or the key
+/// cannot be resolved.
+fn upstream_base(model: &Model, pk: &ProviderKey, operation: &str) -> Option<String> {
+    use aibp_core::Adapter;
+    if matches!(
+        pk.adapter,
+        Some(Adapter::Bedrock) | Some(Adapter::Vertex) | Some(Adapter::AzureOpenai)
+    ) {
+        return pk
+            .api_base
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(str::to_string);
+    }
+    let surface = match operation {
+        "messages" | "count_tokens" => Some(ApiSurface::Messages),
+        "responses" => Some(ApiSurface::Responses),
+        _ => None,
+    };
+    let native = surface.filter(|s| crate::dispatch::serves_natively_with(model, Some(pk), *s));
+    crate::dispatch::configured_base_url(pk, native)
+}
+
+/// Record the caller's GenAI request parameters on the request's trace
+/// bundle, for the inference span. A body that is not a JSON object (the
+/// extractor already refused anything else) records nothing.
+pub(crate) fn note_request(
+    client: &crate::client_ip::ClientContext,
+    params: Option<aibp_obs::GenAiRequestParams>,
+) {
+    if let (Some(trace), Some(params)) = (&client.trace, params) {
+        trace.set_genai_request(params);
+    }
+}
+
+/// [`aibp_obs::GenAiRequestParams::from_openai_chat`] over the typed chat
+/// body: its typed fields plus the extras that name a parameter, without
+/// cloning the rest of the request.
+pub(crate) fn chat_params(req: &aibp_gateway::ChatFormat) -> aibp_obs::GenAiRequestParams {
+    use serde_json::Value;
+    let mut body = serde_json::Map::new();
+    for key in [
+        "max_completion_tokens",
+        "top_k",
+        "stop",
+        "frequency_penalty",
+        "presence_penalty",
+        "seed",
+        "n",
+        "service_tier",
+    ] {
+        if let Some(v) = req.extra.get(key) {
+            body.insert(key.to_string(), v.clone());
+        }
+    }
+    if let Some(kind) = req.extra.get("response_format").and_then(|f| f.get("type")) {
+        body.insert(
+            "response_format".into(),
+            serde_json::json!({ "type": kind }),
+        );
+    }
+    if let Some(v) = req.temperature {
+        body.insert("temperature".into(), Value::from(v));
+    }
+    if let Some(v) = req.top_p {
+        body.insert("top_p".into(), Value::from(v));
+    }
+    if let Some(v) = req.max_tokens {
+        body.insert("max_tokens".into(), Value::from(v));
+    }
+    if let Some(v) = req.stream {
+        body.insert("stream".into(), Value::from(v));
+    }
+    aibp_obs::GenAiRequestParams::from_openai_chat(&body)
+}

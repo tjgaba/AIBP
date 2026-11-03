@@ -236,3 +236,1005 @@ fn match_conditional_layer(
 /// Escape a `group_by` segment value for the bucket key. CP-written
 /// values are UUIDs/catalog ids and pass through untouched; the file
 /// source lets operators pick arbitrary team/member id strings, where
+/// an embedded `:` or `=` could otherwise alias two distinct value
+/// tuples onto one bucket (`team="t:member=x"` vs `member="x"`).
+fn escape_bucket_segment(value: &str) -> std::borrow::Cow<'_, str> {
+    if value.contains([':', '=', '%']) {
+        std::borrow::Cow::Owned(
+            value
+                .replace('%', "%25")
+                .replace(':', "%3A")
+                .replace('=', "%3D"),
+        )
+    } else {
+        std::borrow::Cow::Borrowed(value)
+    }
+}
+
+/// Convert a classic row's `window` + `max_*` into the 7-field
+/// [`RateLimit`]. `None` when the row carries no window (formless rows
+/// are rejected at load; this is the total fallback).
+fn classic_rate_limit(policy: &RateLimitPolicy) -> Option<RateLimit> {
+    let mut rl = RateLimit::default();
+    match policy.window? {
+        PolicyWindow::Second => {
+            // Pre-fix (api7/AIBP-Cloud#426): `rl.rpm = max * 60` — a
+            // 5/second policy was upscaled to 300/minute, allowing
+            // 60× bursts past the operator-declared cap inside any
+            // single 1-second window.
+            // Post-fix: native rps via `FixedWindowCounter::new(1)`.
+            //
+            // Tokens (`tps`) intentionally NOT wired — at a 1s window
+            // the post-deduct add pattern races the window roll-over
+            // and silently grants freebies on every cross-boundary
+            // request. Tracked separately in api7/ai-gateway#396.
+            rl.rps = policy.max_requests;
+            // Audit M1 (#399): warn loudly when an operator set
+            // `max_tokens` on a sub-minute window. Without the warn,
+            // the policy looks accepted at cp-api but the token cap
+            // is silently inert until ai-gateway#396 lands.
+            if policy.max_tokens.is_some() {
+                tracing::warn!(
+                    policy_name = %policy.name,
+                    window = "second",
+                    "max_tokens ignored: per-second token-rate counter not yet implemented; \
+                     see api7/ai-gateway#396"
+                );
+            }
+        }
+        PolicyWindow::Minute => {
+            rl.rpm = policy.max_requests;
+            rl.tpm = policy.max_tokens;
+        }
+        PolicyWindow::Hour => {
+            // Pre-fix (api7/AIBP-Cloud#426): `rl.rpd = max * 24` —
+            // a 1000/hour policy was upscaled to 24000/day, allowing
+            // the entire hourly cap to be burned in any single hour
+            // with no enforcement (24× exploit shape, slower-window
+            // counterpart of the "second" bug).
+            // Post-fix: native rph via `FixedWindowCounter::new(3600)`.
+            //
+            // Tokens (`tph`) intentionally NOT wired — see ai-gateway#396.
+            rl.rph = policy.max_requests;
+            if policy.max_tokens.is_some() {
+                tracing::warn!(
+                    policy_name = %policy.name,
+                    window = "hour",
+                    "max_tokens ignored: per-hour token-rate counter not yet implemented; \
+                     see api7/ai-gateway#396"
+                );
+            }
+        }
+        PolicyWindow::Day => {
+            // Both counters are native (`token_dims`, `KeyState`, and
+            // the Redis scripts handle `tpd` already) — day is the one
+            // window where a token cap on a team-capable policy was
+            // previously inexpressible (#771).
+            rl.rpd = policy.max_requests;
+            rl.tpd = policy.max_tokens;
+        }
+    }
+    Some(rl)
+}
+
+/// Reserve across all applicable rate-limit layers (api_key, model,
+/// mcp_server, policies). `mcp_server` is the MCP server an in-flight
+/// `tools/call` targets; `None` for every non-MCP endpoint.
+async fn reserve_layers(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    model_rl: Option<&ModelRateLimit>,
+    mcp_server: Option<&str>,
+) -> Result<MultiReservation, ProxyError> {
+    // Starts empty so the common no-limits request never allocates;
+    // the first reservation (if any) grows it on demand.
+    let mut reservations = Vec::new();
+
+    // Layer 1: API key inline rate limit.
+    let key_limits = auth.key().rate_limit.clone().unwrap_or_default();
+    if !key_limits.is_unrestricted() {
+        let r = state
+            .limiter
+            .pre_commit(&auth.entry.id, &key_limits)
+            .await
+            .map_err(|e| reject(state, e, "api_key", None))?;
+        reservations.push(r);
+    }
+
+    // Layer 2: Model inline rate limit.
+    if let Some(mrl) = model_rl {
+        if let Some(ref limits) = mrl.limits {
+            let key = format!("model:{}", mrl.bucket_name);
+            let r = state
+                .limiter
+                .pre_commit(&key, limits)
+                .await
+                .map_err(|e| reject(state, e, "model", None))?;
+            reservations.push(r);
+        }
+    }
+
+    // Layer 3: per-MCP-server limit carried by this key. Bucketed on
+    // `mcp:<api_key_id>:<server>` so each server the key reaches counts
+    // independently — of the other servers, and of every other key. The
+    // `<server>` half is whichever identity selected the limit (see
+    // `McpServerLimit`), so a rename does not silently hand the key a
+    // fresh window on a limit that was attached by id.
+    if let Some(server) = mcp_server {
+        // Through the same registered-server index the tool ACL resolves
+        // against, so a key that names its limits by server id and its
+        // grants by server id sees one rename take effect at one instant.
+        let servers = state.mcp_servers.for_snapshot(snapshot);
+        if let Some(limit) = auth.key().mcp_rate_limit(&servers, server) {
+            let rl = RateLimit::from(limit.limits);
+            if !rl.is_unrestricted() {
+                let key = format!("mcp:{}:{}", auth.entry.id, limit.bucket);
+                let r = state
+                    .limiter
+                    .pre_commit(&key, &rl)
+                    .await
+                    .map_err(|e| reject(state, e, "mcp", None))?;
+                reservations.push(r);
+            }
+        }
+    }
+
+    // Layer 4+: Rate limit policies from snapshot.
+    let input = condition_input(auth, model_rl, None);
+    let phase = PolicyPhase::Request {
+        defer_model_properties: model_rl.is_some_and(|m| m.routing_parent),
+    };
+    reserve_policy_layers(state, snapshot, &input, phase, &mut reservations).await?;
+
+    Ok(MultiReservation::new(reservations))
+}
+
+/// Select policy candidates for the given phase and reserve every
+/// applicable layer. Shared by the request gate ([`reserve_layers`])
+/// and the per-target gate ([`reserve_model_only`]) so the two paths
+/// cannot drift (the schedules gate had to be patched into both loops
+/// once already — AIBP-Cloud#1104).
+async fn reserve_policy_layers(
+    state: &ProxyState,
+    // The caller's request snapshot (#941). This gate used to load its
+    // own, which on a zero-policy deployment was the entire cost of the
+    // call — the emptiness check below is O(1).
+    snap: &aibp_core::AibpSnapshot,
+    input: &ConditionInput<'_>,
+    phase: PolicyPhase,
+    reservations: &mut Vec<aibp_ratelimit::Reservation>,
+) -> Result<(), ProxyError> {
+    // O(1) empty check before anything else: deployments with no
+    // rate-limit policies (the default) skip the wall-clock read and
+    // candidate lookup below entirely. Covers both callers —
+    // the request gate and the per-target gate.
+    if snap.rate_limit_policies.is_empty() {
+        return Ok(());
+    }
+    let now = chrono::Utc::now();
+    let index = state.policy_index.for_table(&snap.rate_limit_policies);
+    for entry in index.candidates(input) {
+        let policy = &entry.value;
+        // Inside a scheduled suspension window the policy reserves
+        // nothing; enforcement resumes automatically when the window
+        // closes, on the unchanged bucket (AIBP-Cloud#1104).
+        if policy.suspended_at(now) {
+            continue;
+        }
+        let Some(layer) = match_policy_layer(policy, &entry.id, input, phase) else {
+            continue;
+        };
+        let r = state
+            .limiter
+            .pre_commit(&layer.bucket_key, &layer.limits)
+            .await
+            .map_err(|e| reject(state, e, "policy", Some((&entry.id, &policy.name))))?;
+        reservations.push(r);
+    }
+    Ok(())
+}
+
+/// Convert a store-level rejection into the surfaced [`ProxyError`],
+/// counting it under `aibp_ratelimit_rejections_total{scope,layer}` —
+/// the gate is the one point every endpoint funnels through, so the
+/// counter covers them all. Policy-layer rejections carry the policy
+/// identity for 429 attribution (`error.policy`, AIBP-Cloud#892).
+fn reject(
+    state: &ProxyState,
+    err: aibp_ratelimit::RateLimitError,
+    layer: &'static str,
+    policy: Option<(&str, &str)>,
+) -> ProxyError {
+    state
+        .metrics
+        .record_ratelimit_rejection(&err.scope().to_string(), layer, policy);
+    match policy {
+        Some((id, name)) => ProxyError::PolicyRateLimit {
+            source: err,
+            policy_id: id.to_string(),
+            policy_name: name.to_string(),
+        },
+        None => ProxyError::from(err),
+    }
+}
+
+/// Apply budget + multi-layer rate-limit checks for one request.
+/// `model_rl` carries the resolved model identity for policy matching
+/// and optional inline limits. Pass `None` only for endpoints that
+/// don't resolve a model (e.g. passthrough).
+pub(crate) async fn enforce(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    model_rl: Option<&ModelRateLimit>,
+) -> Result<MultiReservation, ProxyError> {
+    crate::budget::enforce_key(state, snapshot, auth)?;
+    let reserved = reserve_layers(state, snapshot, auth, model_rl, None).await;
+    refresh_remaining(state, snapshot, auth, model_rl);
+    reserved
+}
+
+/// Refresh `aibp_ratelimit_remaining_{requests,tokens}` for the caller's
+/// key from its window as this gate left it — the one point every model
+/// route reserves through. A route that resolved no model (MCP, A2A, a
+/// video poll) has no `model` to label the gauge with and leaves it alone.
+fn refresh_remaining(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    model_rl: Option<&ModelRateLimit>,
+) {
+    let Some(model_rl) = model_rl else {
+        return;
+    };
+    let key_limits = auth.key().rate_limit.clone().unwrap_or_default();
+    if key_limits.is_unrestricted() {
+        return;
+    }
+    // Off the request's path: on a shared store the peek is a round trip,
+    // and a gauge has no reason to delay the upstream call.
+    let limiter = state.limiter.clone();
+    let metrics = state.metrics.clone();
+    let api_key_id = auth.entry.id.clone();
+    let api_key_name = auth
+        .api_key_name()
+        .unwrap_or(crate::request_metrics::UNKNOWN)
+        .to_owned();
+    let model = crate::usage_attr::metric_model_label(snapshot, &model_rl.name).into_owned();
+    let refresh = async move {
+        if let Some(status) = limiter.peek(&api_key_id, &key_limits).await {
+            metrics.set_rate_limit_remaining(
+                &api_key_id,
+                &api_key_name,
+                &model,
+                status.rpm_remaining(),
+                status.tpm_remaining(),
+            );
+        }
+    };
+    tokio::spawn(tracing::Instrument::instrument(
+        refresh,
+        tracing::Span::current(),
+    ));
+}
+
+/// Apply budget + multi-layer rate-limit checks for one MCP `tools/call`
+/// against `mcp_server`, the server the called tool belongs to. Same gate
+/// as [`enforce`] plus the key's per-server layer; MCP resolves no model,
+/// so the model layers are never engaged.
+pub(crate) async fn enforce_mcp(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    mcp_server: &str,
+) -> Result<MultiReservation, ProxyError> {
+    crate::budget::enforce_key(state, snapshot, auth)?;
+    reserve_layers(state, snapshot, auth, None, Some(mcp_server)).await
+}
+
+/// The budget gauge labels of `auth`, shared by every emit site so the
+/// gauge-liveness sweep (`gauge_series_is_live` in the server) can judge
+/// them against one resolution rule.
+pub(crate) fn budget_labels(auth: &AuthenticatedKey) -> aibp_obs::BudgetLabels<'_> {
+    let caller = crate::request_metrics::Caller::new(auth);
+    aibp_obs::BudgetLabels {
+        api_key_id: caller.api_key_id,
+        api_key_name: caller.api_key_name,
+        team_id: caller.team_id,
+        team_name: caller.team_name,
+        user_id: caller.user_id,
+        user_name: caller.user_name,
+    }
+}
+
+/// Rate-limit-only enforcement (no budget check). Used by `chat.rs`
+/// which handles budget separately.
+///
+/// Refreshes the remaining-quota gauges only on a rejection: `chat.rs`
+/// refreshes them itself once the request's tokens are committed.
+pub(crate) async fn enforce_rate_limit(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    model_rl: Option<&ModelRateLimit>,
+) -> Result<MultiReservation, ProxyError> {
+    let reserved = reserve_layers(state, snapshot, auth, model_rl, None).await;
+    if reserved.is_err() {
+        refresh_remaining(state, snapshot, auth, model_rl);
+    }
+    reserved
+}
+
+/// Reserve ONLY the model-scoped layers for one model, identified by its
+/// display name + entry id: the model's inline `rate_limit`, `model`-scope
+/// classic `RateLimitPolicy` rows, and conditional rows referencing a model
+/// property (their request-level twin reserved at the request gate).
+///
+/// The ensemble fan-out uses this per sub-call: each panel member and the
+/// judge is a separate upstream call that must honor its own model limits,
+/// even though the request-level layers (api_key / team / member) are reserved
+/// once on the entry alias and committed with the aggregate (#620). It
+/// deliberately omits those request-level layers so they are not double-counted
+/// per member. Returns an empty [`MultiReservation`] (zero overhead, no
+/// `pre_commit` calls) when the model carries no limits, so unlimited members
+/// pay nothing. On a partial failure the already-acquired layers release on the
+/// dropped `Vec`, same as [`reserve_layers`].
+///
+/// `auth` supplies the identity dimensions a conditional row's tree may
+/// combine with its model condition (e.g. `team ∈ {T} AND model_name ~~
+/// ^gpt-4`); classic model-scope rows keep ignoring it (their bucket
+/// never splits per user).
+pub(crate) async fn reserve_model_only(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    model_name: &str,
+    model_entry_id: &str,
+    model: &aibp_core::Model,
+    routing_parent: Option<RoutingParent<'_>>,
+) -> Result<MultiReservation, ProxyError> {
+    let mut reservations = Vec::new();
+
+    // Inline model rate limit.
+    let mrl = ModelRateLimit::from_model(model_name, model_entry_id, model);
+    if let Some(ref limits) = mrl.limits {
+        let key = format!("model:{}", mrl.bucket_name);
+        let r = state
+            .limiter
+            .pre_commit(&key, limits)
+            .await
+            .map_err(|e| reject(state, e, "model", None))?;
+        reservations.push(r);
+    }
+
+    // Policies that follow the model to this target. The condition
+    // input carries the {target, caller-addressed parent} pair so a
+    // policy pinning the parent's id or alias matches here too
+    // (AIBP-Cloud#1267).
+    let input = condition_input(auth, Some(&mrl), routing_parent);
+    reserve_policy_layers(
+        state,
+        snapshot,
+        &input,
+        PolicyPhase::ModelTarget,
+        &mut reservations,
+    )
+    .await?;
+
+    Ok(MultiReservation::new(reservations))
+}
+
+/// Reserve the model-scoped layers for one routing-dispatch target (Model
+/// Group / semantic-router member), mirroring the ensemble per-sub-call
+/// reservation (#620). Returns `Ok(None)` for a direct (non-routing)
+/// dispatch: there the target IS the requested entry, whose model layers
+/// were already reserved pre-dispatch by [`enforce`]/[`enforce_rate_limit`],
+/// so reserving again would double-count the request (AIBP-Cloud#1087).
+///
+/// An `Err` means this target is over one of its own limits right now —
+/// the dispatch loops treat that as a failed 429 attempt and continue with
+/// the remaining targets (matching LiteLLM, which filters rate-limited
+/// deployments out of the candidate set).
+pub(crate) async fn reserve_routing_target(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    routing_parent: Option<RoutingParent<'_>>,
+    target_name: &str,
+    target_entry_id: &str,
+    target: &aibp_core::Model,
+) -> Result<Option<MultiReservation>, ProxyError> {
+    let Some(parent) = routing_parent else {
+        return Ok(None);
+    };
+    reserve_model_only(
+        state,
+        snapshot,
+        auth,
+        target_name,
+        target_entry_id,
+        target,
+        Some(parent),
+    )
+    .await
+    .map(Some)
+}
+
+/// Seconds until the offending window reopens, for a
+/// [`reserve_routing_target`] rejection. `chat.rs` funnels its rejection
+/// through a `BridgeError`, which would otherwise drop the hint the
+/// `/v1/messages` and `/v1/responses` loops keep by carrying the
+/// `ProxyError::RateLimit` itself — so every endpoint's all-targets-exhausted
+/// 429 lands with the same `Retry-After`.
+pub(crate) fn retry_after_of(err: &ProxyError) -> Option<u64> {
+    err.retry_after_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_policy(window: &str, max_req: Option<u64>, max_tok: Option<u64>) -> RateLimitPolicy {
+        serde_json::from_value(serde_json::json!({
+            "name": "test",
+            "scope": "team",
+            "scope_ref": "ref",
+            "window": window,
+            "max_requests": max_req,
+            "max_tokens": max_tok,
+        }))
+        .unwrap()
+    }
+
+    fn make_scoped_policy(scope: &str, scope_ref: &str) -> RateLimitPolicy {
+        serde_json::from_value(serde_json::json!({
+            "name": "test",
+            "scope": scope,
+            "scope_ref": scope_ref,
+            "window": "minute",
+            "max_requests": 10,
+        }))
+        .unwrap()
+    }
+
+    fn make_auth(team_id: Option<&str>, user_id: Option<&str>) -> AuthenticatedKey {
+        let key: aibp_core::ApiKey = serde_json::from_value(serde_json::json!({
+            "key_hash": "h",
+            "allowed_models": [],
+            "team_id": team_id,
+            "user_id": user_id,
+        }))
+        .unwrap();
+        AuthenticatedKey {
+            anonymous: false,
+            entry: std::sync::Arc::new(aibp_core::resource::ResourceEntry::new(
+                "key-entry-1",
+                key,
+                1,
+            )),
+            jwt: None,
+            owner: Default::default(),
+            tags: Default::default(),
+        }
+    }
+
+    fn make_conditional_policy(body: serde_json::Value) -> RateLimitPolicy {
+        serde_json::from_value(body).unwrap()
+    }
+
+    fn make_model_rl(name: &str, entry_id: &str, provider: Option<&str>) -> ModelRateLimit {
+        ModelRateLimit {
+            name: name.to_owned(),
+            bucket_name: name.to_owned(),
+            entry_id: entry_id.to_owned(),
+            limits: None,
+            provider: provider.map(str::to_owned),
+            routing_parent: false,
+        }
+    }
+
+    const REQUEST: PolicyPhase = PolicyPhase::Request {
+        defer_model_properties: false,
+    };
+    const REQUEST_DEFERRING: PolicyPhase = PolicyPhase::Request {
+        defer_model_properties: true,
+    };
+
+    /// Classic-row bucket key via the unified matcher, at the request
+    /// phase with no model resolved.
+    fn classic_layer_key(
+        policy: &RateLimitPolicy,
+        entry_id: &str,
+        auth: &AuthenticatedKey,
+    ) -> String {
+        match_policy_layer(
+            policy,
+            entry_id,
+            &condition_input(auth, None, None),
+            REQUEST,
+        )
+        .expect("policy applies")
+        .bucket_key
+    }
+
+    #[test]
+    fn policy_candidates_preserve_all_matching_layers() {
+        use aibp_core::{resource::ResourceEntry, snapshot::ResourceTable};
+        use serde_json::json;
+        let table = ResourceTable::new();
+        let mut id = 0;
+        let mut add = |policy| {
+            id += 1;
+            table.insert(ResourceEntry::new(format!("p{id}"), policy, 1));
+        };
+        for scope in ["api_key", "model", "team", "member", "team_member"] {
+            for value in ["selected", "parent", "other"] {
+                add(make_scoped_policy(scope, value));
+            }
+        }
+        for dim in [
+            "team",
+            "member",
+            "api_key",
+            "model",
+            "model_name",
+            "provider",
+        ] {
+            for (op, value) in [
+                ("==", json!("selected")),
+                ("~=", json!("selected")),
+                ("in", json!(["selected", "parent", "selected"])),
+                ("~~", json!("^selected$")),
+            ] {
+                for negate in [false, true] {
+                    let leaf = json!({"dimension":dim,"operator":op,"value":value,"negate":negate});
+                    let other = json!({"dimension":"member","operator":"==","value":"other"});
+                    for conditions in [
+                        json!([leaf]),
+                        json!([other, leaf]),
+                        json!([{"logic":"and","children":[leaf,other]}]),
+                        json!([{"logic":"or","children":[leaf,other]}]),
+                        json!([{"logic":"and","negate":true,"children":[leaf,other]}]),
+                        json!([{"logic":"or","negate":true,"children":[leaf,other]}]),
+                        json!([{"logic":"and","children":[{"logic":"or","children":[other]},leaf]}]),
+                    ] {
+                        add(make_conditional_policy(json!({
+                            "name":"conditional", "conditions":conditions,
+                            "group_by":["member","model"], "limits":{"rpm":10}
+                        })));
+                    }
+                }
+            }
+        }
+        add(make_conditional_policy(
+            json!({"name":"global","limits":{"rpm":10}}),
+        ));
+        let index = crate::policy_index::LivePolicyIndex::default().for_table(&table);
+        for value in [None, Some("selected"), Some("other")] {
+            for parent in [None, Some("parent"), Some("selected")] {
+                let input = ConditionInput {
+                    team: value,
+                    member: value,
+                    api_key: value,
+                    model: value,
+                    model_name: value,
+                    provider: value,
+                    routing_parent_model: parent,
+                    routing_parent_model_name: parent,
+                    tags: None,
+                };
+                for phase in [REQUEST, REQUEST_DEFERRING, PolicyPhase::ModelTarget] {
+                    let layer = |entry: &ResourceEntry<RateLimitPolicy>| {
+                        match_policy_layer(&entry.value, &entry.id, &input, phase).map(|layer| {
+                            (
+                                layer.bucket_key,
+                                serde_json::to_value(layer.limits).unwrap(),
+                            )
+                        })
+                    };
+                    let expected: Vec<_> = table
+                        .entries()
+                        .into_iter()
+                        .filter_map(|e| layer(&e))
+                        .collect();
+                    let actual: Vec<_> =
+                        index.candidates(&input).filter_map(|e| layer(e)).collect();
+                    assert_eq!(actual, expected, "input={input:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn team_member_bucket_key_is_per_user() {
+        let policy = make_scoped_policy("team_member", "team-1");
+        let auth_a = make_auth(Some("team-1"), Some("user-a"));
+        let auth_b = make_auth(Some("team-1"), Some("user-b"));
+
+        let key_a = classic_layer_key(&policy, "pol-1", &auth_a);
+        let key_b = classic_layer_key(&policy, "pol-1", &auth_b);
+
+        // Same team + same policy, but distinct members → distinct buckets,
+        // so member A exhausting the default never throttles member B.
+        assert_eq!(key_a, "policy:team_member:team-1:pol-1:user-a");
+        assert_eq!(key_b, "policy:team_member:team-1:pol-1:user-b");
+        assert_ne!(key_a, key_b);
+    }
+
+    #[test]
+    fn team_bucket_key_is_shared_across_members() {
+        // Contrast with `team`: one bucket for the whole team regardless
+        // of which member sends the request (pooled quota).
+        let policy = make_scoped_policy("team", "team-1");
+        let key_a = classic_layer_key(&policy, "pol-1", &make_auth(Some("team-1"), Some("user-a")));
+        let key_b = classic_layer_key(&policy, "pol-1", &make_auth(Some("team-1"), Some("user-b")));
+        assert_eq!(key_a, "policy:team:team-1:pol-1");
+        assert_eq!(key_a, key_b);
+    }
+
+    #[test]
+    fn minute_maps_to_rpm_tpm() {
+        let rl = classic_rate_limit(&make_policy("minute", Some(100), Some(50000))).unwrap();
+        assert_eq!(rl.rpm, Some(100));
+        assert_eq!(rl.tpm, Some(50000));
+        assert!(rl.rpd.is_none());
+        assert!(rl.tpd.is_none());
+    }
+
+    // Regression guard for api7/AIBP-Cloud#426. Pre-fix these tests
+    // asserted the BUG: `second` → `rpm = max * 60` and `hour` →
+    // `rpd = max * 24`. The upscaling allowed 60× and 24× bursts past
+    // the operator-declared cap. Post-fix asserts the new contract:
+    // `second` produces a native rps and `hour` produces a native rph.
+    #[test]
+    fn second_maps_to_rps_not_rpm_times_sixty() {
+        let rl = classic_rate_limit(&make_policy("second", Some(10), Some(1000))).unwrap();
+        assert_eq!(
+            rl.rps,
+            Some(10),
+            "second window must populate rps natively, not rpm*60"
+        );
+        // No upscale into rpm/tpm — that was the #426 bug.
+        assert!(
+            rl.rpm.is_none(),
+            "second window MUST NOT populate rpm (would 60× the cap)"
+        );
+        assert!(
+            rl.tpm.is_none(),
+            "second window MUST NOT populate tpm (would 60× the cap)"
+        );
+        // tps intentionally deferred — see ai-gateway#396.
+    }
+
+    #[test]
+    fn hour_maps_to_rph_not_rpd_times_twentyfour() {
+        let rl = classic_rate_limit(&make_policy("hour", Some(1000), Some(500000))).unwrap();
+        assert_eq!(
+            rl.rph,
+            Some(1000),
+            "hour window must populate rph natively, not rpd*24"
+        );
+        // No upscale into rpd/tpd — that was the parallel #426 bug.
+        assert!(
+            rl.rpd.is_none(),
+            "hour window MUST NOT populate rpd (would 24× the cap)"
+        );
+        assert!(
+            rl.tpd.is_none(),
+            "hour window MUST NOT populate tpd (would 24× the cap)"
+        );
+        // tph intentionally deferred — see ai-gateway#396.
+    }
+
+    #[test]
+    fn day_maps_to_rpd_tpd() {
+        // #771: day is the one window whose token counter (`tpd`) is
+        // already native end to end, so both limits wire through.
+        let rl = classic_rate_limit(&make_policy("day", Some(10000), Some(2000000))).unwrap();
+        assert_eq!(rl.rpd, Some(10000));
+        assert_eq!(rl.tpd, Some(2000000));
+        assert!(rl.rpm.is_none());
+        assert!(rl.tpm.is_none());
+        assert!(rl.rps.is_none());
+        assert!(rl.rph.is_none());
+    }
+
+    #[test]
+    fn minute_window_unchanged_by_426() {
+        // Regression guard: the minute branch was always correct
+        // (rpm/tpm map 1:1). #426 must not have touched it.
+        let rl = classic_rate_limit(&make_policy("minute", Some(60), Some(30000))).unwrap();
+        assert_eq!(rl.rpm, Some(60));
+        assert_eq!(rl.tpm, Some(30000));
+        assert!(rl.rps.is_none());
+        assert!(rl.rph.is_none());
+        assert!(rl.rpd.is_none());
+    }
+
+    #[test]
+    fn unknown_window_is_rejected_at_deserialize() {
+        // `PolicyWindow` is a closed enum, so an unknown window is rejected at
+        // deserialize rather than silently producing an unrestricted limit.
+        let r: Result<RateLimitPolicy, _> = serde_json::from_value(serde_json::json!({
+            "name": "test",
+            "scope": "team",
+            "scope_ref": "ref",
+            "window": "week",
+            "max_requests": 100,
+        }));
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn partial_fields_only_set_relevant_dimension() {
+        let rl = classic_rate_limit(&make_policy("minute", Some(60), None)).unwrap();
+        assert_eq!(rl.rpm, Some(60));
+        assert!(rl.tpm.is_none());
+    }
+
+    // ---- conditional form (AIBP-Cloud#892) ----
+
+    #[test]
+    fn conditional_shared_bucket_and_limits() {
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "team-pool",
+            "conditions": [
+                { "dimension": "team", "operator": "in", "value": ["team-1"] }
+            ],
+            "limits": { "rpm": 100 },
+        }));
+        let auth = make_auth(Some("team-1"), Some("user-a"));
+        let layer = match_policy_layer(
+            &policy,
+            "pol-1",
+            &condition_input(&auth, None, None),
+            REQUEST,
+        )
+        .expect("matches");
+        // No group_by → one shared bucket for every matched request.
+        assert_eq!(layer.bucket_key, "policy:v2:pol-1");
+        assert_eq!(layer.limits.rpm, Some(100));
+    }
+
+    #[test]
+    fn group_by_segments_follow_canonical_order() {
+        // Declared [model, team]; the bucket key must order team before
+        // model so declaration order never changes the bucket identity.
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "per-team-per-model",
+            "conditions": [],
+            "group_by": ["model", "team"],
+            "limits": { "rpm": 5 },
+        }));
+        let auth = make_auth(Some("team-1"), None);
+        let mrl = make_model_rl("gpt-4.1-prod", "model-1", Some("openai"));
+        let layer = match_policy_layer(
+            &policy,
+            "pol-2",
+            &condition_input(&auth, Some(&mrl), None),
+            REQUEST,
+        )
+        .expect("matches");
+        assert_eq!(
+            layer.bucket_key,
+            "policy:v2:pol-2:team=team-1:model=model-1"
+        );
+    }
+
+    #[test]
+    fn tag_conditions_and_group_by_follow_the_effective_tags() {
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "per-department",
+            "conditions": [
+                { "dimension": "tag:bg", "operator": "==", "value": "cloud" }
+            ],
+            "group_by": ["tag:department", "team"],
+            "limits": { "rpm": 20 },
+        }));
+        let mut auth = make_auth(Some("team-1"), None);
+        auth.tags = std::sync::Arc::new(
+            [
+                ("bg".to_string(), "cloud".to_string()),
+                ("department".to_string(), "r:d".to_string()),
+            ]
+            .into(),
+        );
+        let layer = match_policy_layer(
+            &policy,
+            "pol-t",
+            &condition_input(&auth, None, None),
+            REQUEST,
+        )
+        .expect("matches");
+        assert_eq!(
+            layer.bucket_key,
+            "policy:v2:pol-t:team=team-1:tag:department=r%3Ad"
+        );
+
+        // No value for a group_by tag: not subject to the policy.
+        auth.tags = std::sync::Arc::new([("bg".to_string(), "cloud".to_string())].into());
+        assert!(match_policy_layer(
+            &policy,
+            "pol-t",
+            &condition_input(&auth, None, None),
+            REQUEST
+        )
+        .is_none());
+        // No value for the condition tag: unmatched.
+        auth.tags = Default::default();
+        assert!(match_policy_layer(
+            &policy,
+            "pol-t",
+            &condition_input(&auth, None, None),
+            REQUEST
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn group_by_missing_dimension_skips_policy() {
+        // Mirrors team_member semantics: a per-member split cannot apply
+        // to a key that carries no user_id.
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "per-member",
+            "conditions": [
+                { "dimension": "team", "operator": "==", "value": "team-1" }
+            ],
+            "group_by": ["member"],
+            "limits": { "rpm": 20 },
+        }));
+        let auth = make_auth(Some("team-1"), None);
+        assert!(match_policy_layer(
+            &policy,
+            "pol-3",
+            &condition_input(&auth, None, None),
+            REQUEST
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn model_property_policy_defers_to_target_phase_on_routing() {
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "gpt4-family",
+            "conditions": [
+                { "dimension": "model_name", "operator": "~~", "value": "^gpt-4" }
+            ],
+            "limits": { "rpm": 10 },
+        }));
+        let auth = make_auth(Some("team-1"), None);
+        let parent = make_model_rl("gpt4-group", "group-1", None);
+        let input = condition_input(&auth, Some(&parent), None);
+        // Request gate of a routing dispatch: deferred even though the
+        // parent's name would match — the concrete target decides.
+        assert!(match_policy_layer(&policy, "pol-4", &input, REQUEST_DEFERRING).is_none());
+        // Per-target gate: matches the concrete target.
+        let target = make_model_rl("gpt-4.1-prod", "model-1", Some("openai"));
+        let target_input = condition_input(&auth, Some(&target), None);
+        let layer = match_policy_layer(&policy, "pol-4", &target_input, PolicyPhase::ModelTarget)
+            .expect("target matches");
+        assert_eq!(layer.bucket_key, "policy:v2:pol-4");
+    }
+
+    #[test]
+    fn group_referencing_policy_matches_at_target_phase_via_parent() {
+        // AIBP-Cloud#1267: `model in [group uuid]` reserves at the
+        // per-target gate because the condition input carries the
+        // {target, parent} pair — previously the parent id was compared
+        // nowhere and the policy never fired.
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "group-cap",
+            "conditions": [
+                { "dimension": "model", "operator": "in", "value": ["group-1"] }
+            ],
+            "group_by": ["member"],
+            "limits": { "rph": 3 },
+        }));
+        let auth = make_auth(Some("team-1"), Some("user-a"));
+        // Request gate of the routing dispatch: still deferred.
+        let gate = make_model_rl("chat-group", "group-1", None);
+        let gate_input = condition_input(&auth, Some(&gate), None);
+        assert!(match_policy_layer(&policy, "pol-9", &gate_input, REQUEST_DEFERRING).is_none());
+        // Per-target gate: the parent pair makes it match, bucketed per
+        // member.
+        let target = make_model_rl("gpt-4.1-prod", "model-1", Some("openai"));
+        let parent = RoutingParent {
+            name: "chat-group",
+            entry_id: "group-1",
+        };
+        let input = condition_input(&auth, Some(&target), Some(parent));
+        let layer = match_policy_layer(&policy, "pol-9", &input, PolicyPhase::ModelTarget)
+            .expect("group-referencing policy matches via the parent");
+        assert_eq!(layer.bucket_key, "policy:v2:pol-9:member=user-a");
+        // Direct dispatch to the member (no parent): must NOT match.
+        let direct = condition_input(&auth, Some(&target), None);
+        assert!(match_policy_layer(&policy, "pol-9", &direct, REQUEST).is_none());
+    }
+
+    #[test]
+    fn group_by_model_buckets_on_target_not_parent() {
+        // The pair extends MATCHING only: a group-referencing policy
+        // splitting by model still buckets on the dispatched target id,
+        // so per-member counters stay per concrete model.
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "group-per-model",
+            "conditions": [
+                { "dimension": "model", "operator": "in", "value": ["group-1"] }
+            ],
+            "group_by": ["model"],
+            "limits": { "rpm": 1 },
+        }));
+        let auth = make_auth(Some("team-1"), None);
+        let target = make_model_rl("gpt-4.1-prod", "model-1", Some("openai"));
+        let parent = RoutingParent {
+            name: "chat-group",
+            entry_id: "group-1",
+        };
+        let input = condition_input(&auth, Some(&target), Some(parent));
+        let layer = match_policy_layer(&policy, "pol-10", &input, PolicyPhase::ModelTarget)
+            .expect("matches via parent");
+        assert_eq!(layer.bucket_key, "policy:v2:pol-10:model=model-1");
+    }
+
+    #[test]
+    fn non_model_policy_not_rereserved_at_target_phase() {
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "team-pool",
+            "conditions": [
+                { "dimension": "team", "operator": "in", "value": ["team-1"] }
+            ],
+            "limits": { "rpm": 100 },
+        }));
+        let auth = make_auth(Some("team-1"), None);
+        let target = make_model_rl("gpt-4.1-prod", "model-1", Some("openai"));
+        let input = condition_input(&auth, Some(&target), None);
+        // Reserved once at the request gate; the per-target scan must
+        // not double-count it.
+        assert!(match_policy_layer(&policy, "pol-5", &input, PolicyPhase::ModelTarget).is_none());
+    }
+
+    #[test]
+    fn or_branch_matches_model_less_request() {
+        // §3.3 rule 3: a missing dimension only fails its own leaf. An
+        // MCP/A2A request (no model) still matches through the team
+        // branch of an OR group — and, carrying a model-property leaf,
+        // the policy is evaluated at the request gate because a
+        // model-less request has no target phase.
+        let policy = make_conditional_policy(serde_json::json!({
+            "name": "team-or-provider",
+            "conditions": [
+                { "logic": "or", "children": [
+                    { "dimension": "team", "operator": "==", "value": "team-1" },
+                    { "dimension": "provider", "operator": "==", "value": "anthropic" }
+                ]}
+            ],
+            "limits": { "rpm": 50 },
+        }));
+        let auth = make_auth(Some("team-1"), None);
+        let layer = match_policy_layer(
+            &policy,
+            "pol-6",
+            &condition_input(&auth, None, None),
+            REQUEST,
+        )
+        .expect("matches via team branch");
+        assert_eq!(layer.bucket_key, "policy:v2:pol-6");
+    }
+
+    #[test]
+    fn classic_scope_rows_ignored_at_target_phase_except_model() {
+        let team_policy = make_scoped_policy("team", "team-1");
+        let auth = make_auth(Some("team-1"), Some("user-a"));
+        let target = make_model_rl("gpt-4.1-prod", "model-1", Some("openai"));
+        let input = condition_input(&auth, Some(&target), None);
+        assert!(
+            match_policy_layer(&team_policy, "pol-7", &input, PolicyPhase::ModelTarget).is_none()
+        );
+
+        let model_policy = make_scoped_policy("model", "model-1");
+        let layer = match_policy_layer(&model_policy, "pol-8", &input, PolicyPhase::ModelTarget)
+            .expect("model scope follows the target");
+        assert_eq!(layer.bucket_key, "policy:model:model-1:pol-8");
+    }
+}
