@@ -702,3 +702,1638 @@ impl ChoiceToolCallIndexer {
 fn delta_runs(
     reasoning_field: Option<String>,
     content: Option<OpenAiResponseContent>,
+) -> Vec<(Option<String>, Option<String>)> {
+    let parts = match content {
+        Some(OpenAiResponseContent::Parts(parts)) => parts,
+        Some(OpenAiResponseContent::Text(text)) => return vec![(reasoning_field, Some(text))],
+        None => return vec![(reasoning_field, None)],
+    };
+    let field_wins = reasoning_field.is_some();
+    let mut runs: Vec<(Option<String>, Option<String>)> = vec![(reasoning_field, None)];
+    for part in &parts {
+        let (open_reasoning, open_text) = runs.last_mut().expect("seeded");
+        if aibp_gateway::chat::is_reasoning_part(part) {
+            if field_wins {
+                continue;
+            }
+            let Some(text) = aibp_gateway::chat::reasoning_part_text(part) else {
+                continue;
+            };
+            match (open_reasoning, open_text) {
+                (Some(acc), None) => acc.push_str(&text),
+                (slot @ None, None) => *slot = Some(text),
+                (_, Some(_)) => runs.push((Some(text), None)),
+            }
+        } else if part.get("type").and_then(serde_json::Value::as_str) == Some("text") {
+            if let Some(text) = part.get("text").and_then(serde_json::Value::as_str) {
+                open_text.get_or_insert_with(String::new).push_str(text);
+            }
+        }
+    }
+    if runs.iter().all(|run| *run == (None, None)) {
+        runs[0].1 = Some(String::new());
+    }
+    runs
+}
+
+/// One gateway chunk per choice the frame carries, each keyed by its
+/// choice index; the frame's usage rides the last of them. A choice whose
+/// part-array content interleaves text and reasoning is one chunk per
+/// run, in order (see [`delta_runs`]). A frame with no choice is one chunk
+/// with an empty delta. Empty for a frame with no `choices` key and no
+/// usage, which carries nothing to relay.
+pub fn stream_chunk_into_chat_chunks(
+    mut raw: OpenAiStreamChunk,
+    tool_call_indexer: &mut ToolCallIndexer,
+) -> Vec<ChatChunk> {
+    if raw.choices.is_none() && raw.usage.is_none() {
+        return Vec::new();
+    }
+    let service_tier = service_tier_of(raw.service_tier.as_ref());
+    let mut chunks: Vec<ChatChunk> = raw
+        .choices
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .flat_map(|(position, c)| {
+            let choice_index = c.index.unwrap_or(position as u32);
+            let indexer = tool_call_indexer.choice(choice_index);
+            // #648 canonical precedence, mirrored on the streaming path
+            // (#502): DeepSeek-canonical `reasoning_content` wins; fall
+            // back to OpenRouter's `reasoning`. Skip empties so a model
+            // that streams `""` doesn't emit a noise field.
+            let reasoning_field = c
+                .delta
+                .reasoning_content
+                .filter(|s| !s.is_empty())
+                .or(c.delta.reasoning.filter(|s| !s.is_empty()));
+            let mut chunks: Vec<ChatChunk> = delta_runs(reasoning_field, c.delta.content)
+                .into_iter()
+                .map(|(reasoning_content, content)| ChatChunk {
+                    id: raw.id.clone(),
+                    model: raw.model.clone(),
+                    choice_index,
+                    delta: ChatDelta {
+                        content,
+                        reasoning_content,
+                        ..ChatDelta::default()
+                    },
+                    finish_reason: None,
+                    logprobs: None,
+                    usage: None,
+                    service_tier: service_tier.clone(),
+                    accounting_usage: None,
+                })
+                .collect();
+            // The role opens the choice's chunks; everything else the
+            // delta carries closes them.
+            chunks[0].delta.role = c.delta.role.as_deref().map(role_from_str);
+            let last = chunks.last_mut().expect("at least one run");
+            last.delta.tool_calls = c.delta.tool_calls.map(|mut calls| {
+                indexer.fill(&mut calls);
+                calls
+            });
+            last.delta.audio = c.delta.audio.filter(|a| !a.is_null());
+            last.delta.extra = c.delta.extra;
+            last.finish_reason = c
+                .finish_reason
+                .as_deref()
+                .map(|r| turn_finish_reason(Some(r), indexer.saw_tool_call()));
+            last.logprobs = c.logprobs.filter(|l| !l.is_null());
+            chunks
+        })
+        .collect();
+    // A frame with no choice (an empty `choices`, or usage alone) is still
+    // relayed as one chunk.
+    if chunks.is_empty() {
+        chunks.push(ChatChunk {
+            id: raw.id,
+            model: raw.model,
+            choice_index: 0,
+            delta: ChatDelta::default(),
+            finish_reason: None,
+            logprobs: None,
+            usage: None,
+            service_tier,
+            accounting_usage: None,
+        });
+    }
+    if let Some(last) = chunks.last_mut() {
+        last.usage = raw.usage.map(into_usage);
+    }
+    chunks
+}
+
+// ─── Embeddings wire types ────────────────────────────────────────────────────
+
+/// `input` field shape on the OpenAI `/v1/embeddings` request. Per
+/// OpenAI's spec (<https://platform.openai.com/docs/api-reference/embeddings/create>)
+/// the field accepts either a single string or an array — the gateway
+/// preserves whichever the caller sent, per `docs/api-proxy.md` §4.4
+/// "both pass through" and #162.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub(crate) enum OpenAiEmbedInput<'a> {
+    /// Single-string form. Used when the caller's request body had
+    /// `input: "..."` (string), preserving the wire shape on the
+    /// upstream side.
+    Single(&'a str),
+    /// Array form. Used when the caller's request body had
+    /// `input: ["...", ...]` (array) OR when the `input_was_single`
+    /// signal is missing (round-tripped requests).
+    Multi(&'a [String]),
+    /// Token ids, as the caller sent them.
+    Tokens(&'a serde_json::Value),
+}
+
+/// Request body forwarded to OpenAI `/v1/embeddings`.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct OpenAiEmbedRequest<'a> {
+    pub model: &'a str,
+    pub input: OpenAiEmbedInput<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding_format: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<u32>,
+    /// The caller's other fields (`user`, …).
+    #[serde(flatten)]
+    pub extra: &'a serde_json::Map<String, serde_json::Value>,
+}
+
+/// One embedding object from OpenAI's response.
+///
+/// Issue #393: `embedding` is an `EmbeddingVector` (untagged enum
+/// over `Vec<f32>` / `String`) so the deserializer accepts both
+/// shapes OpenAI emits — `Vec<f32>` when the request carried
+/// `encoding_format: "float"`, and base64 `String` when it carried
+/// `encoding_format: "base64"` (the OpenAI SDK default). Pre-#393
+/// this field was strict-typed `Vec<f32>` and every default-SDK
+/// `embeddings.create({model, input})` call failed with
+/// `502 upstream_decode_error` because the deserializer rejected
+/// the string shape.
+///
+/// `index` is optional: Google AI Studio's OpenAI-compatible endpoint
+/// serialises from proto3 and omits a zero `index`, so a single-input
+/// response carries none. A missing one is filled from the item's position.
+#[derive(Debug, Deserialize)]
+pub(crate) struct OpenAiEmbeddingObject {
+    #[serde(default)]
+    pub index: Option<u32>,
+    pub object: String,
+    pub embedding: EmbeddingVector,
+}
+
+/// Usage block from OpenAI's embeddings response. `#[serde(default)]`
+/// so a provider that returns only `total_tokens` (e.g. Jina) — or omits
+/// usage fields entirely — still deserializes instead of failing with
+/// `502 upstream_decode_error` (#474). The `Option` shape preserves that
+/// absence for gateway-child telemetry, whose `usage_source` must not present
+/// a gateway-defaulted zero as a provider-reported count.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct OpenAiEmbedUsage {
+    pub prompt_tokens: Option<u32>,
+    pub total_tokens: Option<u32>,
+}
+
+/// Full response body from OpenAI `/v1/embeddings`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct OpenAiEmbedResponse {
+    pub object: String,
+    /// Defaults to empty, as on [`OpenAiResponse`].
+    #[serde(default)]
+    pub model: String,
+    pub data: Vec<OpenAiEmbeddingObject>,
+    #[serde(default)]
+    pub usage: Option<OpenAiEmbedUsage>,
+}
+
+pub(crate) fn embed_request_body<'a>(
+    req: &'a EmbeddingRequest,
+    upstream_model: &'a str,
+) -> OpenAiEmbedRequest<'a> {
+    // Per #162: the upstream wire shape mirrors what the caller sent
+    // when feasible. Single-string callers get `input: "text"`;
+    // array-form callers get `input: ["text", ...]`. The
+    // `input_was_single` flag from EmbeddingRequest is the load-
+    // bearing signal — without it, callers reading docs §4.4 ("both
+    // pass through") got always-array on the upstream wire,
+    // contradicting the published contract.
+    //
+    // Defensive fallback: if `input_was_single` is true but the vec
+    // is empty or has more than one element, drop back to array
+    // form (the single-string shape is undefined for those cases).
+    let input = if let Some(tokens) = &req.token_input {
+        OpenAiEmbedInput::Tokens(tokens)
+    } else if req.input_was_single && req.input.len() == 1 {
+        OpenAiEmbedInput::Single(&req.input[0])
+    } else {
+        OpenAiEmbedInput::Multi(&req.input)
+    };
+    OpenAiEmbedRequest {
+        model: upstream_model,
+        input,
+        encoding_format: req.encoding_format.as_deref(),
+        dimensions: req.dimensions,
+        extra: &req.extra,
+    }
+}
+
+pub(crate) fn embed_response_into(raw: OpenAiEmbedResponse) -> EmbeddingResponse {
+    let OpenAiEmbedResponse {
+        object,
+        model,
+        data,
+        usage,
+    } = raw;
+    EmbeddingResponse {
+        object,
+        model,
+        data: data
+            .into_iter()
+            .zip(0u32..)
+            .map(|(e, position)| EmbeddingObject {
+                index: e.index.unwrap_or(position),
+                object: e.object,
+                embedding: e.embedding,
+            })
+            .collect(),
+        usage: embed_usage_into(usage),
+    }
+}
+
+/// An OpenAI embeddings `usage` block as [`EmbeddingUsage`].
+pub fn embed_usage_into(usage: Option<OpenAiEmbedUsage>) -> EmbeddingUsage {
+    let (prompt_tokens, total_tokens, source) = match usage {
+        Some(usage) => {
+            let source = if usage.prompt_tokens.is_some() && usage.total_tokens.is_some() {
+                EmbeddingUsageSource::Reported
+            } else {
+                EmbeddingUsageSource::Unavailable
+            };
+            (
+                usage.prompt_tokens.unwrap_or_default(),
+                usage.total_tokens.unwrap_or_default(),
+                source,
+            )
+        }
+        None => (0, 0, EmbeddingUsageSource::Unavailable),
+    };
+    EmbeddingUsage {
+        prompt_tokens,
+        total_tokens,
+        upstream_total_tokens: total_tokens,
+        source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    fn first_chunk(raw: OpenAiStreamChunk, indexer: &mut ToolCallIndexer) -> Option<ChatChunk> {
+        stream_chunk_into_chat_chunks(raw, indexer)
+            .into_iter()
+            .next()
+    }
+
+    use super::*;
+
+    #[test]
+    fn usage_details_keep_reported_zeros_apart_from_absent_and_null() {
+        let usage: OpenAiUsage = serde_json::from_value(serde_json::json!({
+            "prompt_tokens": 10,
+            "completion_tokens": 4,
+            "total_tokens": 14,
+            "prompt_tokens_details": {"cached_tokens": null, "text_tokens": 0},
+            "completion_tokens_details": {"reasoning_tokens": null, "rejected_prediction_tokens": 0}
+        }))
+        .expect("a null detail counter decodes as unreported");
+        let u = into_usage(usage);
+        assert!(!u.openai_details.cached_tokens_reported);
+        assert!(!u.openai_details.reasoning_tokens_reported);
+        assert_eq!(u.openai_details.prompt_text_tokens, Some(0));
+        assert_eq!(u.openai_details.rejected_prediction_tokens, Some(0));
+        assert_eq!(u.openai_details.accepted_prediction_tokens, None);
+    }
+
+    #[test]
+    fn messages_from_preserves_developer_role() {
+        let req = ChatFormat::new(
+            "gpt-4o",
+            vec![
+                ChatMessage::developer("Follow application instructions"),
+                ChatMessage::user("hello"),
+            ],
+        );
+
+        let messages = messages_from(&req, DeveloperRoleMode::Preserve);
+        assert_eq!(messages[0].role, "developer");
+        assert!(matches!(
+            messages[0].content,
+            Some(OpenAiContent::Text("Follow application instructions"))
+        ));
+        assert_eq!(messages[1].role, "user");
+    }
+
+    #[test]
+    fn messages_from_maps_developer_to_system_for_compatible_upstreams() {
+        let req = ChatFormat::new(
+            "deepseek-chat",
+            vec![
+                ChatMessage::developer("Follow application instructions"),
+                ChatMessage::user("hello"),
+            ],
+        );
+
+        let messages = messages_from(&req, DeveloperRoleMode::MapToSystem);
+        assert_eq!(messages[0].role, "system");
+        assert!(matches!(
+            messages[0].content,
+            Some(OpenAiContent::Text("Follow application instructions"))
+        ));
+        assert_eq!(messages[1].role, "user");
+    }
+
+    #[test]
+    fn cache_write_preserves_raw_values_and_presence() {
+        for value in [Some(37), Some(0), None] {
+            let mut details = serde_json::json!({"cached_tokens": 19});
+            if let Some(value) = value {
+                details["cache_write_tokens"] = value.into();
+            }
+            let wire: OpenAiUsage = serde_json::from_value(serde_json::json!({
+                "prompt_tokens": 101,
+                "completion_tokens": 11,
+                "total_tokens": 112,
+                "prompt_tokens_details": details,
+            }))
+            .unwrap();
+            let usage = into_usage(wire);
+            assert_eq!(usage.cache_write_tokens, value);
+            assert_eq!(usage.prompt_tokens, 101);
+            assert_eq!(usage.total_tokens, 112);
+            assert_eq!(usage.cache_creation_tokens, 0);
+            let serialized = serde_json::to_value(&usage).unwrap();
+            assert_eq!(
+                serialized.get("cache_write_tokens"),
+                value.map(serde_json::Value::from).as_ref()
+            );
+        }
+    }
+
+    #[test]
+    fn non_streaming_response_parses_into_chat_response() {
+        let body = r#"{
+            "id": "cmpl-1",
+            "object": "chat.completion",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "hi there"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.id, "cmpl-1");
+        assert_eq!(out.model, "gpt-4o");
+        assert_eq!(out.message.role, Role::Assistant);
+        assert_eq!(out.message.content_str(), "hi there");
+        assert_eq!(out.finish_reason, FinishReason::Stop);
+        assert_eq!(out.usage.total_tokens, 6);
+        // No cache / reasoning details on this minimal response →
+        // counters stay at 0 (cp-api falls back to standard rates).
+        assert_eq!(out.usage.cached_prompt_tokens, 0);
+        assert_eq!(out.usage.reasoning_tokens, 0);
+    }
+
+    #[test]
+    fn response_with_tool_calls_propagates_to_message_extra() {
+        let body = r#"{
+            "id": "cmpl-tc",
+            "object": "chat.completion",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "tool_calls": [{
+                        "id": "call_abc",
+                        "type": "function",
+                        "function": {"name": "get_time", "arguments": "{\"tz\":\"UTC\"}"}
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.finish_reason, FinishReason::ToolCalls);
+        // #395: upstream `content: null` must be carried through as
+        // `None`, not collapsed to `Some("")`.
+        assert_eq!(out.message.content, None);
+        let tc = out
+            .message
+            .extra
+            .get("tool_calls")
+            .expect("tool_calls in extra")
+            .as_array()
+            .unwrap();
+        assert_eq!(tc.len(), 1);
+        assert_eq!(tc[0]["id"], "call_abc");
+        assert_eq!(tc[0]["function"]["name"], "get_time");
+    }
+
+    #[test]
+    fn cache_and_reasoning_details_populate_when_present() {
+        // Verified shape from
+        // https://platform.openai.com/docs/api-reference/chat/object#chat/object-usage
+        // (prompt_tokens_details + completion_tokens_details).
+        let body = r#"{
+            "id": "cmpl-2",
+            "object": "chat.completion",
+            "model": "o1-2024-12-17",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "ok"},
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 500,
+                "total_tokens": 1500,
+                "prompt_tokens_details": {"cached_tokens": 800},
+                "completion_tokens_details": {"reasoning_tokens": 200}
+            }
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.usage.prompt_tokens, 1000);
+        assert_eq!(out.usage.cached_prompt_tokens, 800);
+        assert_eq!(out.usage.completion_tokens, 500);
+        assert_eq!(out.usage.reasoning_tokens, 200);
+        // OpenAI upstreams don't emit DeepSeek's native top-level cache
+        // counters — they stay None so the renderer omits them (#542).
+        assert_eq!(out.usage.prompt_cache_hit_tokens, None);
+        assert_eq!(out.usage.prompt_cache_miss_tokens, None);
+    }
+
+    /// Issue #542: DeepSeek's OpenAI-compatible response carries the
+    /// context-cache counters at the TOP LEVEL of `usage`
+    /// (`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`), not
+    /// nested under `prompt_tokens_details` like OpenAI. The bridge
+    /// must (a) NORMALIZE the hit count into the canonical
+    /// `cached_prompt_tokens` so it surfaces as OpenAI-shape
+    /// `prompt_tokens_details.cached_tokens`, AND (b) PRESERVE the
+    /// native fields verbatim for passthrough. Mirrors the ecosystem's
+    /// hybrid (DeepSeek-native + OpenAI-canonical both present).
+    #[test]
+    fn deepseek_native_cache_counters_normalize_and_passthrough() {
+        // Verified shape from https://api-docs.deepseek.com — DeepSeek's
+        // usage object adds prompt_cache_hit_tokens / prompt_cache_miss_tokens.
+        let body = r#"{
+            "id": "cmpl-ds",
+            "object": "chat.completion",
+            "model": "deepseek-chat",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "ok"},
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 100,
+                "total_tokens": 1100,
+                "prompt_cache_hit_tokens": 768,
+                "prompt_cache_miss_tokens": 232
+            }
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        // (a) normalized into the canonical cache-hit field
+        assert_eq!(
+            out.usage.cached_prompt_tokens, 768,
+            "DeepSeek prompt_cache_hit_tokens must normalize into cached_prompt_tokens",
+        );
+        // (b) native fields preserved verbatim for passthrough
+        assert_eq!(out.usage.prompt_cache_hit_tokens, Some(768));
+        assert_eq!(out.usage.prompt_cache_miss_tokens, Some(232));
+    }
+
+    /// Issue #466: DeepSeek-reasoner returns `reasoning_content` on the
+    /// non-streaming `choices[0].message`. The bridge must capture it
+    /// (it was silently dropped pre-fix — the response message struct
+    /// had no field for it) and surface it via `ChatMessage.extra` so
+    /// render.rs flattens it back onto `message.reasoning_content` for
+    /// the SDK client.
+    #[test]
+    fn non_streaming_reasoning_content_surfaces_via_extra() {
+        let body = r#"{
+            "id": "cmpl-r1",
+            "object": "chat.completion",
+            "model": "deepseek-reasoner",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "The answer is 42.",
+                    "reasoning_content": "Let me think step by step... 6 times 7 is 42."
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.message.content_str(), "The answer is 42.");
+        let reasoning = out
+            .message
+            .extra
+            .get("reasoning_content")
+            .expect("reasoning_content must be captured into message.extra (#466)")
+            .as_str()
+            .unwrap();
+        assert_eq!(reasoning, "Let me think step by step... 6 times 7 is 42.");
+    }
+
+    /// Issue #466 (audit LOW): a reasoning model that also calls a
+    /// tool returns BOTH `tool_calls` and `reasoning_content` on the
+    /// same message. Both must land in `extra` under their own keys
+    /// (independent inserts, no collision).
+    #[test]
+    fn non_streaming_tool_calls_and_reasoning_content_coexist() {
+        let body = r#"{
+            "id": "cmpl-r1-tool",
+            "object": "chat.completion",
+            "model": "deepseek-reasoner",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "I should call the time tool.",
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "get_time", "arguments": "{}"}
+                    }]
+                },
+                "finish_reason": "tool_calls"
+            }],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 8, "total_tokens": 13}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert!(
+            out.message.extra.contains_key("tool_calls"),
+            "tool_calls must be preserved alongside reasoning_content",
+        );
+        assert_eq!(
+            out.message.extra["reasoning_content"],
+            "I should call the time tool.",
+        );
+    }
+
+    /// Issue #466 companion: a response WITHOUT reasoning_content (the
+    /// common non-reasoning model case) must not add a spurious empty
+    /// field to extra.
+    #[test]
+    fn non_streaming_without_reasoning_content_adds_no_extra_field() {
+        let body = r#"{
+            "id": "cmpl-plain",
+            "object": "chat.completion",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "hi"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert!(
+            !out.message.extra.contains_key("reasoning_content"),
+            "no reasoning_content field when upstream didn't send one",
+        );
+    }
+
+    /// #684: gpt-4o-audio chat models return generated audio at
+    /// `message.audio`. The non-stream path must surface it to the client via
+    /// `extra` — without this it's dropped at deserialize and the customer
+    /// gets a 200 with no audio despite requesting the audio modality. This is
+    /// the discriminating guard: it FAILS against the pre-fix struct that did
+    /// not model `audio`.
+    #[test]
+    fn non_streaming_audio_message_surfaces_to_extra() {
+        let body = r#"{
+            "id": "chatcmpl-audio",
+            "object": "chat.completion",
+            "model": "gpt-audio",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": null,
+                    "audio": {
+                        "id": "audio_abc",
+                        "data": "UklGRiQAAABXQVZF",
+                        "transcript": "Pineapple.",
+                        "expires_at": 1234567890
+                    }
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        let audio = out
+            .message
+            .extra
+            .get("audio")
+            .expect("gpt-4o-audio message.audio must be surfaced to the client (#684)");
+        assert_eq!(audio["data"], "UklGRiQAAABXQVZF");
+        assert_eq!(audio["transcript"], "Pineapple.");
+        assert_eq!(audio["id"], "audio_abc");
+    }
+
+    /// #684 companion: a response WITHOUT audio (the common text-only case)
+    /// must not add a spurious `audio` field.
+    #[test]
+    fn non_streaming_without_audio_adds_no_extra_field() {
+        let body = r#"{
+            "id": "chatcmpl-noaudio",
+            "object": "chat.completion",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "hi"},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert!(
+            !out.message.extra.contains_key("audio"),
+            "no audio field when upstream didn't send one",
+        );
+    }
+
+    /// #684 companion: an explicit `audio: null` must not add a noise field.
+    #[test]
+    fn non_streaming_null_audio_adds_no_extra_field() {
+        let body = r#"{
+            "id": "chatcmpl-nullaudio",
+            "object": "chat.completion",
+            "model": "gpt-audio",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "hi", "audio": null},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert!(
+            !out.message.extra.contains_key("audio"),
+            "explicit null audio adds no field",
+        );
+    }
+
+    /// #648: OpenRouter puts a reasoning model's chain-of-thought at
+    /// `message.reasoning` (not the DeepSeek-canonical
+    /// `message.reasoning_content`). The non-stream path must normalise it
+    /// into the canonical `reasoning_content` slot, so an OpenRouter
+    /// reasoning model that returns its whole answer as reasoning (empty
+    /// `content`) does NOT reach the customer with both fields empty.
+    #[test]
+    fn non_streaming_openrouter_reasoning_normalises_to_reasoning_content() {
+        let body = r#"{
+            "id": "gen-or",
+            "object": "chat.completion",
+            "model": "z-ai/glm-4.6",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning": "Step 1: parse. Step 2: answer. The capital is Paris."
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 230, "total_tokens": 241}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        let reasoning = out
+            .message
+            .extra
+            .get("reasoning_content")
+            .expect("OpenRouter `message.reasoning` must normalise into canonical reasoning_content (#648)")
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            reasoning,
+            "Step 1: parse. Step 2: answer. The capital is Paris."
+        );
+    }
+
+    /// #648: when an upstream sends BOTH the canonical `reasoning_content`
+    /// AND OpenRouter's `reasoning`, the canonical field wins (no
+    /// double-capture, no clobber).
+    #[test]
+    fn non_streaming_canonical_reasoning_content_takes_precedence_over_reasoning() {
+        let body = r#"{
+            "id": "gen-both",
+            "object": "chat.completion",
+            "model": "some-compat-model",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "ok",
+                    "reasoning_content": "canonical thoughts",
+                    "reasoning": "aggregator thoughts"
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        let reasoning = out
+            .message
+            .extra
+            .get("reasoning_content")
+            .expect("reasoning_content must be present")
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            reasoning, "canonical thoughts",
+            "canonical reasoning_content must win over OpenRouter `reasoning`",
+        );
+    }
+
+    /// #648: an EMPTY canonical `reasoning_content` ("") alongside a real
+    /// OpenRouter `reasoning` must fall through to `reasoning` — the empty
+    /// canonical must not be treated as "present and winning". This is the
+    /// one branch with real precedence logic (`.filter(!empty).or(...)`), so
+    /// it's the discriminating guard: it FAILS against the pre-fix
+    /// canonical-only code (which ignored `reasoning` entirely).
+    #[test]
+    fn non_streaming_empty_canonical_falls_through_to_openrouter_reasoning() {
+        let body = r#"{
+            "id": "gen-fallthrough",
+            "object": "chat.completion",
+            "model": "z-ai/glm-4.6",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "reasoning_content": "",
+                    "reasoning": "real openrouter thoughts"
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(
+            out.message
+                .extra
+                .get("reasoning_content")
+                .expect("empty canonical reasoning_content must fall through to OpenRouter `reasoning` (#648)")
+                .as_str()
+                .unwrap(),
+            "real openrouter thoughts",
+        );
+    }
+
+    /// #648: an empty `reasoning` (alongside empty/absent reasoning_content)
+    /// must NOT add a noise field — same skip-empty rule as #466.
+    #[test]
+    fn non_streaming_empty_reasoning_adds_no_extra_field() {
+        let body = r#"{
+            "id": "gen-empty",
+            "object": "chat.completion",
+            "model": "z-ai/glm-4.6",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "hi", "reasoning": ""},
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert!(
+            !out.message.extra.contains_key("reasoning_content"),
+            "empty `reasoning` must not add a reasoning_content field",
+        );
+    }
+
+    /// PR #442 audit MEDIUM-1: a hybrid OpenAI-compat upstream that
+    /// sends BOTH a nested `prompt_tokens_details.cached_tokens: 0`
+    /// AND a non-zero top-level `prompt_cache_hit_tokens` must not let
+    /// the zeroed nested detail mask the real native count. The
+    /// normalized `cached_prompt_tokens` should take the native 700.
+    #[test]
+    fn zeroed_nested_cache_detail_does_not_mask_native_count() {
+        let body = r#"{
+            "id": "cmpl-hybrid",
+            "object": "chat.completion",
+            "model": "some-compat-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "ok"},
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 10,
+                "total_tokens": 1010,
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "prompt_cache_hit_tokens": 700
+            }
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(
+            out.usage.cached_prompt_tokens, 700,
+            "zeroed nested cached_tokens must not mask the non-zero native count",
+        );
+        assert_eq!(out.usage.prompt_cache_hit_tokens, Some(700));
+    }
+
+    #[test]
+    fn missing_finish_reason_defaults_to_stop() {
+        let body = r#"{
+            "id": "cmpl-x",
+            "model": "gpt-4o",
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}]
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.finish_reason, FinishReason::Stop);
+        assert_eq!(out.usage, UsageStats::default());
+    }
+
+    #[test]
+    fn unknown_finish_reason_lands_in_other() {
+        let body = r#"{
+            "id": "cmpl-y",
+            "model": "gpt-4o",
+            "choices": [{
+                "message": {"role": "assistant", "content": ""},
+                "finish_reason": "weird_reason"
+            }]
+        }"#;
+        let raw: OpenAiResponse = serde_json::from_str(body).unwrap();
+        let out = response_into_chat_response(raw);
+        assert_eq!(
+            out.finish_reason,
+            FinishReason::Other("weird_reason".into())
+        );
+    }
+
+    #[test]
+    fn stream_chunk_maps_content_delta() {
+        let body = r#"{
+            "id": "cmpl-s",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "delta": {"content": "hel"},
+                "finish_reason": null
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert_eq!(chunk.delta.content.as_deref(), Some("hel"));
+        assert!(chunk.finish_reason.is_none());
+    }
+
+    /// Audio-output streams carry `delta.audio`, and OpenAI sends one
+    /// chunk with no `choices` key between the finish and the usage chunk.
+    #[test]
+    fn stream_chunk_relays_audio_and_tolerates_a_chunk_without_choices() {
+        let body = r#"{"id": "c", "choices": [{"index": 0,
+            "delta": {"audio": {"id": "audio_1", "transcript": "Hel"}}}]}"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert_eq!(
+            chunk.delta.audio,
+            Some(serde_json::json!({"id": "audio_1", "transcript": "Hel"}))
+        );
+
+        let body = r#"{"id": "c", "object": "chat.completion.chunk", "usage": null,
+            "obfuscation": "x"}"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        assert!(first_chunk(raw, &mut ToolCallIndexer::default()).is_none());
+
+        // The usage chunk has an empty `choices` and is kept.
+        let body = r#"{"id": "c", "choices": [], "usage": {"prompt_tokens": 1,
+            "completion_tokens": 2, "total_tokens": 3}}"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        assert!(
+            first_chunk(raw, &mut ToolCallIndexer::default()).is_some_and(|c| c.usage.is_some())
+        );
+    }
+
+    #[test]
+    fn stream_chunk_terminal_emits_finish_reason() {
+        let body = r#"{
+            "id": "cmpl-s",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert_eq!(chunk.finish_reason, Some(FinishReason::Stop));
+    }
+
+    #[test]
+    fn stream_chunk_with_tool_calls_propagates_to_delta() {
+        let body = r#"{
+            "id": "cmpl-t",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_abc",
+                        "type": "function",
+                        "function": { "name": "get_weather", "arguments": "" }
+                    }]
+                },
+                "finish_reason": null
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        let tc = chunk.delta.tool_calls.expect("tool_calls in delta");
+        assert_eq!(tc.len(), 1);
+        assert_eq!(tc[0]["id"], "call_abc");
+        assert_eq!(tc[0]["function"]["name"], "get_weather");
+    }
+
+    #[test]
+    fn stream_chunk_canonical_reasoning_content_propagates() {
+        let body = r#"{
+            "id": "cmpl-r",
+            "model": "deepseek-reasoner",
+            "choices": [{
+                "index": 0,
+                "delta": {"reasoning_content": "thinking..."},
+                "finish_reason": null
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert_eq!(
+            chunk.delta.reasoning_content.as_deref(),
+            Some("thinking...")
+        );
+    }
+
+    #[test]
+    fn stream_chunk_openrouter_reasoning_normalises_to_reasoning_content() {
+        // OpenRouter streams the chain-of-thought at `delta.reasoning`, with
+        // no per-key override configured. #502: it must surface in the
+        // canonical `delta.reasoning_content` slot, matching non-stream #648.
+        let body = r#"{
+            "id": "cmpl-or",
+            "model": "openrouter/some-reasoner",
+            "choices": [{
+                "index": 0,
+                "delta": {"reasoning": "let me reason about this"},
+                "finish_reason": null
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert_eq!(
+            chunk.delta.reasoning_content.as_deref(),
+            Some("let me reason about this")
+        );
+    }
+
+    #[test]
+    fn stream_chunk_canonical_reasoning_wins_over_openrouter_reasoning() {
+        let body = r#"{
+            "id": "cmpl-both",
+            "model": "x",
+            "choices": [{
+                "index": 0,
+                "delta": {"reasoning_content": "canonical", "reasoning": "fallback"},
+                "finish_reason": null
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert_eq!(chunk.delta.reasoning_content.as_deref(), Some("canonical"));
+    }
+
+    #[test]
+    fn stream_chunk_empty_canonical_falls_through_to_openrouter_reasoning() {
+        let body = r#"{
+            "id": "cmpl-empty",
+            "model": "x",
+            "choices": [{
+                "index": 0,
+                "delta": {"reasoning_content": "", "reasoning": "fallback"},
+                "finish_reason": null
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert_eq!(chunk.delta.reasoning_content.as_deref(), Some("fallback"));
+    }
+
+    #[test]
+    fn stream_chunk_without_reasoning_leaves_slot_empty() {
+        let body = r#"{
+            "id": "cmpl-none",
+            "model": "x",
+            "choices": [{
+                "index": 0,
+                "delta": {"content": "hi"},
+                "finish_reason": null
+            }]
+        }"#;
+        let raw: OpenAiStreamChunk = serde_json::from_str(body).unwrap();
+        let chunk = first_chunk(raw, &mut ToolCallIndexer::default()).unwrap();
+        assert!(chunk.delta.reasoning_content.is_none());
+    }
+
+    /// Reasoning content parts in a streamed delta reach the reasoning
+    /// slot, in the order the upstream streamed them relative to the text:
+    /// Mistral's `thinking` entries and Databricks' `reasoning` summary.
+    #[test]
+    fn stream_chunk_reasoning_parts_keep_their_order_with_text() {
+        let raw = stream_chunk(serde_json::json!({
+            "id": "c", "model": "m",
+            "choices": [{
+                "index": 0,
+                "delta": {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": [{"type": "text", "text": "plan "}]},
+                    {"type": "thinking", "thinking": [{"type": "text", "text": "more"}],
+                     "signature": "sig"},
+                    {"type": "text", "text": "Hello"},
+                    {"type": "reasoning", "summary": [
+                        {"type": "summary_text", "text": "after", "signature": "s2"}]},
+                ]},
+                "finish_reason": "stop",
+                "logprobs": {"content": []}
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+        }));
+        let chunks = stream_chunk_into_chat_chunks(raw, &mut ToolCallIndexer::default());
+        let shape: Vec<_> = chunks
+            .iter()
+            .map(|c| {
+                (
+                    c.delta.role.is_some(),
+                    c.delta.reasoning_content.as_deref(),
+                    c.delta.content.as_deref(),
+                    c.finish_reason.is_some(),
+                    c.logprobs.is_some(),
+                    c.usage.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (true, Some("plan more"), Some("Hello"), false, false, false),
+                (false, Some("after"), None, true, true, true),
+            ]
+        );
+        assert!(chunks.iter().all(|c| c.choice_index == 0));
+    }
+
+    /// A delta whose parts carry neither text nor reasoning keeps relaying
+    /// an empty content; a lone reasoning part is a reasoning chunk alone.
+    #[test]
+    fn stream_chunk_parts_without_text_and_a_lone_reasoning_part() {
+        let delta = |content: serde_json::Value| {
+            let raw = stream_chunk(serde_json::json!({
+                "id": "c", "model": "m",
+                "choices": [{"index": 0, "delta": {"content": content}}]
+            }));
+            stream_chunk_into_chat_chunks(raw, &mut ToolCallIndexer::default())
+        };
+        let empty = delta(serde_json::json!([{"type": "image_url", "image_url": {"url": "u"}}]));
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].delta.content.as_deref(), Some(""));
+        let lone = delta(serde_json::json!([
+            {"type": "thinking", "thinking": [{"type": "text", "text": "why"}]}
+        ]));
+        assert_eq!(lone.len(), 1);
+        assert_eq!(lone[0].delta.reasoning_content.as_deref(), Some("why"));
+        assert_eq!(lone[0].delta.content, None);
+    }
+
+    /// A `reasoning_content` field wins over reasoning parts, as on a
+    /// non-streamed answer, so a relay that mirrors one into the other is
+    /// not relayed twice.
+    #[test]
+    fn stream_chunk_reasoning_field_wins_over_reasoning_parts() {
+        let raw = stream_chunk(serde_json::json!({
+            "id": "c", "model": "m",
+            "choices": [{"index": 0, "delta": {
+                "reasoning_content": "X",
+                "content": [
+                    {"type": "reasoning", "summary": [{"type": "summary_text", "text": "X"}]},
+                    {"type": "text", "text": "answer"}
+                ]
+            }}]
+        }));
+        let chunks = stream_chunk_into_chat_chunks(raw, &mut ToolCallIndexer::default());
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].delta.reasoning_content.as_deref(), Some("X"));
+        assert_eq!(chunks[0].delta.content.as_deref(), Some("answer"));
+    }
+
+    #[test]
+    fn build_request_sets_stream_flag_and_propagates_params() {
+        let req = ChatFormat {
+            gateway_strict_schema: false,
+            top_k: None,
+            thinking_budget_tokens: None,
+            model: "my-model".into(),
+            messages: vec![ChatMessage::user("hi")],
+            temperature: Some(0.4),
+            top_p: Some(0.9),
+            max_tokens: Some(64),
+            stream: None,
+            extra: serde_json::Map::new(),
+        };
+        let msgs = messages_from(&req, DeveloperRoleMode::Preserve);
+        let built = build_request(&req, "gpt-4o", &msgs, true);
+        let json = serde_json::to_value(&built).unwrap();
+        assert_eq!(json["model"], "gpt-4o");
+        // Temperature is f32 → serialises with f64-ish precision.
+        let t = json["temperature"].as_f64().unwrap();
+        assert!((t - 0.4).abs() < 1e-6, "temperature was {t}");
+        let p = json["top_p"].as_f64().unwrap();
+        assert!((p - 0.9).abs() < 1e-6, "top_p was {p}");
+        assert_eq!(json["max_tokens"], 64);
+        assert_eq!(json["stream"], true);
+        assert_eq!(json["messages"][0]["role"], "user");
+        assert_eq!(json["messages"][0]["content"], "hi");
+    }
+
+    /// #790: streaming requests must ask the upstream for the terminal
+    /// usage frame — without `stream_options.include_usage` an OpenAI
+    /// upstream never sends usage and token telemetry records 0.
+    #[test]
+    fn build_request_injects_include_usage_on_streaming() {
+        let req = ChatFormat {
+            gateway_strict_schema: false,
+            top_k: None,
+            thinking_budget_tokens: None,
+            model: "m".into(),
+            messages: vec![ChatMessage::user("hi")],
+            temperature: None,
+            top_p: None,
+            max_tokens: None,
+            stream: Some(true),
+            extra: serde_json::Map::new(),
+        };
+        let msgs = messages_from(&req, DeveloperRoleMode::Preserve);
+        let json = serde_json::to_value(build_request(&req, "gpt-4o", &msgs, true)).unwrap();
+        assert_eq!(
+            json["stream_options"],
+            serde_json::json!({"include_usage": true})
+        );
+    }
+
+    /// A client-supplied `stream_options` wins verbatim — the typed
+    /// injection must not duplicate or override it.
+    #[test]
+    fn build_request_respects_client_stream_options() {
+        let mut extra = serde_json::Map::new();
+        extra.insert(
+            "stream_options".into(),
+            serde_json::json!({"include_usage": false}),
+        );
+        let req = ChatFormat {
+            gateway_strict_schema: false,
+            top_k: None,
+            thinking_budget_tokens: None,
+            model: "m".into(),
+            messages: vec![],
+            temperature: None,
+            top_p: None,
+            max_tokens: None,
+            stream: Some(true),
+            extra,
+        };
+        let msgs = messages_from(&req, DeveloperRoleMode::Preserve);
+        let raw = serde_json::to_string(&build_request(&req, "gpt-4o", &msgs, true)).unwrap();
+        // Exactly one stream_options key on the wire (flatten + typed
+        // field would double-emit if both were set).
+        assert_eq!(raw.matches("stream_options").count(), 1);
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            json["stream_options"],
+            serde_json::json!({"include_usage": false})
+        );
+    }
+
+    /// Non-streaming requests must not carry stream_options at all —
+    /// OpenAI rejects it when `stream` is false.
+    #[test]
+    fn build_request_omits_stream_options_when_not_streaming() {
+        let req = ChatFormat {
+            gateway_strict_schema: false,
+            top_k: None,
+            thinking_budget_tokens: None,
+            model: "m".into(),
+            messages: vec![],
+            temperature: None,
+            top_p: None,
+            max_tokens: None,
+            stream: None,
+            extra: serde_json::Map::new(),
+        };
+        let msgs = messages_from(&req, DeveloperRoleMode::Preserve);
+        let json = serde_json::to_value(build_request(&req, "gpt-4o", &msgs, false)).unwrap();
+        assert!(json.get("stream_options").is_none());
+    }
+
+    #[test]
+    fn extra_fields_flatten_into_request() {
+        let mut extra = serde_json::Map::new();
+        extra.insert("seed".into(), serde_json::json!(42));
+        extra.insert("presence_penalty".into(), serde_json::json!(0.1));
+        let req = ChatFormat {
+            gateway_strict_schema: false,
+            top_k: None,
+            thinking_budget_tokens: None,
+            model: "m".into(),
+            messages: vec![],
+            temperature: None,
+            top_p: None,
+            max_tokens: None,
+            stream: None,
+            extra,
+        };
+        let msgs = messages_from(&req, DeveloperRoleMode::Preserve);
+        let built = build_request(&req, "gpt-4o", &msgs, false);
+        let json = serde_json::to_value(&built).unwrap();
+        assert_eq!(json["seed"], 42);
+        assert_eq!(json["presence_penalty"], 0.1);
+    }
+
+    /// Regression for issue #110: assistant tool_calls / refusal /
+    /// audio fields on incoming messages must round-trip verbatim into
+    /// the upstream OpenAI request, otherwise conversation-history
+    /// replay reaches OpenAI without the previous tool round and the
+    /// response is wrong.
+    #[test]
+    fn assistant_tool_calls_round_trip_into_upstream_request() {
+        let history_json = r#"[
+            {"role": "user", "content": "weather?"},
+            {"role": "assistant", "content": null,
+             "tool_calls": [{"id": "c1", "type": "function",
+                             "function": {"name": "w", "arguments": "{}"}}]},
+            {"role": "tool", "content": "75F", "tool_call_id": "c1"},
+            {"role": "user", "content": "tomorrow?"}
+        ]"#;
+        let messages: Vec<ChatMessage> = serde_json::from_str(history_json).unwrap();
+        let req = ChatFormat {
+            gateway_strict_schema: false,
+            top_k: None,
+            thinking_budget_tokens: None,
+            model: "my-model".into(),
+            messages,
+            temperature: None,
+            top_p: None,
+            max_tokens: None,
+            stream: None,
+            extra: serde_json::Map::new(),
+        };
+        let msgs = messages_from(&req, DeveloperRoleMode::Preserve);
+        let built = build_request(&req, "gpt-4o", &msgs, false);
+        let json = serde_json::to_value(&built).unwrap();
+        let assistant = &json["messages"][1];
+        // tool_calls preserved verbatim from input → upstream.
+        let tool_calls = assistant["tool_calls"].as_array().expect(
+            "assistant message to upstream OpenAI is missing tool_calls — \
+             history replay would silently lose the previous tool round",
+        );
+        assert_eq!(tool_calls.len(), 1);
+        assert_eq!(tool_calls[0]["id"], "c1");
+        assert_eq!(tool_calls[0]["function"]["name"], "w");
+        // tool message's tool_call_id reaches upstream.
+        let tool_msg = &json["messages"][2];
+        assert_eq!(tool_msg["tool_call_id"], "c1");
+        assert_eq!(tool_msg["role"], "tool");
+    }
+
+    fn stream_chunk(json: serde_json::Value) -> OpenAiStreamChunk {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn the_served_service_tier_is_read_verbatim() {
+        use aibp_gateway::ServiceTier;
+        let resp = |tier: serde_json::Value| {
+            let raw: OpenAiResponse = serde_json::from_value(serde_json::json!({
+                "id": "x", "choices": [], "service_tier": tier
+            }))
+            .unwrap();
+            response_into_chat_response(raw).service_tier
+        };
+        assert_eq!(
+            resp("ultrafast".into()),
+            Some(ServiceTier::OpenAi("ultrafast".into()))
+        );
+        assert_eq!(resp(serde_json::Value::Null), None);
+        assert_eq!(resp("".into()), None);
+        // A compatible server's odd value is ignored, not a decode failure.
+        assert_eq!(resp(7.into()), None);
+
+        let chunk = stream_chunk(serde_json::json!({
+            "id": "x", "choices": [], "service_tier": "flex"
+        }));
+        assert_eq!(
+            first_chunk(chunk, &mut ToolCallIndexer::default())
+                .unwrap()
+                .service_tier,
+            Some(ServiceTier::OpenAi("flex".into()))
+        );
+        let chunk = stream_chunk(serde_json::json!({"id": "x", "choices": []}));
+        assert_eq!(
+            first_chunk(chunk, &mut ToolCallIndexer::default())
+                .unwrap()
+                .service_tier,
+            None
+        );
+    }
+
+    #[test]
+    fn a_streamed_turn_that_called_tools_finishes_as_tool_calls() {
+        let mut indexer = ToolCallIndexer::default();
+        let call = stream_chunk(serde_json::json!({"id": "x", "choices": [{"delta": {
+            "tool_calls": [{"id": "a", "function": {"name": "f", "arguments": "{}"}}]
+        }}]}));
+        assert_eq!(first_chunk(call, &mut indexer).unwrap().finish_reason, None);
+        let end = |reason: &str| {
+            stream_chunk(serde_json::json!({"id": "x", "choices": [
+                {"delta": {}, "finish_reason": reason}
+            ]}))
+        };
+        assert_eq!(
+            first_chunk(end("stop"), &mut indexer)
+                .unwrap()
+                .finish_reason,
+            Some(FinishReason::ToolCalls)
+        );
+        assert_eq!(
+            first_chunk(end("length"), &mut indexer)
+                .unwrap()
+                .finish_reason,
+            Some(FinishReason::Length)
+        );
+        assert_eq!(
+            first_chunk(end("stop"), &mut ToolCallIndexer::default())
+                .unwrap()
+                .finish_reason,
+            Some(FinishReason::Stop)
+        );
+    }
+
+    #[test]
+    fn a_response_that_called_tools_finishes_as_tool_calls() {
+        let response = |finish: &str, tool_calls: serde_json::Value| {
+            let raw: OpenAiResponse = serde_json::from_value(serde_json::json!({
+                "id": "x", "model": "m",
+                "choices": [{"message": {"role": "assistant", "content": null,
+                    "tool_calls": tool_calls}, "finish_reason": finish}]
+            }))
+            .unwrap();
+            response_into_chat_response(raw).finish_reason
+        };
+        let calls = serde_json::json!([{"id": "a", "type": "function",
+            "function": {"name": "f", "arguments": "{}"}}]);
+        assert_eq!(response("stop", calls.clone()), FinishReason::ToolCalls);
+        assert_eq!(response("length", calls), FinishReason::Length);
+        assert_eq!(response("stop", serde_json::json!([])), FinishReason::Stop);
+    }
+
+    #[test]
+    fn tool_call_indexer_separates_calls_by_id_and_keeps_fragments_together() {
+        let mut indexer = ToolCallIndexer::default();
+        let mut indices = |calls: serde_json::Value| {
+            let mut calls = calls.as_array().unwrap().clone();
+            indexer.choice(0).fill(&mut calls);
+            calls
+                .iter()
+                .map(|c| c["index"].as_u64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        // Gemini: each call whole, its own id, no index.
+        assert_eq!(
+            indices(serde_json::json!([{"id": "a", "function": {"arguments": "{}"}}])),
+            [0]
+        );
+        assert_eq!(
+            indices(serde_json::json!([{"id": "b", "function": {"arguments": "{}"}}])),
+            [1]
+        );
+        // A fragment without an id, or repeating the current id, continues the call.
+        assert_eq!(
+            indices(serde_json::json!([{"function": {"arguments": "x"}}])),
+            [1]
+        );
+        assert_eq!(
+            indices(serde_json::json!([{"id": "b", "function": {"arguments": "y"}}])),
+            [1]
+        );
+        // Two new calls in one chunk.
+        assert_eq!(
+            indices(serde_json::json!([{"id": "c"}, {"id": "d"}])),
+            [2, 3]
+        );
+        // An explicit index is kept and moves the next free slot past it.
+        assert_eq!(indices(serde_json::json!([{"index": 7, "id": "e"}])), [7]);
+        assert_eq!(
+            indices(serde_json::json!([{"function": {"arguments": "z"}}])),
+            [7]
+        );
+        assert_eq!(indices(serde_json::json!([{"id": "f"}])), [8]);
+    }
+
+    /// Issue #393: OpenAI's embeddings response carries `embedding` as
+    /// either a JSON array (when the request set
+    /// `encoding_format: "float"`) OR a base64 string (when the
+    /// request set `encoding_format: "base64"`, which is the OpenAI
+    /// SDK default). Pre-fix the deserializer rejected the string
+    /// shape with `error decoding response body` → 502.
+    #[test]
+    fn embeddings_response_accepts_float_array() {
+        let body = r#"{
+            "object": "list",
+            "model": "text-embedding-3-small",
+            "data": [{
+                "index": 0,
+                "object": "embedding",
+                "embedding": [0.1, -0.2, 0.3]
+            }],
+            "usage": { "prompt_tokens": 1, "total_tokens": 1 }
+        }"#;
+        let raw: OpenAiEmbedResponse =
+            serde_json::from_str(body).expect("float-array embedding must deserialize");
+        let resp = embed_response_into(raw);
+        assert_eq!(resp.data.len(), 1);
+        assert_eq!(resp.usage.source, EmbeddingUsageSource::Reported);
+        match &resp.data[0].embedding {
+            EmbeddingVector::Float(v) => {
+                assert_eq!(v.len(), 3);
+                assert!((v[0] - 0.1).abs() < 1e-6);
+            }
+            EmbeddingVector::Base64(_) => {
+                panic!("float request must deserialize as EmbeddingVector::Float")
+            }
+        }
+    }
+
+    #[test]
+    fn embeddings_response_tolerates_missing_prompt_tokens_474() {
+        // Jina's /v1/embeddings returns `usage.total_tokens` only,
+        // omitting `prompt_tokens`. Pre-#474 the required field made the
+        // whole body fail to deserialize -> `502 upstream_decode_error`.
+        let body = r#"{
+            "object": "list",
+            "model": "jina-embeddings-v5-text-small",
+            "data": [{
+                "index": 0,
+                "object": "embedding",
+                "embedding": [0.1]
+            }],
+            "usage": { "total_tokens": 6 }
+        }"#;
+        let raw: OpenAiEmbedResponse =
+            serde_json::from_str(body).expect("embeddings without prompt_tokens must deserialize");
+        let resp = embed_response_into(raw);
+        assert_eq!(resp.usage.prompt_tokens, 0);
+        assert_eq!(resp.usage.total_tokens, 6);
+        assert_eq!(resp.usage.source, EmbeddingUsageSource::Unavailable);
+    }
+
+    #[test]
+    fn embeddings_response_marks_absent_usage_unavailable() {
+        let body = r#"{
+            "object": "list",
+            "model": "usage-less-embedder",
+            "data": [{
+                "index": 0,
+                "object": "embedding",
+                "embedding": [0.1]
+            }]
+        }"#;
+        let raw: OpenAiEmbedResponse =
+            serde_json::from_str(body).expect("embedding without usage must deserialize");
+        let resp = embed_response_into(raw);
+        assert_eq!(resp.usage.prompt_tokens, 0);
+        assert_eq!(resp.usage.total_tokens, 0);
+        assert_eq!(resp.usage.source, EmbeddingUsageSource::Unavailable);
+    }
+
+    #[test]
+    fn chat_response_tolerates_partial_usage_474() {
+        // Same bug class as embeddings: a chat usage object missing some
+        // counters must not fail the response decode.
+        let body = r#"{
+            "id": "x",
+            "object": "chat.completion",
+            "model": "gpt-4o",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "hi"},
+                "finish_reason": "stop"
+            }],
+            "usage": { "total_tokens": 3 }
+        }"#;
+        let raw: OpenAiResponse =
+            serde_json::from_str(body).expect("chat with partial usage must deserialize");
+        let out = response_into_chat_response(raw);
+        assert_eq!(out.usage.prompt_tokens, 0);
+        assert_eq!(out.usage.completion_tokens, 0);
+        assert_eq!(out.usage.total_tokens, 3);
+    }
+
+    #[test]
+    fn embeddings_response_accepts_base64_string() {
+        // OpenAI returns base64 as a quoted JSON string. Pre-#393
+        // this was the bug — `Vec<f32>` deserializer rejected the
+        // string shape with `error decoding response body`.
+        let body = r#"{
+            "object": "list",
+            "model": "text-embedding-3-small",
+            "data": [{
+                "index": 0,
+                "object": "embedding",
+                "embedding": "ZAAAANSAAAA="
+            }],
+            "usage": { "prompt_tokens": 1, "total_tokens": 1 }
+        }"#;
+        let raw: OpenAiEmbedResponse =
+            serde_json::from_str(body).expect("base64-string embedding must deserialize");
+        let resp = embed_response_into(raw);
+        assert_eq!(resp.data.len(), 1);
+        match &resp.data[0].embedding {
+            EmbeddingVector::Base64(s) => assert_eq!(s, "ZAAAANSAAAA="),
+            EmbeddingVector::Float(_) => {
+                panic!("base64 string must deserialize as EmbeddingVector::Base64")
+            }
+        }
+    }
+
+    #[test]
+    fn embeddings_response_serializes_back_to_same_shape() {
+        // The pass-through contract: the JSON serialization of the
+        // gateway-internal EmbeddingObject MUST emit the same shape
+        // the upstream returned. Float → array, base64 → string. An
+        // SDK that asked for base64 sees a base64 string in the
+        // gateway's response; an SDK that asked for float sees an
+        // array. No format translation.
+        let float_obj = EmbeddingObject {
+            index: 0,
+            object: "embedding".to_string(),
+            embedding: EmbeddingVector::Float(vec![0.1, -0.2, 0.3]),
+        };
+        let s = serde_json::to_string(&float_obj).unwrap();
+        assert!(
+            s.contains(r#""embedding":[0.1,-0.2,0.3]"#),
+            "float must serialize as JSON array; got {s}"
+        );
+
+        let b64_obj = EmbeddingObject {
+            index: 0,
+            object: "embedding".to_string(),
+            embedding: EmbeddingVector::Base64("ZAAAANSAAAA=".to_string()),
+        };
+        let s = serde_json::to_string(&b64_obj).unwrap();
+        assert!(
+            s.contains(r#""embedding":"ZAAAANSAAAA=""#),
+            "base64 must serialize as JSON string; got {s}"
+        );
+    }
+}
