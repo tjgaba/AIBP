@@ -64,3 +64,32 @@ source "$HOME/.cargo/env"
 # the source tree so the repo's rust-toolchain.toml pins the version. This also
 # front-loads the toolchain download out of the build step.
 SRC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+(cd "$SRC_ROOT" && cargo --version)
+
+echo "== inferno (flamegraph rendering: perf script -> SVG) =="
+# Version-pinned like every other instrument: --locked alone pins inferno's
+# dependencies, not inferno itself, and two rigs rendering with different
+# inferno versions would produce non-comparable artifacts.
+INFERNO_VERSION="0.12.8"
+inferno-flamegraph --version 2>/dev/null | grep -qF "$INFERNO_VERSION" ||
+    (cd "$SRC_ROOT" && cargo install --locked --force --version "$INFERNO_VERSION" inferno)
+
+echo "== pinned bench instruments (otb loadgen + mock upstream) =="
+mkdir -p "$TOOLS"
+fetch_pinned() {
+    local name="$1" asset="$2" sha="$3" path="$TOOLS/$1"
+    if [ ! -x "$path" ] || ! echo "$sha  $path" | sha256sum -c --quiet 2>/dev/null; then
+        curl -fsSL -H 'Accept: application/octet-stream' -o "$path" "$ASSETS/$asset" ||
+            { echo "setup: $name asset $asset is gone upstream - re-pin (see the header)"; exit 1; }
+        chmod +x "$path"
+    fi
+    echo "$sha  $path" | sha256sum -c --quiet ||
+        { echo "setup: $name does not match its pinned sha256 - refusing a divergent instrument"; exit 1; }
+}
+fetch_pinned otb "$OTB_ASSET" "$OTB_SHA256"
+fetch_pinned mock "$MOCK_ASSET" "$MOCK_SHA256"
+
+echo "== perf sampling permission (session-scoped, documented in README) =="
+sudo -n sysctl -q kernel.perf_event_paranoid=1
+
+echo "setup: done"

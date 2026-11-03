@@ -30,3 +30,6 @@ pub async fn get_a2a_agent(
         .store
         .get_a2a_agent(&id)
         .await?
+        .ok_or(AdminError::NotFound)?;
+    Ok(Json(entry))
+}
