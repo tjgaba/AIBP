@@ -80,3 +80,132 @@ describe.each([
     etcdReachable = await etcd.ping();
     if (!etcdReachable) return;
 
+    upstream = await startOpenAiUpstream();
+    embed = await startEmbeddingMock();
+    app = await spawnApp(expose === undefined ? {} : { exposeDebugHeaders: expose });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "dh-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "dh-direct",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    const embedPk = await seed.createProviderKey({
+      display_name: "dh-embed-pk",
+      secret: "sk-mock",
+      api_base: `${embed.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "dh-embed",
+      provider: "openai",
+      model_name: "embed-mock",
+      provider_key_id: embedPk.id,
+      embedding: { dimensions: 2, normalize: true },
+    });
+    await seed.createModel({
+      display_name: "dh-group",
+      routing: { strategy: "failover", targets: [{ model: "dh-direct" }] },
+    });
+    await seed.createModel({
+      display_name: "dh-semantic",
+      semantic: {
+        embedding_model: "dh-embed",
+        routes: [
+          {
+            name: "legal",
+            target: "dh-direct",
+            examples: ["review this contract"],
+            threshold: 0.5,
+          },
+        ],
+        default: "dh-direct",
+        match: { threshold: 0.5 },
+      },
+    });
+    await seed.createCachePolicy({ name: "dh-cache", enabled: true, applies_to: "all" });
+    await seed.createApiKey({ key_hash: CALLER_KEY_HASH, allowed_models: ["*"] });
+    const probe = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => (await probe.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await embed?.close();
+  });
+
+  async function chat(
+    model: string,
+    prompt: string,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<Response> {
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        ...extraHeaders,
+      },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }] }),
+    });
+    await res.text();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-aibp-request-id")).toBeTruthy();
+    expect(res.headers.get("server")).toMatch(/^AIBP\//);
+    return res;
+  }
+
+  function expectNoDebugHeaders(res: Response): void {
+    for (const name of DEBUG_HEADERS) {
+      expect(res.headers.get(name), name).toBeNull();
+    }
+  }
+
+  test("model group: served-by and call-id", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const res = await chat("dh-group", "hello from the group");
+    if (expose) {
+      expect(res.headers.get("x-aibp-served-by")).toBe("dh-direct");
+      expect(res.headers.get("x-aibp-call-id")).toBeTruthy();
+    } else {
+      expectNoDebugHeaders(res);
+    }
+  });
+
+  test("semantic router hit: route", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const res = await chat("dh-semantic", "please check the contract terms");
+    if (expose) {
+      expect(res.headers.get("x-aibp-route")).toBe("legal");
+    } else {
+      expectNoDebugHeaders(res);
+    }
+  });
+
+  test("cache miss, hit and bypass: cache headers", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) return ctx.skip();
+    const before = upstream.receivedRequests.length;
+    const miss = await chat("dh-direct", "cache me please");
+    const hit = await chat("dh-direct", "cache me please");
+    // The cache works the same either way; only the headers differ.
+    expect(upstream.receivedRequests.length).toBe(before + 1);
+    const bypass = await chat("dh-direct", "cache me please", { "cache-control": "no-cache" });
+    expect(upstream.receivedRequests.length).toBe(before + 2);
+    if (expose) {
+      expect(miss.headers.get("x-aibp-cache")).toBe("miss");
+      expect(hit.headers.get("x-aibp-cache")).toBe("hit");
+      expect(hit.headers.get("x-aibp-cache-layer")).toBe("exact");
+      expect(bypass.headers.get("x-aibp-cache")).toBe("bypass");
+    } else {
+      expectNoDebugHeaders(miss);
+      expectNoDebugHeaders(hit);
+      expectNoDebugHeaders(bypass);
+    }
+  });
+});
