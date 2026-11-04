@@ -22,3 +22,10 @@
     }
   },
   "required": [
+    "input_per_1k",
+    "key",
+    "output_per_1k"
+  ],
+  "title": "Pricing",
+  "type": "object"
+}
