@@ -50,3 +50,26 @@ describe("isAddrInUseStartupFailure", () => {
   test("matches the OS error text and Rust's ErrorKind rendering", () => {
     expect(
       isAddrInUseStartupFailure(
+        new Error(`${tail}Error: failed to bind proxy listener: Address already in use (os error 98)`),
+      ),
+    ).toBe(true);
+    expect(
+      isAddrInUseStartupFailure(new Error(`${tail}Error: AddrInUse binding 127.0.0.1:21001`)),
+    ).toBe(true);
+  });
+
+  test("does not match other startup failures or a still-running binary", () => {
+    expect(
+      isAddrInUseStartupFailure(
+        new Error(`${tail}Error: etcd initial sync failed: deadline exceeded`),
+      ),
+    ).toBe(false);
+    expect(
+      isAddrInUseStartupFailure(
+        new Error(
+          "timed out waiting for /livez\n  binary state: still running\n  stderr:\nAddress already in use",
+        ),
+      ),
+    ).toBe(false);
+  });
+});
