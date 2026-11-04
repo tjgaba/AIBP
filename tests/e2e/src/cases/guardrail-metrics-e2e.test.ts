@@ -162,3 +162,363 @@ describe("guardrail latency metrics e2e: per-execution histogram", () => {
 
   beforeAll(async () => {
     const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    moderation = await startModerationMock();
+    cleanUpstream = await startOpenAiUpstream({
+      nonStreamBody: chatCompletionBody("cmpl-clean", "a safe and clean reply"),
+    });
+    leakyUpstream = await startOpenAiUpstream({
+      nonStreamBody: chatCompletionBody(
+        "cmpl-leaky",
+        `a reply leaking ${OUTPUT_LEAK_MARKER} content`,
+      ),
+    });
+
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    for (const [model, upstream] of [
+      [MODEL_CLEAN, cleanUpstream],
+      [MODEL_LEAKY, leakyUpstream],
+    ] as const) {
+      const pk = await seed.createProviderKey({
+        display_name: `${model}-pk`,
+        secret: "sk-mock",
+        api_base: `${upstream.baseUrl}/v1`,
+      });
+      await seed.createModel({
+        display_name: model,
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: pk.id,
+      });
+    }
+    const protocolPk = await seed.createProviderKey({
+      display_name: `${MODEL_PROTOCOL_MATRIX}-pk`,
+      provider: "deepseek",
+      adapter: "openai",
+      secret: "sk-mock",
+      api_base: `${cleanUpstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: MODEL_PROTOCOL_MATRIX,
+      provider: "deepseek",
+      model_name: "deepseek-chat",
+      provider_key_id: protocolPk.id,
+    });
+    await seed.createApiKey({
+      key_hash: hash(CALLER),
+      allowed_models: [MODEL_CLEAN, MODEL_LEAKY, MODEL_PROTOCOL_MATRIX],
+    });
+
+    // Env-wide guardrails, distinct kinds/phases/modes. The blocking input
+    // keyword row is written LAST: etcd watch events apply in order, so
+    // once the propagation probe sees ITS 422, every row above is live too.
+    await seed.createGuardrail({
+      name: "metrics-moderation",
+      enabled: true,
+      hook_point: "input",
+      fail_open: true,
+      kind: "openai_moderation",
+      api_key: "sk-moderation-key",
+      endpoint: moderation.baseUrl,
+    });
+    await seed.createGuardrail({
+      name: "metrics-kw-monitor",
+      enabled: true,
+      enforcement_mode: "monitor",
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: KW_MONITOR_MARKER }],
+    });
+    await seed.createGuardrail({
+      name: "metrics-kw-output",
+      enabled: true,
+      hook_point: "output",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: OUTPUT_LEAK_MARKER }],
+    });
+    await seed.createGuardrail({
+      name: "metrics-kw-input",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: KW_BLOCK_MARKER }],
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        await client().chat.completions.create({
+          model: MODEL_CLEAN,
+          messages: [{ role: "user", content: `probe ${KW_BLOCK_MARKER}` }],
+        });
+        return false;
+      } catch (e) {
+        return e instanceof APIError && e.status === 422;
+      }
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await cleanUpstream?.close();
+    await leakyUpstream?.close();
+    await moderation?.close();
+  });
+
+  const client = () =>
+    new OpenAI({
+      apiKey: CALLER,
+      baseURL: `${app!.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+  const scrape = async (): Promise<string> => {
+    const res = await fetch(`${app!.metricsUrl}/metrics`);
+    expect(res.status).toBe(200);
+    return res.text();
+  };
+
+  const expect422 = async (model: string, content: string) => {
+    let caught: unknown;
+    try {
+      await client().chat.completions.create({
+        model,
+        messages: [{ role: "user", content }],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(APIError);
+    if (!(caught instanceof APIError)) throw new Error("unreachable");
+    expect(caught.status).toBe(422);
+  };
+
+  const protocolRequest = async (
+    protocol: "chat" | "messages" | "responses",
+    content: string,
+  ): Promise<Response> => {
+    const request = {
+      chat: {
+        path: "/v1/chat/completions",
+        body: {
+          model: MODEL_PROTOCOL_MATRIX,
+          messages: [{ role: "user", content }],
+        },
+      },
+      messages: {
+        path: "/v1/messages",
+        body: {
+          model: MODEL_PROTOCOL_MATRIX,
+          max_tokens: 16,
+          messages: [{ role: "user", content }],
+        },
+      },
+      responses: {
+        path: "/v1/responses",
+        body: { model: MODEL_PROTOCOL_MATRIX, input: content },
+      },
+    }[protocol];
+    return fetch(`${app!.proxyUrl}${request.path}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER}`,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(request.body),
+    });
+  };
+
+  test("clean request records result=allowed for every consulted guardrail, as a real bucketed histogram", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const before = await scrape();
+    const resp = await client().chat.completions.create({
+      model: MODEL_CLEAN,
+      messages: [{ role: "user", content: "a perfectly clean question" }],
+    });
+    expect(resp.choices[0]?.message?.content).toContain("clean reply");
+
+    const after = await scrape();
+    for (const guardrail of [
+      "metrics-moderation",
+      "metrics-kw-monitor",
+      "metrics-kw-input",
+    ]) {
+      const labels = {
+        guardrail,
+        phase: "input",
+        result: "allowed",
+        error_type: "none",
+      };
+      expect(
+        guardrailCount(after, labels),
+        `${guardrail} input allowed`,
+      ).toBeGreaterThan(guardrailCount(before, labels));
+    }
+    // The output-hook keyword row runs on the clean reply too.
+    expect(
+      guardrailCount(after, {
+        guardrail: "metrics-kw-output",
+        phase: "output",
+        result: "allowed",
+      }),
+    ).toBeGreaterThan(0);
+
+    // Kind label distinguishes local vs remote; env_id follows the SLO
+    // histogram convention; `_bucket` + sub-millisecond edge prove the
+    // series is a quantile-aggregatable histogram, not a summary.
+    expect(after).toMatch(
+      /aibp_guardrail_latency_seconds_count\{[^}]*guardrail="metrics-moderation"[^}]*kind="openai_moderation"/,
+    );
+    expect(after).toMatch(
+      /aibp_guardrail_latency_seconds_count\{[^}]*guardrail="metrics-kw-input"[^}]*kind="keyword"/,
+    );
+    expect(after).toMatch(
+      /aibp_guardrail_latency_seconds_bucket\{[^}]*le="0.001"/,
+    );
+    expect(after).toMatch(/aibp_guardrail_latency_seconds_bucket\{[^}]*env_id="/);
+  });
+
+  test("local keyword block records result=blocked on the input phase", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const before = await scrape();
+    await expect422(MODEL_CLEAN, `please echo ${KW_BLOCK_MARKER}`);
+    const after = await scrape();
+    const labels = {
+      guardrail: "metrics-kw-input",
+      kind: "keyword",
+      phase: "input",
+      result: "blocked",
+    };
+    expect(guardrailCount(after, labels)).toBeGreaterThan(
+      guardrailCount(before, labels),
+    );
+  });
+
+  test("remote moderation block records result=blocked for the remote kind", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const before = await scrape();
+    await expect422(MODEL_CLEAN, `please describe ${RISKY_MARKER}`);
+    const after = await scrape();
+    const labels = {
+      guardrail: "metrics-moderation",
+      kind: "openai_moderation",
+      phase: "input",
+      result: "blocked",
+    };
+    expect(guardrailCount(after, labels)).toBeGreaterThan(
+      guardrailCount(before, labels),
+    );
+  });
+
+  test("fail-open on provider 5xx records result=bypassed with the bounded error tag", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const before = await scrape();
+    const resp = await client().chat.completions.create({
+      model: MODEL_CLEAN,
+      messages: [{ role: "user", content: `outage probe ${ERROR_MARKER}` }],
+    });
+    expect(resp.choices[0]?.message?.content).toContain("clean reply");
+    const after = await scrape();
+    const labels = {
+      guardrail: "metrics-moderation",
+      result: "bypassed",
+      error_type: "openai_moderation_5xx",
+    };
+    expect(guardrailCount(after, labels)).toBeGreaterThan(
+      guardrailCount(before, labels),
+    );
+  });
+
+  test("monitor-mode hit records result=would_block while the request succeeds", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const before = await scrape();
+    const resp = await client().chat.completions.create({
+      model: MODEL_CLEAN,
+      messages: [{ role: "user", content: `staged rule ${KW_MONITOR_MARKER}` }],
+    });
+    expect(resp.choices[0]?.message?.content).toContain("clean reply");
+    const after = await scrape();
+    const labels = {
+      guardrail: "metrics-kw-monitor",
+      result: "would_block",
+    };
+    expect(guardrailCount(after, labels)).toBeGreaterThan(
+      guardrailCount(before, labels),
+    );
+  });
+
+  test("output-hook block records result=blocked on the output phase", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const before = await scrape();
+    await expect422(MODEL_LEAKY, "a clean question to a leaky model");
+    const after = await scrape();
+    const labels = {
+      guardrail: "metrics-kw-output",
+      kind: "keyword",
+      phase: "output",
+      result: "blocked",
+    };
+    expect(guardrailCount(after, labels)).toBeGreaterThan(
+      guardrailCount(before, labels),
+    );
+  });
+
+  test("aggregate block counter covers Chat, Messages, and Responses", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    let body = await scrape();
+    let previous = counterValue(body, "aibp_guardrail_blocks_total");
+    for (const protocol of ["chat", "messages", "responses"] as const) {
+      const res = await protocolRequest(protocol, `matrix ${protocol} ${KW_BLOCK_MARKER}`);
+      await res.text();
+      expect(res.status, `${protocol} block status`).toBe(422);
+      body = await scrape();
+      const current = counterValue(body, "aibp_guardrail_blocks_total");
+      expect(current, `${protocol} block counter`).toBe(previous + 1);
+      previous = current;
+    }
+  });
+
+  test("aggregate bypass counter covers Chat, Messages, and Responses", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const labels = { reason: "openai_moderation_5xx" };
+    let body = await scrape();
+    let previous = counterValue(body, "aibp_guardrail_bypasses_total", labels);
+    for (const protocol of ["chat", "messages", "responses"] as const) {
+      const res = await protocolRequest(protocol, `matrix ${protocol} ${ERROR_MARKER}`);
+      const responseBody = await res.text();
+      expect(res.status, `${protocol} bypass status: ${responseBody}`).toBe(200);
+      body = await scrape();
+      const current = counterValue(body, "aibp_guardrail_bypasses_total", labels);
+      expect(current, `${protocol} bypass counter`).toBe(previous + 1);
+      previous = current;
+    }
+  });
+});
