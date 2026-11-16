@@ -31,3 +31,27 @@ pub struct User {
     #[serde(
         default,
         deserialize_with = "crate::models::tags::null_as_empty",
+        skip_serializing_if = "crate::models::Tags::is_empty"
+    )]
+    #[schemars(schema_with = "crate::models::tags::tags_schema")]
+    pub tags: crate::models::Tags,
+
+    /// Set by the loader from the key's id segment. Not part of the wire
+    /// shape.
+    #[serde(skip)]
+    pub(crate) runtime_id: String,
+}
+
+impl Resource for User {
+    fn id(&self) -> &str {
+        &self.runtime_id
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn kind() -> &'static str {
+        "users"
+    }
+}
