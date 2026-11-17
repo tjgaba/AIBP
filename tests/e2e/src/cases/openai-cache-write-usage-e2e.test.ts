@@ -54,3 +54,94 @@ describe("OpenAI cache-write usage survives every supported entry point", () => 
       };
       if (!request.stream) {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(response));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const events = responses ? [
+        { type: "response.created", response: { ...response, status: "in_progress", usage: null } },
+        { type: "response.completed", response },
+      ] : [
+        { ...response, usage: undefined, choices: [{ index: 0, text: "ok", delta: { content: "ok" }, finish_reason: null }] },
+        { ...response, usage: undefined, choices: [{ index: 0, text: "", delta: {}, finish_reason: "stop" }] },
+        { ...response, choices: [], usage },
+      ];
+      for (const event of events) res.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (!responses) res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const port = await pickFreePort();
+    await new Promise<void>((resolve, reject) => {
+      server!.once("error", reject);
+      server!.listen(port, "127.0.0.1", resolve);
+    });
+    app = await spawnApp({ extraEnv: { DD_CRED_WRITE_API_KEY: "test" } });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "cache-write", kind: "datadog", enabled: true,
+      site: `127.0.0.1:${port}`, credential_ref: "write", service: "cache-write-test", content_mode: "metadata_only",
+    });
+    for (const provider of ["openai", "deepseek"]) {
+      const pk = await seed.createProviderKey({
+        display_name: `cache-write-${provider}`, provider, adapter: "openai",
+        secret: "test", api_base: `http://127.0.0.1:${port}/v1`,
+      });
+      for (const scenario of cases.filter((c) => (c.surface === "responses-bridge") === (provider === "deepseek"))) {
+        await seed.createModel({
+          display_name: scenario.model, model_name: scenario.model, provider, provider_key_id: pk.id,
+        });
+      }
+    }
+    await seed.createApiKey({
+      key_hash: createHash("sha256").update(KEY).digest("hex"),
+      allowed_models: cases.map((c) => c.model),
+    });
+    const client = new ProxyClient(app.proxyUrl, KEY);
+    await waitConfigPropagation(async () => (await client.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await new Promise<void>((resolve, reject) => {
+      if (!server) return resolve();
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  });
+
+  test("logs retain a raw value, explicit zero, and absence without changing token accounting", async (ctx) => {
+    if (!reachable) return ctx.skip();
+    for (const scenario of cases) {
+      const endpoint = scenario.surface === "responses-bridge" ? "responses" : scenario.surface;
+      const response = await fetch(`${app!.proxyUrl}/v1/${endpoint}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: scenario.model, stream: scenario.stream, max_tokens: 100,
+          ...(endpoint === "responses" ? { input: "hello" }
+            : endpoint === "completions" ? { prompt: "hello" }
+            : { messages: [{ role: "user", content: "hello" }] }),
+          ...(endpoint === "chat/completions" && scenario.stream ? { stream_options: { include_usage: true } } : {}),
+        }),
+      });
+      const body = await response.text();
+      expect(response.status, `${scenario.model}: ${body}`).toBe(200);
+      if (!scenario.stream && endpoint !== "messages") {
+        const usage = JSON.parse(body).usage;
+        const details = endpoint === "responses" ? usage.input_tokens_details : usage.prompt_tokens_details;
+        expect(details.cache_write_tokens, scenario.model).toBe(scenario.write);
+        expect(usage.total_tokens, scenario.model).toBe(112);
+      }
+    }
+    await expect.poll(() => {
+      if (intakeError) throw intakeError;
+      return cases.every((c) => logs.some((l) => l["aibp.requested_model"] === c.model));
+    }, { timeout: 15_000 }).toBe(true);
+    for (const scenario of cases) {
+      const event = logs.find((l) => l["aibp.requested_model"] === scenario.model)!;
+      expect(event["aibp.cache_write_tokens"], scenario.model).toBe(scenario.write);
+      expect(event["gen_ai.usage.input_tokens"], scenario.model).toBe(101);
+      expect(event["gen_ai.usage.output_tokens"], scenario.model).toBe(11);
+      expect(event["aibp.cached_prompt_tokens"], scenario.model).toBe(19);
+      expect(event["aibp.cache_creation_tokens"], scenario.model).toBeUndefined();
+    }
+  });
+});

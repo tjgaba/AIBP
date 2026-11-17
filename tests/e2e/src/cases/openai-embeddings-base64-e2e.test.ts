@@ -78,3 +78,182 @@ const FLOAT_RESPONSE = {
   ],
   usage: { prompt_tokens: 2, total_tokens: 2 },
 };
+
+const BASE64_RESPONSE = {
+  object: "list",
+  model: "text-embedding-3-small",
+  data: [
+    {
+      index: 0,
+      object: "embedding",
+      embedding: BASE64_VECTOR,
+    },
+  ],
+  usage: { prompt_tokens: 2, total_tokens: 2 },
+};
+
+describe("OpenAI /v1/embeddings encoding_format (#393)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    // Scripted upstream — readiness probe (chat) consumes step 0
+    // with a plain content response. The three test calls consume
+    // steps 1-3, each with the encoding-format-matched response.
+    upstream = await startOpenAiUpstream({
+      scriptedResponses: [
+        // Readiness probe via chat (the harness's waitConfigPropagation
+        // sends a /v1/chat/completions request — see existing specs).
+        {
+          nonStreamBody: {
+            id: "chatcmpl-ready",
+            object: "chat.completion",
+            created: 0,
+            model: "text-embedding-3-small",
+            choices: [
+              {
+                index: 0,
+                message: { role: "assistant", content: "ready" },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          },
+        },
+        // Test 1: explicit encoding_format: "float" → float array.
+        { nonStreamBody: FLOAT_RESPONSE },
+        // Test 2: explicit encoding_format: "base64" → base64 string.
+        { nonStreamBody: BASE64_RESPONSE },
+        // Test 3: SDK default (no encoding_format) → base64 string.
+        { nonStreamBody: BASE64_RESPONSE },
+      ],
+      nonStreamBody: FLOAT_RESPONSE,
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "openai-embed-b64-pk",
+      secret: "sk-openai-mock",
+      api_base: upstream.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "openai-embed-b64",
+      provider: "openai",
+      model_name: "text-embedding-3-small",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["openai-embed-b64"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("encoding_format=float → vectors come back as a JSON array", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Readiness probe — consume scripted step 0.
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await client.chat.completions.create({
+          model: "openai-embed-b64",
+          messages: [{ role: "user", content: "ready-probe" }],
+        });
+        return r.choices[0]?.message.role === "assistant";
+      } catch {
+        return false;
+      }
+    });
+
+    // Float request — consume scripted step 1.
+    const resp = await client.embeddings.create({
+      model: "openai-embed-b64",
+      input: "hello",
+      encoding_format: "float",
+    });
+
+    expect(resp.data).toHaveLength(1);
+    expect(resp.data[0]?.object).toBe("embedding");
+    // Float request → SDK observes a number[] on `embedding`.
+    expect(Array.isArray(resp.data[0]?.embedding)).toBe(true);
+    const v = resp.data[0]?.embedding as unknown as number[];
+    expect(v).toHaveLength(FLOAT_VECTOR.length);
+    expect(v[0]).toBeCloseTo(FLOAT_VECTOR[0]!, 5);
+    expect(v[4]).toBeCloseTo(FLOAT_VECTOR[4]!, 5);
+  });
+
+  test("encoding_format=base64 → base64 string preserved end-to-end (#393)", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Explicit base64 request — consume scripted step 2.
+    const resp = await client.embeddings.create({
+      model: "openai-embed-b64",
+      input: "hello",
+      encoding_format: "base64",
+    });
+
+    expect(resp.data).toHaveLength(1);
+    // Base64 request → SDK observes a string on `embedding`. Pre-#393
+    // this would never reach the SDK — the gateway 502'd at
+    // deserialize time inside the OpenAI bridge.
+    expect(typeof resp.data[0]?.embedding).toBe("string");
+    expect(resp.data[0]?.embedding).toBe(BASE64_VECTOR);
+  });
+
+  test("SDK default (no encoding_format) → base64 round-trip works (#393 customer path)", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    // The OpenAI SDK defaults `encoding_format` to "base64" since
+    // v1.0. A vanilla call without specifying the format MUST
+    // succeed — this is the path 99% of customer code hits, and
+    // the path #393 broke for every customer.
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    const resp = await client.embeddings.create({
+      model: "openai-embed-b64",
+      input: "hello",
+      // NO encoding_format argument — SDK default.
+    });
+
+    expect(resp.data).toHaveLength(1);
+    // SDK default is base64 → gateway must surface a string here.
+    expect(typeof resp.data[0]?.embedding).toBe("string");
+    expect(resp.data[0]?.embedding).toBe(BASE64_VECTOR);
+  });
+});
