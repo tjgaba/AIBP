@@ -128,3 +128,359 @@ impl ContextAffinity {
     /// Restore every tagged value in a `/v1/responses` request body to the
     /// upstream's original bytes, and strip ciphertext whose tag does not
     /// decode (its origin is unknowable, so no upstream can be trusted to
+    /// read it).
+    pub(crate) fn unwrap_request(body: &mut Value) -> Self {
+        let mut affinity = Self::default();
+        if let Some(slot) = body.get_mut("previous_response_id") {
+            if let Some((origin, original)) = slot.as_str().and_then(decode_response_id) {
+                let sent = std::mem::replace(slot, Value::String(original.clone()));
+                if let Value::String(sent) = sent {
+                    affinity.previous_echo = Some((original, sent));
+                }
+                affinity.previous_origin = Some(origin);
+            }
+        }
+        let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) else {
+            return affinity;
+        };
+        if !input.iter().any(|item| {
+            item.get("encrypted_content")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.starts_with(ENC_PREFIX))
+        }) {
+            return affinity;
+        }
+        let items = std::mem::take(input);
+        for mut item in items {
+            let decoded = item
+                .get("encrypted_content")
+                .and_then(Value::as_str)
+                .map(decode_encrypted_content);
+            match decoded {
+                Some(EncryptedContent::Marked { origin, original }) => {
+                    item["encrypted_content"] = Value::String(original);
+                    affinity.encrypted.push((input.len(), origin));
+                }
+                Some(EncryptedContent::Undecodable) => match strip_ciphertext(item) {
+                    Some(kept) => item = kept,
+                    None => continue,
+                },
+                Some(EncryptedContent::Plain) | None => {}
+            }
+            input.push(item);
+        }
+        affinity
+    }
+
+    /// The target that produced this conversation's context, if a tag named
+    /// one: the stored `previous_response_id` first, else the latest tagged
+    /// ciphertext in `input[]`.
+    pub(crate) fn origin(&self) -> Option<&str> {
+        self.previous_origin
+            .as_deref()
+            .or_else(|| self.encrypted.last().map(|(_, o)| o.as_str()))
+    }
+
+    /// The body one routing-group attempt sends: `None` when every tagged
+    /// ciphertext is readable by `target`, else a copy without the items
+    /// it cannot read.
+    pub(crate) fn body_for_target(
+        &self,
+        snapshot: &aibp_core::AibpSnapshot,
+        body: &Value,
+        target_id: &str,
+        target_provider_key_id: Option<&str>,
+    ) -> Option<Value> {
+        let unreadable: Vec<usize> = self
+            .encrypted
+            .iter()
+            .filter(|(_, origin)| {
+                !Boundary::of(snapshot, origin).contains(target_id, target_provider_key_id)
+            })
+            .map(|(idx, _)| *idx)
+            .collect();
+        if unreadable.is_empty() {
+            return None;
+        }
+        let mut body = body.clone();
+        if let Some(input) = body.get_mut("input").and_then(Value::as_array_mut) {
+            let items = std::mem::take(input);
+            for (idx, item) in items.into_iter().enumerate() {
+                if !unreadable.contains(&idx) {
+                    input.push(item);
+                } else if let Some(kept) = strip_ciphertext(item) {
+                    input.push(kept);
+                }
+            }
+        }
+        Some(body)
+    }
+
+    /// How a response to this request is tagged. `target_id` is the routing
+    /// target that served it, `None` outside a routing group.
+    pub(crate) fn response_mark(&self, target_id: Option<&str>) -> ResponseMark {
+        ResponseMark {
+            target_id: target_id.map(str::to_string),
+            previous_echo: self.previous_echo.clone(),
+        }
+    }
+}
+
+/// An item without its ciphertext and the item id the ciphertext belongs to;
+/// `None` when nothing readable is left to send.
+fn strip_ciphertext(mut item: Value) -> Option<Value> {
+    let obj = item.as_object_mut()?;
+    obj.remove("encrypted_content");
+    obj.remove("id");
+    let readable = ["summary", "content"].iter().any(|key| {
+        obj.get(*key)
+            .and_then(Value::as_array)
+            .is_some_and(|parts| {
+                parts.iter().any(|p| {
+                    p.get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| !t.is_empty())
+                })
+            })
+    });
+    readable.then_some(item)
+}
+
+/// The tags one response carries back to the client.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResponseMark {
+    target_id: Option<String>,
+    previous_echo: Option<(String, String)>,
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    ResponseId,
+    PreviousResponseId,
+    EncryptedContent,
+}
+
+impl ResponseMark {
+    fn is_noop(&self) -> bool {
+        self.target_id.is_none() && self.previous_echo.is_none()
+    }
+
+    /// The `previous_response_id` as the client sent it, when it was tagged:
+    /// what a Response object the gateway builds itself echoes.
+    pub(crate) fn previous_response_id_sent(&self) -> Option<&str> {
+        self.previous_echo.as_ref().map(|(_, sent)| sent.as_str())
+    }
+
+    /// A response id the gateway minted itself (the bridged path).
+    pub(crate) fn response_id(&self, id: String) -> String {
+        match &self.target_id {
+            Some(target) => mark_response_id(target, &id),
+            None => id,
+        }
+    }
+
+    fn rewrite(&self, slot: Slot, value: &str) -> Option<String> {
+        match slot {
+            Slot::ResponseId => self
+                .target_id
+                .as_deref()
+                .filter(|_| !value.is_empty())
+                .map(|t| mark_response_id(t, value)),
+            Slot::EncryptedContent => self
+                .target_id
+                .as_deref()
+                .filter(|_| !value.is_empty())
+                .map(|t| mark_encrypted_content(t, value)),
+            Slot::PreviousResponseId => self
+                .previous_echo
+                .as_ref()
+                .filter(|(original, _)| original == value)
+                .map(|(_, sent)| sent.clone()),
+        }
+    }
+
+    /// Tag a parsed (non-streaming) Response object.
+    pub(crate) fn apply_to_body(&self, body: &mut Value) {
+        if self.is_noop() {
+            return;
+        }
+        for (key, slot) in [
+            ("id", Slot::ResponseId),
+            ("previous_response_id", Slot::PreviousResponseId),
+        ] {
+            if let Some(v) = body.get_mut(key) {
+                if let Some(new) = v.as_str().and_then(|s| self.rewrite(slot, s)) {
+                    *v = Value::String(new);
+                }
+            }
+        }
+        if let Some(items) = body.get_mut("output").and_then(Value::as_array_mut) {
+            for item in items {
+                if let Some(v) = item.get_mut("encrypted_content") {
+                    if let Some(new) = v
+                        .as_str()
+                        .and_then(|s| self.rewrite(Slot::EncryptedContent, s))
+                    {
+                        *v = Value::String(new);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tag one Responses SSE event payload, byte-preserving: the Response
+    /// object of the snapshot events (`response.created` / `.in_progress` /
+    /// `.queued` / `.completed` / `.incomplete` / `.failed`) and the item of
+    /// `response.output_item.added` / `.done`.
+    fn apply_to_event_json(&self, payload: &[u8]) -> Option<Vec<u8>> {
+        let slot = std::cell::Cell::new(Slot::ResponseId);
+        let select = |path: &[PathSeg]| {
+            let picked = match path {
+                [PathSeg::Key(r), PathSeg::Key(k)] if r == "response" => match k.as_str() {
+                    "id" => Some(Slot::ResponseId),
+                    "previous_response_id" => Some(Slot::PreviousResponseId),
+                    _ => None,
+                },
+                [PathSeg::Key(r), PathSeg::Key(o), PathSeg::Index(_), PathSeg::Key(e)]
+                    if r == "response" && o == "output" && e == "encrypted_content" =>
+                {
+                    Some(Slot::EncryptedContent)
+                }
+                [PathSeg::Key(i), PathSeg::Key(e)] if i == "item" && e == "encrypted_content" => {
+                    Some(Slot::EncryptedContent)
+                }
+                _ => None,
+            };
+            if let Some(s) = picked {
+                slot.set(s);
+            }
+            picked.is_some()
+        };
+        match crate::json_splice::rewrite_string_values(payload, select, |v| {
+            self.rewrite(slot.get(), v)
+        }) {
+            Ok(rewritten) => rewritten,
+            Err(error) => {
+                tracing::debug!(%error, "responses context tag skipped; forwarding verbatim");
+                None
+            }
+        }
+    }
+
+    /// Tag one SSE frame; `None` forwards it unchanged.
+    pub(crate) fn apply_to_sse_frame(&self, frame: &[u8]) -> Option<Vec<u8>> {
+        if self.is_noop() {
+            return None;
+        }
+        crate::model_echo::splice_sse_frame(frame, |payload| self.apply_to_event_json(payload))
+    }
+
+    /// Tag every frame of a complete, buffered SSE document.
+    pub(crate) fn apply_to_sse_buffer(&self, buf: Vec<u8>) -> Vec<u8> {
+        if self.is_noop() {
+            return buf;
+        }
+        crate::model_echo::splice_sse_buffer(&buf, |payload| self.apply_to_event_json(payload))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn tags_round_trip_and_foreign_values_are_plain() {
+        let enc = mark_encrypted_content("m-1", "gAAAA;x");
+        assert!(enc.starts_with("aibp_enc_v1:"));
+        assert!(matches!(
+            decode_encrypted_content(&enc),
+            EncryptedContent::Marked { origin, original } if origin == "m-1" && original == "gAAAA;x"
+        ));
+        assert!(matches!(
+            decode_encrypted_content("gAAAA"),
+            EncryptedContent::Plain
+        ));
+        assert!(matches!(
+            decode_encrypted_content("aibp_enc_v1:!!;x"),
+            EncryptedContent::Undecodable
+        ));
+
+        let id = mark_response_id("m-1", "resp_abc");
+        assert!(id.starts_with("resp_"));
+        assert_eq!(
+            decode_response_id(&id),
+            Some(("m-1".into(), "resp_abc".into()))
+        );
+        assert_eq!(decode_response_id("resp_abc"), None);
+        assert_eq!(decode_response_id("resp_68af0c1e2b"), None);
+    }
+
+    #[test]
+    fn unwrap_restores_tags_and_strips_undecodable_ciphertext() {
+        let mut body = json!({
+            "previous_response_id": mark_response_id("m-1", "resp_up"),
+            "input": [
+                {"type": "reasoning", "id": "rs_1", "summary": [],
+                 "encrypted_content": "aibp_enc_v1:%%;junk"},
+                {"type": "message", "role": "user", "content": "hi"},
+                {"type": "reasoning", "id": "rs_2", "summary": [],
+                 "encrypted_content": mark_encrypted_content("m-2", "CT")},
+            ]
+        });
+        let a = ContextAffinity::unwrap_request(&mut body);
+        assert_eq!(body["previous_response_id"], "resp_up");
+        assert_eq!(body["input"].as_array().unwrap().len(), 2);
+        assert_eq!(body["input"][1]["encrypted_content"], "CT");
+        assert_eq!(a.origin(), Some("m-1"));
+        assert_eq!(a.encrypted, vec![(1, "m-2".to_string())]);
+    }
+
+    #[test]
+    fn strip_keeps_readable_reasoning_without_its_ciphertext() {
+        let kept = strip_ciphertext(json!({
+            "type": "reasoning", "id": "rs_1", "encrypted_content": "CT",
+            "summary": [{"type": "summary_text", "text": "why"}]
+        }))
+        .unwrap();
+        assert_eq!(
+            kept,
+            json!({"type": "reasoning", "summary": [{"type": "summary_text", "text": "why"}]})
+        );
+        assert!(strip_ciphertext(
+            json!({"type": "reasoning", "summary": [], "encrypted_content": "CT"})
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn sse_frame_tags_snapshot_and_item_events() {
+        let mark = ResponseMark {
+            target_id: Some("m-1".into()),
+            previous_echo: Some(("resp_prev".into(), "resp_SENT".into())),
+        };
+        let frame = b"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_up\",\"previous_response_id\":\"resp_prev\",\"output\":[{\"type\":\"reasoning\",\"encrypted_content\":\"CT\"}]}}\n\n";
+        let out = mark.apply_to_sse_frame(frame).unwrap();
+        let payload: Value = serde_json::from_slice(
+            crate::redact::frame_payload(&out)
+                .unwrap()
+                .trim()
+                .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            payload["response"]["id"],
+            mark_response_id("m-1", "resp_up")
+        );
+        assert_eq!(payload["response"]["previous_response_id"], "resp_SENT");
+        assert_eq!(
+            payload["response"]["output"][0]["encrypted_content"],
+            mark_encrypted_content("m-1", "CT")
+        );
+        let item = b"data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"reasoning\",\"encrypted_content\":\"CT\"}}\n\n";
+        let out = mark.apply_to_sse_frame(item).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("aibp_enc_v1:"));
+        let delta = b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"x\"}\n\n";
+        assert!(mark.apply_to_sse_frame(delta).is_none());
+    }
+}

@@ -37,3 +37,4 @@ class H(BaseHTTPRequestHandler):
         else:
             self._json(200, {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "method not found"}})
 
+HTTPServer(("127.0.0.1", 13100), H).serve_forever()
