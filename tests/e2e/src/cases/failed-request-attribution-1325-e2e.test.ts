@@ -139,3 +139,342 @@ describe("failed-request upstream attribution #1325 e2e", () => {
         OK_MODEL,
         FAIL_MODEL,
         FAIL2_MODEL,
+        GROUP_MODEL,
+        EMBED_MODEL,
+        WILD_ROW,
+        GROUP_A_MODEL,
+        CT_MODEL,
+      ],
+    });
+
+    // The caller key is seeded last, so `GET /v1/models` answering 200 implies
+    // every model and ProviderKey above is already in the snapshot. Gating on
+    // a failing request instead would make a handler regression surface as a
+    // propagation timeout (tests/e2e/AGENTS.md).
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      return (await proxy.listModels()).status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
+
+  test("an upstream 5xx keeps the provider and ProviderKey labels the success path uses", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    const ok = await proxy.chat({
+      model: OK_MODEL,
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const failed = await proxy.chat({
+      model: FAIL_MODEL,
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+
+    const text = await scrape(app);
+    const sample = requestSample(text, { model: FAIL_MODEL });
+    expect(sample, `no request sample for ${FAIL_MODEL}:\n${text}`).toBeTruthy();
+    expect(sample).toContain('provider="openai"');
+    expect(sample).toContain(`provider_key_name="${FAIL_PK}"`);
+    expect(sample).toContain('upstream_model="gpt-4o-mini"');
+    expect(sample).not.toContain('provider="unknown"');
+    expect(sample).not.toContain('provider_key_name="unknown"');
+
+    // The whole point: the same label set on both outcomes, so a failure
+    // rate per provider key is computable.
+    const success = requestSample(text, { model: OK_MODEL });
+    expect(success).toContain('provider="openai"');
+    expect(success).toContain(`provider_key_name="${OK_PK}"`);
+  });
+
+  test("a streaming request that fails before the first token is attributed too", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // The reported repro is a streamed call: the upstream answers 5xx before
+    // any SSE byte, so the handler takes the same failure branch with
+    // `stream="true"`.
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: FAIL_MODEL,
+        stream: true,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    await res.text();
+
+    const text = await scrape(app);
+    const sample = requestSample(text, { model: FAIL_MODEL, stream: "true" });
+    expect(
+      sample,
+      `no streaming failure sample for ${FAIL_MODEL}:\n${text}`,
+    ).toBeTruthy();
+    expect(sample).toContain('provider="openai"');
+    expect(sample).toContain(`provider_key_name="${FAIL_PK}"`);
+  });
+
+  test("a routing group whose targets all fail names the last attempt", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    expect(await proxyChat(app, GROUP_MODEL)).toBeGreaterThanOrEqual(500);
+
+    const text = await scrape(app);
+    // Selected on `is_fallback="true"` so the assertion is about the
+    // failed-over request specifically: `model` stays the group the caller
+    // addressed, and the upstream dimensions name the target the request
+    // died on — the second one.
+    const sample = requestSample(text, {
+      model: GROUP_MODEL,
+      is_fallback: "true",
+    });
+    expect(
+      sample,
+      `no failed-over request sample for ${GROUP_MODEL}:\n${text}`,
+    ).toBeTruthy();
+    expect(sample).toContain(`provider_key_name="${FAIL2_PK}"`);
+    expect(sample).not.toContain(`provider_key_name="${GROUP_A_PK}"`);
+  });
+
+  test("a second model's failure is attributed to its own key, not the first", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    expect(await embed(app, EMBED_MODEL)).toBeGreaterThanOrEqual(500);
+
+    const text = await scrape(app);
+    const sample = requestSample(text, { model: EMBED_MODEL });
+    expect(sample, `no request sample for ${EMBED_MODEL}:\n${text}`).toBeTruthy();
+    expect(sample).toContain('provider="openai"');
+    expect(sample).toContain(`provider_key_name="${EMBED_PK}"`);
+    expect(sample).toContain('upstream_model="text-embedding-3-small"');
+  });
+
+  // Each handler's failure branch calls the shared recovery separately, so a
+  // new endpoint — or an edited one — can land unwired and be invisible.
+  // Every route whose failure branch this PR touched and that an OpenAI-shape
+  // mock can drive is exercised here.
+  //
+  // `/v1/videos` and `/v1/realtime` are absent: the first needs a
+  // video-capable provider and the second a WebSocket upgrade, neither of
+  // which this mock serves. Their failure branches read the same recovery
+  // helper, which carries its own unit tests.
+  const FAMILY: Array<{
+    endpoint: string;
+    path: string;
+    body: unknown;
+    model?: string;
+    pk?: string;
+    upstreamModel?: string;
+    provider?: string;
+  }> = [
+    {
+      endpoint: "/v1/chat/completions",
+      path: "/v1/chat/completions",
+      body: { messages: [{ role: "user", content: "hi" }] },
+    },
+    {
+      endpoint: "/v1/completions",
+      path: "/v1/completions",
+      body: { prompt: "hi" },
+    },
+    { endpoint: "/v1/embeddings", path: "/v1/embeddings", body: { input: "hi" } },
+    {
+      endpoint: "/v1/rerank",
+      path: "/v1/rerank",
+      body: { query: "hi", documents: ["a", "b"] },
+    },
+    {
+      endpoint: "/v1/images/generations",
+      path: "/v1/images/generations",
+      body: { prompt: "a cat" },
+    },
+    {
+      endpoint: "/v1/messages",
+      path: "/v1/messages",
+      body: { max_tokens: 16, messages: [{ role: "user", content: "hi" }] },
+    },
+    {
+      endpoint: "/v1/messages/count_tokens",
+      path: "/v1/messages/count_tokens",
+      body: { messages: [{ role: "user", content: "hi" }] },
+      model: CT_MODEL,
+      pk: CT_PK,
+      upstreamModel: "claude-3-5-haiku",
+      provider: "anthropic",
+    },
+    {
+      endpoint: "/v1/responses",
+      path: "/v1/responses",
+      body: { input: "hi" },
+    },
+    {
+      endpoint: "/v1/audio/speech",
+      path: "/v1/audio/speech",
+      body: { input: "hi", voice: "alloy" },
+    },
+  ];
+
+  for (const route of FAMILY) {
+    const model = route.model ?? FAIL_MODEL;
+    const pkName = route.pk ?? FAIL_PK;
+    const provider = route.provider ?? "openai";
+    const upstreamModel = route.upstreamModel ?? "gpt-4o-mini";
+    test(`${route.endpoint} attributes its upstream failure`, async (ctx) => {
+      if (!etcdReachable || !app) {
+        ctx.skip();
+        return;
+      }
+      const res = await fetch(`${app.proxyUrl}${route.path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${CALLER_PLAINTEXT}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ model, ...(route.body as object) }),
+      });
+      const detail = await res.text();
+      expect(
+        res.status,
+        `${route.endpoint} did not reach the failing upstream: ${detail}`,
+      ).toBeGreaterThanOrEqual(500);
+
+      const text = await scrape(app);
+      const sample = requestSample(text, { endpoint: route.endpoint, model });
+      expect(
+        sample,
+        `no request sample for ${route.endpoint}:\n${text}`,
+      ).toBeTruthy();
+      expect(sample).toContain(`provider="${provider}"`);
+      expect(sample).toContain(`provider_key_name="${pkName}"`);
+      expect(sample).toContain(`upstream_model="${upstreamModel}"`);
+    });
+  }
+
+  test("a failed wildcard request is attributed without minting a series", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // The attribution the failure path reads comes off the target the
+    // request selected — and for a wildcard row that target's upstream id is
+    // whatever suffix the caller typed. It must reach the label as the row's
+    // configured template, or a failing wildcard model becomes a cardinality
+    // bomb (#451) reachable by anyone who can send a request.
+    const minted = ["attr1325-wild/alpha", "attr1325-wild/beta"];
+    for (const name of minted) {
+      expect(await proxyChat(app, name)).toBeGreaterThanOrEqual(500);
+    }
+
+    const text = await scrape(app);
+    const sample = requestSample(text, { model: WILD_ROW });
+    expect(sample, `no request sample for ${WILD_ROW}:\n${text}`).toBeTruthy();
+    expect(sample).toContain(`provider_key_name="${WILD_PK}"`);
+    expect(sample).toContain('upstream_model="*"');
+    for (const name of minted) {
+      expect(text, `caller-minted name leaked into a label`).not.toContain(name);
+    }
+  });
+
+  test("a request that never reached an upstream still reports unknown", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // The honest half of the contract: nothing was selected, so there is
+    // nothing to attribute. A fix that filled these in from stale state
+    // would be worse than the bug.
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    const res = await proxy.chat({
+      model: "attr1325-no-such-model",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(res.status).toBe(404);
+
+    const text = await scrape(app);
+    const sample = requestSample(text, { model: "unresolved" });
+    expect(sample, `no unresolved-model sample:\n${text}`).toBeTruthy();
+    expect(sample).toContain('provider="unknown"');
+    expect(sample).toContain('provider_key_id="unknown"');
+    expect(sample).toContain('provider_key_name="unknown"');
+  });
+});
+
+async function proxyChat(app: SpawnedApp, model: string): Promise<number> {
+  const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }),
+  });
+  await res.text();
+  return res.status;
+}
+
+async function embed(app: SpawnedApp, model: string): Promise<number> {
+  const res = await fetch(`${app.proxyUrl}/v1/embeddings`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ model, input: "hello" }),
+  });
+  await res.text();
+  return res.status;
+}
+
+async function scrape(app: SpawnedApp): Promise<string> {
+  const res = await fetch(`${app.metricsUrl}/metrics`);
+  expect(res.status).toBe(200);
+  return res.text();
+}
+
+/** The `aibp_proxy_requests_total` line matching every given label. */
+function requestSample(
+  scraped: string,
+  labels: Record<string, string>,
+): string | undefined {
+  return scraped
+    .split("\n")
+    .filter((l) => l.startsWith("aibp_proxy_requests_total{"))
+    .find((l) =>
+      Object.entries(labels).every(([k, v]) => l.includes(`${k}="${v}"`)),
+    );
+}
+
+function chatBody() {
+  return {
+    id: "chatcmpl-attr-1325",
+    object: "chat.completion",
+    created: Math.floor(Date.now() / 1000),
+    model: "gpt-4o-mini",
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content: "hello" },
+        finish_reason: "stop",
+      },
+    ],
+    usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+  };
+}

@@ -44,3 +44,56 @@ describe("/v1/messages input guardrail (#448)", () => {
       model_name: "claude-3-5-haiku-20241022",
       provider_key_id: pk.id,
     });
+    await seed.createApiKey({ key_hash: HASH, allowed_models: ["msg-gr"] });
+    await seed.createGuardrail({
+      name: "msg-gr-input-keyword",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN }],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  const messages = (content: string) =>
+    fetch(`${app!.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": CALLER },
+      body: JSON.stringify({
+        model: "msg-gr",
+        max_tokens: 64,
+        messages: [{ role: "user", content }],
+      }),
+    });
+
+  test("a forbidden /v1/messages prompt is blocked before hitting upstream", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    // Gate on guardrail propagation. A bare ">= 400 on forbidden" would
+    // also match the transitional 401 while the caller key itself is
+    // still propagating — require a benign prompt to pass first, so the
+    // rejection can only come from the guardrail.
+    await waitConfigPropagation(async () => {
+      if ((await messages("propagation probe")).status >= 400) return false;
+      return (await messages(`probe ${FORBIDDEN}`)).status >= 400;
+    });
+
+    const hitsBefore = upstream.receivedRequests.length;
+    const blocked = await messages(`please do ${FORBIDDEN} now`);
+    expect(blocked.status, "forbidden prompt must be rejected").toBeGreaterThanOrEqual(400);
+    expect(
+      upstream.receivedRequests.length,
+      "blocked prompt must not reach the upstream",
+    ).toBe(hitsBefore);
+
+    // A benign prompt is not blocked by the input guardrail.
+    const ok = await messages("hello there");
+    expect(ok.status, "benign prompt should not be content-blocked").toBeLessThan(400);
+  });
+});
