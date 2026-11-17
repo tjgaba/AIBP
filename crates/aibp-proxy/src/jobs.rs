@@ -840,3 +840,2347 @@ fn finish(
             emit_access_log(
                 &method,
                 &path,
+                None,
+                &auth.entry.id,
+                status,
+                elapsed,
+                &request_id,
+                Some(&err),
+            );
+            crate::request_metrics::record(
+                state,
+                endpoint,
+                crate::request_metrics::Caller::new(auth),
+                crate::request_metrics::Upstream {
+                    provider: "",
+                    model: surface.handler,
+                    ..Default::default()
+                },
+                status,
+                elapsed,
+            );
+            crate::usage_attr::emit_error_usage_event(
+                state,
+                snapshot,
+                surface,
+                "openai",
+                &request_id,
+                "",
+                &auth.entry.id,
+                status,
+                crate::usage_attr::EventError::of(&err),
+                err.is_guardrail_block(),
+                client,
+                applied,
+                enforced_hits,
+                scores,
+                bypass,
+            );
+            err.into_response()
+        }
+    }
+}
+
+/// JSON response from upstream bytes with the routing model's id rewrite
+/// applied. Non-JSON upstream bodies (error HTML etc.) relay verbatim.
+fn json_response(
+    status: StatusCode,
+    upstream_headers: &HeaderMap,
+    bytes: Bytes,
+    rewrite_model: Option<&str>,
+) -> Response {
+    let body = match (rewrite_model, serde_json::from_slice::<Value>(&bytes).ok()) {
+        (Some(model), Some(mut v)) => {
+            rewrite_response_ids(&mut v, model);
+            Bytes::from(serde_json::to_vec(&v).unwrap_or_else(|_| bytes.to_vec()))
+        }
+        _ => bytes,
+    };
+    let mut resp = Response::builder()
+        .status(status)
+        .body(Body::from(body))
+        .unwrap();
+    let ct = upstream_headers
+        .get(header::CONTENT_TYPE)
+        .cloned()
+        .unwrap_or_else(|| HeaderValue::from_static("application/json"));
+    resp.headers_mut().insert(header::CONTENT_TYPE, ct);
+    resp
+}
+
+/// Routing-model precedence shared by id-addressed calls:
+/// id-embedded → explicit query/header → default.
+fn routed_model_hint(
+    id: &str,
+    params: &HashMap<String, String>,
+    headers: &HeaderMap,
+) -> (String, Option<String>) {
+    match decode_routed_id(id) {
+        Some((raw, model)) => (raw, Some(model)),
+        None => (id.to_string(), explicit_model(params, headers)),
+    }
+}
+
+// ──────────────────────────── /v1/files ────────────────────────────
+
+pub(crate) async fn create_file(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    multipart: Result<Multipart, axum::extract::multipart::MultipartRejection>,
+) -> Response {
+    let started = Instant::now();
+    let request_id = client.request_id.clone();
+
+    // Same silent class as the body-extractor rejections #863 collected: a
+    // non-multipart content-type answered axum's bare 400 with no access
+    // log, metrics, or envelope.
+    let mut multipart = match multipart {
+        Ok(multipart) => multipart,
+        Err(_) => {
+            return crate::reject::reject_before_dispatch(
+                &state,
+                "POST",
+                "/v1/files",
+                &request_id,
+                Some(&auth.entry.id),
+                started,
+                crate::reject::Envelope::OpenAi,
+                ProxyError::InvalidRequest("invalid multipart form data".into()),
+            );
+        }
+    };
+    // Loaded below, after the upload is drained — see the note in
+    // `audio::multipart_dispatch` (#941 audit M2).
+    let mut snapshot = None;
+
+    let result = async {
+        // Re-build the outbound multipart form, extracting the gateway-only
+        // `model` routing field. Text fields (purpose, expires_after[...])
+        // forward verbatim.
+        let mut form = reqwest::multipart::Form::new();
+        let mut form_model: Option<String> = None;
+        let mut saw_file = false;
+
+        while let Some(field) = multipart.next_field().await.map_err(|e| {
+            crate::error::proxy_error_from_multipart(
+                e,
+                state.request_body_limit_bytes,
+                "malformed multipart body",
+            )
+        })? {
+            let name = field.name().unwrap_or_default().to_string();
+            if name == "model" {
+                let v = field.text().await.map_err(|e| {
+                    crate::error::proxy_error_from_multipart(
+                        e,
+                        state.request_body_limit_bytes,
+                        "malformed multipart field",
+                    )
+                })?;
+                if !v.trim().is_empty() {
+                    form_model = Some(v.trim().to_string());
+                }
+                continue;
+            }
+            if name == "file" {
+                let file_name = field.file_name().unwrap_or("file").to_string();
+                let content_type = field.content_type().map(str::to_string);
+                let bytes = field.bytes().await.map_err(|e| {
+                    crate::error::proxy_error_from_multipart(
+                        e,
+                        state.request_body_limit_bytes,
+                        "failed to read file field",
+                    )
+                })?;
+                // Over the `Bytes` itself, not a `Vec` copy of the file.
+                let len = bytes.len() as u64;
+                let mut part =
+                    reqwest::multipart::Part::stream_with_length(bytes, len).file_name(file_name);
+                if let Some(ct) = content_type {
+                    part = part.mime_str(&ct).map_err(|e| {
+                        ProxyError::InvalidRequest(format!("invalid file content-type: {e}"))
+                    })?;
+                }
+                form = form.part("file", part);
+                saw_file = true;
+                continue;
+            }
+            let v = field.text().await.map_err(|e| {
+                crate::error::proxy_error_from_multipart(
+                    e,
+                    state.request_body_limit_bytes,
+                    "malformed multipart field",
+                )
+            })?;
+            form = form.text(name, v);
+        }
+
+        if !saw_file {
+            return Err(ProxyError::InvalidRequest(
+                "multipart body must include a `file` field".into(),
+            ));
+        }
+
+        let wanted = form_model.or_else(|| explicit_model(&params, &headers));
+        let snapshot = &**snapshot.insert(state.snapshot.load());
+        let target = resolve_target(snapshot, &auth, wanted.as_deref(), &client)?;
+
+        let _reservation = crate::quota::enforce(
+            &state,
+            snapshot,
+            &auth,
+            Some(&crate::quota::ModelRateLimit::from_model(
+                target.display_name(),
+                &target.model_entry.id,
+                &target.model_entry.value,
+            )),
+        )
+        .await?;
+        crate::budget::gate(&state, snapshot).check_provider_key(&target.pk_entry.id)?;
+
+        let url = upstream_url(&target, "/files", "")?;
+        let (status, resp_headers, bytes) = send_upstream(
+            &state,
+            &target,
+            Method::POST,
+            &url,
+            UpstreamBody::Multipart(form),
+            &request_id,
+        )
+        .await?;
+        let model = target.display_name().to_string();
+        Ok((
+            json_response(status, &resp_headers, bytes, Some(&model)),
+            target,
+        ))
+    }
+    .await;
+
+    finish(
+        &state,
+        // A form that failed before the model field was read never loaded
+        // one.
+        &snapshot.unwrap_or_else(|| state.snapshot.load()),
+        crate::operation::FILES,
+        Method::POST,
+        "/v1/files".into(),
+        &auth,
+        &client,
+        started,
+        request_id,
+        result,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        String::new(),
+        Vec::new(),
+    )
+}
+
+pub(crate) async fn list_files(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    req: axum::extract::Request,
+) -> Response {
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::FILES,
+            method: Method::GET,
+            log_path: "/v1/files".into(),
+            upstream_path: "/files".into(),
+            raw_query: req.uri().query().map(str::to_string),
+            body: None,
+            id: None,
+            rewrite_ids: false,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn get_file(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    AibpPath(id): AibpPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let (raw, embedded) = routed_model_hint(&id, &params, &headers);
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::FILES,
+            method: Method::GET,
+            log_path: format!("/v1/files/{id}"),
+            upstream_path: format!("/files/{raw}"),
+            raw_query: None,
+            body: None,
+            id: Some((raw, embedded)),
+            rewrite_ids: true,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn delete_file(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    AibpPath(id): AibpPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let (raw, embedded) = routed_model_hint(&id, &params, &headers);
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::FILES,
+            method: Method::DELETE,
+            log_path: format!("/v1/files/{id}"),
+            upstream_path: format!("/files/{raw}"),
+            raw_query: None,
+            body: None,
+            id: Some((raw, embedded)),
+            rewrite_ids: true,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn file_content(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    AibpPath(id): AibpPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let (raw, embedded) = routed_model_hint(&id, &params, &headers);
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::FILES,
+            method: Method::GET,
+            log_path: format!("/v1/files/{id}/content"),
+            upstream_path: format!("/files/{raw}/content"),
+            raw_query: None,
+            body: None,
+            id: Some((raw, embedded)),
+            rewrite_ids: false,
+            relay_raw_body: true,
+        },
+    )
+    .await
+}
+
+// ─────────────────────────── /v1/batches ───────────────────────────
+
+pub(crate) async fn create_batch(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    // Result-wrapped so an extractor-layer 413 (chunked body over the
+    // cap) maps to the OpenAI envelope instead of axum's stock
+    // text/plain rejection — see completions.rs.
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> Response {
+    let started = Instant::now();
+    let body = match body {
+        Ok(bytes) => bytes,
+        // Answer through `reject` — see completions.rs.
+        Err(rej) => {
+            return crate::reject::reject_before_dispatch(
+                &state,
+                "POST",
+                "/v1/batches",
+                &client.request_id,
+                Some(&auth.entry.id),
+                started,
+                crate::reject::Envelope::OpenAi,
+                crate::error::proxy_error_from_bytes_rejection(rej, state.request_body_limit_bytes),
+            );
+        }
+    };
+    let request_id = client.request_id.clone();
+    let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
+    let mut enforced_hits: Vec<aibp_core::GuardrailEnforcedHit> = Vec::new();
+    let mut scores: Vec<aibp_core::GuardrailScore> = Vec::new();
+    let mut bypass = String::new();
+    let mut applied: Vec<aibp_core::AppliedGuardrail> = Vec::new();
+
+    // One snapshot for the whole request (#941) — see `embeddings`.
+    let snapshot = state.snapshot.load();
+
+    let result = async {
+        let mut req_json: Value = serde_json::from_slice(&body)
+            .map_err(|e| ProxyError::InvalidRequest(format!("invalid JSON body: {e}")))?;
+
+        let input_file_id = req_json
+            .get("input_file_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if input_file_id.is_empty() {
+            return Err(ProxyError::InvalidRequest(
+                "`input_file_id` is required".into(),
+            ));
+        }
+
+        // Routing precedence (LiteLLM scenario order): file-id-embedded
+        // model → explicit body `model` / query / header → default.
+        let (raw_file_id, embedded) = decode_routed_id(&input_file_id)
+            .map(|(raw, model)| (raw, Some(model)))
+            .unwrap_or((input_file_id.clone(), None));
+        require_safe_upstream_id(&raw_file_id)?;
+        let body_model = req_json
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let wanted = embedded
+            .or(body_model)
+            .or_else(|| explicit_model(&params, &headers));
+        let target = resolve_target(&snapshot, &auth, wanted.as_deref(), &client)?;
+
+        // Forward the provider wire shape: raw file id, no gateway-only
+        // routing fields.
+        if let Some(obj) = req_json.as_object_mut() {
+            obj.insert("input_file_id".into(), Value::String(raw_file_id));
+            obj.remove("model");
+            obj.remove("provider");
+        }
+        let out_body = Bytes::from(serde_json::to_vec(&req_json).unwrap_or_default());
+
+        scan_input_blob(
+            &state,
+            &auth,
+            &target,
+            &out_body,
+            &mut monitor_hits,
+            &mut enforced_hits,
+            &mut scores,
+            &mut bypass,
+            &mut applied,
+        )
+        .await?;
+        let _reservation = crate::quota::enforce(
+            &state,
+            &snapshot,
+            &auth,
+            Some(&crate::quota::ModelRateLimit::from_model(
+                target.display_name(),
+                &target.model_entry.id,
+                &target.model_entry.value,
+            )),
+        )
+        .await?;
+        crate::budget::gate(&state, &snapshot).check_provider_key(&target.pk_entry.id)?;
+
+        let url = upstream_url(&target, "/batches", "")?;
+        let (status, resp_headers, bytes) = send_upstream(
+            &state,
+            &target,
+            Method::POST,
+            &url,
+            UpstreamBody::Json(out_body),
+            &request_id,
+        )
+        .await?;
+        scan_output_blob(
+            &state,
+            &auth,
+            &target,
+            &bytes,
+            &mut monitor_hits,
+            &mut enforced_hits,
+            &mut scores,
+            &mut bypass,
+            &mut applied,
+        )
+        .await?;
+        let model = target.display_name().to_string();
+        Ok((
+            json_response(status, &resp_headers, bytes, Some(&model)),
+            target,
+        ))
+    }
+    .await;
+
+    finish(
+        &state,
+        &snapshot,
+        crate::operation::BATCHES,
+        Method::POST,
+        "/v1/batches".into(),
+        &auth,
+        &client,
+        started,
+        request_id,
+        result,
+        monitor_hits,
+        enforced_hits,
+        scores,
+        bypass,
+        applied,
+    )
+}
+
+pub(crate) async fn get_batch(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    AibpPath(id): AibpPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let started = Instant::now();
+    let request_id = client.request_id.clone();
+    let (raw, embedded) = routed_model_hint(&id, &params, &headers);
+    let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
+    let mut enforced_hits: Vec<aibp_core::GuardrailEnforcedHit> = Vec::new();
+    let mut scores: Vec<aibp_core::GuardrailScore> = Vec::new();
+    let mut bypass = String::new();
+    let mut applied: Vec<aibp_core::AppliedGuardrail> = Vec::new();
+
+    // One snapshot for the whole request (#941) — see `embeddings`.
+    let snapshot = state.snapshot.load();
+
+    let result = async {
+        require_safe_upstream_id(&raw)?;
+        let wanted = embedded.or_else(|| explicit_model(&params, &headers));
+        let target = resolve_target(&snapshot, &auth, wanted.as_deref(), &client)?;
+        let _reservation = crate::quota::enforce(
+            &state,
+            &snapshot,
+            &auth,
+            Some(&crate::quota::ModelRateLimit::from_model(
+                target.display_name(),
+                &target.model_entry.id,
+                &target.model_entry.value,
+            )),
+        )
+        .await?;
+        crate::budget::gate(&state, &snapshot).check_provider_key(&target.pk_entry.id)?;
+
+        let url = upstream_url(&target, &format!("/batches/{raw}"), "")?;
+        let (status, resp_headers, bytes) = send_upstream(
+            &state,
+            &target,
+            Method::GET,
+            &url,
+            UpstreamBody::Empty,
+            &request_id,
+        )
+        .await?;
+        scan_output_blob(
+            &state,
+            &auth,
+            &target,
+            &bytes,
+            &mut monitor_hits,
+            &mut enforced_hits,
+            &mut scores,
+            &mut bypass,
+            &mut applied,
+        )
+        .await?;
+
+        // Batch cost attribution (#720): first observation of a completed
+        // batch downloads the output JSONL and emits real token usage.
+        if status == StatusCode::OK {
+            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                maybe_attribute_batch(&state, &auth, &client, &target, &raw, &v);
+            }
+        }
+
+        let model = target.display_name().to_string();
+        Ok((
+            json_response(status, &resp_headers, bytes, Some(&model)),
+            target,
+        ))
+    }
+    .await;
+
+    finish(
+        &state,
+        &snapshot,
+        crate::operation::BATCHES,
+        Method::GET,
+        format!("/v1/batches/{id}"),
+        &auth,
+        &client,
+        started,
+        request_id,
+        result,
+        monitor_hits,
+        enforced_hits,
+        scores,
+        bypass,
+        applied,
+    )
+}
+
+pub(crate) async fn cancel_batch(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    AibpPath(id): AibpPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let (raw, embedded) = routed_model_hint(&id, &params, &headers);
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::BATCHES,
+            method: Method::POST,
+            log_path: format!("/v1/batches/{id}/cancel"),
+            upstream_path: format!("/batches/{raw}/cancel"),
+            raw_query: None,
+            body: None,
+            id: Some((raw, embedded)),
+            rewrite_ids: true,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn list_batches(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    req: axum::extract::Request,
+) -> Response {
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::BATCHES,
+            method: Method::GET,
+            log_path: "/v1/batches".into(),
+            upstream_path: "/batches".into(),
+            raw_query: req.uri().query().map(str::to_string),
+            body: None,
+            id: None,
+            rewrite_ids: false,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+// ──────────────────────── /v1/fine_tuning/jobs ────────────────────────
+
+pub(crate) async fn create_ft_job(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    // Result-wrapped so an extractor-layer 413 (chunked body over the
+    // cap) maps to the OpenAI envelope instead of axum's stock
+    // text/plain rejection — see completions.rs.
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> Response {
+    let started = Instant::now();
+    let body = match body {
+        Ok(bytes) => bytes,
+        // Answer through `reject` — see completions.rs.
+        Err(rej) => {
+            return crate::reject::reject_before_dispatch(
+                &state,
+                "POST",
+                "/v1/fine_tuning/jobs",
+                &client.request_id,
+                Some(&auth.entry.id),
+                started,
+                crate::reject::Envelope::OpenAi,
+                crate::error::proxy_error_from_bytes_rejection(rej, state.request_body_limit_bytes),
+            );
+        }
+    };
+    let request_id = client.request_id.clone();
+    let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
+    let mut enforced_hits: Vec<aibp_core::GuardrailEnforcedHit> = Vec::new();
+    let mut scores: Vec<aibp_core::GuardrailScore> = Vec::new();
+    let mut bypass = String::new();
+    let mut applied: Vec<aibp_core::AppliedGuardrail> = Vec::new();
+
+    // One snapshot for the whole request (#941) — see `embeddings`.
+    let snapshot = state.snapshot.load();
+
+    let result = async {
+        let mut req_json: Value = serde_json::from_slice(&body)
+            .map_err(|e| ProxyError::InvalidRequest(format!("invalid JSON body: {e}")))?;
+
+        // `training_file` routes the job (it was uploaded through the
+        // gateway); the body's `model` is the provider's BASE model to
+        // fine-tune and forwards verbatim — it is NOT a gateway Model name.
+        let training_file = req_json
+            .get("training_file")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if training_file.is_empty() {
+            return Err(ProxyError::InvalidRequest(
+                "`training_file` is required".into(),
+            ));
+        }
+        let (raw_training, embedded) = decode_routed_id(&training_file)
+            .map(|(raw, model)| (raw, Some(model)))
+            .unwrap_or((training_file.clone(), None));
+        require_safe_upstream_id(&raw_training)?;
+        let wanted = embedded.or_else(|| explicit_model(&params, &headers));
+        let target = resolve_target(&snapshot, &auth, wanted.as_deref(), &client)?;
+
+        if let Some(obj) = req_json.as_object_mut() {
+            obj.insert("training_file".into(), Value::String(raw_training));
+            if let Some(vf) = obj.get("validation_file").and_then(Value::as_str) {
+                if let Some((raw_vf, _)) = decode_routed_id(vf) {
+                    require_safe_upstream_id(&raw_vf)?;
+                    obj.insert("validation_file".into(), Value::String(raw_vf));
+                }
+            }
+            obj.remove("provider");
+        }
+        let out_body = Bytes::from(serde_json::to_vec(&req_json).unwrap_or_default());
+
+        scan_input_blob(
+            &state,
+            &auth,
+            &target,
+            &out_body,
+            &mut monitor_hits,
+            &mut enforced_hits,
+            &mut scores,
+            &mut bypass,
+            &mut applied,
+        )
+        .await?;
+        let _reservation = crate::quota::enforce(
+            &state,
+            &snapshot,
+            &auth,
+            Some(&crate::quota::ModelRateLimit::from_model(
+                target.display_name(),
+                &target.model_entry.id,
+                &target.model_entry.value,
+            )),
+        )
+        .await?;
+        crate::budget::gate(&state, &snapshot).check_provider_key(&target.pk_entry.id)?;
+
+        let url = upstream_url(&target, "/fine_tuning/jobs", "")?;
+        let (status, resp_headers, bytes) = send_upstream(
+            &state,
+            &target,
+            Method::POST,
+            &url,
+            UpstreamBody::Json(out_body),
+            &request_id,
+        )
+        .await?;
+        scan_output_blob(
+            &state,
+            &auth,
+            &target,
+            &bytes,
+            &mut monitor_hits,
+            &mut enforced_hits,
+            &mut scores,
+            &mut bypass,
+            &mut applied,
+        )
+        .await?;
+        let model = target.display_name().to_string();
+        Ok((
+            json_response(status, &resp_headers, bytes, Some(&model)),
+            target,
+        ))
+    }
+    .await;
+
+    finish(
+        &state,
+        &snapshot,
+        crate::operation::FINE_TUNING,
+        Method::POST,
+        "/v1/fine_tuning/jobs".into(),
+        &auth,
+        &client,
+        started,
+        request_id,
+        result,
+        monitor_hits,
+        enforced_hits,
+        scores,
+        bypass,
+        applied,
+    )
+}
+
+pub(crate) async fn get_ft_job(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    AibpPath(id): AibpPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let (raw, embedded) = routed_model_hint(&id, &params, &headers);
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::FINE_TUNING,
+            method: Method::GET,
+            log_path: format!("/v1/fine_tuning/jobs/{id}"),
+            upstream_path: format!("/fine_tuning/jobs/{raw}"),
+            raw_query: None,
+            body: None,
+            id: Some((raw, embedded)),
+            rewrite_ids: true,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn cancel_ft_job(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    AibpPath(id): AibpPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let (raw, embedded) = routed_model_hint(&id, &params, &headers);
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::FINE_TUNING,
+            method: Method::POST,
+            log_path: format!("/v1/fine_tuning/jobs/{id}/cancel"),
+            upstream_path: format!("/fine_tuning/jobs/{raw}/cancel"),
+            raw_query: None,
+            body: None,
+            id: Some((raw, embedded)),
+            rewrite_ids: true,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn list_ft_jobs(
+    State(state): State<ProxyState>,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    Query(params): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    req: axum::extract::Request,
+) -> Response {
+    forward_simple(
+        state,
+        auth,
+        client,
+        params,
+        headers,
+        FwdSpec {
+            surface: crate::operation::FINE_TUNING,
+            method: Method::GET,
+            log_path: "/v1/fine_tuning/jobs".into(),
+            upstream_path: "/fine_tuning/jobs".into(),
+            raw_query: req.uri().query().map(str::to_string),
+            body: None,
+            id: None,
+            rewrite_ids: false,
+            relay_raw_body: false,
+        },
+    )
+    .await
+}
+
+// ─────────────────────── shared simple forward ───────────────────────
+
+struct FwdSpec {
+    surface: crate::operation::Surface,
+    method: Method,
+    log_path: String,
+    upstream_path: String,
+    raw_query: Option<String>,
+    body: Option<Bytes>,
+    /// `(raw_id, id_embedded_model)` for id-addressed calls; the raw id
+    /// is charset-validated before touching the upstream URL.
+    id: Option<(String, Option<String>)>,
+    rewrite_ids: bool,
+    /// Relay the upstream body verbatim (file content download) instead
+    /// of JSON id rewriting.
+    relay_raw_body: bool,
+}
+
+async fn forward_simple(
+    state: ProxyState,
+    auth: AuthenticatedKey,
+    client: ClientContext,
+    params: HashMap<String, String>,
+    headers: HeaderMap,
+    spec: FwdSpec,
+) -> Response {
+    let started = Instant::now();
+    let request_id = client.request_id.clone();
+    let method = spec.method.clone();
+    let log_path = spec.log_path.clone();
+    let surface = spec.surface;
+    let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
+    let mut enforced_hits: Vec<aibp_core::GuardrailEnforcedHit> = Vec::new();
+    let mut scores: Vec<aibp_core::GuardrailScore> = Vec::new();
+    let mut bypass = String::new();
+    let mut applied: Vec<aibp_core::AppliedGuardrail> = Vec::new();
+
+    // One snapshot for the whole request (#941) — see `embeddings`.
+    let snapshot = state.snapshot.load();
+
+    let result = async {
+        let embedded = match &spec.id {
+            Some((raw, embedded)) => {
+                require_safe_upstream_id(raw)?;
+                embedded.clone()
+            }
+            None => None,
+        };
+        let wanted = embedded.or_else(|| explicit_model(&params, &headers));
+        let target = resolve_target(&snapshot, &auth, wanted.as_deref(), &client)?;
+
+        if let Some(body) = &spec.body {
+            scan_input_blob(
+                &state,
+                &auth,
+                &target,
+                body,
+                &mut monitor_hits,
+                &mut enforced_hits,
+                &mut scores,
+                &mut bypass,
+                &mut applied,
+            )
+            .await?;
+        }
+        let _reservation = crate::quota::enforce(
+            &state,
+            &snapshot,
+            &auth,
+            Some(&crate::quota::ModelRateLimit::from_model(
+                target.display_name(),
+                &target.model_entry.id,
+                &target.model_entry.value,
+            )),
+        )
+        .await?;
+        crate::budget::gate(&state, &snapshot).check_provider_key(&target.pk_entry.id)?;
+
+        let query = forwardable_query(spec.raw_query.as_deref());
+        let url = upstream_url(&target, &spec.upstream_path, &query)?;
+        let body = match spec.body {
+            Some(b) => UpstreamBody::Json(b),
+            None => UpstreamBody::Empty,
+        };
+        let (status, resp_headers, bytes) =
+            send_upstream(&state, &target, spec.method, &url, body, &request_id).await?;
+        // The files surface carries opaque payloads, not model output: an
+        // uploaded batch file is thousands of independent requests and a
+        // download is whatever the provider stored under an id. Screening
+        // either as one synthetic message is #1120's job, per record,
+        // through the ordinary request chain.
+        if surface != crate::operation::FILES {
+            scan_output_blob(
+                &state,
+                &auth,
+                &target,
+                &bytes,
+                &mut monitor_hits,
+                &mut enforced_hits,
+                &mut scores,
+                &mut bypass,
+                &mut applied,
+            )
+            .await?;
+        }
+
+        let resp = if spec.relay_raw_body {
+            let mut resp = Response::builder()
+                .status(status)
+                .body(Body::from(bytes))
+                .unwrap();
+            if let Some(ct) = resp_headers.get(header::CONTENT_TYPE) {
+                resp.headers_mut().insert(header::CONTENT_TYPE, ct.clone());
+            }
+            resp
+        } else {
+            let model = spec.rewrite_ids.then(|| target.display_name().to_string());
+            json_response(status, &resp_headers, bytes, model.as_deref())
+        };
+        Ok((resp, target))
+    }
+    .await;
+
+    finish(
+        &state,
+        &snapshot,
+        surface,
+        method,
+        log_path,
+        &auth,
+        &client,
+        started,
+        request_id,
+        result,
+        monitor_hits,
+        enforced_hits,
+        scores,
+        bypass,
+        applied,
+    )
+}
+
+// ─────────────────── batch completion attribution ───────────────────
+
+/// Deterministic UUIDv5 request_id for a batch attribution event.
+///
+/// The same (batch, model-slice) always gets the same id: a restarted
+/// process or another replica re-emits a batch's rows under it, and the
+/// control plane drops the re-sent row at ingest by `(env_id, request_id)`
+/// while the original is still within usage retention. A UUID rather than a
+/// readable id keeps a synthesized batch row distinguishable from a
+/// caller-supplied request id.
+/// The service tier of one aggregated batch row: known only while every
+/// line folded into the row reports the same non-empty tier.
+#[derive(Default)]
+enum TierAgreement {
+    #[default]
+    NoLines,
+    Agreed(String),
+    Mixed,
+}
+
+impl TierAgreement {
+    fn observe(&mut self, line_tier: Option<&str>) {
+        let line_tier = line_tier.filter(|t| !t.is_empty());
+        *self = match (std::mem::take(self), line_tier) {
+            (Self::NoLines, Some(t)) => Self::Agreed(t.to_owned()),
+            (Self::Agreed(prev), Some(t)) if prev == t => Self::Agreed(prev),
+            _ => Self::Mixed,
+        };
+    }
+
+    fn agreed(&self) -> Option<&str> {
+        match self {
+            Self::Agreed(t) => Some(t),
+            Self::NoLines | Self::Mixed => None,
+        }
+    }
+}
+
+fn batch_attribution_request_id(raw_batch_id: &str, idx: usize, multi: bool) -> String {
+    let name = if multi {
+        format!("aibp:batch:{raw_batch_id}:{idx}")
+    } else {
+        format!("aibp:batch:{raw_batch_id}")
+    };
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, name.as_bytes()).to_string()
+}
+
+/// First-completed-observation hook: claim the batch in the process-lifetime
+/// billed set (so this process attributes it once), then attribute usage in
+/// a detached task. Re-emission from a restarted process or another replica
+/// is deduplicated by the control plane on the deterministic `request_id`
+/// (see [`batch_attribution_request_id`]).
+fn maybe_attribute_batch(
+    state: &ProxyState,
+    auth: &AuthenticatedKey,
+    // The request that observed completion — the same one the caller
+    // identity below is taken from.
+    client: &ClientContext,
+    target: &JobTarget,
+    raw_batch_id: &str,
+    batch: &Value,
+) {
+    if batch.get("status").and_then(Value::as_str) != Some("completed") {
+        return;
+    }
+    let Some(output_file_id) = batch
+        .get("output_file_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return;
+    };
+    if require_safe_upstream_id(&output_file_id).is_err() {
+        tracing::warn!(batch_id = %raw_batch_id, "batch output_file_id failed charset guard; skipping attribution");
+        return;
+    }
+    if !state.billed_batches.insert(raw_batch_id.to_string()) {
+        return; // already attributed by this process
+    }
+
+    let state = state.clone();
+    let api_key_id = auth.entry.id.clone();
+    // The key that observed the batch complete, resolved now: its
+    // member, team and tags are what the attribution rows carry.
+    let caller = auth.caller();
+    let jwt = auth.jwt.clone();
+    let request_headers = client.request_headers.clone();
+    let model_id = target.model_entry.id.clone();
+    let display_name = target.display_name().to_string();
+    // Resolved before the spawn, off the live snapshot, through the same
+    // index `least_cost` ranks with: `pricing_key` first, inline `cost`
+    // second. The completed batch is priced at what the model costs when
+    // its output is collected.
+    let snap = state.snapshot.load();
+    let cost = state
+        .pricing
+        .for_snapshot(&snap)
+        .resolve(&target.model_entry.value)
+        .cloned();
+    drop(snap);
+    let pk_id = target.pk_entry.id.to_string();
+    let secret = target.secret.clone();
+    let adapter = target.adapter;
+    let api_base = target.pk_entry.value.api_base.clone();
+    let pk_conn = target.pk_entry.value.upstream_connection();
+    let raw_batch_id = raw_batch_id.to_string();
+
+    tokio::spawn(async move {
+        if let Err(e) = attribute_batch_usage(
+            &state,
+            &api_key_id,
+            jwt.as_ref(),
+            &caller,
+            &request_headers,
+            &model_id,
+            &display_name,
+            cost.as_ref(),
+            &pk_id,
+            &secret,
+            adapter,
+            api_base.as_deref(),
+            pk_conn.as_ref(),
+            &raw_batch_id,
+            &output_file_id,
+        )
+        .await
+        {
+            // Release the guard so a later retrieve can retry the download.
+            state.billed_batches.remove(&raw_batch_id);
+            tracing::warn!(
+                batch_id = %raw_batch_id,
+                error = %e,
+                "batch usage attribution failed; will retry on next retrieve",
+            );
+        }
+    });
+}
+
+/// Download the completed batch's output JSONL and emit aggregated
+/// UsageEvents (one per provider-billed model appearing in the lines).
+/// LiteLLM parity: `_handle_completed_batch` → per-line usage/cost.
+#[allow(clippy::too_many_arguments)]
+async fn attribute_batch_usage(
+    state: &ProxyState,
+    api_key_id: &str,
+    jwt: Option<&std::sync::Arc<crate::auth::JwtIdentity>>,
+    caller: &aibp_gateway::CallerIdentity,
+    request_headers: &std::collections::BTreeMap<String, String>,
+    model_id: &str,
+    display_name: &str,
+    cost: Option<&aibp_core::models::model::ModelCost>,
+    pk_id: &str,
+    secret: &str,
+    adapter: Adapter,
+    api_base: Option<&str>,
+    conn: Option<&aibp_core::models::provider_key::UpstreamConnection>,
+    raw_batch_id: &str,
+    output_file_id: &str,
+) -> Result<(), String> {
+    let url = match adapter {
+        Adapter::AzureOpenai => {
+            let base = api_base
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .ok_or("azure provider_key has no api_base")?
+                .trim_end_matches('/');
+            format!(
+                "{base}/openai/files/{output_file_id}/content?api-version={AZURE_JOBS_API_VERSION}"
+            )
+        }
+        _ => {
+            let base = api_base
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .ok_or("provider_key has no api_base")?;
+            crate::dispatch::build_openai_url(
+                base.trim_end_matches('/'),
+                &format!("/files/{output_file_id}/content"),
+            )
+        }
+    };
+
+    let client = crate::http_client::client_for(conn);
+    let mut builder = client.get(&url).timeout(BATCH_ATTRIBUTION_TIMEOUT);
+    builder = match adapter {
+        Adapter::AzureOpenai => builder.header("api-key", secret),
+        _ => builder.header(header::AUTHORIZATION, format!("Bearer {secret}")),
+    };
+    let resp = builder.send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("output file download returned {}", resp.status()));
+    }
+    let body = resp.bytes().await.map_err(|e| e.to_string())?;
+
+    // Aggregate per provider-billed model (`response.body.model`).
+    #[derive(Default)]
+    struct Agg {
+        prompt: u64,
+        completion: u64,
+        cached: u64,
+        modality: aibp_gateway::ModalityTokens,
+        total: crate::usage_attr::ReportedTotalSum,
+        lines: u64,
+        service_tier: TierAgreement,
+    }
+    let mut per_model: std::collections::BTreeMap<String, Agg> = Default::default();
+    for line in body.split(|b| *b == b'\n') {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let resp_body = &v["response"]["body"];
+        let usage = &resp_body["usage"];
+        let prompt = usage["prompt_tokens"].as_u64().unwrap_or(0);
+        let completion = usage["completion_tokens"].as_u64().unwrap_or(0);
+        let cached = usage["prompt_tokens_details"]["cached_tokens"]
+            .as_u64()
+            .unwrap_or(0);
+        if prompt == 0 && completion == 0 {
+            continue; // errored line or embeddings-shape without usage
+        }
+        let model = resp_body["model"].as_str().unwrap_or("").to_string();
+        let agg = per_model.entry(model).or_default();
+        agg.prompt += prompt;
+        agg.completion += completion;
+        agg.cached += cached;
+        // Lines that counted nothing were skipped above.
+        agg.total.add(usage, true);
+        agg.modality =
+            agg.modality
+                .saturating_add(&aibp_gateway::ModalityTokens::from_openai_details(
+                    usage.get("prompt_tokens_details"),
+                    usage.get("completion_tokens_details"),
+                ));
+        agg.lines += 1;
+        agg.service_tier.observe(resp_body["service_tier"].as_str());
+    }
+
+    if per_model.is_empty() {
+        tracing::info!(batch_id = %raw_batch_id, "completed batch output contained no usage lines");
+        return Ok(());
+    }
+
+    let snap = state.snapshot.load();
+    let pk = crate::usage_attr::ResolvedPk::resolve(&snap, pk_id);
+    // Same exporter set for every model slice of one batch.
+    let exporters = crate::usage_attr::live_exporters(state, &snap);
+    let multi = per_model.len() > 1;
+    for (idx, (provider_model, agg)) in per_model.iter().enumerate() {
+        let request_id = batch_attribution_request_id(raw_batch_id, idx, multi);
+        let mut event = UsageEvent {
+            // NO-GUARDRAIL-CHAIN: a retroactive billing row for work the
+            // provider did inside a batch. There is no request here, so no
+            // chain was ever resolved and nothing could have been bypassed.
+            request_id,
+            occurred_at: aibp_obs::UsageEvent::occurred_at_now(),
+            model_id: model_id.to_string(),
+            api_key_id: api_key_id.to_string(),
+            requested_model: display_name.to_string(),
+            // A batch dispatches to one direct model, which is the entry
+            // its caller addressed. Taken from the batch's own record, not
+            // looked up by name: the poll runs long after the request, and
+            // the model may have been renamed since.
+            requested_model_id: model_id.to_string(),
+            prompt_tokens: agg.prompt.min(u32::MAX as u64) as u32,
+            completion_tokens: agg.completion.min(u32::MAX as u64) as u32,
+            total_tokens: agg.total.recorded(),
+            cached_prompt_tokens: agg.cached.min(u32::MAX as u64) as u32,
+            modality_tokens: agg.modality,
+            status_code: 200,
+            provider_model_version: provider_model.clone(),
+            // This path bypasses the emission chokepoint, so the bound it
+            // applies is applied here.
+            service_tier: agg
+                .service_tier
+                .agreed()
+                .map(|t| crate::chat::sanitize_tag(t.to_owned()))
+                .filter(|t| !t.is_empty()),
+            cost_usd: cost
+                .map(|c| c.calculate(agg.prompt, agg.completion))
+                .unwrap_or(0.0),
+            inbound_protocol: "batch".to_string(),
+            // Set here rather than by the emit chokepoint: this path
+            // deliberately bypasses it (no live request, so no trace
+            // bundle), and both labels still come from one constant.
+            operation: crate::operation::BATCH_COMPLETION.operation.to_string(),
+            request_headers: request_headers.clone(),
+            ..Default::default()
+        };
+        crate::usage_attr::apply_pk_telemetry(&mut event, &pk);
+        // Attribution names the identity that observed completion — the
+        // same caller the event's api_key_id already reflects.
+        crate::usage_attr::apply_caller_identity(&mut event, jwt, caller);
+        let usage_model =
+            crate::usage_attr::usage_event_model_label(&snap, &event.requested_model).into_owned();
+        state.usage_sink.try_emit(
+            crate::operation::BATCH_COMPLETION.handler,
+            event.clone(),
+            crate::usage_attr::usage_event_labels(&usage_model, &pk),
+        );
+        // A background poll attributes usage after the fact — there is no
+        // live request and therefore no trace bundle; the exporter falls
+        // back to the legacy flat span (AIBP-Cloud#1279).
+        let facts = std::sync::Arc::new(aibp_obs::SpanFacts {
+            upstream: crate::span_facts::upstream_facts(&snap, &event, pk_id),
+            ..Default::default()
+        });
+        state.otlp_fan_out.fan_out(
+            &event,
+            None,
+            None,
+            Some(&facts),
+            exporters.iter().map(|e| &e.value),
+        );
+        tracing::info!(
+            batch_id = %raw_batch_id,
+            provider_model = %provider_model,
+            prompt_tokens = agg.prompt,
+            completion_tokens = agg.completion,
+            lines = agg.lines,
+            "attributed completed batch usage",
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aibp_core::resource::ResourceEntry;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AibpSnapshot, ApiKey, Model, ProxyConfig};
+    use aibp_gateway::Hub;
+    use aibp_obs::{UsageEvent as ObsUsageEvent, UsageSink};
+    use axum::body::to_bytes;
+    use axum::http::{Request, StatusCode};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+    use wiremock::matchers::{method as wm_method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn cfg() -> ProxyConfig {
+        ProxyConfig {
+            addr: "127.0.0.1:0".into(),
+            request_body_limit_bytes: 1_048_576,
+            real_ip: Default::default(),
+            request_id: Default::default(),
+            url_rewrites: Vec::new(),
+            expose_debug_headers: false,
+            tls: None,
+            listeners: Vec::new(),
+            thread_per_core: None,
+            workers: None,
+        }
+    }
+
+    const PK_A: &str = "11111111-1111-1111-1111-11111111111a";
+    const PK_B: &str = "11111111-1111-1111-1111-11111111111b";
+
+    fn openai_pk(id: &str, api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"pk-{id}","secret":"sk-up-{id}","api_base":"{api_base}","provider":"openai","adapter":"openai"}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(id, pk, 1)
+    }
+
+    fn azure_pk(id: &str, api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"pk-az","secret":"az-secret","api_base":"{api_base}","provider":"azure-openai","adapter":"azure-openai"}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(id, pk, 1)
+    }
+
+    fn anthropic_pk(id: &str, api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"pk-ant","secret":"sk-ant","api_base":"{api_base}","provider":"anthropic","adapter":"anthropic"}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(id, pk, 1)
+    }
+
+    fn model(entry_id: &str, name: &str, pk_id: &str) -> ResourceEntry<Model> {
+        let json = format!(
+            r#"{{"display_name":"{name}","provider":"openai","model_name":"gpt-4o","provider_key_id":"{pk_id}"}}"#
+        );
+        let m: Model = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(entry_id, m, 1)
+    }
+
+    fn apikey_entry(allowed: &[&str]) -> ResourceEntry<ApiKey> {
+        let json = format!(
+            r#"{{"key_hash":"8b6712790a2089c67aa97a2d80022df18cc65c7814350e33baebe79aab508891","allowed_models":{}}}"#,
+            serde_json::to_string(&allowed).unwrap()
+        );
+        let k: ApiKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("k-1", k, 1)
+    }
+
+    fn build_app(snap: AibpSnapshot) -> axum::Router {
+        let hub = Arc::new(Hub::new());
+        let handle = SnapshotHandle::new(snap);
+        crate::build_router(crate::ProxyState::new(handle, hub, &cfg()).without_cache())
+    }
+
+    fn build_app_with_sink(
+        snap: AibpSnapshot,
+    ) -> (axum::Router, tokio::sync::mpsc::Receiver<ObsUsageEvent>) {
+        let (tx, rx) = tokio::sync::mpsc::channel::<ObsUsageEvent>(32);
+        let hub = Arc::new(Hub::new());
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        (crate::build_router(state), rx)
+    }
+
+    // ---- id codec ----
+
+    #[test]
+    fn a_batch_row_has_a_tier_only_when_every_line_agrees() {
+        let fold = |lines: &[Option<&str>]| {
+            let mut t = TierAgreement::default();
+            for l in lines {
+                t.observe(*l);
+            }
+            t.agreed().map(str::to_owned)
+        };
+        assert_eq!(fold(&[Some("flex"), Some("flex")]).as_deref(), Some("flex"));
+        assert_eq!(fold(&[Some("flex"), Some("default")]), None);
+        assert_eq!(fold(&[Some("flex"), None]), None);
+        assert_eq!(fold(&[None, Some("flex")]), None);
+        assert_eq!(fold(&[Some("")]), None);
+        assert_eq!(fold(&[]), None);
+    }
+
+    #[test]
+    fn batch_attribution_request_id_is_a_stable_uuid() {
+        let single = batch_attribution_request_id("batch_1", 0, false);
+        uuid::Uuid::parse_str(&single).expect("must be a UUID");
+        assert_eq!(single, batch_attribution_request_id("batch_1", 0, false));
+        // Multi-model slices and different batches get distinct ids.
+        let s0 = batch_attribution_request_id("batch_1", 0, true);
+        let s1 = batch_attribution_request_id("batch_1", 1, true);
+        assert_ne!(s0, s1);
+        assert_ne!(single, s0);
+        assert_ne!(single, batch_attribution_request_id("batch_2", 0, false));
+    }
+
+    #[test]
+    fn routed_id_roundtrip() {
+        let id = encode_routed_id("file-abc123", "jobs-a");
+        assert!(id.starts_with(ROUTED_ID_PREFIX));
+        assert_eq!(
+            decode_routed_id(&id),
+            Some(("file-abc123".to_string(), "jobs-a".to_string()))
+        );
+        // Raw provider ids are not gateway ids.
+        assert_eq!(decode_routed_id("file-abc123"), None);
+        assert_eq!(decode_routed_id("batch_xyz"), None);
+        // Tampered payloads fail closed.
+        assert_eq!(decode_routed_id("aibp-!!!!"), None);
+    }
+
+    #[test]
+    fn safe_upstream_id_rejects_path_and_query_injection() {
+        assert!(require_safe_upstream_id("file-abc_1.2:3").is_ok());
+        for bad in [
+            "",
+            "file/../../admin",
+            "file?x=1",
+            "file#frag",
+            "file abc",
+            "file&x=1",
+            // Bare path-segment aliases: valid charset, but some
+            // upstream routers normalise them into the parent path.
+            ".",
+            "..",
+        ] {
+            assert!(
+                require_safe_upstream_id(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
+        }
+    }
+
+    // ---- files ----
+
+    fn multipart_body(boundary: &str, model: Option<&str>) -> Vec<u8> {
+        multipart_body_with_file(boundary, model, br#"{"custom_id":"r1"}"#)
+    }
+
+    /// [`multipart_body`] with the `file` part's bytes chosen by the
+    /// caller, so a test can upload something that is not valid UTF-8.
+    fn multipart_body_with_file(boundary: &str, model: Option<&str>, file: &[u8]) -> Vec<u8> {
+        multipart_body_with_purpose(boundary, model, Some("batch"), file)
+    }
+
+    /// [`multipart_body_with_file`] with the declared `purpose` chosen by
+    /// the caller — `None` omits the field entirely.
+    fn multipart_body_with_purpose(
+        boundary: &str,
+        model: Option<&str>,
+        purpose: Option<&str>,
+        file: &[u8],
+    ) -> Vec<u8> {
+        let mut b = Vec::new();
+        if let Some(m) = model {
+            b.extend_from_slice(
+                format!(
+                    "--{boundary}\r\ncontent-disposition: form-data; name=\"model\"\r\n\r\n{m}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        if let Some(p) = purpose {
+            b.extend_from_slice(
+                format!(
+                    "--{boundary}\r\ncontent-disposition: form-data; name=\"purpose\"\r\n\r\n{p}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        b.extend_from_slice(
+            format!(
+                "--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"input.jsonl\"\r\ncontent-type: application/jsonl\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        b.extend_from_slice(file);
+        b.extend_from_slice(b"\r\n");
+        b.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        b
+    }
+
+    #[tokio::test]
+    async fn create_file_routes_by_form_model_and_encodes_response_id() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("POST"))
+            .and(path("/v1/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "file-abc",
+                "object": "file",
+                "purpose": "batch",
+                "filename": "input.jsonl"
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let boundary = "XBOUNDARYX";
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/files")
+            .header("authorization", "Bearer sk-caller")
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(axum::body::Body::from(multipart_body(
+                boundary,
+                Some("jobs-a"),
+            )))
+            .unwrap();
+
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        let got_id = v["id"].as_str().unwrap();
+        assert_eq!(
+            decode_routed_id(got_id),
+            Some(("file-abc".to_string(), "jobs-a".to_string())),
+            "response id must embed the routing model"
+        );
+
+        // The gateway-only `model` form field must NOT reach the provider.
+        let received = upstream.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1);
+        let body = String::from_utf8_lossy(&received[0].body);
+        assert!(
+            !body.contains("name=\"model\""),
+            "routing field must be stripped from the upstream form; got: {body}"
+        );
+        assert!(body.contains("name=\"purpose\""), "purpose must forward");
+        assert!(
+            body.contains("filename=\"input.jsonl\""),
+            "file part must forward"
+        );
+        // Upstream auth is the PK secret.
+        assert_eq!(
+            received[0]
+                .headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok()),
+            Some(format!("Bearer sk-up-{PK_A}").as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn file_content_relays_bytes_with_query_model_routing() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("GET"))
+            .and(path("/v1/files/file-raw/content"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw("{\"custom_id\":\"r1\"}\n", "application/jsonl"),
+            )
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        // Raw provider id + explicit ?model= fallback routing.
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/files/file-raw/content?model=jobs-a")
+            .header("authorization", "Bearer sk-caller")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        assert_eq!(&bytes[..], b"{\"custom_id\":\"r1\"}\n");
+    }
+
+    // ---- batches ----
+
+    #[tokio::test]
+    async fn create_batch_decodes_input_file_id_and_routes_to_embedded_model() {
+        // Two providers; the encoded file id names model B — the request
+        // must land on upstream B with the RAW file id and no gateway
+        // routing fields.
+        let upstream_a = MockServer::builder().start().await;
+        let upstream_b = MockServer::builder().start().await;
+        Mock::given(wm_method("POST"))
+            .and(path("/v1/batches"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "batch_777",
+                "object": "batch",
+                "status": "validating",
+                "input_file_id": "file-realB"
+            })))
+            .mount(&upstream_b)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(openai_pk(PK_A, &upstream_a.uri()));
+        snap.provider_keys
+            .insert(openai_pk(PK_B, &upstream_b.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.models.insert(model("m-b", "jobs-b", PK_B));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let encoded = encode_routed_id("file-realB", "jobs-b");
+        let body = serde_json::json!({
+            "input_file_id": encoded,
+            "endpoint": "/v1/chat/completions",
+            "completion_window": "24h"
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/batches")
+            .header("authorization", "Bearer sk-caller")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let received = upstream_b.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1, "request must land on upstream B");
+        let sent: Value = serde_json::from_slice(&received[0].body).unwrap();
+        assert_eq!(sent["input_file_id"], "file-realB");
+        assert!(sent.get("model").is_none(), "routing hints must not leak");
+
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            decode_routed_id(v["id"].as_str().unwrap()),
+            Some(("batch_777".to_string(), "jobs-b".to_string()))
+        );
+        assert_eq!(
+            decode_routed_id(v["input_file_id"].as_str().unwrap()),
+            Some(("file-realB".to_string(), "jobs-b".to_string()))
+        );
+        assert!(
+            upstream_a.received_requests().await.unwrap().is_empty(),
+            "upstream A must not be touched"
+        );
+    }
+
+    #[tokio::test]
+    async fn completed_batch_retrieve_attributes_usage_once() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("GET"))
+            .and(path("/v1/batches/batch_1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "batch_1",
+                "object": "batch",
+                "status": "completed",
+                "input_file_id": "file-in",
+                "output_file_id": "file-out"
+            })))
+            .mount(&upstream)
+            .await;
+        let line1 = serde_json::json!({
+            "id": "batch_req_1",
+            "custom_id": "r1",
+            "response": {"status_code": 200, "body": {
+                "model": "gpt-4o-2024-08-06",
+                "service_tier": "default",
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5,
+                           "prompt_tokens_details": {"cached_tokens": 2}}
+            }}
+        });
+        let line2 = serde_json::json!({
+            "id": "batch_req_2",
+            "custom_id": "r2",
+            "response": {"status_code": 200, "body": {
+                "model": "gpt-4o-2024-08-06",
+                "service_tier": "default",
+                "usage": {"prompt_tokens": 7, "completion_tokens": 3}
+            }}
+        });
+        Mock::given(wm_method("GET"))
+            .and(path("/v1/files/file-out/content"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(format!("{line1}\n{line2}\n"), "application/jsonl"),
+            )
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let (app, mut rx) = build_app_with_sink(snap);
+
+        let encoded = encode_routed_id("batch_1", "jobs-a");
+        let mk_req = || {
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/batches/{encoded}"))
+                .header("authorization", "Bearer sk-caller")
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+
+        let resp = app.clone().oneshot(mk_req()).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        // Response ids re-encoded for the caller.
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            decode_routed_id(v["output_file_id"].as_str().unwrap()),
+            Some(("file-out".to_string(), "jobs-a".to_string()))
+        );
+
+        // Two events expected: the zero-token management event plus ONE
+        // aggregated batch event from the detached attribution task.
+        let mut mgmt = 0u32;
+        let mut agg: Option<ObsUsageEvent> = None;
+        for _ in 0..2 {
+            let ev = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+                .await
+                .expect("expected a usage event")
+                .expect("sink closed");
+            if ev.inbound_protocol == "batch" {
+                agg = Some(ev);
+            } else {
+                mgmt += 1;
+            }
+        }
+        assert_eq!(mgmt, 1);
+        let agg = agg.expect("aggregated batch event must be emitted");
+        // cp-api accepts any visible-ASCII request_id since
+        // AIBP-Cloud#1288, so this is no longer a wire constraint — but a
+        // synthesised batch id has no caller behind it to correlate with,
+        // and minting a UUID keeps it distinguishable from a caller's own
+        // id in /logs. It must also stay deterministic for re-emission.
+        uuid::Uuid::parse_str(&agg.request_id)
+            .expect("batch attribution request_id must be a UUID");
+        assert_eq!(
+            agg.request_id,
+            batch_attribution_request_id("batch_1", 0, false)
+        );
+        assert_eq!(agg.prompt_tokens, 17);
+        assert_eq!(agg.completion_tokens, 8);
+        assert_eq!(agg.cached_prompt_tokens, 2);
+        assert_eq!(agg.provider_model_version, "gpt-4o-2024-08-06");
+        // Every line of the row reported the same tier.
+        assert_eq!(agg.service_tier.as_deref(), Some("default"));
+        assert_eq!(agg.requested_model, "jobs-a");
+
+        // Every later retrieve: management event only — this process
+        // attributes a batch once for as long as it runs.
+        for _ in 0..3 {
+            let resp = app.clone().oneshot(mk_req()).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let ev = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+                .await
+                .expect("management event expected")
+                .expect("sink closed");
+            assert_ne!(ev.inbound_protocol, "batch");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(
+                rx.try_recv().is_err(),
+                "no second aggregated event for the same batch"
+            );
+        }
+    }
+
+    // ---- fine-tuning ----
+
+    #[tokio::test]
+    async fn ft_create_routes_by_training_file_and_reencodes_ids() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("POST"))
+            .and(path("/v1/fine_tuning/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "ftjob-9",
+                "object": "fine_tuning.job",
+                "model": "gpt-4o-mini-2024-07-18",
+                "training_file": "file-train",
+                "result_files": ["file-res"]
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let body = serde_json::json!({
+            // The provider BASE model forwards verbatim; routing rides the
+            // encoded training_file id.
+            "model": "gpt-4o-mini-2024-07-18",
+            "training_file": encode_routed_id("file-train", "jobs-a"),
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/fine_tuning/jobs")
+            .header("authorization", "Bearer sk-caller")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let received = upstream.received_requests().await.unwrap();
+        let sent: Value = serde_json::from_slice(&received[0].body).unwrap();
+        assert_eq!(sent["training_file"], "file-train");
+        assert_eq!(
+            sent["model"], "gpt-4o-mini-2024-07-18",
+            "FT base model must forward verbatim"
+        );
+
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            decode_routed_id(v["id"].as_str().unwrap()),
+            Some(("ftjob-9".to_string(), "jobs-a".to_string()))
+        );
+        assert_eq!(
+            decode_routed_id(v["result_files"][0].as_str().unwrap()),
+            Some(("file-res".to_string(), "jobs-a".to_string()))
+        );
+    }
+
+    // ---- azure ----
+
+    #[tokio::test]
+    async fn azure_adapter_uses_api_key_header_and_resource_scoped_path() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("GET"))
+            .and(path("/openai/batches/batch_az"))
+            .and(query_param("api-version", AZURE_JOBS_API_VERSION))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "batch_az",
+                "object": "batch",
+                "status": "in_progress"
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(azure_pk(PK_A, &upstream.uri()));
+        let m_json = format!(
+            r#"{{"display_name":"jobs-az","provider":"azure-openai","model_name":"gpt-4o","provider_key_id":"{PK_A}"}}"#
+        );
+        let m: Model = serde_json::from_str(&m_json).unwrap();
+        snap.models.insert(ResourceEntry::new("m-az", m, 1));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let encoded = encode_routed_id("batch_az", "jobs-az");
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!("/v1/batches/{encoded}"))
+            .header("authorization", "Bearer sk-caller")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let received = upstream.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1);
+        assert_eq!(
+            received[0]
+                .headers
+                .get("api-key")
+                .and_then(|v| v.to_str().ok()),
+            Some("az-secret"),
+            "azure auth is the api-key header"
+        );
+        assert!(
+            !received[0].headers.contains_key("authorization"),
+            "no Bearer header on the azure wire"
+        );
+    }
+
+    // ---- guards ----
+
+    #[tokio::test]
+    async fn unsupported_adapter_is_rejected_with_400() {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(anthropic_pk(PK_A, "http://unused"));
+        let m_json = format!(
+            r#"{{"display_name":"claude","provider":"anthropic","model_name":"claude-3-5-haiku-20241022","provider_key_id":"{PK_A}"}}"#
+        );
+        let m: Model = serde_json::from_str(&m_json).unwrap();
+        snap.models.insert(ResourceEntry::new("m-ant", m, 1));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/batches/batch_1?model=claude")
+            .header("authorization", "Bearer sk-caller")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("not supported"),
+            "clear unsupported-provider message expected, got {v}"
+        );
+    }
+
+    #[tokio::test]
+    async fn model_acl_is_enforced() {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, "http://unused"));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["something-else"]));
+        let app = build_app(snap);
+
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/batches/batch_1?model=jobs-a")
+            .header("authorization", "Bearer sk-caller")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn no_default_model_yields_clear_400() {
+        // Only an anthropic model exists — the default-target scan must
+        // fail with the actionable message, not a panic or 404.
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(anthropic_pk(PK_A, "http://unused"));
+        let m_json = format!(
+            r#"{{"display_name":"claude","provider":"anthropic","model_name":"claude-3-5-haiku-20241022","provider_key_id":"{PK_A}"}}"#
+        );
+        let m: Model = serde_json::from_str(&m_json).unwrap();
+        snap.models.insert(ResourceEntry::new("m-ant", m, 1));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/batches")
+            .header("authorization", "Bearer sk-caller")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("no model specified"),
+            "got {v}"
+        );
+    }
+
+    /// GBK bytes for 你好 inside an otherwise well-formed JSONL line.
+    /// `0xC4` opens a two-byte sequence and `0xE3` is not a continuation
+    /// byte, so the blob does not decode as UTF-8. It also carries
+    /// `custom_id`, the literal [`seed_blocking_input_guardrail`] blocks
+    /// on, so one upload exercises both ways a scan of the whole blob
+    /// could stop it.
+    const BLOB_UPLOAD: &[u8] = b"{\"custom_id\":\"r1\",\"note\":\"\xc4\xe3\xba\xc3\"}";
+
+    /// A fail-closed input row matching `custom_id`, which every request
+    /// fixture below carries. The files surface must forward regardless;
+    /// `a_batch_create_is_still_screened` is what proves the literal still
+    /// matches, so a pattern that quietly stopped matching cannot turn the
+    /// forwarding assertions into tautologies.
+    fn seed_blocking_input_guardrail(snap: &AibpSnapshot) {
+        let g: aibp_core::Guardrail = serde_json::from_str(
+            r#"{"name":"blocks-a-term","enabled":true,"hook_point":"input","fail_open":false,"kind":"keyword","patterns":[{"kind":"literal","value":"custom_id"}]}"#,
+        )
+        .unwrap();
+        crate::seed_env_scoped_guardrail(
+            snap,
+            aibp_core::resource::ResourceEntry::new("g-in", g, 1),
+        );
+    }
+
+    /// The response-side counterpart, matching `forbidden-term`, which
+    /// every response fixture below carries.
+    /// `a_fine_tuning_job_read_is_still_screened` pins that it matches.
+    fn seed_blocking_output_guardrail(snap: &AibpSnapshot) {
+        let g: aibp_core::Guardrail = serde_json::from_str(
+            r#"{"name":"blocks-a-term","enabled":true,"hook_point":"output","fail_open":false,"kind":"keyword","patterns":[{"kind":"literal","value":"forbidden-term"}]}"#,
+        )
+        .unwrap();
+        crate::seed_env_scoped_guardrail(
+            snap,
+            aibp_core::resource::ResourceEntry::new("g-out", g, 1),
+        );
+    }
+
+    fn upload_request_with_purpose(
+        boundary: &str,
+        purpose: Option<&str>,
+        file: &[u8],
+    ) -> Request<axum::body::Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/files")
+            .header("authorization", "Bearer sk-caller")
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(axum::body::Body::from(multipart_body_with_purpose(
+                boundary,
+                Some("jobs-a"),
+                purpose,
+                file,
+            )))
+            .unwrap()
+    }
+
+    fn files_upstream_mock() -> Mock {
+        Mock::given(wm_method("POST"))
+            .and(path("/v1/files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "file-abc",
+                "object": "file",
+                "purpose": "batch",
+                "filename": "forbidden-term.jsonl"
+            })))
+    }
+
+    /// An upload reaches the provider whatever the chain says, under every
+    /// class of declared `purpose`: one whose payload is contractually
+    /// JSONL, one that legitimately carries binary, and none at all. The
+    /// fixture is both undecodable AND a policy hit, so each leg covers
+    /// the two ways a whole-blob scan used to stop an upload.
+    ///
+    /// The usage event must not claim a bypass either: nothing offered to
+    /// screen this request, which is not the same as a check that ran and
+    /// was let past.
+    #[tokio::test]
+    async fn an_upload_is_forwarded_under_every_purpose_class() {
+        for purpose in [Some("batch"), Some("assistants"), None] {
+            let upstream = MockServer::builder().start().await;
+            files_upstream_mock().expect(1).mount(&upstream).await;
+
+            let snap = AibpSnapshot::new();
+            snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+            snap.models.insert(model("m-a", "jobs-a", PK_A));
+            snap.apikeys.insert(apikey_entry(&["*"]));
+            seed_blocking_input_guardrail(&snap);
+            let (app, mut rx) = build_app_with_sink(snap);
+
+            let resp = app
+                .oneshot(upload_request_with_purpose(
+                    "XBOUNDARYX",
+                    purpose,
+                    BLOB_UPLOAD,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "purpose {purpose:?}");
+
+            let received = upstream.received_requests().await.unwrap();
+            assert_eq!(received.len(), 1, "purpose {purpose:?}");
+            assert!(
+                received[0]
+                    .body
+                    .windows(BLOB_UPLOAD.len())
+                    .any(|w| w == BLOB_UPLOAD),
+                "purpose {purpose:?}: the original bytes must forward byte-for-byte"
+            );
+
+            let ev = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .expect("/v1/files must emit a usage event")
+                .expect("channel open");
+            assert!(
+                ev.guardrail_enforced_hits.is_empty(),
+                "purpose {purpose:?}: {ev:?}"
+            );
+            assert_eq!(
+                ev.guardrail_bypassed_reason, "",
+                "purpose {purpose:?}: nothing offered to screen this request, \
+                 so nothing was bypassed: {ev:?}"
+            );
+        }
+    }
+
+    /// The upload's response is relayed too. The row matches `input.jsonl`,
+    /// which the provider echoes back as the stored file's `filename`.
+    #[tokio::test]
+    async fn an_upload_response_is_relayed_past_a_blocking_output_row() {
+        let upstream = MockServer::builder().start().await;
+        files_upstream_mock().expect(1).mount(&upstream).await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        seed_blocking_output_guardrail(&snap);
+        let app = build_app(snap);
+
+        let resp = app
+            .oneshot(upload_request_with_purpose(
+                "XBOUNDARYX",
+                Some("batch"),
+                br#"{"custom_id":"r1"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["filename"], "forbidden-term.jsonl");
+    }
+
+    /// And a download: `GET /v1/files/{id}/content` relays the provider's
+    /// bytes verbatim, matching row or not.
+    #[tokio::test]
+    async fn a_file_download_is_relayed_past_a_blocking_output_row() {
+        const STORED: &[u8] = b"{\"custom_id\":\"r1\",\"note\":\"forbidden-term\"}\n";
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("GET"))
+            .and(path("/v1/files/file-abc/content"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(STORED))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        seed_blocking_output_guardrail(&snap);
+        let app = build_app(snap);
+
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/files/file-abc/content?model=jobs-a")
+            .header("authorization", "Bearer sk-caller")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        assert_eq!(bytes.as_ref(), STORED);
+    }
+
+    /// The scope boundary, request side: `/v1/batches` sends a serialised
+    /// JSON request body, which is a different thing from a caller's
+    /// uploaded blob and is still screened.
+    #[tokio::test]
+    async fn a_batch_create_is_still_screened() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("POST"))
+            .and(path("/v1/batches"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "batch_777",
+                "object": "batch",
+                "status": "validating"
+            })))
+            .expect(0)
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        seed_blocking_input_guardrail(&snap);
+        let app = build_app(snap);
+
+        let body = serde_json::json!({
+            "input_file_id": encode_routed_id("file-real", "jobs-a"),
+            "endpoint": "/v1/chat/completions",
+            "completion_window": "24h",
+            "metadata": { "note": "custom_id" }
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/batches")
+            .header("authorization", "Bearer sk-caller")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(serde_json::to_vec(&body).unwrap()))
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "content_filter", "{v}");
+    }
+
+    /// The scope boundary, response side. Fine-tuning reads share
+    /// `forward_simple` with the files reads, so this is what fails if the
+    /// files surface is exempted by deleting that scan rather than by
+    /// naming the surface it belongs to.
+    #[tokio::test]
+    async fn a_fine_tuning_job_read_is_still_screened() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(wm_method("GET"))
+            .and(path("/v1/fine_tuning/jobs/ftjob-9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "ftjob-9",
+                "object": "fine_tuning.job",
+                "status": "forbidden-term"
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(openai_pk(PK_A, &upstream.uri()));
+        snap.models.insert(model("m-a", "jobs-a", PK_A));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        seed_blocking_output_guardrail(&snap);
+        let app = build_app(snap);
+
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/fine_tuning/jobs/ftjob-9?model=jobs-a")
+            .header("authorization", "Bearer sk-caller")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "content_filter", "{v}");
+    }
+}
