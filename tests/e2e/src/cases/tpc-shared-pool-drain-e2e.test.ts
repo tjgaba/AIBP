@@ -89,3 +89,140 @@ api_keys:
   - display_name: tpc-shared-pool-caller
     key_env: ${CALLER_KEY_ENV}
     allowed_models: ["${MODEL}"]
+`;
+}
+
+function rawChat(marker: string): string {
+  const body = JSON.stringify({ model: MODEL, messages: [{ role: "user", content: marker }] });
+  return (
+    "POST /v1/chat/completions HTTP/1.1\r\n" +
+    "Host: 127.0.0.1\r\n" +
+    `Authorization: Bearer ${CALLER_PLAINTEXT}\r\n` +
+    "Content-Type: application/json\r\n" +
+    `Content-Length: ${Buffer.byteLength(body)}\r\n` +
+    "Connection: close\r\n\r\n" +
+    body
+  );
+}
+
+async function openSocket(port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const s = connect(port, "127.0.0.1", () => resolve(s));
+    s.once("error", reject);
+  });
+}
+
+/** Send `marker` on `socket` and resolve with the status line's code, or "no-response". */
+function exchange(socket: Socket, marker: string): Promise<number | "no-response"> {
+  return new Promise((resolve) => {
+    let raw = "";
+    socket.on("data", (d) => (raw += d.toString("utf8")));
+    socket.on("error", () => {});
+    socket.on("close", () => {
+      const m = /^HTTP\/1\.1 (\d{3})/.exec(raw);
+      resolve(m ? Number(m[1]) : "no-response");
+    });
+    socket.write(rawChat(marker));
+  });
+}
+
+async function waitUntil(check: () => boolean, what: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+interface LateOutcome {
+  marker: string;
+  status: number | "no-response";
+  upstreamCount: number;
+}
+
+async function runOnce(iteration: number, cleanup: Array<() => Promise<void>>): Promise<LateOutcome[]> {
+  const mock = await startMock();
+  cleanup.push(() => new Promise<void>((r) => mock.server.close(() => r())));
+  const app: SpawnedApp = await spawnApp({
+    // "drain complete" is reported at INFO; the suite default is WARN.
+    logLevel: "info",
+    threadPerCore: true,
+    resourcesFile: resources(mock.port),
+    extraEnv: { [CALLER_KEY_ENV]: CALLER_PLAINTEXT, AIBP_PROXY__WORKERS: String(WORKERS) },
+    extra: { shutdown: { min_drain_secs: 1 } },
+  });
+  cleanup.push(() => app.exit());
+  const proxyPort = Number(new URL(app.proxyUrl).port);
+
+  // Fill the shared pool with upstream connections opened by every worker.
+  const warm = await Promise.all(
+    Array.from({ length: WARM_REQUESTS }, async (_, i) =>
+      exchange(await openSocket(proxyPort), `it${iteration}-warm-${i}-delay=${WARM_DELAY_MS}`),
+    ),
+  );
+  expect(warm.every((s) => s === 200), `warm-up statuses: ${warm.join(",")}`).toBe(true);
+
+  const holders = await Promise.all(Array.from({ length: HOLDERS }, () => openSocket(proxyPort)));
+  const lates = await Promise.all(LATE_DELAYS_MS.map(() => openSocket(proxyPort)));
+  // Let every worker accept its share before the drain starts.
+  await new Promise((r) => setTimeout(r, 300));
+
+  app.signal("SIGTERM");
+  await waitForLogLine(app, (l) => l.includes("drain complete"), "the drain to end", 10_000);
+
+  const markers = LATE_DELAYS_MS.map((d, i) => `it${iteration}-late-${i}-delay=${d}`);
+  const settled = new Set<number>();
+  const pending = lates.map((s, i) =>
+    exchange(s, markers[i]).then((st) => {
+      settled.add(i);
+      return st;
+    }),
+  );
+  await waitUntil(
+    () => markers.every((m, i) => mock.received.has(m) || settled.has(i)),
+    "every late request to reach the upstream or be answered",
+    5_000,
+  );
+  // The holders were all that kept the idle workers alive.
+  for (const h of holders) h.destroy();
+
+  const statuses = await Promise.all(pending);
+  await app.waitForExit(20_000);
+  return markers.map((marker, i) => ({
+    marker,
+    status: statuses[i],
+    upstreamCount: mock.received.get(marker) ?? 0,
+  }));
+}
+
+describe("thread-per-core drain: shared Provider Key pool", () => {
+  const cleanup: Array<() => Promise<void>> = [];
+  afterEach(async () => {
+    for (const fn of cleanup.reverse()) await fn().catch(() => {});
+    cleanup.length = 0;
+  });
+
+  // The spec pins thread-per-core itself, so the work-stealing leg would
+  // only run the same scenario a second time.
+  test.skipIf(process.env.E2E_THREAD_PER_CORE === "false")(
+    "a request served after the drain ends is answered once and sent upstream once",
+    async () => {
+      const all: LateOutcome[] = [];
+      for (let it = 0; it < ITERATIONS; it++) {
+        const outcomes = await runOnce(it, cleanup);
+        all.push(...outcomes);
+        for (const fn of cleanup.reverse()) await fn().catch(() => {});
+        cleanup.length = 0;
+        if (outcomes.some((o) => o.upstreamCount !== 1 || o.status !== 200)) break;
+      }
+      for (const o of all) {
+        expect({ marker: o.marker, status: o.status, upstreamCount: o.upstreamCount }).toEqual({
+          marker: o.marker,
+          status: 200,
+          upstreamCount: 1,
+        });
+      }
+    },
+    180_000,
+  );
+});
