@@ -211,3 +211,835 @@ pub(crate) fn apply_tls(
 /// which is identical for a DNS failure, a refused connection, a TLS
 /// handshake error, and a pooled connection the far end already closed.
 /// The causes below it are what name the actual fault, e.g.
+/// `… : client error (Connect): tcp connect error: Connection refused (os error 111)`.
+pub fn transport_error_message(err: &reqwest::Error) -> String {
+    let mut msg = err.to_string();
+    if let Some(url) = err.url() {
+        let raw = url.as_str();
+        if msg.contains(raw) {
+            msg = msg.replace(raw, &redact_url(url));
+        }
+    }
+    append_source_chain(&mut msg, err);
+    msg
+}
+
+/// Classify a `reqwest` **send** failure into its [`BridgeError`].
+///
+/// reqwest reports a *builder* error when the request could not even be
+/// constructed. In practice that is an `api_base` that does not parse as a
+/// URL: [`crate::url_cache::EndpointUrl::Unparsed`] deliberately hands the
+/// raw string to the request builder so the message stays exactly what it
+/// always was, and the parse failure then surfaces here at `send()` with
+/// `is_builder()` set and no URL attached.
+///
+/// Nothing was sent, so this is customer-fixable upstream config — the same
+/// class as a *missing* `api_base`, which already maps to
+/// [`BridgeError::InvalidUpstreamConfig`] — rather than a transport failure.
+/// Calling it `Transport` would report a 502 for an operator's typo, retry
+/// a URL that can never parse, and (via
+/// [`BridgeError::reached_upstream`]) count it against the target's
+/// `aibp_deployment_*` health even though no provider was contacted.
+///
+/// Use at `send()` sites only. A failure reading an already-open response
+/// body or stream is never a builder error and stays [`BridgeError::Transport`].
+pub fn send_error(err: reqwest::Error) -> BridgeError {
+    if err.is_builder() {
+        BridgeError::InvalidUpstreamConfig(transport_error_message(&err))
+    } else {
+        BridgeError::Transport(transport_error_message(&err))
+    }
+}
+
+/// Serialize an upstream request body into an exactly-sized buffer.
+///
+/// Send it with `.body(bytes)` instead of `RequestBuilder::json`, and build
+/// it BEFORE the request future, so whatever it was built from — a
+/// `serde_json::Value`, a translated wire struct — is dropped before the
+/// upstream is awaited. reqwest keeps the body until the response head
+/// arrives, which for a non-streaming call is the whole upstream wait, and
+/// the handler still holds its parsed request for retry and fallback; every
+/// other copy alive across that await is one more multiple of a request
+/// that can carry tens of MB of base64 images. `to_vec` grows its buffer by
+/// doubling, so the spare capacity is handed back before the buffer is held.
+pub fn json_body<T: serde::Serialize + ?Sized>(value: &T) -> serde_json::Result<bytes::Bytes> {
+    let mut buf = serde_json::to_vec(value)?;
+    buf.shrink_to_fit();
+    Ok(bytes::Bytes::from(buf))
+}
+
+/// Same as [`transport_error_message`] for error types that aren't
+/// `reqwest::Error` (websocket handshakes, SDK dispatch errors) — no URL
+/// is available to redact, so only the cause chain is appended.
+pub fn error_with_causes(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut msg = err.to_string();
+    append_source_chain(&mut msg, err);
+    msg
+}
+
+fn append_source_chain(msg: &mut String, err: &(dyn std::error::Error + 'static)) {
+    let mut source = err.source();
+    let mut depth = 0;
+    while let Some(cause) = source {
+        if depth >= MAX_SOURCE_DEPTH {
+            break;
+        }
+        let text = cause.to_string();
+        // hyper repeats the innermost message at several levels; only add
+        // a cause that isn't already the tail of what we have.
+        if !text.is_empty() && !msg.ends_with(&text) {
+            msg.push_str(": ");
+            msg.push_str(&text);
+        }
+        source = cause.source();
+        depth += 1;
+    }
+}
+
+/// Replace the values of credential-bearing query parameters with
+/// `REDACTED`, leaving everything else (host, path, `api-version`, …)
+/// intact for diagnosis.
+fn redact_url(url: &reqwest::Url) -> String {
+    if url.query().is_none() {
+        return url.as_str().to_string();
+    }
+    let mut out = url.clone();
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| {
+            if is_sensitive_param(&k) {
+                (k.into_owned(), "REDACTED".to_string())
+            } else {
+                (k.into_owned(), v.into_owned())
+            }
+        })
+        .collect();
+    {
+        let mut q = out.query_pairs_mut();
+        q.clear();
+        for (k, v) in &pairs {
+            q.append_pair(k, v);
+        }
+    }
+    out.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_body_is_the_serialization_in_a_buffer_of_exactly_its_length() {
+        // Large enough that `to_vec`'s doubling leaves spare capacity.
+        let value = serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "x".repeat(300_000)}],
+        });
+        let body = json_body(&value).unwrap();
+        assert_eq!(body, serde_json::to_vec(&value).unwrap());
+        // Converting back hands over the buffer as it is held, capacity
+        // included.
+        let len = body.len();
+        assert_eq!(Vec::from(body).capacity(), len);
+    }
+
+    #[test]
+    fn defaults_bound_connect_and_expire_idle_before_reqwest_would() {
+        let cfg = UpstreamHttpConfig::default();
+        assert!(cfg.connect_timeout.is_some(), "connect must be bounded");
+        assert!(cfg.tcp_keepalive.is_some(), "keepalive must be on");
+        // reqwest's own default is 90s; anything at or above that reopens
+        // the stale-pooled-connection window this config exists to close.
+        assert!(cfg.pool_idle_timeout.unwrap() < Duration::from_secs(90));
+    }
+
+    #[test]
+    fn client_builder_applies_settings() {
+        // Smoke: the builder must accept every configured knob.
+        let client = client_builder().user_agent("aibp-test").build();
+        assert!(client.is_ok(), "{:?}", client.err());
+    }
+
+    /// Every outbound HTTP client in the workspace must be built from
+    /// [`client_builder`], or it silently keeps reqwest's defaults — no
+    /// connect timeout, TCP keepalive off, and a 90s pooled-connection
+    /// lifetime that outlives a typical hop's idle timeout. Nothing else
+    /// catches that: such a client works fine until a load balancer
+    /// starts reaping connections it still considers usable.
+    ///
+    /// The first pass of this (AIBP-Cloud#1122) converted the provider
+    /// bridges only, leaving the guardrail, MCP, A2A, telemetry, and
+    /// exporter clients on the defaults — which is what this test exists
+    /// to stop repeating (AIBP-Cloud#1126).
+    #[test]
+    fn no_production_code_builds_a_bare_reqwest_client() {
+        let crates_dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut offenders = Vec::new();
+        for file in rust_sources(crates_dir) {
+            let src = std::fs::read_to_string(&file).expect("read source");
+            // Tests build throwaway clients on purpose; only the
+            // production half of each file is in scope.
+            let production = production_half(&src);
+            // `shared_http_client()` in aibp-mcp is the sanctioned
+            // counterpart of `client_builder()` for rmcp's own reqwest
+            // line (rmcp pins 0.13; it gets the same
+            // `upstream_http::config()` values applied). The exemption is
+            // scoped to that one file so a bare rmcp client anywhere else
+            // still gets flagged.
+            let sanctioned_rmcp_site = file.ends_with("aibp-mcp/src/bridge.rs");
+            for (n, line) in production.lines().enumerate() {
+                if sanctioned_rmcp_site && line.contains("rmcp_reqwest::Client::") {
+                    continue;
+                }
+                if line.contains("reqwest::Client::builder()")
+                    || line.contains("reqwest::Client::new()")
+                {
+                    offenders.push(format!("{}:{}", file.display(), n + 1));
+                }
+            }
+        }
+        // This module is where the shared builder is defined.
+        offenders.retain(|o| !o.contains("upstream_http.rs"));
+        assert!(
+            offenders.is_empty(),
+            "these build a reqwest client directly instead of \
+             `aibp_gateway::client_builder()`:\n{}",
+            offenders.join("\n"),
+        );
+    }
+
+    /// The outbound stacks that are *not* reqwest each have exactly one
+    /// sanctioned construction site, and each of those sites is the only
+    /// thing standing between the `upstream` block and a client that
+    /// quietly trusts the wrong set of roots or dials on a budget nobody
+    /// configured.
+    ///
+    /// Nothing else catches a regression here: a client built without the
+    /// shared material works perfectly against every public provider and
+    /// fails only against the private CA the setting exists for, or only
+    /// once a hop starts reaping connections — which is to say, only in
+    /// the customer's environment.
+    ///
+    /// Each entry is (probe, what the file must also mention, why).
+    #[test]
+    fn every_non_reqwest_outbound_stack_applies_the_shared_upstream_settings() {
+        const RULES: &[(&str, &str, &str)] = &[
+            (
+                // Catches a *new* WebSocket call site: `connect_async`
+                // builds its own connector over webpki roots only.
+                "tokio_tungstenite::connect_async(",
+                "rustls_client_config",
+                "the Realtime WebSocket must dial through the shared rustls config \
+                 (`connect_async` builds its own connector over webpki roots only)",
+            ),
+            (
+                // Catches the existing call site being weakened — passing
+                // `Connector::Plain` or `None` still compiles and still
+                // connects, just to a different set of roots.
+                "connect_async_tls_with_config",
+                "rustls_client_config",
+                "the Realtime WebSocket connector must come from \
+                 `upstream_tls::rustls_client_config()`",
+            ),
+            (
+                // Both WebSocket probes again, for the other half of the
+                // `upstream` block: the Realtime dial is the one upstream
+                // path with no deadline of its own — the session's idle
+                // cap only starts once the socket is up, so an unbounded
+                // dial hangs the upgrade until the kernel exhausts its
+                // SYN retries, minutes after every other route would have
+                // failed at `upstream.connect_timeout`.
+                "tokio_tungstenite::connect_async(",
+                "upstream_http::config().connect_timeout",
+                "the Realtime WebSocket dial must be bounded by \
+                 `upstream.connect_timeout`",
+            ),
+            (
+                "connect_async_tls_with_config",
+                "upstream_http::config().connect_timeout",
+                "the Realtime WebSocket dial must be bounded by \
+                 `upstream.connect_timeout`",
+            ),
+            (
+                // The proxy-aware dial: `client_async_tls_with_config`
+                // takes whatever connector it is handed, `None` included.
+                "client_async_tls_with_config",
+                "rustls_client_config",
+                "the Realtime WebSocket connector must come from \
+                 `upstream_tls::rustls_client_config()`",
+            ),
+            (
+                "client_async_tls_with_config",
+                "upstream_http::config().connect_timeout",
+                "the Realtime WebSocket dial must be bounded by \
+                 `upstream.connect_timeout`",
+            ),
+            (
+                // The proxy environment: a WebSocket dial that opens its
+                // own socket reaches the upstream directly even where
+                // every other upstream call goes through HTTPS_PROXY.
+                "tokio_tungstenite::connect_async(",
+                "upstream_dial::connect(",
+                "the Realtime WebSocket must open its stream with `upstream_dial::connect` \
+                 so it follows the proxy environment",
+            ),
+            (
+                "connect_async_tls_with_config",
+                "upstream_dial::connect(",
+                "the Realtime WebSocket must open its stream with `upstream_dial::connect` \
+                 so it follows the proxy environment",
+            ),
+            (
+                "client_async_tls_with_config",
+                "upstream_dial::connect(",
+                "the Realtime WebSocket must open its stream with `upstream_dial::connect` \
+                 so it follows the proxy environment",
+            ),
+            (
+                "aws_config::SdkConfig::builder()",
+                // Spelled in full: `build_aws_http_client()` contains
+                // the bare name, and it is the un-memoized builder a
+                // production call site must NOT reach.
+                "upstream_tls::aws_http_client()",
+                "Bedrock SDK clients must be built on `upstream_tls::aws_http_client()`",
+            ),
+            (
+                // A `SdkConfig` without one does not fall back to the
+                // shared settings: the SDK's own default plugins put
+                // their 3.1s connect timeout back, so the operator's
+                // `upstream.connect_timeout` reaches every outbound
+                // client except this one.
+                "aws_config::SdkConfig::builder()",
+                "timeout_config",
+                "Bedrock SDK clients must carry a `TimeoutConfig` built from \
+                 `upstream_http::config()`",
+            ),
+            (
+                // The STS / default-chain loader behind Bedrock credentials.
+                "aws_config::defaults(",
+                "upstream_tls::aws_http_client()",
+                "AWS SDK configuration must be built on `upstream_tls::aws_http_client()`",
+            ),
+            (
+                // A credential chain built by hand takes its HTTP client from
+                // its `ProviderConfig`; without one it falls back to the
+                // SDK's own connector, which carries neither the trust roots
+                // nor the credential-endpoint routing.
+                "DefaultCredentialsChain::builder()",
+                "upstream_tls::aws_credential_chain_http_client()",
+                "the AWS default credential chain must be built on \
+                 `upstream_tls::aws_credential_chain_http_client()`",
+            ),
+            (
+                "aws_config::imds::Client::builder()",
+                "upstream_tls::aws_credential_endpoint_http_client()",
+                "the instance-metadata client must be built on \
+                 `upstream_tls::aws_credential_endpoint_http_client()`",
+            ),
+            (
+                "aws_config::defaults(",
+                "timeout_config",
+                "AWS SDK configuration must carry a `TimeoutConfig` built from \
+                 `upstream_http::config()`",
+            ),
+            (
+                // `object_store`'s own `ClientOptions` defaults carry
+                // neither the deployment's trust roots nor its pool and
+                // dial budgets — it leaves `pool_idle_timeout` unset,
+                // which is reqwest's 90s.
+                "AmazonS3Builder::",
+                "upstream_client_options",
+                "object-store exporters must pass `upstream_client_options()` as client options",
+            ),
+            (
+                "MicrosoftAzureBuilder::",
+                "upstream_client_options",
+                "object-store exporters must pass `upstream_client_options()` as client options",
+            ),
+            (
+                "GoogleCloudStorageBuilder::",
+                "upstream_client_options",
+                "object-store exporters must pass `upstream_client_options()` as client options",
+            ),
+        ];
+
+        let crates_dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut offenders = Vec::new();
+        for file in rust_sources(crates_dir) {
+            let src = std::fs::read_to_string(&file).expect("read source");
+            let production = production_half(&src);
+            for (probe, required, why) in RULES {
+                if production.contains(probe) && !production.contains(required) {
+                    offenders.push(format!("{}: {}", file.display(), why));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "these reach an external service without the deployment's outbound TLS \
+             trust or its connection settings:\n{}",
+            offenders.join("\n"),
+        );
+    }
+
+    /// Request bodies bound for a model upstream go out as [`json_body`]
+    /// bytes, never through `RequestBuilder::json`. The builder form keeps
+    /// whatever it serialized from alive for as long as the call site
+    /// does, which on these routes is the whole upstream wait, and it
+    /// hands reqwest a buffer with doubling slack; either one multiplies
+    /// what a request carrying tens of MB of images costs while it waits.
+    #[test]
+    fn upstream_request_bodies_are_sent_as_json_body_bytes() {
+        let crates_dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut offenders = Vec::new();
+        for file in rust_sources(crates_dir) {
+            let in_scope = file.components().any(|c| {
+                let c = c.as_os_str().to_string_lossy();
+                c == "aibp-proxy" || c.starts_with("aibp-provider-")
+            });
+            if !in_scope {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).expect("read source");
+            let production = without_test_modules(&src);
+            for (at, _) in production.match_indices(".json(") {
+                let rest = production[at + ".json(".len()..].trim_start();
+                // `resp.json()` decodes a response; only an argument sends one.
+                if !rest.starts_with(')') {
+                    let start = production[..at].rfind('\n').map_or(0, |i| i + 1);
+                    let end = production[at..]
+                        .find('\n')
+                        .map_or(production.len(), |i| at + i);
+                    offenders.push(format!(
+                        "{}: {}",
+                        file.display(),
+                        production[start..end].trim()
+                    ));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "send upstream request bodies as `aibp_gateway::json_body` bytes built \
+             before the request future, not with `RequestBuilder::json`:\n{}",
+            offenders.join("\n"),
+        );
+    }
+
+    /// A provider bridge that keeps the default `chat_cow` /
+    /// `chat_stream_cow` borrows the request for the whole call, so a
+    /// translated or rewritten request handed over by value stays alive
+    /// through the upstream wait next to its wire body.
+    #[test]
+    fn provider_bridges_drop_an_owned_request_before_the_upstream_wait() {
+        let crates_dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut offenders = Vec::new();
+        for file in rust_sources(crates_dir) {
+            let in_provider = file.components().any(|c| {
+                c.as_os_str()
+                    .to_string_lossy()
+                    .starts_with("aibp-provider-")
+            });
+            if !in_provider {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).expect("read source");
+            let production = without_test_modules(&src);
+            if !production.contains("impl Bridge for ") {
+                continue;
+            }
+            for method in ["async fn chat_cow(", "async fn chat_stream_cow("] {
+                if !production.contains(method) {
+                    offenders.push(format!("{}: {method}", file.display()));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "provider bridges must override the owned-request entry points:\n{}",
+            offenders.join("\n"),
+        );
+    }
+
+    /// `src` with every `#[cfg(test)] mod … { … }` block removed, wherever
+    /// it sits. [`production_half`] stops at the first test module, and a
+    /// file can declare one (`#[cfg(test)] mod x;`) or nest one near the
+    /// top with production code after it.
+    fn without_test_modules(src: &str) -> String {
+        const MARKER: &str = "#[cfg(test)]";
+        let mut out = String::with_capacity(src.len());
+        let mut rest = src;
+        while let Some(at) = rest.find(MARKER) {
+            let after = &rest[at + MARKER.len()..];
+            let item = after.trim_start();
+            let block = item.starts_with("mod ")
+                && item
+                    .find(['{', ';'])
+                    .is_some_and(|i| item.as_bytes()[i] == b'{');
+            if !block {
+                out.push_str(&rest[..at + MARKER.len()]);
+                rest = after;
+                continue;
+            }
+            out.push_str(&rest[..at]);
+            let open = rest.len() - item.len() + item.find('{').unwrap();
+            let mut depth = 0usize;
+            let mut end = rest.len();
+            for (i, c) in rest[open..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = open + i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// A file-level scan cannot bind the rule above to the production
+    /// call site: one qualified mention of `aws_http_client()` anywhere
+    /// in the file would excuse a `cfg(not(test))` branch that reached
+    /// the un-memoized builder instead. That branch would rebuild the
+    /// connector, and re-read the platform trust store, on every Bedrock
+    /// request — `build_client` runs per call. So every CALL of the
+    /// builder must sit in a function the compiler drops from a release
+    /// build.
+    #[test]
+    fn the_uncached_aws_client_is_only_called_under_cfg_test() {
+        let crates_dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut offenders = Vec::new();
+        for file in rust_sources(crates_dir) {
+            // This file names the probe in the scan's own source; the
+            // builders it guards live in `upstream_tls`.
+            if file.ends_with("aibp-gateway/src/upstream_http.rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).expect("read source");
+            let lines: Vec<&str> = src.lines().collect();
+            for (n, line) in lines.iter().enumerate() {
+                let trimmed = line.trim();
+                if !trimmed.contains("build_aws_http_client()")
+                    // The declaration itself, and prose about it.
+                    || trimmed.contains("fn build_aws_http_client()")
+                    || trimmed.starts_with("//")
+                {
+                    continue;
+                }
+                if !cfg_test_gated(&lines, n) {
+                    offenders.push(format!("{}:{}", file.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "`build_aws_http_client()` is the un-memoized constructor and must only be \
+             called from a `#[cfg(test)]` function; production calls \
+             `upstream_tls::aws_http_client()`:\n{}",
+            offenders.join("\n"),
+        );
+    }
+
+    /// Whether the function containing line `n` is `#[cfg(test)]`:
+    /// walk back to its signature, then over the attributes and doc
+    /// comments stacked above it.
+    fn cfg_test_gated(lines: &[&str], n: usize) -> bool {
+        let Some(sig) = lines[..n].iter().rposition(|l| {
+            l.trim_start().starts_with("fn ") || l.trim_start().starts_with("pub fn ")
+        }) else {
+            return false;
+        };
+        lines[..sig]
+            .iter()
+            .rev()
+            .take_while(|l| {
+                let t = l.trim();
+                t.starts_with('#') || t.starts_with("///") || t.starts_with("//")
+            })
+            .any(|l| l.trim() == "#[cfg(test)]")
+    }
+
+    /// The part of a source file that is not the test module.
+    ///
+    /// Cuts at the top-level `#[cfg(test)] mod …` specifically, not at
+    /// the first `#[cfg(test)]` anywhere: that attribute is also used on
+    /// struct fields and match arms, several of which appear near the
+    /// top of a file, and cutting there silently excused everything
+    /// below from every scan in this module.
+    fn production_half(src: &str) -> &str {
+        const MARKER: &str = "\n#[cfg(test)]\nmod ";
+        match src.find(MARKER) {
+            Some(i) => &src[..i],
+            None => src,
+        }
+    }
+
+    /// The scans above are only worth their runtime if they actually see
+    /// the whole file — an early `#[cfg(test)]` field attribute used to
+    /// hide every call site under it.
+    #[test]
+    fn production_half_cuts_at_the_test_module_not_a_field_attribute() {
+        let src = "struct S {\n    #[cfg(test)]\n    probe: bool,\n}\nfn f() {}\n\
+                   #[cfg(test)]\nmod tests {\n    fn t() {}\n}\n";
+        let production = production_half(src);
+        assert!(production.contains("fn f()"), "{production}");
+        assert!(!production.contains("fn t()"), "{production}");
+    }
+
+    /// On a thread-per-core worker every dispatch runs on that worker's
+    /// own pool, and that one pool stands in for all dispatch clients.
+    /// They must inherit the same user agent from `client_builder`.
+    ///
+    /// That substitution is only invisible while the clients it replaces
+    /// agree on the user agent. Give one bridge its own and the header
+    /// it sends changes depending on which serving mode the deployment
+    /// runs, which is not something an upstream-facing identity is
+    /// allowed to do. Whoever wants a distinct user agent has to give
+    /// that client a distinct pool as well.
+    #[test]
+    fn every_dispatch_client_presents_the_same_user_agent() {
+        let crates_dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+        let mut offenders = Vec::new();
+        for file in rust_sources(crates_dir) {
+            // These clients never reach the dispatch pools; their
+            // existing control-plane/exporter identities are separate.
+            if [
+                "aibp-gateway/src/upstream_http.rs",
+                "aibp-server/src/telemetry.rs",
+                "aibp-server/src/heartbeat.rs",
+                "aibp-obs/src/otlp_http_sink.rs",
+            ]
+            .iter()
+            .any(|path| file.ends_with(path))
+            {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).expect("read source");
+            for (n, line) in production_half(&src).lines().enumerate() {
+                if line.contains(".user_agent(") {
+                    offenders.push(format!("{}:{}", file.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "these clients override the user agent inherited from \
+             `client_builder`, which the per-worker pool also uses:\n{}",
+            offenders.join("\n"),
+        );
+    }
+
+    fn rust_sources(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return out;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path
+                    .file_name()
+                    .is_some_and(|n| n == "tests" || n == "target")
+                {
+                    continue;
+                }
+                out.extend(rust_sources(&path));
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn redacts_credential_query_params_only() {
+        let url = reqwest::Url::parse(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent\
+             ?key=AIzaSy-super-secret&alt=sse",
+        )
+        .unwrap();
+        let out = redact_url(&url);
+        assert!(!out.contains("AIzaSy-super-secret"), "{out}");
+        assert!(out.contains("key=REDACTED"), "{out}");
+        // Non-credential params stay readable — they're the diagnostic bit.
+        assert!(out.contains("alt=sse"), "{out}");
+    }
+
+    #[test]
+    fn redacts_access_token_case_insensitively() {
+        let url =
+            reqwest::Url::parse("https://example.com/v1/chat?Access_Token=ya29.live&x=1").unwrap();
+        let out = redact_url(&url);
+        assert!(!out.contains("ya29.live"), "{out}");
+        assert!(out.contains("x=1"), "{out}");
+    }
+
+    /// Suffix matching exists so vendor-prefixed and punctuation variants
+    /// don't have to be enumerated one by one — each of these would have
+    /// slipped through an exact-name denylist.
+    #[test]
+    fn redacts_credential_parameter_aliases() {
+        for name in [
+            "api-key",
+            "api_key",
+            "apiKey",
+            "client_secret",
+            "client-secret",
+            "X-Amz-Signature",
+            "X-Amz-Security-Token",
+            "X-Amz-Credential",
+            "SIG",
+            "refresh_token",
+            "subscription-key",
+        ] {
+            let url = reqwest::Url::parse(&format!("https://h/p?{name}=live-secret-value&keep=1"))
+                .unwrap();
+            let out = redact_url(&url);
+            assert!(
+                !out.contains("live-secret-value"),
+                "{name} was not redacted: {out}"
+            );
+            assert!(out.contains("keep=1"), "{name} over-redacted: {out}");
+        }
+    }
+
+    /// The flip side: parameters that merely look credential-ish must stay
+    /// readable, since they are the diagnostic content of the URL.
+    #[test]
+    fn keeps_non_credential_parameters_readable() {
+        let url = reqwest::Url::parse(
+            "https://h/p?api-version=2024-10-21&alt=sse&keyword=hello&signature_version=4",
+        )
+        .unwrap();
+        let out = redact_url(&url);
+        assert!(out.contains("api-version=2024-10-21"), "{out}");
+        assert!(out.contains("alt=sse"), "{out}");
+        assert!(out.contains("keyword=hello"), "{out}");
+        assert!(out.contains("signature_version=4"), "{out}");
+    }
+
+    #[test]
+    fn url_without_query_is_untouched() {
+        let url = reqwest::Url::parse("https://api.openai.com/v1/chat/completions").unwrap();
+        assert_eq!(
+            redact_url(&url),
+            "https://api.openai.com/v1/chat/completions"
+        );
+    }
+
+    #[derive(Debug)]
+    struct Layer(&'static str, Option<Box<Layer>>);
+
+    impl std::fmt::Display for Layer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Layer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1
+                .as_ref()
+                .map(|b| b.as_ref() as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    #[test]
+    fn cause_chain_is_flattened_into_one_line() {
+        let err = Layer(
+            "error sending request",
+            Some(Box::new(Layer(
+                "client error (Connect)",
+                Some(Box::new(Layer("tcp connect error: refused", None))),
+            ))),
+        );
+        assert_eq!(
+            error_with_causes(&err),
+            "error sending request: client error (Connect): tcp connect error: refused"
+        );
+    }
+
+    #[test]
+    fn repeated_tail_cause_is_not_duplicated() {
+        // hyper commonly restates the innermost message one level up.
+        let err = Layer("outer: refused", Some(Box::new(Layer("refused", None))));
+        assert_eq!(error_with_causes(&err), "outer: refused");
+    }
+
+    /// The whole point of `transport_error_message`, against a real
+    /// `reqwest::Error` rather than a hand-built chain: reqwest's own
+    /// `Display` is "error sending request for url (…)" for a refused
+    /// connection, a DNS failure, a TLS error, and a stale pooled
+    /// connection alike. Operators can't tell those apart, which is what
+    /// made AIBP-Cloud#1122 undiagnosable from the logs.
+    #[tokio::test]
+    async fn real_transport_error_names_the_root_cause() {
+        // Bind an ephemeral loopback port and immediately release it, so the
+        // connect is refused straight away without assuming any fixed port
+        // is free (no timeout, no external network needed).
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        drop(listener);
+
+        let client = client_builder().build().expect("client builds");
+        let err = client
+            .get(format!("http://{addr}/v1/chat/completions"))
+            .send()
+            .await
+            .expect_err("connect to a closed port must fail");
+
+        let top_level = err.to_string();
+        let with_causes = transport_error_message(&err);
+
+        assert!(
+            !top_level.to_lowercase().contains("refused"),
+            "reqwest's Display is expected to hide the cause; got: {top_level}"
+        );
+        assert!(
+            with_causes.to_lowercase().contains("refused"),
+            "the cause chain must name the actual fault; got: {with_causes}"
+        );
+        assert!(
+            with_causes.len() > top_level.len(),
+            "causes must add information"
+        );
+    }
+
+    /// The distinction `send_error` exists to make. `EndpointUrl::Unparsed`
+    /// hands a malformed `api_base` to the request builder verbatim, and
+    /// reqwest reports the parse failure only here, at `send()`, as a
+    /// builder error with no URL attached. Classifying it as `Transport`
+    /// would 502 an operator's typo, retry a URL that can never parse, and
+    /// count it against the target's upstream health.
+    #[tokio::test]
+    async fn builder_errors_are_upstream_config_not_transport() {
+        let client = reqwest::Client::new();
+        let builder_err = crate::url_cache::EndpointUrl::Unparsed("ht tp://not a url".to_string())
+            .post_on(&client)
+            .send()
+            .await
+            .expect_err("a malformed api_base cannot produce a response");
+        assert!(builder_err.is_builder());
+        assert!(matches!(
+            send_error(builder_err),
+            BridgeError::InvalidUpstreamConfig(_)
+        ));
+
+        // A real connection attempt to a closed port stays transport: we
+        // did try to reach the provider, and that is upstream health.
+        let io_err = client
+            .post("http://127.0.0.1:1/v1/chat/completions")
+            .send()
+            .await
+            .expect_err("nothing listens on port 1");
+        assert!(!io_err.is_builder());
+        assert!(matches!(send_error(io_err), BridgeError::Transport(_)));
+    }
+}

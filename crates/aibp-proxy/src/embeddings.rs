@@ -434,3 +434,1916 @@ struct EmbedDispatchSuccess {
 }
 
 #[allow(clippy::too_many_arguments)]
+async fn dispatch(
+    state: &ProxyState,
+    snapshot: &aibp_core::AibpSnapshot,
+    auth: &AuthenticatedKey,
+    mut body: EmbeddingRequestBody,
+    request_id: &str,
+    client_ctx: &ClientContext,
+    audit_out: &mut crate::usage_attr::GuardrailAudit,
+    routing_out: &mut crate::attempt::RoutingTelemetry,
+) -> Result<EmbedDispatchSuccess, ProxyError> {
+    let model_entry = crate::model_resolve::resolve_model(snapshot, &body.model)
+        .ok_or_else(|| ProxyError::ModelNotFound(body.model.clone()))?;
+
+    if !auth.key().can_access(snapshot, &body.model) {
+        return Err(ProxyError::ModelForbidden(body.model.clone()));
+    }
+
+    // Client-IP allowlist gate (#557): reject before guardrails / upstream.
+    crate::dispatch::check_ip_access(&model_entry.value, &client_ctx.source_ip)?;
+
+    // #719: /v1/embeddings must run input guardrails. Before this the
+    // handler explicitly bypassed all guardrails, so a content block
+    // enforced on /v1/chat/completions was bypassable by sending the same
+    // text to /v1/embeddings. The embeddings `input` (a string or array of
+    // strings) carries scannable user content; translate it into the
+    // internal ChatFormat and run the resolved input guardrail chain. A
+    // Block short-circuits before the upstream call. (Embeddings responses
+    // are vectors, not text, so there is no output hook to run.)
+    //
+    // #542: run this BEFORE the rate-limit reservation so a content-policy
+    // block doesn't burn an RPM slot (matching /v1/chat/completions).
+    let guardrail_ctx = aibp_guardrails::RequestContext {
+        passthrough_route_id: "",
+        model_id: &model_entry.id,
+        mcp_server_id: "",
+        api_key_id: &auth.entry.id,
+        team_id: auth.key().team_id.as_deref(),
+    };
+    let resolved_chain = state.guardrail_index.resolve(&guardrail_ctx);
+    // Record which guardrails govern this request (#379 parity) so the emitted
+    // UsageEvent surfaces them in Logs, like chat / messages. Empty when no
+    // guardrail is attached.
+    let applied_guardrails = resolved_chain.applied().to_vec();
+    // Same line, same reason: fill the caller's out-param so the failure
+    // path — the one a Block takes — can surface the enforced hits too.
+    *audit_out = resolved_chain.audit_log();
+    let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
+    if !resolved_chain.is_empty() {
+        let chat = embeddings_input_to_chat(&body.model, &body.input);
+        let (verdict, hits) =
+            aibp_guardrails::Guardrail::check_input_observed(&resolved_chain, &chat).await;
+        monitor_hits.extend(hits);
+        if let aibp_guardrails::GuardrailVerdict::Block {
+            reason,
+            guardrail_name,
+            unavailable,
+        } = verdict
+        {
+            // Per #153 keep the matched-pattern detail in ops logs only; the
+            // wire envelope names only the guardrail that fired (#519 B.4b).
+            tracing::warn!(
+                guardrail_name = crate::guardrail_stream::guardrail_name_field(guardrail_name.as_deref()),
+                guardrail_hook = "input",
+                model = %body.model,
+                reason = %reason,
+                "guardrail blocked /v1/embeddings request",
+            );
+            return Err(crate::error::guardrail_block_error(
+                "request",
+                guardrail_name.as_deref(),
+                unavailable.as_deref(),
+            ));
+        }
+    }
+
+    // #932: mask-action PII rules rewrite the embeddings input in place
+    // AFTER the block check passes — the masked text is what gets embedded,
+    // so the matched values never reach the provider.
+    let mut redactions = crate::redact::RedactionCounts::new();
+    if aibp_guardrails::Guardrail::redacts_input(&resolved_chain) {
+        match &mut body.input {
+            InputField::Single(s) => {
+                if let Some(r) = aibp_guardrails::Guardrail::redact_input_text(&resolved_chain, s)
+                {
+                    *s = r.text;
+                    crate::redact::merge_counts(&mut redactions, r.counts);
+                }
+            }
+            InputField::Multi(items) => {
+                for s in items {
+                    if let Some(r) =
+                        aibp_guardrails::Guardrail::redact_input_text(&resolved_chain, s)
+                    {
+                        *s = r.text;
+                        crate::redact::merge_counts(&mut redactions, r.counts);
+                    }
+                }
+            }
+            InputField::Tokens(_) | InputField::TokenArrays(_) => {}
+        }
+    }
+
+    // Content capture (#700): the client-facing request body
+    // (post-#932-redaction) is the prompt; the full response JSON — vectors
+    // included, matching LiteLLM's logging payload — is the response, both
+    // truncated at the largest cap an enabled exporter wants.
+    let content_cap = content_capture_cap(
+        snapshot
+            .observability_exporters
+            .entries()
+            .iter()
+            .map(|e| &e.value),
+    );
+    // The name the caller addressed, kept before `body` is consumed below —
+    // the response echoes it rather than the id the provider reports (the
+    // `model_echo` contract).
+    let client_facing_model = body.model.clone();
+    let model_rl =
+        crate::quota::ModelRateLimit::from_model(&body.model, &model_entry.id, &model_entry.value);
+    let reservation = crate::quota::enforce(state, snapshot, auth, Some(&model_rl)).await?;
+
+    // Preserve the caller's original `input` shape per #162 /
+    // `docs/api-proxy.md` §4.4 "both pass through". The bridge will
+    // use this flag to serialise the upstream wire body as either a
+    // single string or an array — without it, the gateway always
+    // forwarded `["text"]` even when the caller sent `"text"`,
+    // which contradicts the docs and confuses operator-side packet
+    // captures during billing reconciliation / debugging.
+    let input_was_single = matches!(body.input, InputField::Single(_));
+    // Shared by every attempt, never copied per target: `input` can be the
+    // bulk of a large request, and a copy per attempt is held for the
+    // whole upstream wait. Bridges take the upstream id from the target's
+    // context, like chat.
+    let req = EmbeddingRequest {
+        model: client_facing_model.clone(),
+        token_input: body.input.token_input(),
+        input: body.input.into_vec(),
+        input_was_single,
+        encoding_format: body.encoding_format,
+        dimensions: body.dimensions,
+        input_type: body.input_type,
+        embedding_types: body.embedding_types,
+        extra: body.extra,
+    };
+
+    // A Model Group walks its targets (AIBP-Cloud#1111); every per-target
+    // input — provider, key, bridge, upstream id, deadline — comes from the
+    // target.
+    *routing_out = crate::attempt::RoutingTelemetry::for_request(&model_entry.value.display_name)
+        .with_trace(client_ctx.trace.clone());
+    let dispatched = crate::routing::dispatch_with_failover(
+        state,
+        snapshot,
+        auth,
+        client_ctx,
+        &client_facing_model,
+        &model_entry,
+        routing_out,
+        |_| true,
+        |(answered, ..): &(Result<_, BridgeError>, String, String)| {
+            answered.as_ref().err().map(ToString::to_string)
+        },
+        |target, timeouts| {
+            let req = &req;
+            async move {
+                let provider =
+                    crate::dispatch::require_provider(&target.model)?.to_ascii_lowercase();
+                let pk_entry = crate::dispatch::resolve_provider_key(snapshot, &target.model)?;
+                let bridge = crate::dispatch::resolve_bridge(&state.hub, &pk_entry.value)
+                    .ok_or(ProxyError::ProviderUnavailable)?;
+                crate::dispatch::require_upstream_model(&target.model)?;
+                // #554: apply the configured request `timeout` as the upstream deadline.
+                let mut ctx = crate::dispatch::bridge_ctx(
+                    request_id,
+                    &target.id,
+                    Arc::new(target.model.clone()),
+                    &pk_entry.id,
+                    Arc::new(pk_entry.value.clone()),
+                    Some(client_ctx),
+                );
+                if let Some(d) = timeouts.request {
+                    ctx = ctx.with_deadline(d);
+                }
+                // #701: per-attempt cooldown accounting — see completions.rs.
+                let answered = match bridge.embed(req, &ctx).await {
+                    Ok(v) => Ok(v),
+                    Err(e @ BridgeError::UnsupportedCapability(BridgeCapability::Embeddings)) => {
+                        Err(e)
+                    }
+                    Err(e) => {
+                        return Err(ProxyError::Bridge(crate::cooldown::note_failure(
+                            &state.runtime_status,
+                            &target.id,
+                            target.model.cooldown.as_ref(),
+                            e,
+                        )))
+                    }
+                };
+                Ok((answered, provider, pk_entry.id.to_string()))
+            }
+        },
+    )
+    .await;
+    let crate::routing::Dispatched {
+        value: (answered, provider, pk_id),
+        target,
+        member_reservation,
+        ..
+    } = match dispatched {
+        Ok(d) => d,
+        Err(e) => {
+            reservation.commit_tokens(0).await;
+            return Err(e);
+        }
+    };
+    // Fold the target's model-layer reservation in (AIBP-Cloud#1087) so
+    // one commit bills the member's TPM/TPD too.
+    let mut reservation = reservation;
+    if let Some(member) = member_reservation {
+        reservation.merge(member);
+    }
+    let model = &target.model;
+
+    match answered {
+        Ok(mut embed_resp) => {
+            // The provider bridge fills `model` from the upstream's own
+            // document (or echoes the upstream id it was sent); the client
+            // asked for an alias and gets the alias back.
+            embed_resp.model = client_facing_model;
+            // #701: clear any cooldown/unhealthy mark now the upstream
+            // answered — same recovery signal as rerank/audio/chat.
+            state.health.record_success(&model.display_name);
+            state.runtime_status.mark_healthy(&target.id);
+            // Token accounting (#226 / AIBP-Cloud#1074). Embeddings are
+            // input-only, so `prompt_tokens == total_tokens` on the OpenAI
+            // shape. Providers that report only `total_tokens` (e.g. some
+            // rerank/embed backends) get prompt from total — upstream-
+            // authoritative, not an estimate. Only when the upstream
+            // reports nothing at all does the local estimator count the
+            // request `input`. Telemetry only — the response body is
+            // forwarded untouched.
+            let (prompt_tokens, usage_estimated) =
+                if let Some(reported) = reported_prompt_tokens(&embed_resp.usage) {
+                    (reported, false)
+                } else {
+                    let upstream_model = model.upstream_model().unwrap_or("unknown");
+                    let estimated = match &req.token_input {
+                        Some(tokens) => token_id_count(tokens),
+                        None => req.input.iter().fold(0u32, |acc, s| {
+                            acc.saturating_add(crate::token_estimate::count_text(upstream_model, s))
+                        }),
+                    };
+                    (estimated, estimated > 0)
+                };
+            // Commit the reservation — release the concurrency permit
+            // and finalise RPM. Embeddings do report prompt_tokens via
+            // EmbeddingResponse.usage; thread it through so TPM works
+            // here even though other handlers commit 0. The estimation
+            // fallback above keeps this accurate for upstreams that
+            // report no usage.
+            reservation
+                .commit_tokens(u64::from(
+                    (embed_resp.usage.total_tokens).max(prompt_tokens),
+                ))
+                .await;
+            let provider_label = provider.clone();
+            let upstream_total_tokens = embed_resp.usage.upstream_total_tokens;
+            // Content capture (#700): the full response JSON, vectors
+            // included (LiteLLM parity); CapturedContent::new truncates to
+            // the cap.
+            let captured_prompt = content_cap.map(|_| captured_embeddings_prompt(&req));
+            let captured_content = match (&captured_prompt, content_cap) {
+                (Some(prompt), Some(cap)) => Some(CapturedContent::new(
+                    prompt,
+                    &serde_json::to_string(&embed_resp).unwrap_or_default(),
+                    cap as usize,
+                )),
+                _ => None,
+            };
+            Ok(EmbedDispatchSuccess {
+                response: Json(embed_resp).into_response(),
+                provider: provider_label,
+                model_id: target.id.clone(),
+                provider_key_id: pk_id.clone(),
+                upstream_model: model.upstream_model().unwrap_or("unknown").to_string(),
+                applied_guardrails: applied_guardrails.clone(),
+                redactions: redactions.clone(),
+                monitor_hits: monitor_hits.clone(),
+                prompt_tokens,
+                usage_estimated,
+                upstream_total_tokens,
+                upstream_called: true,
+                captured_content,
+            })
+        }
+        // `Err` carries only the unsupported-capability refusal — every
+        // other failure left through the dispatch.
+        Err(e) => {
+            // Provider doesn't implement embed → 501 Not Implemented.
+            // Drop the reservation without committing — the request
+            // didn't hit the upstream. The handler emits no usage unless a
+            // guardrail decision was already recorded before this branch.
+            reservation.commit_tokens(0).await;
+            let env = ErrorEnvelope::new(e.to_string(), "not_implemented");
+            Ok(EmbedDispatchSuccess {
+                response: (StatusCode::NOT_IMPLEMENTED, Json(env)).into_response(),
+                provider,
+                model_id: target.id.clone(),
+                provider_key_id: pk_id.clone(),
+                upstream_model: model.upstream_model().unwrap_or("unknown").to_string(),
+                applied_guardrails: applied_guardrails.clone(),
+                redactions: redactions.clone(),
+                monitor_hits: monitor_hits.clone(),
+                prompt_tokens: 0,
+                usage_estimated: false,
+                upstream_total_tokens: 0,
+                captured_content: None,
+                // No upstream call happened. The handler normally skips the
+                // event, except when guardrail attribution must survive.
+                // Distinguished from
+                // `prompt_tokens == 0` so a 200 that legitimately
+                // reports zero tokens still emits.
+                upstream_called: false,
+            })
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_access_log(
+    model: &str,
+    provider: &str,
+    api_key_id: &str,
+    status: u16,
+    latency: Duration,
+    request_id: &str,
+    routing: &crate::attempt::RoutingTelemetry,
+    error: Option<&ProxyError>,
+) {
+    let (error_kind, error) = match error {
+        Some(e) => {
+            let (kind, msg) = crate::attempt::access_log_error(e);
+            (Some(kind), Some(msg))
+        }
+        None => (None, None),
+    };
+    let now_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let _ = now_ts; // only used for context; access log uses elapsed
+    let target = crate::attribution::AccessLogTarget::current();
+    let summary = routing.access_log_summary();
+    crate::attribution::emit_access_log(AccessLog {
+        method: "POST",
+        path: "/v1/embeddings",
+        status,
+        latency,
+        duration: latency,
+        provider: Some(provider),
+        model: Some(model),
+        upstream_model: target.upstream_model(),
+        provider_key_id: target.provider_key_id(),
+        api_key_id: Some(api_key_id),
+        prompt_tokens: None,
+        completion_tokens: None,
+        total_tokens: None,
+        request_id,
+        // No provider response id: the OpenAI embeddings response shape
+        // carries none (AIBP-Cloud#1289).
+        provider_request_id: None,
+        served_by_model: summary.served_by_model,
+        routing_attempt_count: summary.attempt_count,
+        routing_fallback_count: summary.fallback_count,
+        error_kind,
+        error: error.as_deref(),
+        mcp: None,
+        cache: None,
+        request_body_bytes: None,
+        response_body_bytes: None,
+    });
+}
+
+/// The prompt count an embeddings `usage` block reports: `prompt_tokens`, or
+/// `total_tokens` from a provider that reports only that (embeddings are
+/// input-only). `None` when it reports neither.
+fn reported_prompt_tokens(usage: &aibp_gateway::EmbeddingUsage) -> Option<u32> {
+    [usage.prompt_tokens, usage.total_tokens]
+        .into_iter()
+        .find(|&n| n > 0)
+}
+
+/// This endpoint's reading of an embeddings body's usage, shared with
+/// passthrough routes relaying the same envelope. `None` when the upstream
+/// reported no count (this endpoint estimates one; a relay records none).
+pub(crate) fn embedding_usage_stats(body: &serde_json::Value) -> Option<aibp_gateway::UsageStats> {
+    use serde::Deserialize as _;
+    let wire =
+        aibp_provider_openai::wire::OpenAiEmbedUsage::deserialize(body.get("usage")?).ok()?;
+    let usage = aibp_provider_openai::wire::embed_usage_into(Some(wire));
+    reported_prompt_tokens(&usage).map(|prompt| aibp_gateway::UsageStats {
+        upstream_total_tokens: usage.upstream_total_tokens,
+        ..aibp_gateway::UsageStats::new(prompt, 0)
+    })
+}
+
+/// Push one `UsageEvent` onto cp-api's telemetry sink **and** fan it
+/// out to every per-env OTLP/HTTP exporter in the live snapshot.
+/// Non-blocking on both legs: the CP sink drops on full queue, the
+/// OTLP fan-out detaches a tokio task per exporter. Mirrors the
+/// shape of chat.rs::emit_usage_event for the fields that matter
+/// to /v1/embeddings:
+///
+///   - `completion_tokens = 0` — embeddings have no completion side.
+///   - `inbound_protocol = "openai"` — match chat.rs convention.
+///   - No cache / streaming / reasoning / finish_reason metadata —
+///     none of these concepts apply to the embeddings endpoint;
+///     cp-api reads these UsageEvent fields with `omitempty`-equivalent
+///     defaults so leaving them zero is the same as omitting.
+///   - `cost_usd = 0.0` — cp-api computes cost server-side from
+///     pricing catalog + token counts on ingestion (same convention
+///     as every chat.rs emit site).
+///
+/// Issue #226. /v1/embeddings is the first non-chat handler to gain
+/// emission; follow-ups for completions / responses / rerank /
+/// audio / images each get their own PR with the same shape.
+#[allow(clippy::too_many_arguments)]
+fn emit_usage_event(
+    state: &ProxyState,
+    // The request's snapshot + its one ProviderKey observation, resolved
+    // by the handler (#941) — this emitter used to load and look up both
+    // itself, on top of the metric emit that had already done the same.
+    snap: &aibp_core::AibpSnapshot,
+    pk: &crate::usage_attr::ResolvedPk<'_>,
+    request_id: &str,
+    model_id: &str,
+    requested_model: &str,
+    api_key_id: &str,
+    // Metric labels the UsageEvent has no field for (AIBP-Cloud#1234
+    // follow-up): the wire struct is the CP contract, so they ride
+    // alongside rather than in it.
+    provider: &str,
+    upstream_model: &str,
+    applied_guardrails: &[AppliedGuardrail],
+    status_code: u16,
+    elapsed: Duration,
+    prompt_tokens: u32,
+    usage_estimated: bool,
+    upstream_total_tokens: u32,
+    client: &ClientContext,
+    // Per-detector PII mask counts (#932) applied to the input.
+    redacted_entity_counts: crate::redact::RedactionCounts,
+    // Monitor-mode guardrail observations (AIBP-Cloud#562).
+    guardrail_monitor_hits: Vec<aibp_core::GuardrailMonitorHit>,
+    // Captured request/response content (#700). Forwarded only to `fan_out`,
+    // never to the CP sink.
+    content: Option<&CapturedContent>,
+    // The request's enforced-guardrail audit handle (AIBP-Cloud#1330).
+    audit: &crate::usage_attr::GuardrailAudit,
+    dispatched: bool,
+    // The attempt that answered (#655); `None` when none was dispatched.
+    winner: Option<&crate::attempt::AttemptRecord>,
+) {
+    // Only populate fields meaningful to /v1/embeddings; rely on
+    // UsageEvent's `#[derive(Default)]` for everything else. Wire-level
+    // empty / zero / false maps to NULL on cp-api via skip_serializing_if,
+    // identical to the legacy "field absent" semantics older DP images
+    // emitted. Specifically left at Default:
+    //   - completion_tokens / cached_prompt_tokens / reasoning_tokens /
+    //     cache_creation_tokens / cache_read_tokens — embeddings have
+    //     no completion side and no cache token concepts
+    //   - provider_request_id / provider_model_version / finish_reason
+    //     — not exposed by the OpenAI embeddings response shape
+    //   - cost_usd — cp-api computes server-side from pricing catalog
+    //   - guardrail_blocked — a blocked input short-circuits before this
+    //     emit (success-only path), so it is never set here
+    //   - cache_status / cache_hit_saved_* — no caching on embeddings
+    //   - ttft_ms — embeddings are not streamed
+    //   - served_by_model / routing_* — embeddings don't run routing
+    //
+    // The per-PK attribution tags (provider_kind / provider_featured /
+    // branded_provider / pk_label / byo_label) ARE populated — same lookup as
+    // chat / messages / responses (AIBP-Cloud#867 parity) via
+    // `usage_attr::apply_pk_telemetry` below.
+    let mut event = UsageEvent {
+        request_id: request_id.to_string(),
+        occurred_at: aibp_obs::UsageEvent::occurred_at_now(),
+        model_id: model_id.to_string(),
+        api_key_id: api_key_id.to_string(),
+        requested_model: requested_model.to_string(),
+        prompt_tokens,
+        usage_estimated,
+        total_tokens: upstream_total_tokens,
+        // Narrowed to the winning attempt's own latency below
+        // (`apply_winning_attempt`) once a failover put earlier attempts
+        // in front of it; they emitted their own events.
+        upstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        downstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        status_code,
+        inbound_protocol: "openai".to_string(),
+        applied_guardrails: applied_guardrails.to_vec(),
+        redacted_entity_counts,
+        guardrail_monitor_hits,
+        guardrail_enforced_hits: crate::usage_attr::enforced_hits(audit),
+        guardrail_scores: crate::usage_attr::guardrail_scores(audit),
+        guardrail_bypassed_reason: crate::usage_attr::bypass_reason(audit),
+        client_source_ip: client.source_ip.clone(),
+        client_user_agent: client.user_agent.clone(),
+        request_headers: client.request_headers.clone(),
+        ..Default::default()
+    };
+    crate::usage_attr::apply_pk_telemetry(&mut event, pk);
+    crate::usage_attr::apply_winning_attempt(&mut event, winner);
+    // Handler label "embeddings" — bucketed prometheus counter (#408).
+    crate::usage_attr::apply_caller_identity(&mut event, client.jwt.as_ref(), &client.caller);
+    let usage_model =
+        crate::usage_attr::usage_event_model_label(snap, &event.requested_model).into_owned();
+    crate::usage_attr::emit_usage(
+        state,
+        snap,
+        crate::operation::EMBEDDINGS,
+        event,
+        crate::usage_attr::usage_event_labels(&usage_model, pk),
+        content,
+        client.trace.as_ref(),
+        /* terminal */ true,
+        dispatched,
+    );
+    let owned_caller = crate::request_metrics::Caller::from_api_key_id(snap, api_key_id);
+    crate::request_metrics::record_usage(
+        state,
+        "/v1/embeddings",
+        owned_caller.as_caller(),
+        crate::request_metrics::Upstream {
+            provider,
+            model: requested_model,
+            upstream_model,
+            pk: pk.labels(),
+            ..Default::default()
+        },
+        crate::request_metrics::Tokens {
+            input: prompt_tokens,
+            output: 0,
+            total: prompt_tokens,
+            // No upstream on this surface reports prompt-cache detail.
+            cached: 0,
+            cache_read: 0,
+            cache_creation: 0,
+            client_type: state.client_classifier.classify(&client.user_agent),
+        },
+    );
+}
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn captured_prompt_is_the_request_body_as_the_caller_sent_it() {
+        for raw in [
+            r#"{"model":"e","input":"one"}"#,
+            r#"{"model":"e","input":["one"]}"#,
+            r#"{"model":"e","input":["one","two"],"encoding_format":"base64","dimensions":8}"#,
+        ] {
+            let body: super::EmbeddingRequestBody = serde_json::from_str(raw).unwrap();
+            let expected = serde_json::to_string(&body).unwrap();
+            let req = aibp_gateway::EmbeddingRequest {
+                model: body.model.clone(),
+                input_was_single: matches!(body.input, super::InputField::Single(_)),
+                token_input: body.input.token_input(),
+                input: body.input.into_vec(),
+                encoding_format: body.encoding_format,
+                dimensions: body.dimensions,
+                input_type: body.input_type,
+                embedding_types: body.embedding_types,
+                extra: body.extra,
+            };
+            assert_eq!(super::captured_embeddings_prompt(&req), expected, "{raw}");
+        }
+    }
+
+    use aibp_core::resource::ResourceEntry;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AibpSnapshot, ApiKey, Model, ProxyConfig};
+    use aibp_gateway::Hub;
+    use aibp_provider_openai::OpenAiBridge;
+    use axum::body::to_bytes;
+    use axum::http::{Request, StatusCode};
+    use std::sync::Arc;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn cfg() -> ProxyConfig {
+        ProxyConfig {
+            addr: "127.0.0.1:0".into(),
+            request_body_limit_bytes: 1_048_576,
+            real_ip: Default::default(),
+            request_id: Default::default(),
+            url_rewrites: Vec::new(),
+            expose_debug_headers: false,
+            tls: None,
+            listeners: Vec::new(),
+            thread_per_core: None,
+            workers: None,
+        }
+    }
+
+    const PK_ID: &str = "11111111-1111-1111-1111-111111111111";
+
+    fn model_entry(name: &str) -> ResourceEntry<Model> {
+        let json = format!(
+            r#"{{
+                "display_name": "{name}",
+                "provider": "openai",
+                "model_name": "text-embedding-3-small",
+                "provider_key_id": "{PK_ID}"
+            }}"#
+        );
+        let m: Model = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("m-1", m, 1)
+    }
+
+    fn provider_key_entry(api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"openai-up","secret":"sk-up","api_base":"{api_base}","provider":"openai","adapter":"openai"}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(PK_ID, pk, 1)
+    }
+
+    fn new_snap(api_base: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(provider_key_entry(api_base));
+        snap
+    }
+
+    /// A PK carrying per-PK telemetry attribution tags (AIBP-Cloud#867
+    /// parity) so emitted UsageEvents can be asserted to surface the upstream
+    /// vendor + PK label the dashboard's Logs detail shows.
+    fn provider_key_entry_tagged(api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"openai-up","secret":"sk-up","api_base":"{api_base}","provider":"openai","adapter":"openai","telemetry_tags":{{"kind":"catalog","featured":true,"branded_provider":"openai","pk_label":"prod-embeddings-key"}}}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(PK_ID, pk, 1)
+    }
+
+    fn new_snap_tagged(api_base: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(provider_key_entry_tagged(api_base));
+        snap
+    }
+
+    fn apikey_entry(allowed: &[&str]) -> ResourceEntry<ApiKey> {
+        let json = format!(
+            r#"{{"key_hash": "8b6712790a2089c67aa97a2d80022df18cc65c7814350e33baebe79aab508891", "allowed_models": {}}}"#,
+            serde_json::to_string(&allowed).unwrap()
+        );
+        let k: ApiKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("k-1", k, 1)
+    }
+
+    fn build_app(snap: AibpSnapshot) -> axum::Router {
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        crate::build_router(crate::ProxyState::new(handle, hub, &cfg()).without_cache())
+    }
+
+    fn make_req(body: serde_json::Value) -> Request<axum::body::Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/embeddings")
+            .header("authorization", "Bearer sk-caller")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    fn upstream_response() -> serde_json::Value {
+        serde_json::json!({
+            "object": "list",
+            "data": [{
+                "object": "embedding",
+                "index": 0,
+                "embedding": [0.1_f32, 0.2_f32, 0.3_f32]
+            }],
+            "model": "text-embedding-3-small",
+            "usage": {"prompt_tokens": 4, "total_tokens": 4}
+        })
+    }
+
+    /// A keyword input guardrail, attached env-wide by
+    /// `seed_env_scoped_guardrail` so it applies to every request. Blocks on a
+    /// literal. `fail_open:false` is irrelevant for keyword (local, never
+    /// errors) but keeps the row explicit.
+    fn keyword_input_guardrail(literal: &str) -> ResourceEntry<aibp_core::Guardrail> {
+        let json = format!(
+            r#"{{"name":"test-block","enabled":true,"hook_point":"input","fail_open":false,"kind":"keyword","patterns":[{{"kind":"literal","value":"{literal}"}}]}}"#
+        );
+        let g: aibp_core::Guardrail = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("g-1", g, 1)
+    }
+
+    /// #379 parity: a successful /v1/embeddings request whose input passes an
+    /// attached input guardrail records that guardrail's `{kind, hook}` in the
+    /// emitted UsageEvent's `applied_guardrails`. Before the fix the field was
+    /// left empty on the non-chat handlers.
+    #[tokio::test]
+    async fn applied_guardrails_recorded_on_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1_f32]}],
+                "model": "text-embedding-3-small",
+                "usage": {"prompt_tokens": 3, "total_tokens": 3}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        // Benign input (does not contain "BLOCKME") → passes the guardrail.
+        let body = serde_json::json!({"model": "my-embed", "input": "hello world"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert!(
+            !ev.applied_guardrails.is_empty(),
+            "the attached input guardrail must be recorded"
+        );
+        assert_eq!(ev.applied_guardrails[0].kind, "keyword");
+        assert_eq!(ev.applied_guardrails[0].hook, "input");
+    }
+
+    /// AIBP-Cloud#1074: an embeddings upstream that reports only
+    /// `total_tokens` (no `prompt_tokens`) fills prompt from total —
+    /// upstream-authoritative, NOT estimated, so the event stays
+    /// unflagged. Pre-#1074 this recorded prompt_tokens=0.
+    #[tokio::test]
+    async fn prompt_falls_back_to_total_tokens_unflagged() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1_f32]}],
+                "model": "text-embedding-3-small",
+                "usage": {"total_tokens": 6}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "my-embed", "input": "hello world"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.prompt_tokens, 6, "prompt falls back to total_tokens");
+        assert!(
+            !ev.usage_estimated,
+            "total_tokens is upstream-authoritative, not an estimate"
+        );
+    }
+
+    /// AIBP-Cloud#1074: an embeddings upstream that reports NO usage at
+    /// all gets the prompt estimated from the request `input` and the
+    /// event flagged. "hello world" = 2 tokens (cl100k, and the seeded
+    /// model name text-embedding-3-small maps to cl100k too).
+    #[tokio::test]
+    async fn prompt_estimated_and_flagged_when_usage_absent() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1_f32]}],
+                "model": "text-embedding-3-small"
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "my-embed", "input": "hello world"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.prompt_tokens, 2, "estimated from the request input");
+        assert!(ev.usage_estimated, "locally-counted tokens must be flagged");
+    }
+
+    /// #719: /v1/embeddings explicitly bypassed all guardrails, so a content
+    /// block configured on /v1/chat/completions was evadable by sending the
+    /// same text to /v1/embeddings. A configured input guardrail must now
+    /// fire here: a blocked literal returns 422 content_filter and the
+    /// upstream is never contacted (`expect(0)`).
+    #[tokio::test]
+    async fn input_guardrail_blocks_string_input_returns_422_content_filter() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .expect(0)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "please BLOCKME now"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "content_filter");
+        // Per #153 the matched literal must not leak into the wire message.
+        let msg = v["error"]["message"].as_str().unwrap_or_default();
+        assert!(!msg.contains("BLOCKME"), "blocklist literal leaked: {msg}");
+    }
+
+    /// #719: the array `input` form must be scanned too — a blocked literal
+    /// in any element blocks the call.
+    #[tokio::test]
+    async fn input_guardrail_blocks_array_input() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .expect(0)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let app = build_app(snap);
+        let body =
+            serde_json::json!({"model": "my-embed", "input": ["totally fine", "now BLOCKME"]});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "content_filter");
+    }
+
+    /// #719 companion: a benign input with a configured input guardrail must
+    /// still reach the upstream (`expect(1)`) and return 200 — the guardrail
+    /// must not block clean traffic.
+    #[tokio::test]
+    async fn input_guardrail_allows_benign_input_forwards_200() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "a perfectly fine request"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["object"], "list");
+    }
+
+    #[tokio::test]
+    async fn happy_path_single_string_input() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "hello world"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["object"], "list");
+        assert_eq!(v["data"][0]["object"], "embedding");
+        let emb = v["data"][0]["embedding"].as_array().unwrap();
+        assert_eq!(emb.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn happy_path_array_input() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": ["a", "b"]});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    /// Issue #162 regression: when the caller's `input` is a single
+    /// string, the upstream wire body MUST be a single string (NOT a
+    /// one-element array). Per `docs/api-proxy.md` §4.4, both shapes
+    /// pass through; pre-fix the gateway always sent `["text"]` to
+    /// the upstream regardless of the caller's shape.
+    #[tokio::test]
+    async fn single_string_input_preserves_string_shape_on_upstream_wire() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "hello"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Drain the upstream's recorded request body and inspect the
+        // `input` field on the upstream wire. A regression that
+        // re-introduced the always-array normalisation would write
+        // `["hello"]` here.
+        let received = upstream.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1, "exactly one upstream call expected");
+        let upstream_body: serde_json::Value =
+            serde_json::from_slice(&received[0].body).expect("upstream body is valid JSON");
+        assert!(
+            upstream_body["input"].is_string(),
+            "single-string caller input must reach upstream as a string, not an array; got {:?}",
+            upstream_body["input"]
+        );
+        assert_eq!(upstream_body["input"], "hello");
+    }
+
+    /// Counterpart to the above: when the caller's `input` is an
+    /// array (even single-element), the upstream wire body is also
+    /// an array. Without this companion test, a regression that
+    /// over-corrected to "always single-string when len==1" would
+    /// silently rewrite the caller's explicit array.
+    #[tokio::test]
+    async fn array_input_preserves_array_shape_on_upstream_wire() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        // Caller uses array form even though there's only one
+        // element. Gateway must NOT silently rewrite to a string.
+        let body = serde_json::json!({"model": "my-embed", "input": ["only-one"]});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let received = upstream.received_requests().await.unwrap();
+        assert_eq!(received.len(), 1);
+        let upstream_body: serde_json::Value =
+            serde_json::from_slice(&received[0].body).expect("upstream body is valid JSON");
+        assert!(
+            upstream_body["input"].is_array(),
+            "array-form caller input must reach upstream as an array, not coerced to a string; got {:?}",
+            upstream_body["input"]
+        );
+        let arr = upstream_body["input"].as_array().unwrap();
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0], "only-one");
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_request_returns_401() {
+        let snap = new_snap("http://unused");
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/embeddings")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                r#"{"model":"my-embed","input":"hi"}"#,
+            ))
+            .unwrap();
+        let resp = tower::ServiceExt::oneshot(app, req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn forbidden_model_returns_403() {
+        let snap = new_snap("http://unused");
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["other-model"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn unknown_model_returns_404() {
+        let snap = new_snap("http://unused");
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "nonexistent", "input": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn upstream_error_propagates_as_502_envelope() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("overloaded"))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+        let bytes = to_bytes(resp.into_body(), 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "upstream_error");
+    }
+
+    #[tokio::test]
+    async fn response_contains_usage_tokens_from_upstream() {
+        // The existing `happy_path_*` tests assert response.data shape but
+        // never pin the usage envelope; cp-api depends on it for billing.
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1_f32, 0.2_f32]}],
+                "model": "text-embedding-3-small",
+                "usage": {"prompt_tokens": 7, "total_tokens": 7}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "hello world"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["usage"]["prompt_tokens"], 7);
+        assert_eq!(v["usage"]["total_tokens"], 7);
+    }
+
+    #[tokio::test]
+    async fn upstream_request_uses_provider_model_name_not_display_name() {
+        // Model-alias resolution: the gateway's public display_name
+        // (`my-embed`) must be rewritten to the upstream provider's
+        // model id (`text-embedding-3-small`) before forwarding.
+        // wiremock's body_partial_json matcher only fires on the
+        // rewritten body; a 200 OK proves the alias was resolved.
+        use wiremock::matchers::body_partial_json;
+        let upstream = MockServer::builder().start().await;
+        // `.expect(1)` forces wiremock to assert on Drop that the mock
+        // fired exactly once. The 200-status check below already catches
+        // the wiremock-default-404 fallthrough path; the additional value
+        // of `.expect(1)` is catching a regression class the status
+        // check cannot — a future refactor that returns success WITHOUT
+        // ever reaching the upstream (cached response, synthetic 200,
+        // dry-run path). Status would still be 200, but the mock count
+        // would be 0 and `.expect(1)` would fail on Drop.
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .and(body_partial_json(serde_json::json!({
+                "model": "text-embedding-3-small"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "hello"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "model alias was not rewritten to upstream provider model name"
+        );
+    }
+
+    #[tokio::test]
+    async fn upstream_429_propagates_status_to_client() {
+        // ai-gateway's `BridgeError::UpstreamStatus` already maps 4xx
+        // through (see crates/aibp-proxy/src/error.rs); this test pins
+        // the contract for the embeddings path so a refactor can't
+        // silently turn upstream 429 into a generic 502.
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(429).set_body_string(
+                r#"{"error":{"message":"rate limited","type":"rate_limit_error"}}"#,
+            ))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "my-embed", "input": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    /// Issue #226: a successful /v1/embeddings call must emit a
+    /// `UsageEvent` onto the `usage_sink`. Pre-#226 the embeddings
+    /// handler dropped the event entirely, so any /v1/embeddings
+    /// traffic was invisible to cp-api's budget ledger and the
+    /// customer-facing /logs analytics. This test pins the contract:
+    /// after a 200 response, exactly one event arrives with the
+    /// caller's prompt_tokens, model_id, status, and `inbound_protocol
+    /// = "openai"` (mirroring chat.rs's emission convention).
+    #[tokio::test]
+    async fn emits_usage_event_on_200_with_prompt_tokens_issue_226() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // Pin a specific upstream token count so a regression that
+        // hardcoded 0 (or swapped prompt/completion semantics) would
+        // surface here.
+        let upstream_body = serde_json::json!({
+            "object": "list",
+            "data": [{
+                "object": "embedding",
+                "index": 0,
+                "embedding": [0.1_f32, 0.2_f32]
+            }],
+            "model": "text-embedding-3-small",
+            "usage": {"prompt_tokens": 42, "total_tokens": 42}
+        });
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "my-embed", "input": "hello world"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Event must arrive within a generous window — the emit is
+        // try_send (non-blocking) so a 500ms ceiling is well clear of
+        // schedule jitter.
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent was never emitted for /v1/embeddings 200")
+            .expect("usage_sink sender dropped before emission");
+
+        assert_eq!(
+            event.prompt_tokens, 42,
+            "UsageEvent.prompt_tokens must mirror upstream usage.prompt_tokens"
+        );
+        assert_eq!(
+            event.completion_tokens, 0,
+            "embeddings have no completion side; completion_tokens must be zero"
+        );
+        assert_eq!(
+            event.status_code, 200,
+            "status_code must reflect the response"
+        );
+        assert_eq!(
+            event.api_key_id, "k-1",
+            "api_key_id must reflect the authenticated caller"
+        );
+        assert_eq!(
+            event.model_id, "m-1",
+            "model_id must reflect the resolved model row"
+        );
+        assert_eq!(
+            event.inbound_protocol, "openai",
+            "inbound_protocol must be \"openai\" for /v1/embeddings (matches chat.rs convention)"
+        );
+        assert!(
+            !event.request_id.is_empty(),
+            "request_id must be set for join with x-aibp-call-id"
+        );
+        assert!(
+            !event.occurred_at.is_empty(),
+            "occurred_at must be set (RFC 3339 UTC)"
+        );
+    }
+
+    /// AIBP-Cloud#867 parity: a successful /v1/embeddings 200 must carry the
+    /// resolved ProviderKey's telemetry attribution tags (provider_kind /
+    /// provider_featured / branded_provider / pk_label) — same lookup as
+    /// chat / messages / responses. Fails before the fix (empty tags), passes
+    /// after.
+    #[tokio::test]
+    async fn emits_provider_telemetry_tags_issue_867() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let upstream_body = serde_json::json!({
+            "object": "list",
+            "data": [{"object": "embedding", "index": 0, "embedding": [0.1_f32]}],
+            "model": "text-embedding-3-small",
+            "usage": {"prompt_tokens": 7, "total_tokens": 7}
+        });
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap_tagged(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "my-embed", "input": "hello"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for /v1/embeddings 200")
+            .expect("usage_sink sender dropped");
+        assert_eq!(event.provider_kind, "catalog");
+        assert!(event.provider_featured);
+        assert_eq!(event.branded_provider, "openai");
+        assert_eq!(event.pk_label, "prod-embeddings-key");
+    }
+
+    /// `/v1/embeddings` retries a transient upstream failure.
+    ///
+    /// This endpoint dispatches to exactly one model and had no retry loop at
+    /// all — a single 502 was the caller's problem. It now shares
+    /// `routing::retrying_dispatch` with the other single-model endpoints, so
+    /// the model's retry budget applies here too.
+    #[tokio::test]
+    async fn retries_a_transient_upstream_failure() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("overloaded"))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .expect(1)
+            .mount(&upstream)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_response()))
+            .with_priority(2)
+            .expect(1)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("text-embedding-3-small"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({
+                "model": "text-embedding-3-small",
+                "input": "hello"
+            })),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "the retry must recover the request",
+        );
+        // The `.expect(1)` on both mocks asserts exactly two upstream calls.
+    }
+
+    /// A 501 emits a zero-token event, and one reached after a mask carries
+    /// that attribution (#1083).
+    /// Triggers the path by routing /v1/embeddings at an Anthropic-backed
+    /// model; `AnthropicBridge` doesn't override `Bridge::embed()` so the
+    /// trait default returns `BridgeError::Config(...)` → 501.
+    #[tokio::test]
+    async fn provider_lacking_embed_emits_a_zero_token_event() {
+        use aibp_obs::UsageSink;
+        use aibp_provider_anthropic::AnthropicBridge;
+
+        const ANTHROPIC_PK_ID: &str = "22222222-2222-2222-2222-222222222222";
+
+        let anthropic_pk_json = r#"{"display_name":"anthropic-up","secret":"sk-ant-test","provider":"anthropic","adapter":"anthropic"}"#;
+        let anthropic_pk: aibp_core::ProviderKey =
+            serde_json::from_str(anthropic_pk_json).unwrap();
+        let anthropic_pk_entry = ResourceEntry::new(ANTHROPIC_PK_ID, anthropic_pk, 1);
+
+        let anthropic_model_json = format!(
+            r#"{{"display_name":"claude-embed","provider":"anthropic","model_name":"claude-3-haiku-20240307","provider_key_id":"{ANTHROPIC_PK_ID}"}}"#
+        );
+        let anthropic_model: Model = serde_json::from_str(&anthropic_model_json).unwrap();
+        let anthropic_model_entry = ResourceEntry::new("m-anthropic", anthropic_model, 1);
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(anthropic_pk_entry);
+        snap.models.insert(anthropic_model_entry);
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, masking_input_guardrail());
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("anthropic", Arc::new(AnthropicBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "claude-embed", "input": "hello"});
+        let resp = tower::ServiceExt::oneshot(app.clone(), make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_IMPLEMENTED,
+            "Anthropic-backed /v1/embeddings must surface as 501 \
+             (default Bridge::embed returns BridgeError::Config)",
+        );
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("the 501 must emit its zero-token UsageEvent")
+            .expect("usage sink remains open");
+        assert_eq!(ev.status_code, 501);
+        assert_eq!((ev.prompt_tokens, ev.completion_tokens), (0, 0));
+        assert!(ev.guardrail_enforced_hits.is_empty(), "{ev:?}");
+
+        let body = serde_json::json!({
+            "model": "claude-embed",
+            "input": "build version: 9.9.9"
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("the masked 501 must emit its guardrail attribution")
+            .expect("usage sink remains open");
+        assert_eq!(ev.status_code, 501);
+        assert_eq!(ev.prompt_tokens, 0);
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "masked");
+    }
+
+    /// Issue #226 audit M1: a 200 response with upstream-reported
+    /// `prompt_tokens = 0` MUST still emit a UsageEvent. Pre-fix the
+    /// handler gated emission on `prompt_tokens > 0`, conflating
+    /// "no upstream call" (501 NotImplemented) with "upstream returned
+    /// zero tokens" (legitimate 200, rare-but-possible for empty input
+    /// or provider-specific billing conventions). The fix introduces an
+    /// explicit `upstream_called: bool` flag on EmbedDispatchSuccess
+    /// so the channel is unambiguous; this test pins the post-fix
+    /// contract by driving a 200 with zero tokens and asserting the
+    /// event still arrives.
+    #[tokio::test]
+    async fn emits_usage_event_on_200_with_zero_prompt_tokens_audit_m1() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // 200 with usage.prompt_tokens=0. The contract: emit anyway —
+        // attribution belongs to the api_key for compliance / audit
+        // even when the billable count is zero.
+        let upstream_body = serde_json::json!({
+            "object": "list",
+            "data": [{
+                "object": "embedding",
+                "index": 0,
+                "embedding": [0.1_f32, 0.2_f32]
+            }],
+            "model": "text-embedding-3-small",
+            "usage": {"prompt_tokens": 0, "total_tokens": 0}
+        });
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "my-embed", "input": ""});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect(
+                "UsageEvent must be emitted even when upstream reports prompt_tokens=0 \
+                 (audit M1 — emission keyed on upstream_called, not on token count)",
+            )
+            .expect("usage_sink sender dropped before emission");
+
+        assert_eq!(event.prompt_tokens, 0);
+        assert_eq!(event.status_code, 200);
+        assert_eq!(event.api_key_id, "k-1");
+        assert_eq!(event.model_id, "m-1");
+        assert_eq!(event.inbound_protocol, "openai");
+    }
+
+    /// Issue #401 (follow-up to #324): omitting the required `model`
+    /// field on /v1/embeddings must surface as `400 Bad Request` with
+    /// the OpenAI-shape `invalid_request_error` envelope — NOT 422.
+    /// Pre-fix axum's `Json<EmbeddingRequestBody>` extractor returned
+    /// `JsonRejection::JsonDataError` → 422 on missing fields, which
+    /// every SDK that branches on 400 vs 422 (most of them) sees as a
+    /// silent semantic divergence from api.openai.com. Same wire
+    /// contract chat.rs pins for #324; this test pins it for
+    /// embeddings.
+    #[tokio::test]
+    async fn missing_model_field_on_embeddings_returns_400_not_422() {
+        let snap = new_snap("http://unused");
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        // Valid JSON, valid `input` field, but `model` omitted.
+        let body = serde_json::json!({"input": "hello"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "missing model field must surface as 400 per OpenAI wire contract — #401",
+        );
+        let bytes = to_bytes(resp.into_body(), 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            v["error"]["type"], "invalid_request_error",
+            "envelope must be OpenAI-shape invalid_request_error — #401",
+        );
+    }
+
+    /// Companion case: missing `input` field also surfaces as 400.
+    /// Same JsonRejection path as the missing-model case — pinning
+    /// it independently so a regression that only special-cased one
+    /// required field would surface here.
+    #[tokio::test]
+    async fn missing_input_field_on_embeddings_returns_400_not_422() {
+        let snap = new_snap("http://unused");
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let body = serde_json::json!({"model": "my-embed"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "missing input field must surface as 400 per OpenAI wire contract — #401",
+        );
+        let bytes = to_bytes(resp.into_body(), 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            v["error"]["type"], "invalid_request_error",
+            "envelope must be OpenAI-shape invalid_request_error — #401",
+        );
+    }
+
+    /// #655 parity: an upstream 5xx on /v1/embeddings now emits ONE zero-token
+    /// UsageEvent so the failed request is visible in Logs (status + error
+    /// class) and attributed to the api_key — instead of being dropped, as the
+    /// non-chat handlers used to do. Mirrors
+    /// `completions.rs::upstream_5xx_emits_zero_token_error_event`.
+    #[tokio::test]
+    async fn upstream_5xx_emits_zero_token_error_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("Internal"))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "my-embed", "input": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("a failed /v1/embeddings must emit a zero-token UsageEvent")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.status_code, 502, "upstream 5xx maps to 502");
+        assert_eq!(ev.prompt_tokens, 0);
+        assert_eq!(ev.api_key_id, "k-1");
+        assert_eq!(ev.requested_model, "my-embed");
+        assert!(
+            !ev.error_class.is_empty(),
+            "error_class must classify the failure"
+        );
+        // One event per upstream attempt (#655): each of the direct
+        // model's own retries fails the same way and leaves its own row,
+        // none of them billed.
+        let mut events = vec![ev];
+        while let Ok(more) = rx.try_recv() {
+            events.push(more);
+        }
+        let hits = upstream.received_requests().await.unwrap_or_default().len();
+        assert!(
+            hits > 1,
+            "the direct model's retry budget should replay a 5xx"
+        );
+        assert_eq!(events.len(), hits, "exactly one event per upstream attempt");
+        for (i, ev) in events.iter().enumerate() {
+            assert_eq!(ev.attempt_index, i as u32);
+            assert_eq!(ev.attempt_kind, if i == 0 { "initial" } else { "retry" });
+            assert_eq!(ev.status_code, events[0].status_code);
+            assert_eq!((ev.prompt_tokens, ev.completion_tokens), (0, 0));
+            assert_eq!(ev.cost_usd, 0.0);
+        }
+    }
+
+    /// Malformed JSON (syntax error) on /v1/embeddings must also
+    /// surface as 400, not 422. Same JsonRejection → InvalidRequest
+    /// path as the missing-field cases.
+    #[tokio::test]
+    async fn malformed_json_on_embeddings_returns_400() {
+        let snap = new_snap("http://unused");
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/embeddings")
+            .header("authorization", "Bearer sk-caller")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(r#"{not even valid json"#))
+            .unwrap();
+        let resp = tower::ServiceExt::oneshot(app, req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "malformed JSON must surface as 400, not 422 — #401",
+        );
+        let bytes = to_bytes(resp.into_body(), 1024).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            v["error"]["type"], "invalid_request_error",
+            "envelope must be OpenAI-shape invalid_request_error — #401",
+        );
+    }
+
+    /// #701: an upstream 5xx must mark the model's runtime status (cooldown)
+    /// — /v1/embeddings previously never touched it.
+    #[tokio::test]
+    async fn upstream_5xx_marks_cooldown_issue_701() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        // Cooldown is opt-in (AIBP-Cloud#1499). The subject here is that
+        // this handler routes its failures through the cooldown
+        // chokepoint at all, so the model has to ask for cooldown.
+        let mut entry = model_entry("embed-model");
+        entry.value.cooldown = Some(aibp_core::CooldownConfig {
+            enabled: Some(true),
+            ..Default::default()
+        });
+        snap.models.insert(entry);
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg()).without_cache();
+        let app = crate::build_router(state.clone());
+
+        let body = serde_json::json!({"model": "embed-model", "input": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+
+        let status = state.runtime_status.status("m-1");
+        assert!(
+            status.cooldown_until.is_some(),
+            "a 500 must mark the model in cooldown, got {status:?}"
+        );
+    }
+
+    /// AIBP-Cloud#1330 / #1024: a guardrail BLOCK leaves this handler
+    /// through `Err`, so the terminal usage event is the shared
+    /// zero-token error event. That branch is the one an auditor reads —
+    /// "which policy refused this request" — and a drain wired only into
+    /// the success path misses it silently.
+    #[tokio::test]
+    async fn blocked_request_names_the_policy_on_the_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let app = crate::build_router(
+            crate::ProxyState::new(handle, hub, &cfg())
+                .without_cache()
+                .with_usage_sink(UsageSink::new(tx)),
+        );
+
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({"model": "my-embed", "input": "please BLOCKME"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for the refusal")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].guardrail_name, "test-block");
+        assert_eq!(ev.guardrail_enforced_hits[0].hook, "input");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "blocked");
+        // #153: the blocklist literal is caller content, not audit data.
+        let wire = serde_json::to_string(&ev).unwrap();
+        assert!(!wire.contains("BLOCKME"), "{wire}");
+    }
+    /// A `kind: "pii"` row whose one custom pattern masks a version string
+    /// on input — the in-process rewrite this handler actually performs,
+    /// as opposed to the keyword BLOCK the sibling test drives.
+    fn masking_input_guardrail() -> ResourceEntry<aibp_core::Guardrail> {
+        let g: aibp_core::Guardrail = serde_json::from_str(
+            r#"{"name":"eda-mask","enabled":true,"hook_point":"input","kind":"pii","detectors":[],"custom_patterns":[{"name":"eda_version","regex":"version\\s*:\\s*(\\d+(?:\\.\\d+)+)","action":"mask","replacement":"***"}]}"#,
+        )
+        .unwrap();
+        ResourceEntry::new("g-mask", g, 1)
+    }
+
+    /// AIBP-Cloud#1330 / #1024: the SUCCESS emitter drains too.
+    ///
+    /// The sibling test drives a refusal, which leaves through the shared
+    /// error event — so on its own it would stay green if the drain were
+    /// deleted from the success path. An enforcing MASK is the case that
+    /// only the success emitter can report, and the case a masking
+    /// deployment lives on: the request is served, nothing errors, and
+    /// without the drain the /logs row is indistinguishable from one no
+    /// guardrail touched.
+    #[tokio::test]
+    async fn masked_request_names_the_policy_on_the_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1_f32]}],
+                "model": "text-embedding-3-small",
+                "usage": {"prompt_tokens": 3, "total_tokens": 3}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-embed"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, masking_input_guardrail());
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let app = crate::build_router(
+            crate::ProxyState::new(handle, hub, &cfg())
+                .without_cache()
+                .with_usage_sink(UsageSink::new(tx)),
+        );
+
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({"model": "my-embed", "input": "build version: 9.9.9 ok"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].guardrail_name, "eda-mask");
+        assert_eq!(ev.guardrail_enforced_hits[0].hook, "input");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "masked");
+        assert_eq!(
+            ev.guardrail_enforced_hits[0]
+                .counts
+                .get("eda_version")
+                .copied(),
+            Some(1)
+        );
+        let wire = serde_json::to_string(&ev).unwrap();
+        assert!(!wire.contains("9.9.9"), "{wire}");
+    }
+}
