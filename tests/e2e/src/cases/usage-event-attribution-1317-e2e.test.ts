@@ -139,3 +139,277 @@ describe("usage-event and cancel attribution #1317 e2e", () => {
     // every model and ProviderKey above is already in the snapshot. Gating on
     // a request that exercises the behavior under test would make a handler
     // regression surface as a propagation timeout (tests/e2e/AGENTS.md).
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      return (await proxy.listModels()).status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
+
+  test("emitted and dropped usage events name the same model and ProviderKey", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    const res = await proxy.chat({
+      model: MODEL,
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(res.status).toBe(200);
+
+    const text = await scrape(app);
+    const emitted = sample(text, "aibp_usage_events_emitted_total", {
+      handler: "chat",
+      model: MODEL,
+      provider_key_name: PK_NAME,
+    });
+    expect(emitted, `no attributed emit sample:\n${text}`).toBeTruthy();
+
+    // The invariant, sliced: this gateway has no sink, so the same request
+    // must show up on the drops counter under the same attribution.
+    const dropped = sample(text, "aibp_usage_event_drops_total", {
+      reason: "sink_disabled",
+      model: MODEL,
+      provider_key_name: PK_NAME,
+    });
+    expect(dropped, `no attributed drop sample:\n${text}`).toBeTruthy();
+
+    // Both counters must carry the ProviderKey id too, and it must be the
+    // same one the request families report for this model.
+    const pkId = labelOf(emitted!, "provider_key_id");
+    expect(pkId).not.toBe("unknown");
+    expect(labelOf(dropped!, "provider_key_id")).toBe(pkId);
+    const request = sample(text, "aibp_proxy_requests_total", { model: MODEL });
+    expect(labelOf(request!, "provider_key_id")).toBe(pkId);
+  });
+
+  // Every handler calls `try_emit` itself, so each one decides separately
+  // whether to pass the request's attribution or the placeholder — the
+  // compiler makes it supply an argument, not the RIGHT one. These are the
+  // families the repo's endpoint-coverage rule names, plus embeddings.
+  const HANDLERS: Array<{
+    handler: string;
+    path: string;
+    model: string;
+    pk: string;
+    body: unknown;
+  }> = [
+    {
+      handler: "embeddings",
+      path: "/v1/embeddings",
+      model: EMBED_MODEL,
+      pk: EMBED_PK_NAME,
+      body: { input: "hi" },
+    },
+    {
+      handler: "messages",
+      path: "/v1/messages",
+      model: MSG_MODEL,
+      pk: MSG_PK_NAME,
+      body: { max_tokens: 16, messages: [{ role: "user", content: "hi" }] },
+    },
+    {
+      handler: "responses",
+      path: "/v1/responses",
+      model: RESP_MODEL,
+      pk: RESP_PK_NAME,
+      body: { input: "hi" },
+    },
+  ];
+
+  for (const route of HANDLERS) {
+    test(`the ${route.handler} handler emits its own attribution`, async (ctx) => {
+      if (!etcdReachable || !app) {
+        ctx.skip();
+        return;
+      }
+      const res = await fetch(`${app.proxyUrl}${route.path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${CALLER_PLAINTEXT}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ model: route.model, ...(route.body as object) }),
+      });
+      const detail = await res.text();
+      expect(res.status, detail).toBe(200);
+
+      const text = await scrape(app);
+      const attribution = {
+        model: route.model,
+        provider_key_name: route.pk,
+      };
+      expect(
+        sample(text, "aibp_usage_events_emitted_total", {
+          handler: route.handler,
+          ...attribution,
+        }),
+        `no attributed ${route.handler} emit sample:\n${text}`,
+      ).toBeTruthy();
+      // This gateway wires no sink, so the same request must also land on
+      // the drops counter under the same attribution.
+      expect(
+        sample(text, "aibp_usage_event_drops_total", {
+          reason: "sink_disabled",
+          ...attribution,
+        }),
+        `no attributed ${route.handler} drop sample:\n${text}`,
+      ).toBeTruthy();
+    });
+  }
+
+  test("a request with no resolvable model still carries a bounded placeholder", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // Every sample in the family has to carry the same label set, or a
+    // PromQL sum over it silently drops rows.
+    const proxy = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    const res = await proxy.chat({
+      model: "usage1317-no-such-model",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(res.status).toBe(404);
+
+    const text = await scrape(app);
+    for (const line of text.split("\n")) {
+      if (
+        line.startsWith("aibp_usage_events_emitted_total{") ||
+        line.startsWith("aibp_usage_event_drops_total{")
+      ) {
+        for (const label of ["model", "provider_key_id", "provider_key_name"]) {
+          expect(line, `${label} missing from ${line}`).toContain(`${label}="`);
+        }
+      }
+    }
+    const unresolved = sample(text, "aibp_usage_events_emitted_total", {
+      handler: "chat",
+      model: "unresolved",
+      provider_key_id: "unknown",
+    });
+    expect(unresolved, `no placeholder emit sample:\n${text}`).toBeTruthy();
+  });
+
+  test("a cancelled request names the model and key it was waiting on", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const controller = new AbortController();
+    const inflight = fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: SLOW_MODEL,
+        messages: [{ role: "user", content: "hang up on me" }],
+      }),
+      signal: controller.signal,
+    });
+    // Abort once the upstream has actually received the call: by then the
+    // gateway has authenticated, resolved the model and picked the target,
+    // and the upstream is still 10s away from answering — so the response
+    // head is unwritten when the caller goes away. A fixed delay could fire
+    // before target selection on a slow machine and silently test nothing.
+    for (let i = 0; i < 100 && slowUpstream!.receivedRequests.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(
+      slowUpstream!.receivedRequests.length,
+      "the gateway never dispatched to the slow upstream",
+    ).toBeGreaterThan(0);
+    controller.abort();
+    await expect(inflight).rejects.toThrow();
+
+    // The guard fires from Drop, a beat after the socket closes.
+    let cancelled: string | undefined;
+    for (let i = 0; i < 60; i++) {
+      const text = await scrape(app);
+      cancelled = sample(text, "aibp_proxy_client_cancelled_requests_total", {
+        endpoint: "/v1/chat/completions",
+      });
+      if (cancelled) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(cancelled, "no client-cancel sample was recorded").toBeTruthy();
+    expect(cancelled).toContain(`model="${SLOW_MODEL}"`);
+    expect(cancelled).toContain(`provider_key_name="${SLOW_PK_NAME}"`);
+    expect(cancelled).not.toContain('provider_key_id="unknown"');
+  }, 30_000);
+});
+
+async function scrape(app: SpawnedApp): Promise<string> {
+  const res = await fetch(`${app.metricsUrl}/metrics`);
+  expect(res.status).toBe(200);
+  return res.text();
+}
+
+function sample(
+  scraped: string,
+  metric: string,
+  labels: Record<string, string>,
+): string | undefined {
+  return scraped
+    .split("\n")
+    .filter((l) => l.startsWith(`${metric}{`))
+    .find((l) =>
+      Object.entries(labels).every(([k, v]) => l.includes(`${k}="${v}"`)),
+    );
+}
+
+function labelOf(line: string, label: string): string | undefined {
+  return new RegExp(`${label}="([^"]*)"`).exec(line)?.[1];
+}
+
+function responsesBody() {
+  return {
+    id: "resp_usage1317",
+    object: "response",
+    created_at: 0,
+    status: "completed",
+    model: "gpt-4o-mini",
+    output: [
+      {
+        id: "msg_usage1317",
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "hello" }],
+      },
+    ],
+    usage: { input_tokens: 11, output_tokens: 13, total_tokens: 24 },
+  };
+}
+
+function embeddingBody() {
+  return {
+    object: "list",
+    model: "text-embedding-3-small",
+    data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2, 0.3] }],
+    usage: { prompt_tokens: 7, total_tokens: 7 },
+  };
+}
+
+function chatBody() {
+  return {
+    id: "chatcmpl-usage-1317",
+    object: "chat.completion",
+    created: Math.floor(Date.now() / 1000),
+    model: "gpt-4o-mini",
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content: "hello" },
+        finish_reason: "stop",
+      },
+    ],
+    usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+  };
+}
