@@ -75,3 +75,185 @@ describe("embeddings e2e: /v1/embeddings dispatch + response passthrough", () =>
       key_hash: CALLER_KEY_HASH,
       allowed_models: ["*"],
     });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
+
+  test("array input: N embeddings returned in the SAME ORDER as input array", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return;
+    }
+
+    // Three distinct vectors, one per input string. The order MUST
+    // be preserved on the way out — callers index into `data[i]`
+    // assuming `data[i]` corresponds to `input[i]`. A regression
+    // that re-sorted by hash, deduped, or batched-out-of-order
+    // would silently break every consumer doing per-input lookups
+    // (e.g. RAG callers building a `{document: vector}` map).
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        object: "list",
+        data: [
+          { object: "embedding", index: 0, embedding: VEC_HELLO },
+          { object: "embedding", index: 1, embedding: VEC_WORLD },
+          { object: "embedding", index: 2, embedding: VEC_FOO },
+        ],
+        model: "text-embedding-3-small",
+        usage: { prompt_tokens: 3, total_tokens: 3 },
+      },
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "emb-array-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "emb-array",
+      provider: "openai",
+      model_name: "text-embedding-3-small",
+      provider_key_id: pk.id,
+    });
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await client.embeddings.create({
+          model: "emb-array",
+          input: ["ready-probe"],
+        });
+        // Shape-check the probe response so a half-propagated
+        // snapshot (e.g. 200 OK with a malformed body) doesn't
+        // falsely report ready.
+        return r.object === "list" && Array.isArray(r.data) && r.data.length > 0;
+      } catch {
+        return false;
+      }
+    });
+
+    const inputs = ["hello", "world", "foo"];
+    const baseline = upstream.receivedRequests.length;
+    const response = await client.embeddings.create({
+      model: "emb-array",
+      input: inputs,
+    });
+
+    expect(response.data).toHaveLength(inputs.length);
+    // Order preservation: data[i].index === i AND each vector
+    // matches what the upstream emitted at the same index. Pin
+    // `object: "embedding"` on every element per OpenAI Embeddings
+    // spec — a regression that emitted the field on only some
+    // elements (or substituted the wrong literal) would slip past
+    // a single-element check.
+    expect(response.data[0]?.object).toBe("embedding");
+    expect(response.data[0]?.index).toBe(0);
+    expect(response.data[0]?.embedding).toEqual(VEC_HELLO);
+    expect(response.data[1]?.object).toBe("embedding");
+    expect(response.data[1]?.index).toBe(1);
+    expect(response.data[1]?.embedding).toEqual(VEC_WORLD);
+    expect(response.data[2]?.object).toBe("embedding");
+    expect(response.data[2]?.index).toBe(2);
+    expect(response.data[2]?.embedding).toEqual(VEC_FOO);
+    expect(response.usage?.prompt_tokens).toBe(3);
+    expect(response.usage?.total_tokens).toBe(3);
+
+    const testCalls = upstream.receivedRequests
+      .slice(baseline)
+      .filter((r) => r.path === "/v1/embeddings");
+    expect(testCalls).toHaveLength(1);
+
+    // The full input array reached the upstream in the original
+    // order. A regression that re-ordered the array on the way out
+    // (e.g. sort-for-cache-stability) would corrupt the index→input
+    // mapping the caller assumes.
+    const sentBody = JSON.parse(testCalls[0]!.body) as {
+      model?: string;
+      input?: string[];
+    };
+    expect(sentBody.model).toBe("text-embedding-3-small");
+    expect(sentBody.input).toEqual(inputs);
+  });
+
+  test("single-string input reaches upstream as a string (#162: docs §4.4 'both pass through')", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return;
+    }
+
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        object: "list",
+        data: [{ object: "embedding", index: 0, embedding: VEC_HELLO }],
+        model: "text-embedding-3-small",
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      },
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "emb-single-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "emb-single",
+      provider: "openai",
+      model_name: "text-embedding-3-small",
+      provider_key_id: pk.id,
+    });
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await client.embeddings.create({
+          model: "emb-single",
+          input: "ready-probe",
+        });
+        return r.object === "list" && Array.isArray(r.data) && r.data.length > 0;
+      } catch {
+        return false;
+      }
+    });
+
+    // Caller-side assertion: response shape is identical regardless
+    // of input form (the OpenAI SDK uses the same Embeddings
+    // resource). Pre-fix this passed cleanly; the bug was upstream-
+    // side wire shape only, invisible to the caller via the SDK.
+    const baseline = upstream.receivedRequests.length;
+    const response = await client.embeddings.create({
+      model: "emb-single",
+      input: "hello",
+    });
+    expect(response.data).toHaveLength(1);
+    expect(response.data[0]?.object).toBe("embedding");
+
+    // Upstream-side assertion: the gateway forwarded `input: "hello"`
+    // as a STRING, not `["hello"]` as an array. Per docs §4.4 the
+    // gateway promises "both pass through" — the caller's wire
+    // shape is preserved on the upstream side. A regression that
+    // re-introduces the always-array normalisation would fail the
+    // `typeof === "string"` assertion here.
+    const testCalls = upstream.receivedRequests
+      .slice(baseline)
+      .filter((r) => r.path === "/v1/embeddings");
+    expect(testCalls).toHaveLength(1);
+    const sentBody = JSON.parse(testCalls[0]!.body) as { input?: unknown };
+    expect(typeof sentBody.input).toBe("string");
+    expect(sentBody.input).toBe("hello");
+  });
+});
