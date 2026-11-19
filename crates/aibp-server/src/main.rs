@@ -1282,3 +1282,3825 @@ async fn run(mut cfg: Config) -> anyhow::Result<()> {
     //
     // `bedrock_endpoint_url` is the deployment-wide override for
     // kind=bedrock guardrails; empty string is normalized to
+    // `None` so a `docker run -e AIBP_BEDROCK_ENDPOINT_URL=`
+    // doesn't accidentally redirect Bedrock calls into thin air.
+    let bedrock_endpoint_url = cfg.bedrock_endpoint_url.clone().filter(|s| !s.is_empty());
+    let guardrail_metrics_sink = proxy_state.metrics.clone();
+    let guardrail_embedder = proxy_state.guardrail_embedder();
+    proxy_state = proxy_state.with_guardrail_index(
+        aibp_guardrails::LiveGuardrailIndex::new_with_sink_and_status(
+            snapshot_handle.clone(),
+            bedrock_endpoint_url,
+            Some(guardrail_metrics_sink),
+            guardrail_embedder,
+            Some(config_status.clone()),
+        ),
+    );
+    // Heartbeat worker — spawned after proxy_state exists so it can read
+    // the exporter fan-out's delivery counters. Each tick reports:
+    //   - rejected_resources: loader + runtime-build rejections (#115, #1084)
+    //   - applied_revision: the highest etcd revision the supervisor has
+    //     applied, so cp-api can show "propagating…" until the DP catches
+    //     up with a kine write (#519 B.3)
+    //   - config_hash: the hash of the applied (served) config set, so
+    //     cp-api can diff the hash a node reports against the hash it
+    //     expects that node to be serving (#774)
+    //   - supported_guardrail_kinds + exporter_health (#519 B.6 / D.2)
+    let heartbeat_task = heartbeat_cfg.map(|mut h| {
+        // Heartbeat only exists in managed mode, which config
+        // validation pins to the etcd source — the supervisor is
+        // always present here.
+        let supervisor = supervisor
+            .as_ref()
+            .expect("managed mode implies the etcd resource source (validated at boot)");
+        let config_status_for_rejections = config_status.clone();
+        h = h.with_rejection_fetcher(Arc::new(move || {
+            config_status_for_rejections.rejection_snapshots()
+        }));
+        let watch_status = supervisor.watch_status();
+        h = h.with_applied_revision_fetcher(Arc::new(move || watch_status.snapshot().revision));
+        let config_status_for_heartbeat = supervisor.config_status();
+        h = h.with_config_hash_fetcher(Arc::new(move || {
+            config_status_for_heartbeat.applied_config_hash()
+        }));
+        let supervisor_for_partial = Arc::clone(supervisor);
+        h = h.with_partial_compat_fetcher(Arc::new(move || {
+            supervisor_for_partial.recent_partial_compat()
+        }));
+        let fan_out = proxy_state.otlp_fan_out.clone();
+        h = h.with_exporter_health_fetcher(Arc::new(move || fan_out.exporter_stats()));
+        heartbeat::spawn(h, cancel_rx.clone())
+    });
+
+    // Name the guardrails that are attached to nothing, on a timer.
+    //
+    // On a timer rather than from the index build, because the thing being
+    // reported does not coincide with a configuration change. A build
+    // happens only when the snapshot version moves, so a notice emitted
+    // from one is delivered only if somebody writes something — and the two
+    // cases that matter most are the ones where nobody does: a scope target
+    // deleted out from under a rule that was screening traffic yesterday,
+    // and a gateway restarted onto standing configuration.
+    //
+    // Nor is it gated on a readiness flag. `ConfigStatus::is_ready` means
+    // "a load has been applied", which `Supervisor::restore_from_cache`
+    // satisfies before the watch task has reached etcd at all — a one-shot
+    // report behind that gate reads the CACHED generation and never looks
+    // again, so it goes quiet exactly when the cache is the stale thing
+    // (someone changed an attachment while this gateway was down). A sweep
+    // that keeps running converges either way. It may still name a row
+    // that live etcd has attached, during a long outage: that is not a
+    // false alarm, because the gateway is serving the cached generation at
+    // that moment and in it the rule really does inspect nothing.
+    {
+        let sweep_snapshot = snapshot_handle.clone();
+        tokio::spawn(run_periodic(
+            cancel_rx.clone(),
+            aibp_guardrails::UNATTACHED_SWEEP_INTERVAL,
+            move || {
+                let snap = sweep_snapshot.load();
+                aibp_guardrails::sweep_unattached_guardrails(
+                    &snap.guardrails,
+                    &snap.guardrail_attachments,
+                );
+                std::future::ready(())
+            },
+        ));
+    }
+
+    tokio::spawn(
+        proxy_state
+            .otlp_fan_out
+            .clone()
+            .reap_on_config_change(snapshot_handle.clone(), cancel_rx.clone()),
+    );
+
+    // Clone shared trackers before consuming proxy_state in build_router.
+    let health_tracker = proxy_state.health.clone();
+    let livez_state = proxy_state.livez.clone();
+    let runtime_status_tracker = proxy_state.runtime_status.clone();
+    let background_snapshot = snapshot_handle.clone();
+    let background_hub = hub.clone();
+    let background_runtime_status_tracker = runtime_status_tracker.clone();
+    let background_cancel_rx = cancel_rx.clone();
+    // Wire the config-freshness probe so the proxy's /readyz reflects etcd
+    // watch staleness (and pre-first-apply startup), not just shutdown (#591).
+    proxy_state = match supervisor.as_ref() {
+        Some(supervisor) => {
+            let readyz_watch_status = supervisor.watch_status();
+            proxy_state.with_config_apply_age(Arc::new(move || {
+                readyz_watch_status.snapshot().last_apply_age
+            }))
+        }
+        // File mode: the snapshot is applied synchronously at boot /
+        // SIGHUP and there is no watch stream to go stale — report the
+        // config as always freshly applied.
+        None => proxy_state.with_config_apply_age(Arc::new(|| Some(std::time::Duration::ZERO))),
+    };
+    register_memory_probes(&metrics, &proxy_state);
+    aibp_obs::heap_profile::spawn_auto_dump(
+        &cfg.observability.heap_profiling.auto_dump,
+        (*metrics).clone(),
+    );
+    // The same parsed list `proxy.real_ip` judges forwarded headers by, so
+    // the two trust decisions cannot drift apart.
+    let proxy_protocol_trust: ProxyProtocolTrust = proxy_state.real_ip.trusted.clone().into();
+    let proxy_router = aibp_proxy::build_router(proxy_state);
+
+    let background_check_task = tokio::spawn(async move {
+        let mut cancel = background_cancel_rx;
+        loop {
+            if *cancel.borrow() {
+                break;
+            }
+            let snapshot = background_snapshot.load();
+            run_background_model_check_once(
+                snapshot.clone(),
+                background_hub.clone(),
+                background_runtime_status_tracker.clone(),
+                "background-model-check",
+            )
+            .await;
+            let sleep_for = background_check_interval(snapshot.as_ref());
+            tokio::select! {
+                changed = cancel.changed() => {
+                    if changed.is_err() || *cancel.borrow() {
+                        break;
+                    }
+                }
+                _ = tokio::time::sleep(sleep_for) => {}
+            }
+        }
+    });
+
+    // Admin router + listener are only built in standalone mode.
+    // In managed mode (`cfg.managed.enabled = true`) the DP reads
+    // configuration exclusively from etcd; exposing the admin surface
+    // or the Playground would bypass the connected control plane.
+    //
+    // Which store backs the admin surface depends on the resource
+    // source: etcd standalone reads the etcd store; file mode reads a
+    // view of the file-loaded snapshot. The admin resource surface is
+    // read-only — writes were removed with the Admin API write path.
+    let admin_store: Option<Arc<dyn ConfigStore>> = match (admin_client, &file_source_path) {
+        (Some((client, prefix, request_timeout)), _) => Some(Arc::new(EtcdConfigStore::new(
+            client,
+            prefix,
+            request_timeout,
+        ))),
+        (None, Some(_)) if !cfg.managed.is_managed() => {
+            Some(Arc::new(FileManagedStore::new(snapshot_handle.clone())))
+        }
+        _ => None,
+    };
+    // Per-model runtime health as an operational read on the metrics/status
+    // listener (`GET /status/models`). Standalone mode shares the admin
+    // surface's store handle, so the status-listener view and
+    // `GET /admin/v1/models/status` read the very same source; managed mode
+    // has no admin store and serves the applied snapshot through the same
+    // read-only view file mode uses.
+    let status_models_state = aibp_admin::ModelsStatusState {
+        store: match &admin_store {
+            Some(store) => Arc::clone(store),
+            None => Arc::new(FileManagedStore::new(snapshot_handle.clone())),
+        },
+        runtime_status_tracker: Some(runtime_status_tracker.clone()),
+    };
+    let admin_serve_handle = if let Some(admin_store) = admin_store.filter(|_| cfg.admin.enabled) {
+        let mut admin_state = AdminState::new(snapshot_handle.clone(), admin_store, &cfg.admin)
+            // Share the health tracker so /admin/v1/health reflects live
+            // per-model upstream failure counts.
+            .with_health_tracker(health_tracker)
+            .with_livez_state(livez_state.clone())
+            // Share runtime status so /admin/v1/models/status exposes
+            // direct-model cooldown/background-health state.
+            .with_runtime_status_tracker(runtime_status_tracker)
+            // Share the proxy router so the playground endpoint can forward
+            // requests in-process without an extra network hop.
+            .with_proxy_router(proxy_router.clone());
+        if let Some(supervisor) = supervisor.as_ref() {
+            // Share the supervisor's freshness state so /admin/v1/health
+            // exposes etcd watch staleness — without this, a wedged
+            // watch lets the gateway serve stale config indefinitely
+            // while reporting healthy. See issue #114.
+            admin_state = admin_state.with_watch_status(supervisor.watch_status());
+        }
+        let admin_router = aibp_admin::build_router(admin_state);
+
+        let admin_addr: std::net::SocketAddr = cfg.admin.addr.parse()?;
+        let admin_tls = cfg.admin.tls.clone();
+        Some(tokio::spawn(serve_http(
+            admin_addr,
+            admin_router,
+            admin_tls,
+            downstream_idle_timeout,
+            shutdown.clone(),
+            "admin",
+            None,
+            None,
+        )))
+    } else {
+        // Drop unused shared components so the compiler can see they
+        // don't escape the admin-less paths. The health tracker exists on
+        // proxy_state and keeps working regardless.
+        let _ = (&health_tracker, &livez_state, &runtime_status_tracker);
+        if cfg.managed.is_managed() {
+            tracing::info!("managed mode enabled — admin surface not bound");
+        } else {
+            tracing::info!("admin.enabled = false — admin surface not bound");
+        }
+        None
+    };
+
+    // Dedicated metrics listener — the only Prometheus scrape surface,
+    // bound whenever prometheus is enabled, identical in standalone and
+    // managed mode (default `0.0.0.0:9090`). Shares the same `metrics`
+    // handle as the proxy, so one scrape reflects all request paths.
+    let metrics_serve_handle = {
+        let prom = &cfg.observability.metrics.prometheus;
+        if prom.enabled {
+            let metrics_addr: std::net::SocketAddr = prom.addr.parse()?;
+            // Fail boot loudly if the metrics port is unavailable, rather
+            // than silently serving no metrics until shutdown — the
+            // listener is spawned and only joined post-shutdown, so a
+            // swallowed bind error would leave the gateway looking healthy
+            // while every scrape gets connection-refused (the exact
+            // observability gap this listener exists to close). `serve_http`
+            // re-binds; the brief gap before re-bind is benign for a boot
+            // probe.
+            std::net::TcpListener::bind(metrics_addr)
+                .map_err(|e| anyhow::anyhow!("metrics listener bind {metrics_addr} failed: {e}"))?;
+            let metrics_router = aibp_admin::metrics_router(
+                metrics.clone(),
+                config_status.clone(),
+                prom,
+                status_models_state,
+            );
+            Some(tokio::spawn(serve_http(
+                metrics_addr,
+                metrics_router,
+                None,
+                downstream_idle_timeout,
+                shutdown.clone(),
+                "metrics",
+                None,
+                None,
+            )))
+        } else {
+            None
+        }
+    };
+
+    // Diagnostics listener (`GET /debug/pprof/heap`), loopback by default.
+    // Unlike the metrics listener a bind failure is not fatal: a second
+    // gateway on the same host network would otherwise refuse to start
+    // over a port it may never use.
+    let debug = &cfg.observability.debug;
+    if debug.enabled {
+        let debug_addr: std::net::SocketAddr = debug.addr.parse()?;
+        if !debug_addr.ip().is_loopback() {
+            tracing::warn!(
+                addr = %debug_addr,
+                "observability.debug.addr is not a loopback address; GET /debug/pprof/heap \
+                 is unauthenticated and costs seconds of CPU per request — restrict access \
+                 at the network layer"
+            );
+        }
+        match std::net::TcpListener::bind(debug_addr) {
+            Ok(probe) => {
+                drop(probe);
+                let router = aibp_admin::debug_router(
+                    metrics.clone(),
+                    aibp_obs::heap_profile::scratch_dir(
+                        &cfg.observability.heap_profiling.auto_dump,
+                    ),
+                );
+                let shutdown = shutdown.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = serve_http(
+                        debug_addr,
+                        router,
+                        None,
+                        downstream_idle_timeout,
+                        shutdown,
+                        "debug",
+                        None,
+                        None,
+                    )
+                    .await
+                    {
+                        tracing::error!(%error, "debug listener stopped");
+                    }
+                });
+            }
+            Err(error) => tracing::error!(
+                %error,
+                addr = %debug_addr,
+                "debug listener bind failed; heap profiles are unavailable over HTTP"
+            ),
+        }
+    }
+
+    // Step 9: bind + serve the proxy, once a configuration has been
+    // applied. Admin is handled above.
+    // `proxy.listeners`, when set, IS the listener set; `proxy.addr` +
+    // `proxy.tls` are the one-listener shorthand. Resolved in one place in
+    // aibp-core so the bind path and the validation cannot disagree.
+    if !cfg.proxy.listeners.is_empty() {
+        tracing::info!(
+            addr = %cfg.proxy.addr,
+            "proxy.addr is ignored because proxy.listeners is set — \
+             proxy.listeners is the complete set of proxy listeners",
+        );
+    }
+    let shorthand = cfg.proxy.listeners.is_empty();
+    let mut proxy_binds: Vec<ListenerBind> = Vec::new();
+    for (i, listener) in cfg.proxy.resolved_listeners().into_iter().enumerate() {
+        proxy_binds.push(ListenerBind {
+            addr: listener.addr.parse()?,
+            tls: listener.tls,
+            tls_field: if shorthand {
+                "proxy.tls".to_string()
+            } else {
+                format!("proxy.listeners[{i}].tls")
+            },
+        });
+    }
+    let proxy_workers = cfg
+        .proxy
+        .thread_per_core_enabled()
+        .then(|| cfg.proxy.worker_threads());
+    // Only the proxy listeners' connections are counted for the drain: it is
+    // about client traffic, and folding the platform's probes into the number
+    // would report a connection nobody is waiting on.
+    // The gate can defer the real bind indefinitely, so the two failures that
+    // used to surface AT the bind are probed here instead — per listener: an
+    // address that is unusable, and certificate material that cannot be
+    // loaded. Without this a typo'd cert path or an occupied port stops being
+    // a boot failure and becomes an exit at an arbitrary later moment — or
+    // never, on a gateway still waiting for its first configuration. Same
+    // pattern, and the same benign re-bind gap, as the metrics listener's
+    // probe above.
+    for bind in &proxy_binds {
+        let addr = &bind.addr;
+        std::net::TcpListener::bind(addr)
+            .map_err(|e| anyhow::anyhow!("proxy listener bind {addr} failed: {e}"))?;
+        if let Some(tls) = bind.tls.as_ref() {
+            downstream_tls_acceptor(tls, &bind.tls_field).await?;
+        }
+    }
+    let proxy_addrs = proxy_binds
+        .iter()
+        .map(|bind| bind.addr.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let proxy_drain = livez_state.clone();
+    let gate_status = config_status.clone();
+    let mut gate_cancel = cancel_rx.clone();
+    let mut gate_retire = retire_rx.clone();
+    // The gate wraps the call rather than living inside `serve_http`, which
+    // both listener modes enter: `serve_http_tpc` branches off before the
+    // single-listener bind, so a gate placed further in would not cover the
+    // thread-per-core `SO_REUSEPORT` path. Left lazy so the shutdown
+    // coordinator below is spawned before the wait begins.
+    let proxy_serve = async move {
+        if !await_first_config(
+            &gate_status,
+            &mut gate_cancel,
+            &mut gate_retire,
+            &proxy_addrs,
+        )
+        .await
+        {
+            return Ok(());
+        }
+        serve_listeners(
+            proxy_binds,
+            proxy_router,
+            downstream_idle_timeout,
+            shutdown,
+            "proxy",
+            proxy_workers,
+            Some(proxy_drain),
+            Some(proxy_protocol_trust),
+        )
+        .await
+    };
+
+    // Step 10: shutdown coordinator. Whichever of (signal, proxy, admin)
+    // completes first triggers the rest.
+    let signal_task = tokio::spawn(wait_for_signal(
+        cancel_tx.clone(),
+        retire_tx,
+        livez_state,
+        Duration::from_secs(cfg.shutdown.min_drain_secs),
+    ));
+
+    telemetry::stop_after(proxy_serve, &usage_stop_tx)
+        .await
+        .map_err(|e| anyhow::anyhow!("proxy serve error: {e}"))?;
+    if let Some(handle) = admin_serve_handle {
+        match handle.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(anyhow::anyhow!("admin serve error: {e}")),
+            Err(e) => return Err(anyhow::anyhow!("admin task join error: {e}")),
+        }
+    }
+    if let Some(handle) = metrics_serve_handle {
+        match handle.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(anyhow::anyhow!("metrics serve error: {e}")),
+            Err(e) => return Err(anyhow::anyhow!("metrics task join error: {e}")),
+        }
+    }
+
+    // Ask the supervisor to stop (no-op if the signal task already did).
+    let _ = cancel_tx.send(true);
+    let _ = signal_task.await;
+    let _ = watch_task.await;
+    if let Some(task) = heartbeat_task {
+        let _ = task.await;
+    }
+    if let Some(task) = telemetry_task {
+        let _ = task.await;
+    }
+    let _ = metrics_upkeep_task.await;
+    let _ = background_check_task.await;
+    tracing::info!("aibp shut down cleanly");
+    Ok(())
+}
+
+/// Report each in-process store's size on the Prometheus scrape. Every
+/// reading here is O(1) or bounded by configuration, never by traffic.
+fn register_memory_probes(metrics: &aibp_obs::Metrics, state: &ProxyState) {
+    use aibp_obs::memory::ComponentReading;
+    fn entries(n: u64) -> ComponentReading {
+        ComponentReading {
+            entries: Some(n),
+            bytes: None,
+        }
+    }
+    let probes = metrics.memory_probes();
+
+    let usage = state.usage_sink.clone();
+    probes.register_component("usage_event_queue", move || entries(usage.queued()));
+    let fan_out = state.otlp_fan_out.clone();
+    probes.register_exporter_queues(move || fan_out.exporter_queue_depths());
+    probes.register_component("log_queue", || {
+        let (lines, bytes) = aibp_obs::log_queue_depth();
+        ComponentReading {
+            entries: Some(lines),
+            bytes: Some(bytes),
+        }
+    });
+    if let Some(cache) = state.cache.clone() {
+        let response = cache.clone();
+        probes.register_component("response_cache", move || {
+            entries(response.response_cache_entries())
+        });
+        probes.register_component("semantic_cache", move || {
+            entries(cache.semantic_cache_entries())
+        });
+    }
+    let vectors = state.semantic_cache.clone();
+    probes.register_component("route_embedding_cache", move || {
+        entries(vectors.entry_count())
+    });
+    let limiter = state.limiter.clone();
+    probes.register_component("ratelimit_local_keys", move || {
+        entries(limiter.local_key_count())
+    });
+    probes.register_component("snapshot_pending_reclaim", || {
+        entries(aibp_core::snapshot::pending_reclaim() as u64)
+    });
+    probes.register_component("upstream_clients", || {
+        entries(aibp_gateway::upstream_tls::provider_key_client_count())
+    });
+    probes.register_component("in_flight_request_bodies", || {
+        let (bodies, bytes) = aibp_proxy::in_flight_request_bodies();
+        ComponentReading {
+            entries: Some(bodies as u64),
+            bytes: Some(bytes as u64),
+        }
+    });
+    probes.register_component("guardrail_holdback", || ComponentReading {
+        entries: None,
+        bytes: Some(aibp_proxy::holdback_bytes() as u64),
+    });
+}
+
+/// Build the etcd-client `ConnectOptions` from `cfg.etcd`, wiring in
+/// the mTLS bundle when `cfg.etcd.tls` is present.
+///
+/// Returns `Ok(None)` for plain HTTP etcd (no TLS, no user/password) so
+/// callers can pass the value straight into `Client::connect`.
+///
+/// Design notes:
+///
+/// - We deliberately read the cert / key files inside this helper
+///   rather than in a `load_from_path` prologue. It keeps the config
+///   struct a pure POD — serialisable round-trippable — and the I/O
+///   failure bubbles up as a nicely-contextualised BootstrapError at
+///   the same point as other etcd connection errors.
+/// - `domain_name` defaults to the hostname portion of the first
+///   endpoint. Callers only need to override when the CA issues certs
+///   under a different name than the DNS they're dialing (rare but
+///   possible when the endpoint is an IP or internal alias).
+#[cfg(test)]
+fn build_etcd_connect_options(etcd: &EtcdConfig) -> anyhow::Result<Option<ConnectOptions>> {
+    build_etcd_connect_options_with_extra_ca(etcd, None)
+}
+
+fn build_etcd_connect_options_with_extra_ca(
+    etcd: &EtcdConfig,
+    extra_ca_pem: Option<&[u8]>,
+) -> anyhow::Result<Option<ConnectOptions>> {
+    let mut needs_options = false;
+    let mut options = ConnectOptions::new();
+
+    // `with_connect_timeout` bounds establishing the channel only; it is
+    // not a deadline on the calls made over it (that is
+    // `etcd.request_timeout_ms`, applied per call). Per ATTEMPT, so the
+    // per-endpoint value rather than `dial_budget`, which is what bounds
+    // the whole dial one level up.
+    if let Some(dial) = etcd.dial_timeout() {
+        options = options.with_connect_timeout(dial);
+        needs_options = true;
+    }
+
+    if let (Some(user), Some(env_key)) = (etcd.user.as_ref(), etcd.password_env.as_ref()) {
+        let pw = std::env::var(env_key).map_err(|_| {
+            anyhow::anyhow!("etcd.password_env = {env_key:?} is set but the env var is missing")
+        })?;
+        options = options.with_user(user.clone(), pw);
+        needs_options = true;
+    }
+
+    if let Some(tls) = etcd.tls.as_ref() {
+        let mut ca_pem = std::fs::read(&tls.ca_cert_file)
+            .map_err(|e| anyhow::anyhow!("etcd.tls.ca_cert_file = {:?}: {e}", tls.ca_cert_file))?;
+        // Append the operator-supplied extra trust root (typically a
+        // self-signed dev CA in e2e). rustls's PEM parser handles
+        // multi-cert blobs natively, so concatenation is enough — no
+        // need to construct a chain explicitly.
+        if let Some(extra) = extra_ca_pem {
+            if !ca_pem.ends_with(b"\n") {
+                ca_pem.push(b'\n');
+            }
+            ca_pem.extend_from_slice(extra);
+        }
+        let cert_pem = std::fs::read(&tls.client_cert_file).map_err(|e| {
+            anyhow::anyhow!(
+                "etcd.tls.client_cert_file = {:?}: {e}",
+                tls.client_cert_file
+            )
+        })?;
+        let key_pem = std::fs::read(&tls.client_key_file).map_err(|e| {
+            anyhow::anyhow!("etcd.tls.client_key_file = {:?}: {e}", tls.client_key_file)
+        })?;
+
+        let domain = match tls.domain_name.clone() {
+            Some(d) => d,
+            None => default_domain_from_endpoint(&etcd.endpoints[0])?,
+        };
+
+        let tls_opts = TlsOptions::new()
+            .domain_name(domain)
+            .ca_certificate(Certificate::from_pem(ca_pem))
+            .identity(Identity::from_pem(cert_pem, key_pem));
+        options = options.with_tls(tls_opts);
+        needs_options = true;
+    }
+
+    Ok(needs_options.then_some(options))
+}
+
+/// How often a gateway that started without its cache backend re-states
+/// that `backend: redis` policies are being served as misses. Same
+/// reasoning, and same interval, as the rate limiter's: a Redis that is
+/// merely late says nothing beyond the boot WARN, while a permanent
+/// misconfiguration stays greppable in any retained log window.
+const CACHE_DEGRADED_REMINDER: Duration = Duration::from_secs(300);
+
+/// How far [`attach_cache_backends`] got.
+///
+/// The two connections do not settle together, and the difference is
+/// what tells the retry loop whether to stop. A semantic connection that
+/// failed, or a probe that never reached an answer, leaves the question
+/// open — and giving up on it would mean exact-only for the life of the
+/// process on a server that may well do vector search.
+enum CacheAttach {
+    /// Both halves are settled: the exact connection is up, and the
+    /// vector-search question has a final answer — published, or
+    /// answered no by a server that answered.
+    Settled,
+    /// The exact connection is up; the vector-search question is still
+    /// open. Keep asking.
+    SemanticPending,
+}
+
+/// Connect the cache subsystem and publish what it got.
+///
+/// The exact-KV connection is what the subsystem IS: failing it fails
+/// this call, and the caller decides whether that is a boot warning or a
+/// retry that has not landed yet. The vector-search half never fails
+/// this call — it reports through [`CacheAttach`] instead, because its
+/// failure is not the subsystem's.
+///
+/// The semantic store is BUILT here rather than handed in, because the
+/// question it answers — does this server do vector search at all — can
+/// only be asked of a live connection. Publishing it is the yes; leaving
+/// the cell empty is the no, and that is the same "no" a `cache.redis`
+/// without the search module has always produced: the gate reports it
+/// once per policy and then serves exact-only, with no embedding call
+/// and no Redis round trip per request. A store published with a dead
+/// connection would instead charge an embedding call for every semantic
+/// lookup for the life of the process, which is why nothing is published
+/// until the probe has passed.
+///
+/// Re-entrant: the retry loop calls it again for the half that has not
+/// settled, and neither half is re-dialled once it has.
+async fn attach_cache_backends(
+    exact: &aibp_redis::ConnSlot,
+    semantic: Option<&aibp_proxy::SemanticRedisCell>,
+    cfg: &aibp_core::RedisConnConfig,
+    policy: &aibp_cache::FailurePolicy,
+    env_id: &str,
+    metrics: &Metrics,
+) -> Result<CacheAttach, aibp_redis::ConnectError> {
+    if !exact.is_attached() {
+        exact.attach(aibp_redis::connect_bounded(cfg, policy).await?);
+    }
+    let Some(cell) = semantic else {
+        return Ok(CacheAttach::Settled);
+    };
+    if cell.get().is_some() {
+        return Ok(CacheAttach::Settled);
+    }
+    // Its own connection — same policy, so the two share one cool-off,
+    // but separate so they do not serialize on one pipeline.
+    let conn = match aibp_redis::connect_bounded(cfg, policy).await {
+        Ok(conn) => conn,
+        Err(e) => {
+            // Not settled: the exact connection landing a moment earlier
+            // says the server is there, so this is a blip — a connection
+            // limit, a restart between the two dials — and the answer is
+            // still unknown rather than no.
+            tracing::debug!(
+                target: "aibp::cache",
+                error = %e,
+                "redis semantic cache connect failed; retrying"
+            );
+            return Ok(CacheAttach::SemanticPending);
+        }
+    };
+    let store = aibp_cache::RedisSemanticCache::from_conn(conn)
+        .with_env_namespace(env_id)
+        .with_metrics(metrics.clone());
+    match store.probe_outcome().await {
+        aibp_cache::ProbeOutcome::Inconclusive(e) => {
+            // The probe did not reach an answer. Recording "no vector
+            // search" on that would be recording a timeout as a server
+            // capability, for the life of the process.
+            tracing::debug!(
+                target: "aibp::cache",
+                error = %e,
+                "vector-search probe did not complete; retrying"
+            );
+            return Ok(CacheAttach::SemanticPending);
+        }
+        aibp_cache::ProbeOutcome::Unsupported(e) => {
+            tracing::warn!(
+                target: "aibp::cache",
+                error = %e,
+                "cache.redis has no vector-search support; semantic matching \
+                 on backend=redis policies stays exact-only"
+            );
+            return Ok(CacheAttach::Settled);
+        }
+        aibp_cache::ProbeOutcome::Supported => {}
+    }
+    match store.sweep_empty_indexes().await {
+        Ok(dropped) if dropped > 0 => {
+            tracing::info!(target: "aibp::cache", dropped, "reclaimed empty semantic-cache indexes");
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(
+                target: "aibp::cache",
+                error = %e,
+                "semantic-cache index sweep failed; continuing"
+            );
+        }
+    }
+    let _ = cell.set(Arc::new(store) as Arc<dyn aibp_cache::SemanticCacheStore>);
+    tracing::info!(
+        target: "aibp::cache",
+        "cache.redis supports vector search; semantic matching \
+         enabled for backend=redis policies"
+    );
+    Ok(CacheAttach::Settled)
+}
+
+/// Keep trying the cache backend until both halves settle, then stop.
+///
+/// Same cadence and same reasoning as the rate limiter's attach task: one
+/// attempt per configured budget, off the request path, so the
+/// node-reboot case — Redis coming up seconds after the gateway —
+/// recovers in seconds.
+///
+/// It does NOT stop as soon as the exact connection lands. The semantic
+/// half is a second connection and a capability question, and either can
+/// miss for a transient reason; giving up on the first attempt would
+/// leave every semantic policy exact-only for the life of the process on
+/// a server that does support vector search.
+fn spawn_cache_attach(
+    exact: aibp_redis::ConnSlot,
+    semantic: Option<Arc<aibp_proxy::SemanticRedisCell>>,
+    cfg: aibp_core::RedisConnConfig,
+    policy: aibp_cache::FailurePolicy,
+    env_id: String,
+    metrics: Metrics,
+) {
+    tokio::spawn(async move {
+        let retry = Duration::from_secs(cfg.timeout_secs.max(1));
+        let endpoint = aibp_redis::endpoint_label(&cfg);
+        let mut last_reminder = std::time::Instant::now();
+        let mut announced = false;
+        loop {
+            tokio::time::sleep(retry).await;
+            match attach_cache_backends(
+                &exact,
+                semantic.as_deref(),
+                &cfg,
+                &policy,
+                &env_id,
+                &metrics,
+            )
+            .await
+            {
+                Ok(settled) => {
+                    // Announced on the first round that gets the exact
+                    // connection up, not on every subsequent semantic
+                    // retry: that is when `backend: redis` policies start
+                    // being served again.
+                    if !announced {
+                        announced = true;
+                        tracing::info!(
+                            target: "aibp::cache",
+                            %endpoint,
+                            "cache backend attached; backend=redis policies are served again"
+                        );
+                    }
+                    if matches!(settled, CacheAttach::Settled) {
+                        return;
+                    }
+                }
+                Err(e) if last_reminder.elapsed() >= CACHE_DEGRADED_REMINDER => {
+                    last_reminder = std::time::Instant::now();
+                    // Same `reason` the boot line carried, so the two read
+                    // as one story and one filter finds both.
+                    let reason = aibp_redis::failure_reason(&e);
+                    if reason == "refused" {
+                        tracing::warn!(
+                            target: "aibp::cache",
+                            %endpoint,
+                            %reason,
+                            error = %e,
+                            "cache backend is still REFUSING the configured connection \
+                             settings; every backend=redis cache policy is being served \
+                             as a miss"
+                        );
+                    } else {
+                        tracing::warn!(
+                            target: "aibp::cache",
+                            %endpoint,
+                            %reason,
+                            error = %e,
+                            "cache backend still unreachable; every backend=redis cache \
+                             policy is being served as a miss"
+                        );
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        target: "aibp::cache",
+                        %endpoint,
+                        error = %e,
+                        retry_secs = retry.as_secs(),
+                        "cache backend still unreachable; serving misses"
+                    );
+                }
+            }
+        }
+    });
+}
+
+/// Extract the host portion of a URL-like endpoint (`http://host:2379`,
+/// `https://host:2379`, or bare `host:2379`) for use as the TLS SNI.
+/// Per-endpoint DNS probe logged at info / warn. Not part of the
+/// connect path — purely diagnostic. See the call site in [`run`]
+/// for why this exists.
+async fn probe_etcd_dns(endpoints: &[String]) {
+    for raw in endpoints {
+        let (host, port) = match parse_host_port(raw) {
+            Ok(hp) => hp,
+            Err(err) => {
+                tracing::warn!(
+                    endpoint = %raw,
+                    error = %err,
+                    "etcd endpoint parse failed; skipping DNS probe",
+                );
+                continue;
+            }
+        };
+        match tokio::net::lookup_host((host.clone(), port)).await {
+            Ok(iter) => {
+                let addrs: Vec<String> = iter.map(|a| a.to_string()).collect();
+                tracing::info!(
+                    endpoint = %raw,
+                    host = %host,
+                    port,
+                    addrs = ?addrs,
+                    "etcd endpoint DNS probe resolved",
+                );
+            }
+            Err(err) => {
+                // Walk the io::Error chain so the OS-level detail
+                // ("Name or service not known", "Temporary failure
+                // in name resolution", …) makes it into the log.
+                let mut chain = err.to_string();
+                let mut cur: Option<&(dyn StdError + 'static)> = StdError::source(&err);
+                while let Some(src) = cur {
+                    chain.push_str(": ");
+                    chain.push_str(&src.to_string());
+                    cur = src.source();
+                }
+                tracing::warn!(
+                    endpoint = %raw,
+                    host = %host,
+                    port,
+                    error = %chain,
+                    kind = ?err.kind(),
+                    "etcd endpoint DNS probe failed",
+                );
+            }
+        }
+    }
+}
+
+/// Shared endpoint → (host, port) splitter. Mirrors the logic in
+/// [`default_domain_from_endpoint`] plus a port parse.
+fn parse_host_port(endpoint: &str) -> anyhow::Result<(String, u16)> {
+    let without_scheme = endpoint
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(endpoint);
+    let (host, port) = match without_scheme.rsplit_once(':') {
+        Some((h, p)) => (
+            h.trim_matches(|c| c == '[' || c == ']'),
+            p.parse::<u16>()
+                .map_err(|e| anyhow::anyhow!("invalid port {p:?} in {endpoint:?}: {e}"))?,
+        ),
+        // No explicit port — default to the etcd v3 port.
+        None => (without_scheme.trim_matches(|c| c == '[' || c == ']'), 2379),
+    };
+    if host.is_empty() {
+        anyhow::bail!("endpoint {endpoint:?} has no host");
+    }
+    Ok((host.to_string(), port))
+}
+
+fn default_domain_from_endpoint(endpoint: &str) -> anyhow::Result<String> {
+    let without_scheme = endpoint
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(endpoint);
+    let host = without_scheme
+        .rsplit_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(without_scheme)
+        .trim_matches(|c| c == '[' || c == ']'); // strip IPv6 brackets
+    if host.is_empty() {
+        anyhow::bail!("cannot derive TLS domain_name from endpoint {endpoint:?}");
+    }
+    Ok(host.to_string())
+}
+
+/// The dpmgr origin: the heartbeat URL with its path stripped back off.
+fn dpmgr_origin(heartbeat_url: &str) -> &str {
+    heartbeat_url
+        .strip_suffix(heartbeat::HEARTBEAT_PATH)
+        .unwrap_or(heartbeat_url)
+}
+
+/// Telemetry URL, derived from the heartbeat URL by swapping the path
+/// suffix so the two stay in lock-step on a `cp_base_url` change.
+///
+/// Built on `dpmgr_origin` rather than a `replace`: a replace rewrites
+/// every occurrence, and a base that itself ends in `/dp/heartbeat`
+/// would then yield `…/dp/telemetry/dp/telemetry`.
+fn telemetry_url(heartbeat_url: &str) -> String {
+    format!(
+        "{}{}",
+        dpmgr_origin(heartbeat_url),
+        telemetry::TELEMETRY_PATH
+    )
+}
+
+/// Derive the etcd endpoint from `managed.cp_base_url` or
+/// `managed.cp_etcd_endpoint`. Returns a fully-qualified
+/// `https://<host:port>` URL for the etcd gRPC dial.
+///
+/// Logic: if `cp_etcd_endpoint` is set, use it as `host:port`;
+/// otherwise strip the scheme from `cp_base_url` (cmux means the
+/// same port serves both REST and etcd gRPC).
+fn derive_cp_etcd_url(managed: &aibp_core::ManagedConfig) -> anyhow::Result<String> {
+    if let Some(ep) = managed
+        .cp_etcd_endpoint
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(format!("https://{ep}"));
+    }
+    let cp_base = managed
+        .cp_base_url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "managed mode: cp_base_url must be set \
+                 (set AIBP_MANAGED__CP_BASE_URL)"
+            )
+        })?;
+    let host_port = cp_base
+        .strip_prefix("https://")
+        .or_else(|| cp_base.strip_prefix("http://"))
+        .unwrap_or(cp_base)
+        .trim_end_matches('/');
+    Ok(format!("https://{host_port}"))
+}
+
+/// Synthesise a HeartbeatConfig when the mTLS bundle is already on
+/// disk from a previous boot. Reads `managed.dp_id_file` and
+/// combines with `managed.cp_base_url` — the register response is
+/// not available on this code path.
+///
+/// Returns an error (not None) when the user has configured managed
+/// mode AND the bundle exists BUT the dp_id is unreadable — that's
+/// an inconsistent on-disk state an operator should know about.
+fn load_heartbeat_config_from_disk(
+    managed: &aibp_core::ManagedConfig,
+    extra_ca_pem: Option<Vec<u8>>,
+) -> anyhow::Result<heartbeat::HeartbeatConfig> {
+    let base = managed
+        .cp_base_url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!("managed.cp_base_url must be set for heartbeat on subsequent boots")
+        })?;
+    let dp_id = std::fs::read_to_string(&managed.dp_id_file)
+        .map_err(|e| anyhow::anyhow!("read dp_id from {}: {e}", managed.dp_id_file))?
+        .trim()
+        .to_string();
+    if dp_id.is_empty() {
+        anyhow::bail!("dp_id file {} is empty", managed.dp_id_file);
+    }
+    let url = heartbeat::heartbeat_url(base);
+    Ok(heartbeat::HeartbeatConfig::sanitised(
+        url,
+        dp_id,
+        std::time::Duration::from_secs(managed.heartbeat_interval_secs),
+        heartbeat::MtlsBundle {
+            ca_cert_path: managed_bundle::ca_cert_path(&managed.mtls_dir),
+            client_cert_path: managed_bundle::client_cert_path(&managed.mtls_dir),
+            client_key_path: managed_bundle::client_key_path(&managed.mtls_dir),
+            extra_ca_pem,
+        },
+    ))
+}
+
+/// Register all bridge-backed provider implementations on a fresh
+/// Hub. The Hub is created once at startup; future dynamic reload
+/// lands behind the same `register()` call.
+///
+/// Jina is intentionally NOT registered: per #213 Phase 2 Jina is
+/// exposed only via `/v1/rerank`, which is a verbatim HTTP forward
+/// (`aibp-proxy::rerank`) and bypasses the Bridge trait entirely.
+///
+/// Cohere chat is served by the `Adapter::Openai` family bridge —
+/// cp-api stores Cohere's PK with `adapter: "openai"` and `api_base`
+/// pointing at `https://api.cohere.com/compatibility/v1` (per
+/// <https://docs.cohere.com/reference/chat>). Cohere's `/v1/rerank`
+/// native surface is keyed off `Model.provider == "cohere"` in
+/// `crates/aibp-proxy/src/rerank.rs` and bypasses the Bridge.
+/// Translate the `upstream:` config block into the gateway's client
+/// settings. Every duration treats `0` as "leave this knob off".
+///
+/// Fails when `upstream.tls` names a file that cannot be read or does
+/// not hold the PEM it claims to — the boot is where an operator can
+/// still act on that, and it is a far better signal than the generic
+/// `UnknownIssuer` transport error the misconfiguration otherwise
+/// produces on every upstream call.
+fn upstream_http_config(
+    cfg: &aibp_core::config::UpstreamConfig,
+) -> anyhow::Result<UpstreamHttpConfig> {
+    fn ms(v: u64) -> Option<Duration> {
+        (v > 0).then(|| Duration::from_millis(v))
+    }
+    fn secs(v: u64) -> Option<Duration> {
+        (v > 0).then(|| Duration::from_secs(v))
+    }
+    let tls = aibp_gateway::TlsSettings::load("upstream.tls", &cfg.tls)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if !tls.verify {
+        tracing::warn!(
+            "upstream.tls.verify is false: upstream certificates are NOT checked, so any \
+             peer able to intercept the connection can read and rewrite prompts, responses, \
+             and upstream API keys"
+        );
+    }
+    Ok(UpstreamHttpConfig {
+        connect_timeout: ms(cfg.connect_timeout_ms),
+        tcp_keepalive: secs(cfg.tcp_keepalive_secs),
+        tcp_keepalive_interval: secs(cfg.tcp_keepalive_interval_secs),
+        tcp_keepalive_retries: (cfg.tcp_keepalive_retries > 0).then_some(cfg.tcp_keepalive_retries),
+        pool_idle_timeout: secs(cfg.pool_idle_timeout_secs),
+        pool_max_idle_per_host: cfg.pool_max_idle_per_host,
+        tls,
+    })
+}
+
+fn build_hub() -> Hub {
+    let hub = Hub::new();
+
+    // ─── Family bridges (closed 5-value Adapter enum) ────────────────
+    //
+    // Catches every catalog vendor whose `ProviderKey.adapter` matches
+    // one of these. Any new long-tail OpenAI-compat vendor cp-api
+    // admits (xai, openrouter, cerebras, moonshotai, …) routes here
+    // through `Hub::dispatch_two_tier` without a DP code change.
+    //
+    // CUTOVER CAUTION (non-openai families): cp-api admits
+    // `google-vertex`, `azure`, `amazon-bedrock` Provider Keys via
+    // its adapter_map (#302 Phase B). The Vertex / Azure / Bedrock
+    // bridges below are functional implementations (Phases E/F/G).
+    hub.register_family(Adapter::Openai, Arc::new(OpenAiBridge::new()));
+    hub.register_family(Adapter::Anthropic, Arc::new(AnthropicBridge::new()));
+    hub.register_family(Adapter::Vertex, Arc::new(VertexBridge::new()));
+    hub.register_family(Adapter::AzureOpenai, Arc::new(AzureOpenAiBridge::new()));
+    hub.register_family(Adapter::Bedrock, Arc::new(BedrockBridge::new()));
+
+    // ─── Specialized vendor bridges ─────────────────────────────────
+    //
+    // `openai` and `anthropic` are the two canonical vendors with a
+    // dedicated specialized bridge, so a ProviderKey whose `provider`
+    // is exactly `"openai"`/`"anthropic"` resolves through the
+    // specialized tier of `dispatch_two_tier`. Long-tail OpenAI-compat
+    // vendors (xai, openrouter, groq, deepseek, …) carry `adapter:
+    // openai` and resolve through the family tier above instead.
+    hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+    hub.register_specialized("anthropic", Arc::new(AnthropicBridge::new()));
+
+    hub
+}
+
+fn background_check_interval(snapshot: &aibp_core::AibpSnapshot) -> std::time::Duration {
+    let min_interval = snapshot
+        .models
+        .entries()
+        .into_iter()
+        .filter_map(|entry| entry.value.background_model_check.clone())
+        .filter(|cfg| cfg.enabled)
+        .map(|cfg| cfg.interval_seconds)
+        .min()
+        .unwrap_or(1);
+    std::time::Duration::from_secs(min_interval.max(1))
+}
+
+/// The two moments a listener has to tell apart during a shutdown.
+///
+/// `retire` flips when the drain STARTS (SIGTERM): open connections are
+/// told to stop taking new work while the listener KEEPS accepting,
+/// because a balancer only learns about the `/readyz` 503 on its next
+/// probe and refusing everything it routes in between is the failure a
+/// graceful shutdown exists to avoid. `cancel` flips when the drain is
+/// OVER: stop accepting, and close what is left.
+///
+/// The two must stay separate signals. Collapsing them into one is the
+/// same as having no HTTP/2 retirement signal at all, because the only
+/// way to retire a connection would be to close the listener with it
+/// (AIBP-Cloud#1395).
+#[derive(Clone)]
+struct ShutdownWatch {
+    retire: watch::Receiver<bool>,
+    cancel: watch::Receiver<bool>,
+}
+
+impl ShutdownWatch {
+    /// Resolves once `rx` is true — immediately when it was already true
+    /// before this connection was accepted, which is the case for every
+    /// connection accepted during a drain. `Receiver::changed` would
+    /// wait for the NEXT flip and so never return for those.
+    ///
+    /// A dropped sender resolves too: the process is going away, and
+    /// "retire now" is the safe reading of that.
+    async fn signalled(rx: &mut watch::Receiver<bool>) {
+        let _ = rx.wait_for(|flag| *flag).await;
+    }
+
+    /// Whichever comes first. `cancel` belongs here because it can flip
+    /// without `retire` ever flipping: a failure elsewhere in the
+    /// process cancels it without a drain.
+    async fn retire_or_cancel(&mut self) {
+        tokio::select! {
+            _ = Self::signalled(&mut self.retire) => {}
+            _ = Self::signalled(&mut self.cancel) => {}
+        }
+    }
+
+    async fn cancelled(&mut self) {
+        Self::signalled(&mut self.cancel).await;
+    }
+}
+
+/// Which HTTP version an accepted connection settled on.
+///
+/// The gateway decides this itself rather than leaving it to
+/// `hyper_util`'s auto builder, because the version decides which
+/// retirement signal the connection can be handed and the auto
+/// connection does not report which version it negotiated. Its
+/// `graceful_shutdown` is version-blind, and on an HTTP/1.1 connection
+/// it means "close as soon as idle" — the server-initiated close of a
+/// pooled connection that AIBP-Cloud#1394 ruled out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Downstream {
+    Http1,
+    Http2,
+}
+
+/// Holds a connection's slot in [`LivezState::open_connections`] for as
+/// long as the connection's task runs.
+///
+/// The count is what separates work the gateway had already taken on
+/// from traffic still being routed at it during a drain: a pooled
+/// connection sitting idle carries no in-flight request, so a count that
+/// stays up while `in_flight` falls is how an operator sees that the
+/// balancer has not stopped routing here yet (AIBP-Cloud#1394).
+struct ConnectionGuard(std::sync::Arc<aibp_proxy::LivezState>);
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.connection_closed();
+    }
+}
+
+/// Replays the bytes the version sniff had to consume, so hyper still
+/// sees the connection from byte zero.
+struct Rewind<I> {
+    prefix: Vec<u8>,
+    replayed: usize,
+    inner: I,
+}
+
+impl<I> Rewind<I> {
+    fn new(prefix: Vec<u8>, inner: I) -> Self {
+        Self {
+            prefix,
+            replayed: 0,
+            inner,
+        }
+    }
+}
+
+impl<I: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Rewind<I> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let me = &mut *self;
+        if me.replayed < me.prefix.len() && buf.remaining() > 0 {
+            let n = (me.prefix.len() - me.replayed).min(buf.remaining());
+            buf.put_slice(&me.prefix[me.replayed..me.replayed + n]);
+            me.replayed += n;
+            if me.replayed == me.prefix.len() {
+                // Held for the connection's lifetime otherwise.
+                me.prefix = Vec::new();
+                me.replayed = 0;
+            }
+            return std::task::Poll::Ready(Ok(()));
+        }
+        std::pin::Pin::new(&mut me.inner).poll_read(cx, buf)
+    }
+}
+
+impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Rewind<I> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+}
+
+/// Read enough of a plaintext connection to tell HTTP/2 from HTTP/1.1,
+/// and hand back a stream that still starts at byte zero.
+///
+/// Four bytes settle it: RFC 9113 §3.4 reserves the `PRI` method for the
+/// client connection preface precisely so that no HTTP/1 request can
+/// begin with it. `hyper_util` reads the same bytes one layer down and
+/// keeps the answer to itself.
+///
+/// A TLS listener never reaches here — ALPN has already answered.
+async fn sniff_downstream_version<I: tokio::io::AsyncRead + Unpin>(
+    mut stream: I,
+    first_bytes_timeout: Option<Duration>,
+) -> std::io::Result<(Downstream, Rewind<I>)> {
+    use tokio::io::AsyncReadExt;
+
+    const PREFACE_HEAD: &[u8] = b"PRI ";
+
+    let mut head = [0u8; PREFACE_HEAD.len()];
+    let mut filled = 0;
+    let read = async {
+        while filled < head.len() {
+            match stream.read(&mut head[filled..]).await? {
+                0 => break,
+                n => filled += n,
+            }
+        }
+        Ok::<(), std::io::Error>(())
+    };
+
+    match first_bytes_timeout {
+        // The same window `downstream.idle_timeout_secs` gives a request
+        // head, applied here because this read happens BEFORE hyper has
+        // a connection to arm its own timer on. hyper's version read has
+        // no timer of its own, so without this a peer that connects and
+        // then says nothing holds its slot until the platform reclaims
+        // the socket (AIBP-Cloud#1126).
+        Some(d) => tokio::time::timeout(d, read).await.map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "downstream opened a connection and sent nothing",
+            )
+        })??,
+        None => read.await?,
+    }
+
+    let version = if head[..filled] == *PREFACE_HEAD {
+        Downstream::Http2
+    } else {
+        Downstream::Http1
+    };
+    Ok((version, Rewind::new(head[..filled].to_vec(), stream)))
+}
+
+/// A dual-stack (`[::]`) listener reports an IPv4 client as
+/// `::ffff:a.b.c.d`, which no IPv4 CIDR contains. Every consumer of the
+/// connection's peer — `trusted_proxies`, `allowed_cidrs`, source
+/// allowlists, hash routing, the reported client address — reads it
+/// through `ConnectInfo`, so it is normalised once, here.
+fn canonical_peer(peer: std::net::SocketAddr) -> std::net::SocketAddr {
+    std::net::SocketAddr::new(peer.ip().to_canonical(), peer.port())
+}
+
+/// The peers allowed to open a proxy-listener connection with a PROXY
+/// header: `proxy.real_ip.trusted_proxies`. Only the proxy listeners carry
+/// one; the admin, metrics and debug listeners never read a header.
+type ProxyProtocolTrust = std::sync::Arc<[ipnet::IpNet]>;
+
+/// Read the PROXY header a connection may open with, bounded by the same
+/// first-bytes window as the version sniff. Returns the peer to attribute
+/// the connection to and the stream positioned at the byte after the
+/// header, or `None` once the connection has been refused and logged.
+async fn read_proxy_header(
+    mut stream: tokio::net::TcpStream,
+    socket_peer: std::net::SocketAddr,
+    trusted: &[ipnet::IpNet],
+    timeout: Option<Duration>,
+    label: &'static str,
+) -> Option<(std::net::SocketAddr, Rewind<tokio::net::TcpStream>)> {
+    let read = proxy_protocol::read(&mut stream, socket_peer, trusted, timeout).await;
+    match read {
+        Ok((peer, replay)) => Some((peer, Rewind::new(replay, stream))),
+        Err(proxy_protocol::Refused::Untrusted) => {
+            tracing::warn!(
+                label,
+                peer = %socket_peer,
+                "PROXY protocol header from a peer outside proxy.real_ip.trusted_proxies; \
+                 closing the connection"
+            );
+            None
+        }
+        Err(proxy_protocol::Refused::Malformed(reason)) => {
+            tracing::warn!(
+                label,
+                peer = %socket_peer,
+                reason,
+                "malformed PROXY protocol header; closing the connection"
+            );
+            None
+        }
+        Err(proxy_protocol::Refused::Io(e)) => {
+            tracing::debug!(label, error = %e, "reading the connection's first bytes failed");
+            None
+        }
+    }
+}
+
+/// How often the boot path repeats the "still waiting for a configuration"
+/// line while the proxy listener is held closed.
+const FIRST_CONFIG_WAIT_LOG_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Hold the boot path until the gateway has applied a configuration, so the
+/// proxy listener never binds on an instance that has nothing to serve. A
+/// platform that reads "the TCP port accepts" as "this instance is ready"
+/// otherwise routes client traffic to a gateway whose first configuration
+/// read is still in flight, and every request is rejected as an unknown API
+/// key.
+///
+/// The paths that already hold a configuration pay nothing: file mode loads
+/// synchronously and boot-fatally before this point, and an etcd boot seeded
+/// from the on-disk snapshot cache has applied that snapshot before the watch
+/// task is spawned. A cold etcd boot is the only one that waits, and it waits
+/// indefinitely — the watch supervisor owns the retry loop and its backoff,
+/// and `/status/ready` on the metrics listener answers 503 throughout.
+///
+/// Returns `false` once shutdown has started, in which case the proxy listener
+/// is never bound at all. `retire` is what SIGTERM flips; `cancel` only follows
+/// after the drain window, so waiting on `cancel` alone would let a
+/// configuration landing mid-drain open a fresh listener on an instance that is
+/// already terminating.
+async fn await_first_config(
+    config_status: &ConfigStatus,
+    cancel: &mut watch::Receiver<bool>,
+    retire: &mut watch::Receiver<bool>,
+    proxy_addr: &str,
+) -> bool {
+    if config_status.is_ready() {
+        return true;
+    }
+    tracing::info!(
+        addr = %proxy_addr,
+        "waiting for the first configuration before binding the proxy listener",
+    );
+    let applied = config_status.wait_until_applied();
+    tokio::pin!(applied);
+    // First tick one interval in, not immediately: a cold etcd boot reaches
+    // this a few milliseconds before its first `load_all` returns, and a
+    // warning that fires on every healthy boot is one operators learn to
+    // filter out. The INFO line above already records that the wait started.
+    let mut ticker = tokio::time::interval_at(
+        tokio::time::Instant::now() + FIRST_CONFIG_WAIT_LOG_INTERVAL,
+        FIRST_CONFIG_WAIT_LOG_INTERVAL,
+    );
+    loop {
+        // `biased` so a configuration arriving in the same wakeup as a
+        // shutdown signal cannot win the race and open a listener the
+        // shutdown coordinator is already tearing down.
+        tokio::select! {
+            biased;
+            _ = retire.wait_for(|draining| *draining) => {
+                tracing::info!(
+                    addr = %proxy_addr,
+                    "shutdown started before the first configuration was applied — \
+                     proxy listener never bound",
+                );
+                return false;
+            }
+            _ = cancel.wait_for(|cancelled| *cancelled) => {
+                tracing::info!(
+                    addr = %proxy_addr,
+                    "cancelled before the first configuration was applied — \
+                     proxy listener never bound",
+                );
+                return false;
+            }
+            _ = &mut applied => {
+                tracing::info!(
+                    addr = %proxy_addr,
+                    "first configuration applied — binding the proxy listener",
+                );
+                return true;
+            }
+            _ = ticker.tick() => {
+                tracing::warn!(
+                    addr = %proxy_addr,
+                    "proxy listener still not bound: no configuration has been applied yet",
+                );
+            }
+        }
+    }
+}
+
+/// Serve `router` on `addr`, choosing HTTPS when `tls` is configured and
+/// plain HTTP otherwise. Wired for #473: `proxy.tls` / `admin.tls` were
+/// parsed but never reached the listener, so the documented config
+/// silently served plain HTTP.
+///
+/// The gateway runs its own accept loop rather than `axum::serve` or
+/// `axum_server`. Two things it has to do are not reachable through
+/// either: applying `downstream.idle_timeout_secs` needs the hyper
+/// connection builder (AIBP-Cloud#1126), which `axum::serve` does not
+/// expose; and retiring a connection WITHOUT closing the listener needs
+/// the connection future (AIBP-Cloud#1395), which `axum_server` owns
+/// internally and only retires together with the listener.
+#[allow(clippy::too_many_arguments)]
+async fn serve_http(
+    addr: std::net::SocketAddr,
+    router: axum::Router,
+    tls: Option<aibp_core::TlsConfig>,
+    idle_timeout: Option<Duration>,
+    shutdown: ShutdownWatch,
+    label: &'static str,
+    workers: Option<usize>,
+    drain: Option<std::sync::Arc<aibp_proxy::LivezState>>,
+) -> anyhow::Result<()> {
+    serve_listeners(
+        vec![ListenerBind {
+            addr,
+            tls,
+            tls_field: format!("{label}.tls"),
+        }],
+        router,
+        idle_timeout,
+        shutdown,
+        label,
+        workers,
+        drain,
+        None,
+    )
+    .await
+}
+
+/// One listener to bind: its address, its optional TLS material, and the
+/// configuration path that material was written at.
+struct ListenerBind {
+    addr: std::net::SocketAddr,
+    tls: Option<aibp_core::TlsConfig>,
+    tls_field: String,
+}
+
+/// Serve `router` on every listener in `binds`, each with its own
+/// optional TLS, until the drain ends.
+///
+/// One router and one application state across the set, so which port a
+/// request arrived on changes nothing but the scheme — that is what lets
+/// a deployment answer HTTPS and plaintext HTTP at the same time
+/// (`proxy.listeners`, AIBP-Cloud#1662). The admin and metrics surfaces
+/// pass a single element through [`serve_http`].
+#[allow(clippy::too_many_arguments)]
+async fn serve_listeners(
+    binds: Vec<ListenerBind>,
+    router: axum::Router,
+    idle_timeout: Option<Duration>,
+    shutdown: ShutdownWatch,
+    label: &'static str,
+    workers: Option<usize>,
+    drain: Option<std::sync::Arc<aibp_proxy::LivezState>>,
+    proxy_protocol: Option<ProxyProtocolTrust>,
+) -> anyhow::Result<()> {
+    // Resolved before binding so a bad cert path still fails with the
+    // same error it always did, before a port is taken.
+    let mut resolved = Vec::with_capacity(binds.len());
+    for bind in binds {
+        let tls = match bind.tls {
+            Some(tls) => Some(downstream_tls_acceptor(&tls, &bind.tls_field).await?),
+            None => None,
+        };
+        resolved.push((bind.addr, tls));
+    }
+
+    // Thread-per-core serving is the proxy's; the admin and metrics
+    // surfaces are control traffic and keep their single listener.
+    if let Some(workers) = workers {
+        return serve_http_tpc(
+            resolved,
+            router,
+            idle_timeout,
+            shutdown,
+            label,
+            workers,
+            drain,
+            proxy_protocol,
+        )
+        .await;
+    }
+
+    // Bound before any of them starts accepting, so a bind failure on the
+    // second listener still aborts startup rather than leaving the gateway
+    // serving on fewer ports than it reported.
+    let mut listeners = Vec::with_capacity(resolved.len());
+    for (addr, tls) in resolved {
+        let listener = std::net::TcpListener::bind(addr)
+            .map_err(|e| anyhow::anyhow!("{label} listener bind {addr} failed: {e}"))?;
+        match tls {
+            None => tracing::info!(%addr, label, "aibp listening (http)"),
+            Some(_) => tracing::info!(%addr, label, "aibp listening (https)"),
+        }
+        listeners.push((listener, tls));
+    }
+
+    // Each listener runs the same accept loop the single one always did,
+    // on its own task — the shape the admin listener has had all along.
+    let mut serving = tokio::task::JoinSet::new();
+    for (listener, tls) in listeners {
+        serving.spawn(accept_loop(
+            listener,
+            router.clone(),
+            tls,
+            idle_timeout,
+            shutdown.clone(),
+            label,
+            drain.clone(),
+            proxy_protocol.clone(),
+        ));
+    }
+    join_listeners(serving, label).await
+}
+
+/// Wait for every listener task, surfacing the FIRST failure rather than
+/// the first task in order.
+///
+/// A listener that fails on its own — a panic, or an accept loop that
+/// returns `Err` — has to bring the process down, exactly as it did when
+/// there was one. Awaiting the handles in order would hold that failure
+/// until the listener ahead of it finished, which is at shutdown: the
+/// gateway would go on answering `/livez` while one of its ports had
+/// silently stopped accepting.
+async fn join_listeners(
+    mut serving: tokio::task::JoinSet<anyhow::Result<()>>,
+    label: &'static str,
+) -> anyhow::Result<()> {
+    while let Some(joined) = serving.join_next().await {
+        match joined {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(e) => return Err(anyhow::anyhow!("{label} listener task join error: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Build the downstream TLS acceptor from the configured PEM files.
+///
+/// `field` is the configuration path the material came from —
+/// `proxy.listeners[1].tls` rather than a generic `proxy.tls`, so a cert
+/// that will not load names the field the operator actually wrote.
+///
+/// ALPN offers `h2` ahead of `http/1.1`, which is what the gateway has
+/// always advertised — a downstream that prefers HTTP/2 has to keep
+/// getting it. (#535/#536 guard the dp-manager's REST *clients* against
+/// negotiating h2; this is the server side, and it does offer it.)
+async fn downstream_tls_acceptor(
+    tls: &aibp_core::TlsConfig,
+    field: &str,
+) -> anyhow::Result<tokio_rustls::TlsAcceptor> {
+    let failed = |e: String| {
+        anyhow::anyhow!(
+            "{field}: failed to load cert_file={:?} / key_file={:?}: {e}",
+            tls.cert_file,
+            tls.key_file,
+        )
+    };
+
+    let cert_pem = tokio::fs::read(&tls.cert_file)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    let key_pem = tokio::fs::read(&tls.key_file)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+
+    let certs = rustls_pemfile::certs(&mut cert_pem.as_slice())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| failed(e.to_string()))?;
+    let key = rustls_pemfile::private_key(&mut key_pem.as_slice())
+        .map_err(|e| failed(e.to_string()))?
+        .ok_or_else(|| failed("no private key in key_file".to_string()))?;
+
+    let mut config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| failed(e.to_string()))?;
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config)))
+}
+
+/// Accept and serve on `listener` until the drain ends, then wait for
+/// the connections still open to finish.
+///
+/// The single accept path for every listener the gateway binds — both
+/// serving modes, TLS and plaintext, proxy and control surfaces. The
+/// per-listener differences are all parameters, so a rule proved on one
+/// listener holds on all of them.
+#[allow(clippy::too_many_arguments)]
+async fn accept_loop(
+    listener: std::net::TcpListener,
+    router: axum::Router,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    idle_timeout: Option<Duration>,
+    mut shutdown: ShutdownWatch,
+    label: &'static str,
+    drain: Option<std::sync::Arc<aibp_proxy::LivezState>>,
+    proxy_protocol: Option<ProxyProtocolTrust>,
+) -> anyhow::Result<()> {
+    listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+
+    // The scheme this listener serves, for the SERVER span's `url.scheme`.
+    let router = router.layer(axum::Extension(aibp_proxy::DownstreamScheme(
+        if tls.is_some() { "https" } else { "http" },
+    )));
+
+    // ConnectInfo<SocketAddr> exposes the TCP peer — or the client a
+    // trusted PROXY header names — to the proxy's real-ip resolver (#492).
+    // Harmless for the admin listener, which ignores it.
+    let make_service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+
+    // Close an accepted HTTP/1.1 connection that sits idle for
+    // `idle_timeout`. hyper arms this timer only when it is waiting for a
+    // request head, and it only waits for one once the previous response
+    // has been fully written (`Conn::can_read_head` requires the read
+    // half to be back at `Init`, which `try_keep_alive` reaches only when
+    // reading *and* writing are done). So a slow model or a long SSE
+    // stream is never interrupted — the timer covers exactly the
+    // between-requests window.
+    //
+    // hyper defaults this to 30s but drops the default unless a timer is
+    // installed, and axum does not install one — which is why the gateway
+    // held idle connections forever before AIBP-Cloud#1126.
+    //
+    // HTTP/2 has no equivalent knob in hyper; h2 connections are
+    // unaffected. `sniff_downstream_version` covers the one window that
+    // precedes either builder.
+    let mut http1 = hyper::server::conn::http1::Builder::new();
+    if let Some(d) = idle_timeout {
+        http1
+            .timer(hyper_util::rt::TokioTimer::new())
+            .header_read_timeout(d);
+    }
+    let http2 = hyper::server::conn::http2::Builder::new(hyper_util::rt::TokioExecutor::new());
+
+    // Every connection task holds a clone of the sender; the receiver
+    // below completes once the last one is dropped. Cheaper than keeping
+    // join handles, and it cannot leak one for a connection that already
+    // ended.
+    let (alive, mut all_connections_ended) = tokio::sync::mpsc::channel::<()>(1);
+
+    loop {
+        let accepted = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => {
+                tracing::info!(label, "shutdown signal observed — stopping listener");
+                break;
+            }
+            accepted = listener.accept() => accepted,
+        };
+
+        let (stream, peer) = match accepted {
+            Ok((stream, peer)) => (stream, canonical_peer(peer)),
+            // Transient: fd exhaustion, or a peer that vanished between
+            // the SYN and the accept. Backing off keeps a listener that
+            // cannot accept from spinning a core.
+            Err(e) => {
+                tracing::debug!(label, error = %e, "accept failed");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+        };
+
+        // Nagle's algorithm holds a small segment back until the previous
+        // one has been acknowledged. A short buffered answer leaves in a
+        // single segment and never notices — which is why this is
+        // invisible in the throughput benchmark — but a streamed one
+        // writes a frame at a time, and a frame that lands while an
+        // earlier one is still unacknowledged waits out the client's
+        // delayed ACK (up to 40ms on Linux) before it leaves the box.
+        // HTTP/2 control frames and the WebSocket surfaces run on the
+        // same accepted socket and inherit the option. reqwest already
+        // sets it on the upstream side.
+        //
+        // A failure fails that connection: on Linux the option carries no
+        // socket-state precondition and cannot fail, and elsewhere it
+        // reports a peer that has already gone away — a connection that
+        // was not answerable regardless.
+        if let Err(e) = stream.set_nodelay(true) {
+            tracing::debug!(label, error = %e, "TCP_NODELAY failed; dropping connection");
+            continue;
+        }
+
+        // Accepting is the only place either fact is observable, and
+        // during a drain they are what separates work the gateway had
+        // already taken on from traffic still being routed at it
+        // (AIBP-Cloud#1394).
+        //
+        // Neither can tell a client apart from the platform, though:
+        // `/livez` and `/readyz` are served on the proxy listener too,
+        // and the probes keep arriving throughout the drain, each on its
+        // own connection. So the count includes them and the accept line
+        // does not claim to know who connected — the arrival line in
+        // `record_request_telemetry` knows the path and is where that
+        // judgement is made. This line covers what the arrival line
+        // cannot: a connection opened and never used.
+        //
+        // `drain` is `None` for the admin and metrics listeners, which
+        // are control surfaces nothing routes client traffic to.
+        let counted = drain.as_ref().map(|drain| {
+            drain.connection_opened();
+            if drain.is_shutting_down() {
+                tracing::info!(
+                    peer = %peer,
+                    open_connections = drain.open_connections(),
+                    "accepted a new downstream connection while draining"
+                );
+            }
+            ConnectionGuard(drain.clone())
+        });
+
+        let alive = alive.clone();
+        let shutdown = shutdown.clone();
+        let http1 = http1.clone();
+        let http2 = http2.clone();
+        let tls = tls.clone();
+        let make_service = make_service.clone();
+        let proxy_protocol = proxy_protocol.clone();
+        tokio::spawn(async move {
+            let _alive = alive;
+            let _counted = counted;
+            // The PROXY header, the TLS handshake and the version read all
+            // wait on the peer, so they belong to the connection's own
+            // task: a client that stalls in any must not hold up the
+            // accept loop.
+            // One first-bytes window covers the PROXY header and the
+            // version sniff together, not one each.
+            let first_bytes_deadline = idle_timeout.map(|d| tokio::time::Instant::now() + d);
+            let (peer, stream) = match proxy_protocol {
+                None => (peer, Rewind::new(Vec::new(), stream)),
+                Some(trusted) => {
+                    match read_proxy_header(stream, peer, &trusted, idle_timeout, label).await {
+                        Some((peer, stream)) => (canonical_peer(peer), stream),
+                        None => return,
+                    }
+                }
+            };
+            // `SocketAddr` is `Connected` both for a bare peer address and
+            // for axum's own `IncomingStream`, so the target type has to be
+            // named or the make-service call is ambiguous.
+            let service = match tower::ServiceExt::<std::net::SocketAddr>::oneshot(
+                make_service,
+                peer,
+            )
+            .await
+            {
+                Ok(service) => service,
+                Err(never) => match never {},
+            };
+            match tls {
+                Some(tls) => match tls.accept(stream).await {
+                    Ok(stream) => {
+                        let version = match stream.get_ref().1.alpn_protocol() {
+                            Some(proto) if proto == b"h2" => Downstream::Http2,
+                            _ => Downstream::Http1,
+                        };
+                        serve_connection(stream, version, service, &http1, &http2, shutdown, label)
+                            .await;
+                    }
+                    Err(e) => tracing::debug!(label, error = %e, "TLS handshake failed"),
+                },
+                None => match sniff_downstream_version(
+                    stream,
+                    first_bytes_deadline
+                        .map(|at| at.saturating_duration_since(tokio::time::Instant::now())),
+                )
+                .await
+                {
+                    Ok((version, stream)) => {
+                        serve_connection(stream, version, service, &http1, &http2, shutdown, label)
+                            .await;
+                    }
+                    Err(e) => {
+                        tracing::debug!(label, error = %e, "reading the request preface failed")
+                    }
+                },
+            }
+        });
+    }
+
+    // Refuse connections immediately rather than letting the ones the
+    // kernel already queued hang: tokio accepts into that queue whether
+    // or not this loop is still reading from it.
+    drop(listener);
+
+    // The drain has already run every in-flight request to completion, so
+    // what is left here is idle pooled connections, which end as soon as
+    // `serve_connection` hands them the cancel signal, and connections that
+    // have not sent a request yet, which are served first and so are held
+    // for up to `downstream.idle_timeout_secs` (unbounded when it is 0; a
+    // TLS handshake that stalls is not bounded by it either).
+    drop(alive);
+    let _ = all_connections_ended.recv().await;
+    // A connection that upgraded ends its task at the 101, but its session
+    // is still in flight (a Realtime WebSocket holds a drain guard until
+    // it closes). The drain's own wait is over by now, so this one is what
+    // keeps the listener — and in thread-per-core mode the worker runtime
+    // the session runs on — up until such a session opened after the
+    // drain ended has finished.
+    if let Some(drain) = drain {
+        while drain.in_flight() > 0 {
+            tokio::time::sleep(DRAIN_POLL_INTERVAL).await;
+        }
+    }
+    Ok(())
+}
+
+/// Serve one accepted connection to completion, giving it the retirement
+/// signal its protocol can actually carry.
+///
+/// The two versions are dispatched here rather than left to
+/// `hyper_util`'s auto builder because they retire at different moments,
+/// and the difference is a deliberate one:
+///
+/// * **HTTP/2 is retired when the drain STARTS**, with GOAWAY. hyper
+///   sends RFC 9113 §6.8's two-phase form — an advisory
+///   `GOAWAY(2^31-1)`, a PING, then a second GOAWAY naming the last
+///   stream it actually processed. The peer finishes the streams it had
+///   already dispatched and opens no new ones, and nothing closes until
+///   they are done, so there is no race with a request in flight. It is
+///   the only in-band retirement signal h2 has: RFC 9113 §8.2.2 forbids
+///   `Connection: close`, and before this the gateway had no way to send
+///   one during a drain (AIBP-Cloud#1395).
+/// * **HTTP/1.1 is retired in band**, by `Connection: close` on the
+///   responses served during the drain
+///   (`aibp_proxy::retire_connection`), and hears nothing here until
+///   the drain ENDS. hyper retires an h1 connection by disabling
+///   keep-alive, which closes an IDLE one at once — a server-initiated
+///   close of a pooled connection, where a client dispatching onto it in
+///   that same instant loses the request. AIBP-Cloud#1394 ruled that
+///   out: a long connection is the client's to close, and the server's
+///   job is only to say so.
+async fn serve_connection<I, S>(
+    io: I,
+    version: Downstream,
+    service: S,
+    http1: &hyper::server::conn::http1::Builder,
+    http2: &hyper::server::conn::http2::Builder<hyper_util::rt::TokioExecutor>,
+    mut shutdown: ShutdownWatch,
+    label: &'static str,
+) where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    S: tower::Service<
+            axum::http::Request<hyper::body::Incoming>,
+            Response = axum::http::Response<axum::body::Body>,
+            Error = std::convert::Infallible,
+        > + Clone
+        + Send
+        + 'static,
+    S::Future: Send,
+{
+    let io = hyper_util::rt::TokioIo::new(io);
+    let service = hyper_util::service::TowerToHyperService::new(service);
+
+    let served = match version {
+        Downstream::Http1 => {
+            // `with_upgrades` keeps the WebSocket surfaces (`/v1/realtime`)
+            // working: hyper cannot upgrade a connection it does not own.
+            // hyper retires an h1 connection that has not read a request
+            // yet by closing it on the spot, and on a TLS connection — or
+            // a plaintext one whose request is still arriving — nothing
+            // has been read at the moment the drain ends. That client is
+            // owed an answer like any other (AIBP-Cloud#1394), so a
+            // connection is retired only between requests, once it has
+            // answered one: the request that arrives is served with
+            // `Connection: close`, and a connection that never sends one
+            // is bounded by `downstream.idle_timeout_secs` exactly as the
+            // version sniff bounds a plaintext one. A pooled connection
+            // idle when the drain ends is retired then, as before.
+            //
+            // Waiting for the answer is also what keeps an upgrade intact:
+            // retiring a connection while its upgrade handler runs makes
+            // hyper stamp `Connection: close` over the 101's `Connection:
+            // upgrade`, which a WebSocket client rejects (RFC 6455 §4.1).
+            // A 101 does not make the connection retirable — it is no
+            // longer HTTP once upgraded.
+            let (retirable_tx, mut retirable) = watch::channel(false);
+            let retirable_tx = std::sync::Arc::new(retirable_tx);
+            let service = hyper::service::service_fn(move |req| {
+                retirable_tx.send_if_modified(|r| std::mem::replace(r, false));
+                let call = hyper::service::Service::call(&service, req);
+                let retirable_tx = retirable_tx.clone();
+                async move {
+                    let response = call.await;
+                    if let Ok(response) = &response {
+                        if response.status() != axum::http::StatusCode::SWITCHING_PROTOCOLS {
+                            retirable_tx.send_if_modified(|r| !std::mem::replace(r, true));
+                        }
+                    }
+                    response
+                }
+            });
+            let conn = http1.serve_connection(io, service).with_upgrades();
+            tokio::pin!(conn);
+            let mut retired = false;
+            loop {
+                tokio::select! {
+                    // A pooled connection whose next request is already
+                    // buffered reads it before it can be retired.
+                    biased;
+                    served = conn.as_mut() => break served.map_err(|e| e.to_string()),
+                    _ = async {
+                        shutdown.cancelled().await;
+                        let _ = retirable.wait_for(|r| *r).await;
+                    }, if !retired => {
+                        conn.as_mut().graceful_shutdown();
+                        retired = true;
+                    }
+                }
+            }
+        }
+        Downstream::Http2 => {
+            // Needs h2 >= 0.4.14. A peer that answers our GOAWAY with one
+            // of its own — Node's HTTP/2 client does, on any graceful
+            // GOAWAY — sends `last_stream_id: 0`, because a client's
+            // last-stream-id speaks only for server-PUSHED streams.
+            // Before hyperium/h2#886 the server applied it to every
+            // stream in the store, so the reciprocal frame reset each
+            // request still running on the connection: the drain would
+            // kill exactly the in-flight work it exists to protect.
+            // Pinned by the `graceful-drain-h2` e2e spec, which fails
+            // against 0.4.13.
+            let conn = http2.serve_connection(io, service);
+            tokio::pin!(conn);
+            let mut retired = false;
+            loop {
+                tokio::select! {
+                    served = conn.as_mut() => break served.map_err(|e| e.to_string()),
+                    _ = shutdown.retire_or_cancel(), if !retired => {
+                        conn.as_mut().graceful_shutdown();
+                        retired = true;
+                    }
+                }
+            }
+        }
+    };
+
+    if let Err(e) = served {
+        // A downstream that hangs up mid-request lands here, which is
+        // ordinary traffic rather than a fault.
+        tracing::debug!(label, error = %e, "downstream connection ended");
+    }
+}
+
+/// Serve from `workers` independent threads, each with its own runtime
+/// and its own `SO_REUSEPORT` listener on the same address.
+///
+/// A connection is accepted, read, dispatched, and answered on one
+/// thread, and the upstream call it makes runs on that thread's own
+/// connection pool (see `upstream_tls::mark_worker_thread`). That is the
+/// point of the mode: the shared runtime hands a request between threads
+/// roughly once per request — first when a worker steals the task, again
+/// when the upstream response lands on whichever thread happens to own
+/// that connection — and each handoff costs a wakeup and a context
+/// switch. Here there are none.
+///
+/// The kernel decides which listener gets each connection, hashing the
+/// 4-tuple. That spreads evenly across many client connections and
+/// unevenly across few, which is why the mode is documented as a
+/// throughput setting rather than a latency one.
+#[allow(clippy::too_many_arguments)]
+async fn serve_http_tpc(
+    binds: Vec<(std::net::SocketAddr, Option<tokio_rustls::TlsAcceptor>)>,
+    router: axum::Router,
+    idle_timeout: Option<Duration>,
+    shutdown: ShutdownWatch,
+    label: &'static str,
+    workers: usize,
+    drain: Option<std::sync::Arc<aibp_proxy::LivezState>>,
+    proxy_protocol: Option<ProxyProtocolTrust>,
+) -> anyhow::Result<()> {
+    // An address someone else already holds has to stay a loud boot
+    // failure. Every socket on a `SO_REUSEPORT` address has to set the
+    // option, so a socket that does not set it fails to bind exactly
+    // when something else is there — which is the check the worker
+    // sockets below deliberately give up, since they must co-bind with
+    // each other. Without this a second gateway would start silently
+    // and split traffic with the first.
+    for (addr, _) in &binds {
+        drop(
+            std::net::TcpListener::bind(addr)
+                .map_err(|e| anyhow::anyhow!("{label} listener bind {addr} failed: {e}"))?,
+        );
+    }
+
+    // Every listener is bound before any worker spawns, so a bind
+    // failure — fd exhaustion on the last socket included — aborts
+    // startup before a single connection is accepted, exactly as the
+    // single listener does. A worker gets one socket per configured
+    // address, so the worker count is the thread count whatever the
+    // listener set is, and the kernel still spreads each address's
+    // connections across the workers.
+    let mut per_worker: Vec<Vec<WorkerListener>> = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let mut mine = Vec::with_capacity(binds.len());
+        for (addr, tls) in &binds {
+            let listener = bind_reuseport_listener(*addr)
+                .map_err(|e| anyhow::anyhow!("{label} listener bind {addr} failed: {e}"))?;
+            mine.push(WorkerListener {
+                addr: *addr,
+                listener,
+                tls: tls.clone(),
+            });
+        }
+        per_worker.push(mine);
+    }
+
+    // One slot per worker so no worker blocks reporting its exit.
+    let (exit_tx, exit_rx) = std::sync::mpsc::sync_channel::<anyhow::Result<()>>(workers);
+    let all_served = std::sync::Arc::new(tokio::sync::Barrier::new(workers));
+    for (worker, listeners) in per_worker.into_iter().enumerate() {
+        let router = router.clone();
+        let shutdown = shutdown.clone();
+        let exit_tx = exit_tx.clone();
+        let all_served = all_served.clone();
+        // Every worker raises and lowers the same process-wide count, so
+        // the drain heartbeat reports the listener as a whole rather than
+        // whichever worker happened to accept.
+        let drain = drain.clone();
+        let proxy_protocol = proxy_protocol.clone();
+        std::thread::Builder::new()
+            // Names the mode in `ps -T` / `top -H`: `tpc-N` here,
+            // tokio's own `tokio-rt-worker` on the shared runtime.
+            .name(format!("tpc-{worker}"))
+            .spawn(move || {
+                let mut exit = WorkerExit {
+                    tx: exit_tx,
+                    worker,
+                    outcome: None,
+                };
+                exit.outcome = Some(run_tpc_worker(
+                    listeners,
+                    router,
+                    idle_timeout,
+                    shutdown,
+                    label,
+                    worker,
+                    drain,
+                    proxy_protocol,
+                    all_served,
+                ));
+            })?;
+    }
+    // Only the workers hold senders from here, so a `RecvError` means
+    // every worker is gone.
+    drop(exit_tx);
+
+    // A graceful shutdown ends the workers together, but each drains its
+    // own connections on its own clock — an idle worker is done at once
+    // while a sibling may hold an in-flight stream for minutes. A done
+    // worker waits for the slowest before it drops its runtime (see
+    // `run_tpc_worker`), and this waits for every worker, so the fastest
+    // drain cannot end the process under the slowest. Everything else
+    // stays immediately fatal: an accept loop failing, a panic unwinding,
+    // or a worker stopping without a shutdown signal has to bring the
+    // process down rather than leave it serving on fewer listeners than
+    // it reported binding.
+    let shutdown_seen = shutdown.cancel;
+    tokio::task::spawn_blocking(move || {
+        for _ in 0..workers {
+            match exit_rx.recv() {
+                Ok(Ok(())) if *shutdown_seen.borrow() => {}
+                Ok(Ok(())) => {
+                    return Err(anyhow::anyhow!(
+                        "a proxy worker stopped serving without a shutdown signal"
+                    ));
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(_) => {
+                    return Err(anyhow::anyhow!("a proxy worker exited without reporting"));
+                }
+            }
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// Reports a worker's exit exactly once, including when a panic unwinds
+/// out of it and there is no return value to send.
+struct WorkerExit {
+    tx: std::sync::mpsc::SyncSender<anyhow::Result<()>>,
+    worker: usize,
+    outcome: Option<anyhow::Result<()>>,
+}
+
+impl Drop for WorkerExit {
+    fn drop(&mut self) {
+        let outcome = self.outcome.take().unwrap_or_else(|| {
+            Err(anyhow::anyhow!(
+                "proxy worker {} panicked; see the panic above",
+                self.worker
+            ))
+        });
+        let _ = self.tx.send(outcome);
+    }
+}
+
+/// One thread-per-core worker: its own current-thread runtime, its own
+/// listener, its own upstream connection pool for Provider Keys without
+/// a connection override. Every other client pool is process-wide, so an
+/// upstream connection this runtime drives may be serving a sibling's
+/// request — which is why the runtime outlives its own drain.
+#[allow(clippy::too_many_arguments)]
+fn run_tpc_worker(
+    listeners: Vec<WorkerListener>,
+    router: axum::Router,
+    idle_timeout: Option<Duration>,
+    shutdown: ShutdownWatch,
+    label: &'static str,
+    worker: usize,
+    drain: Option<std::sync::Arc<aibp_proxy::LivezState>>,
+    proxy_protocol: Option<ProxyProtocolTrust>,
+    all_served: std::sync::Arc<tokio::sync::Barrier>,
+) -> anyhow::Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    aibp_obs::memory::register_runtime(format!("tpc-{worker}"), rt.handle().clone());
+    // Every dispatch from this thread now uses this thread's pool, so an
+    // upstream response is read by the same runtime that is waiting for
+    // it. Marked inside the worker because the marker is per thread.
+    aibp_gateway::upstream_tls::mark_worker_thread();
+    rt.block_on(async move {
+        // This worker's share of every configured listener, accepted
+        // concurrently on its own runtime.
+        let mut serving = tokio::task::JoinSet::new();
+        for WorkerListener {
+            addr,
+            listener,
+            tls,
+        } in listeners
+        {
+            match tls {
+                None => {
+                    tracing::info!(%addr, label, worker, "aibp listening (http, thread-per-core)")
+                }
+                Some(_) => {
+                    tracing::info!(%addr, label, worker, "aibp listening (https, thread-per-core)")
+                }
+            }
+            serving.spawn(accept_loop(
+                listener,
+                router.clone(),
+                tls,
+                idle_timeout,
+                shutdown.clone(),
+                label,
+                drain.clone(),
+                proxy_protocol.clone(),
+            ));
+        }
+        let served = join_listeners(serving, label).await;
+        // An upstream connection is driven by a task on the runtime of
+        // the worker that opened it, and every process-wide client pool
+        // (Provider Key overrides, the shared fallback, guardrail, MCP,
+        // ...) hands that connection to whichever worker checks it out
+        // next. Dropping this runtime would kill those tasks under a
+        // sibling's request still in flight on them, which then fails
+        // as "dispatch task is gone" and is retried — a duplicate
+        // upstream call. So a drained worker keeps polling its runtime
+        // until every worker has finished serving, and only then lets it
+        // drop. A failure skips the wait: it ends the process anyway, and
+        // a worker that stopped without a shutdown signal must be
+        // reported rather than parked.
+        if served.is_ok() && *shutdown.cancel.borrow() {
+            all_served.wait().await;
+        }
+        served
+    })
+}
+
+/// One thread-per-core worker's share of one configured listener.
+struct WorkerListener {
+    addr: std::net::SocketAddr,
+    listener: std::net::TcpListener,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+}
+
+/// A listener that shares `addr` with the other workers' listeners.
+///
+/// `SO_REUSEPORT` has to be set before the bind, and every socket on the
+/// address has to set it, which is why this cannot go through
+/// `TcpListener::bind`.
+fn bind_reuseport_listener(addr: std::net::SocketAddr) -> std::io::Result<std::net::TcpListener> {
+    #[cfg(not(unix))]
+    return Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "thread-per-core serving needs SO_REUSEPORT, which this platform \
+         does not have; set proxy.thread_per_core: false",
+    ));
+
+    #[cfg(unix)]
+    {
+        let domain = if addr.is_ipv4() {
+            socket2::Domain::IPV4
+        } else {
+            socket2::Domain::IPV6
+        };
+        let socket =
+            socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
+        socket.set_reuse_address(true)?;
+        socket.set_reuse_port(true)?;
+        socket.bind(&addr.into())?;
+        // Matches the backlog `std::net::TcpListener::bind` requests, so
+        // the two modes queue the same number of pending connections per
+        // socket.
+        socket.listen(128)?;
+        Ok(socket.into())
+    }
+}
+
+/// How often the drain loop re-reads the in-flight count once the
+/// minimum window has elapsed.
+const DRAIN_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How often the drain loop reports that it is still waiting, so a drain
+/// that never finishes is visible in the logs rather than looking like a
+/// hung process.
+const DRAIN_LOG_INTERVAL: Duration = Duration::from_secs(5);
+
+async fn wait_for_signal(
+    cancel_tx: watch::Sender<bool>,
+    retire_tx: watch::Sender<bool>,
+    livez_state: std::sync::Arc<aibp_proxy::LivezState>,
+    min_drain: Duration,
+) {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let term = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut s) = signal(SignalKind::terminate()) {
+            s.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => tracing::info!("received SIGINT"),
+        _ = term => tracing::info!("received SIGTERM"),
+    }
+
+    // `/readyz` answers 503 from here on. Everything below decides when
+    // it is safe to stop accepting, which is deliberately NOT the same
+    // moment: a balancer only learns about the 503 on its next health
+    // check, and closing the listener before then refuses every
+    // connection it routes in between.
+    livez_state.mark_shutting_down();
+    // Retirement rides the same moment. An HTTP/1.1 connection is
+    // retired in band, on the next response it carries; an HTTP/2 one
+    // has no such header (RFC 9113 §8.2.2) and gets its GOAWAY here,
+    // which asks the peer to finish the streams it has and open no new
+    // ones without closing anything (AIBP-Cloud#1395).
+    let _ = retire_tx.send(true);
+    tracing::info!(
+        min_drain_secs = min_drain.as_secs(),
+        in_flight = livez_state.in_flight(),
+        open_connections = livez_state.open_connections(),
+        "draining — /readyz now reports 503, still accepting new connections"
+    );
+
+    if !min_drain.is_zero() {
+        tokio::time::sleep(min_drain).await;
+    }
+
+    // The window is a minimum, not a deadline. A balancer slower than
+    // configured is still routing traffic here, and that traffic is
+    // exactly what the in-flight count shows — so keep serving until it
+    // reaches zero, at which point closing the listener cannot interrupt
+    // anything. Unbounded on purpose: an inference call or an SSE stream
+    // may run for minutes, and the platform (Kubernetes
+    // `terminationGracePeriodSeconds`, systemd `TimeoutStopSec`) is the
+    // one hard bound.
+    let mut last_log = std::time::Instant::now();
+    loop {
+        let in_flight = livez_state.in_flight();
+        if in_flight == 0 {
+            break;
+        }
+        if last_log.elapsed() >= DRAIN_LOG_INTERVAL {
+            // The open-connection count next to it separates the two
+            // reasons a drain does not end: requests this gateway already
+            // took on, versus a load balancer still routing here — only
+            // the second of which is a balancer problem
+            // (AIBP-Cloud#1394).
+            tracing::info!(
+                in_flight,
+                open_connections = livez_state.open_connections(),
+                "still draining in-flight requests"
+            );
+            last_log = std::time::Instant::now();
+        }
+        tokio::time::sleep(DRAIN_POLL_INTERVAL).await;
+    }
+
+    tracing::info!("drain complete — closing listeners");
+    let _ = cancel_tx.send(true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    // The shipped-target contract: the runtime mallctl enable must actually
+    // take effect here — an Ok(false) read-back would mean the #968 fix
+    // silently does nothing. Drives the delivered function, not an inline
+    // re-implementation of the mallctl pair; the test binary links the same
+    // #[global_allocator] as the shipped one.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn jemalloc_background_thread_enables_at_runtime() {
+        assert!(
+            matches!(enable_jemalloc_background_thread(), Ok(true)),
+            "background_thread did not enable on a linux-gnu target"
+        );
+    }
+
+    fn live(snap: &AibpSnapshot, series: aibp_obs::LiveGaugeSeries<'_>) -> bool {
+        gauge_series_is_live(snap, series) == aibp_obs::GaugeLiveness::Live
+    }
+
+    fn snapshot_with_key(
+        id: &str,
+        team: Option<&str>,
+        user: Option<&str>,
+        name: Option<&str>,
+    ) -> AibpSnapshot {
+        let key: aibp_core::ApiKey = serde_json::from_value(serde_json::json!({
+            "key_hash": "h",
+            "allowed_models": [],
+            "team_id": team,
+            "user_id": user,
+            "user_name": name,
+        }))
+        .unwrap();
+        let snap = AibpSnapshot::new();
+        snap.apikeys
+            .insert(aibp_core::resource::ResourceEntry::new(id, key, 1));
+        snap
+    }
+
+    /// The case the sweep exists for: the api key is gone, so its budget
+    /// label set describes nothing and must be reported dead.
+    #[test]
+    fn a_deleted_key_is_not_live() {
+        let snap = AibpSnapshot::new();
+        assert!(!live(
+            &snap,
+            aibp_obs::LiveGaugeSeries::Budget {
+                api_key_id: "ak-gone",
+                team_id: "t",
+                user_id: "u",
+                user_name: "alice",
+                api_key_name: None,
+                team_name: None,
+            }
+        ));
+    }
+
+    /// A bare "does the key exist" check would call BOTH label sets live
+    /// after a rebind and leave the pre-rebind sample frozen forever. The
+    /// whole member triple has to match.
+    #[test]
+    fn a_rebound_key_leaves_only_its_current_label_set_live() {
+        let snap = snapshot_with_key("ak-1", Some("team-new"), Some("u"), Some("alice"));
+        let at = |team, user, name| aibp_obs::LiveGaugeSeries::Budget {
+            api_key_id: "ak-1",
+            team_id: team,
+            user_id: user,
+            user_name: name,
+            api_key_name: None,
+            team_name: None,
+        };
+        assert!(live(&snap, at("team-new", "u", "alice")));
+        assert!(!live(&snap, at("team-old", "u", "alice")));
+        assert!(!live(&snap, at("team-new", "u-old", "alice")));
+        // A rename strands the old name under the same id, same as a rebind.
+        assert!(!live(&snap, at("team-new", "u", "Alice Before")));
+    }
+
+    /// An unbound key projects `unknown` for the member triple; that IS its
+    /// current label set, so it must stay live.
+    #[test]
+    fn an_unbound_key_is_live_under_its_placeholders() {
+        let snap = snapshot_with_key("ak-1", None, None, None);
+        assert!(live(
+            &snap,
+            aibp_obs::LiveGaugeSeries::Budget {
+                api_key_id: "ak-1",
+                team_id: "unknown",
+                user_id: "unknown",
+                user_name: "unknown",
+                api_key_name: Some("unknown"),
+                team_name: Some("unknown"),
+            }
+        ));
+    }
+
+    /// The name labels are judged against the same resolution the emitter
+    /// uses: the key's display name, the team's `teams` document, and the
+    /// member's `users` document ahead of the key's own `user_name`. A name
+    /// the series' selection does not keep (`None`) is not judged at all.
+    #[test]
+    fn name_labels_are_judged_against_the_resolved_names() {
+        let snap = AibpSnapshot::new();
+        let key: aibp_core::ApiKey = serde_json::from_value(serde_json::json!({
+            "key_hash": "h",
+            "allowed_models": [],
+            "display_name": "Billing key",
+            "team_id": "t-1",
+            "user_id": "u-1",
+            "user_name": "inline name",
+        }))
+        .unwrap();
+        snap.apikeys
+            .insert(aibp_core::resource::ResourceEntry::new("ak-1", key, 1));
+        let team: aibp_core::Team =
+            serde_json::from_value(serde_json::json!({"name": "Platform"})).unwrap();
+        snap.teams
+            .insert(aibp_core::resource::ResourceEntry::new("t-1", team, 1));
+        let user: aibp_core::User =
+            serde_json::from_value(serde_json::json!({"name": "Alice"})).unwrap();
+        snap.users
+            .insert(aibp_core::resource::ResourceEntry::new("u-1", user, 1));
+        let at = |user_name, api_key_name, team_name| aibp_obs::LiveGaugeSeries::Budget {
+            api_key_id: "ak-1",
+            team_id: "t-1",
+            user_id: "u-1",
+            user_name,
+            api_key_name,
+            team_name,
+        };
+        assert!(live(
+            &snap,
+            at("Alice", Some("Billing key"), Some("Platform"))
+        ));
+        // The users document wins over the key's inline name.
+        assert!(!live(&snap, at("inline name", None, None)));
+        assert!(!live(&snap, at("Alice", Some("Old key name"), None)));
+        assert!(!live(&snap, at("Alice", None, Some("Old team"))));
+        assert!(live(&snap, at("Alice", None, None)));
+        let remaining = |api_key_name| aibp_obs::LiveGaugeSeries::RatelimitRemaining {
+            api_key_id: "ak-1",
+            model: "unknown",
+            api_key_name,
+        };
+        assert!(live(&snap, remaining(Some("Billing key"))));
+        assert!(!live(&snap, remaining(Some("Old key name"))));
+        assert!(live(&snap, remaining(None)));
+        // A renamed key is stale — watched on, since a name can come back —
+        // and a deleted one is gone.
+        assert_eq!(
+            gauge_series_is_live(&snap, at("Alice", Some("Old key name"), None)),
+            aibp_obs::GaugeLiveness::Stale
+        );
+        snap.apikeys.remove("ak-1");
+        assert_eq!(
+            gauge_series_is_live(&snap, at("Alice", None, None)),
+            aibp_obs::GaugeLiveness::Gone
+        );
+    }
+
+    /// The rate-limit family is judged on BOTH halves of its key, which is
+    /// only safe because the emit site collapses the caller's model string
+    /// to the configured set first. A wildcard alias serves concrete names
+    /// that are in no `models` row, so if the raw string still reached the
+    /// label this check would retire live series on every sweep.
+    #[test]
+    fn rate_limit_remaining_is_judged_on_both_halves_of_its_key() {
+        let snap = snapshot_with_key("ak-1", None, None, None);
+        let model: aibp_core::Model = serde_json::from_value(serde_json::json!({
+            "display_name": "openai/*",
+            "provider": "openai",
+            "model_name": "gpt-4o-mini",
+        }))
+        .unwrap();
+        snap.models
+            .insert(aibp_core::resource::ResourceEntry::new("m-1", model, 1));
+        let at = |key, model| aibp_obs::LiveGaugeSeries::RatelimitRemaining {
+            api_key_id: key,
+            model,
+            api_key_name: None,
+        };
+        // The wildcard ROW name is what the emit site stamps for every
+        // concrete name that row serves, and it resolves.
+        assert!(live(&snap, at("ak-1", "openai/*")));
+        // Placeholders name no row, so they are never retired.
+        assert!(live(&snap, at("ak-1", "unresolved")));
+        assert!(live(&snap, at("ak-1", "unknown")));
+        // Either half going away retires the series.
+        assert!(!live(&snap, at("ak-gone", "openai/*")));
+        assert!(!live(&snap, at("ak-1", "deleted-model")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_periodic_job_runs_on_its_period_and_stops_on_cancel() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let task = tokio::spawn(run_periodic(cancel_rx, Duration::from_secs(5), move || {
+            observed.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(())
+        }));
+
+        tokio::task::yield_now().await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_secs(5)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        cancel_tx.send(true).unwrap();
+        task.await.unwrap();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn supplied_certs_take_precedence_over_persisted_bundle() {
+        // The #265 fix: when env/file vars supply a fresh bundle it must
+        // win even if a (possibly stale) bundle is already on disk —
+        // otherwise a rotated CP CA leaves the DP pinned to the old one.
+        assert_eq!(
+            select_managed_boot_path(true, true),
+            ManagedBootPath::ProvisionFromEnv,
+        );
+        // Supplied-only (first boot): provision.
+        assert_eq!(
+            select_managed_boot_path(false, true),
+            ManagedBootPath::ProvisionFromEnv,
+        );
+        // Persisted-only (no env): reuse the disk bundle.
+        assert_eq!(
+            select_managed_boot_path(true, false),
+            ManagedBootPath::ReusePersisted,
+        );
+        // Neither: cannot boot.
+        assert_eq!(
+            select_managed_boot_path(false, false),
+            ManagedBootPath::MissingBundle,
+        );
+    }
+
+    #[test]
+    fn cli_requires_config_path() {
+        // Missing --config must error (either from env var or arg).
+        let result = Cli::try_parse_from(["aibp"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn cli_accepts_short_and_long_flags() {
+        let a = Cli::try_parse_from(["aibp", "-c", "/tmp/x.yaml"]).unwrap();
+        let b = Cli::try_parse_from(["aibp", "--config", "/tmp/x.yaml"]).unwrap();
+        assert_eq!(a.config, b.config);
+        assert_eq!(a.config, Some(PathBuf::from("/tmp/x.yaml")));
+        assert!(a.command.is_none());
+    }
+
+    #[test]
+    fn cli_validate_subcommand_does_not_require_config() {
+        // `aibp validate --resources f` runs without --config …
+        let cli = Cli::try_parse_from(["aibp", "validate", "--resources", "/tmp/r.yaml"]).unwrap();
+        assert!(cli.config.is_none());
+        match cli.command {
+            Some(CliCommand::Validate { resources }) => {
+                assert_eq!(resources, PathBuf::from("/tmp/r.yaml"));
+            }
+            other => panic!("expected Validate subcommand, got {other:?}"),
+        }
+        // … and --resources itself is mandatory for the subcommand.
+        assert!(Cli::try_parse_from(["aibp", "validate"]).is_err());
+    }
+
+    #[test]
+    fn run_validate_accepts_a_valid_resources_file() {
+        use std::io::Write as _;
+        let mut f = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
+        f.write_all(
+            br#"
+_format_version: "1"
+provider_keys:
+  - display_name: pk
+    api_key: sk-test
+models:
+  - display_name: m1
+    provider: openai
+    model_name: gpt-4o
+    provider_key: pk
+"#,
+        )
+        .unwrap();
+        // Success path returns Ok; the failure path exits the process,
+        // which is covered end-to-end by the e2e fail-fast case.
+        run_validate(f.path()).unwrap();
+    }
+
+    #[test]
+    fn validate_reports_colliding_openapi_tool_names_without_failing() {
+        use std::io::Write as _;
+        let mut f = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
+        f.write_all(
+            br#"
+_format_version: "1"
+mcp_servers:
+  - name: erp
+    type: openapi
+    url: https://erp.test
+    spec: {"paths": {"/a": {"get": {"operationId": "foo/list"}}, "/b": {"get": {"operationId": "foo.list"}}}}
+  - name: clean
+    type: openapi
+    url: https://clean.test
+    spec: {"paths": {"/a": {"get": {"operationId": "one"}}, "/b": {"get": {"operationId": "two"}}}}
+"#,
+        )
+        .unwrap();
+        run_validate(f.path()).unwrap();
+        let snapshot = aibp_core::filesource::load_resources_file(f.path(), 1).unwrap();
+        assert_eq!(
+            openapi_tool_name_collisions(&snapshot.mcp_servers),
+            vec![("erp".to_string(), vec!["foo_list".to_string()])]
+        );
+    }
+
+    #[test]
+    fn default_domain_strips_scheme_port_and_brackets() {
+        // Plain hostnames.
+        assert_eq!(
+            default_domain_from_endpoint("http://etcd.aibp.cloud:2379").unwrap(),
+            "etcd.aibp.cloud"
+        );
+        assert_eq!(
+            default_domain_from_endpoint("https://etcd.aibp.cloud:2379").unwrap(),
+            "etcd.aibp.cloud"
+        );
+        assert_eq!(
+            default_domain_from_endpoint("etcd.aibp.cloud:2379").unwrap(),
+            "etcd.aibp.cloud"
+        );
+        assert_eq!(
+            default_domain_from_endpoint("etcd.aibp.cloud").unwrap(),
+            "etcd.aibp.cloud"
+        );
+        // IPv6 addresses show up with brackets; the SNI value should be
+        // the bare numeric literal (TLS libraries reject brackets).
+        assert_eq!(
+            default_domain_from_endpoint("https://[::1]:2379").unwrap(),
+            "::1"
+        );
+    }
+
+    #[test]
+    fn build_connect_options_none_when_plain_http() {
+        let etcd = aibp_core::EtcdConfig {
+            endpoints: vec!["http://127.0.0.1:2379".into()],
+            prefix: "/aibp".into(),
+            env_id: String::new(),
+            user: None,
+            password_env: None,
+            dial_timeout_ms: None,
+            request_timeout_ms: None,
+            tls: None,
+        };
+        let opts = build_etcd_connect_options(&etcd).unwrap();
+        assert!(
+            opts.is_none(),
+            "plain HTTP etcd must not synthesise options"
+        );
+    }
+
+    #[test]
+    fn build_connect_options_surfaces_missing_cert_files() {
+        let etcd = aibp_core::EtcdConfig {
+            endpoints: vec!["https://etcd.aibp.cloud:2379".into()],
+            prefix: "/aibp".into(),
+            env_id: String::new(),
+            user: None,
+            password_env: None,
+            dial_timeout_ms: None,
+            request_timeout_ms: None,
+            tls: Some(aibp_core::EtcdTlsConfig {
+                ca_cert_file: "/definitely/does/not/exist/ca.crt".into(),
+                client_cert_file: "/tmp/c.crt".into(),
+                client_key_file: "/tmp/c.key".into(),
+                domain_name: None,
+            }),
+        };
+        let err = build_etcd_connect_options(&etcd).unwrap_err();
+        // The error must mention which file was missing — operators
+        // should not have to diff config against filesystem state.
+        assert!(
+            err.to_string().contains("ca_cert_file"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn parse_host_port_strips_scheme_and_keeps_port() {
+        let (h, p) = parse_host_port("https://dp-manager:7943").unwrap();
+        assert_eq!(h, "dp-manager");
+        assert_eq!(p, 7943);
+    }
+
+    #[test]
+    fn parse_host_port_defaults_to_2379_when_port_is_omitted() {
+        let (h, p) = parse_host_port("http://etcd.aibp.cloud").unwrap();
+        assert_eq!(h, "etcd.aibp.cloud");
+        assert_eq!(p, 2379);
+    }
+
+    #[test]
+    fn parse_host_port_accepts_bare_host_port() {
+        let (h, p) = parse_host_port("etcd.aibp.cloud:2379").unwrap();
+        assert_eq!(h, "etcd.aibp.cloud");
+        assert_eq!(p, 2379);
+    }
+
+    #[test]
+    fn parse_host_port_rejects_empty_host() {
+        // Host portion before the port colon is empty — real-world
+        // shape: a stripped prefix that left just ":<port>".
+        let err = parse_host_port(":7943").unwrap_err();
+        assert!(err.to_string().contains("no host"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn parse_host_port_rejects_non_numeric_port() {
+        let err = parse_host_port("host:abc").unwrap_err();
+        assert!(
+            err.to_string().contains("invalid port"),
+            "unexpected: {err}"
+        );
+    }
+
+    fn managed_with_urls(
+        base_url: Option<&str>,
+        etcd_endpoint: Option<&str>,
+    ) -> aibp_core::ManagedConfig {
+        aibp_core::ManagedConfig {
+            enabled: true,
+            cp_base_url: base_url.map(String::from),
+            cp_etcd_endpoint: etcd_endpoint.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn derive_etcd_url_from_base_url_strips_scheme() {
+        let m = managed_with_urls(Some("https://dpm.example.com:7944"), None);
+        assert_eq!(
+            derive_cp_etcd_url(&m).unwrap(),
+            "https://dpm.example.com:7944"
+        );
+    }
+
+    #[test]
+    fn derive_etcd_url_prefers_explicit_endpoint() {
+        let m = managed_with_urls(
+            Some("https://dpm.example.com:7944"),
+            Some("etcd.internal:2379"),
+        );
+        assert_eq!(
+            derive_cp_etcd_url(&m).unwrap(),
+            "https://etcd.internal:2379"
+        );
+    }
+
+    #[test]
+    fn derive_etcd_url_explicit_endpoint_without_base_url() {
+        let m = managed_with_urls(None, Some("etcd.internal:2379"));
+        assert_eq!(
+            derive_cp_etcd_url(&m).unwrap(),
+            "https://etcd.internal:2379"
+        );
+    }
+
+    #[test]
+    fn derive_etcd_url_strips_http_scheme() {
+        let m = managed_with_urls(Some("http://localhost:7944"), None);
+        assert_eq!(derive_cp_etcd_url(&m).unwrap(), "https://localhost:7944");
+    }
+
+    #[test]
+    fn derive_etcd_url_strips_trailing_slash() {
+        let m = managed_with_urls(Some("https://dpm.example.com:7944/"), None);
+        assert_eq!(
+            derive_cp_etcd_url(&m).unwrap(),
+            "https://dpm.example.com:7944"
+        );
+    }
+
+    /// All three consumers of `managed.cp_base_url` must read the same
+    /// origin. Before AIBP-Cloud#1643 only the etcd dial attached a
+    /// scheme of its own, so a bare `host:port` connected to etcd — the
+    /// console showed the gateway healthy — while heartbeat and telemetry
+    /// each concatenated a path onto a value reqwest cannot parse.
+    #[test]
+    fn managed_urls_agree_on_a_scheme_less_cp_base_url() {
+        let file = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
+        std::fs::write(
+            file.path(),
+            r#"
+etcd:
+  endpoints: ["http://127.0.0.1:2379"]
+  prefix: "/aibp"
+proxy:
+  addr: "0.0.0.0:3000"
+admin:
+  addr: "127.0.0.1:3001"
+  admin_keys: ["k1"]
+managed:
+  enabled: true
+  cp_base_url: "dpm.example.com:7944"
+"#,
+        )
+        .unwrap();
+        let cfg = aibp_core::Config::load_from_path(Some(file.path())).unwrap();
+        let base = cfg.managed.cp_base_url.as_deref().unwrap();
+
+        let hb = heartbeat::heartbeat_url(base);
+        assert_eq!(hb, "https://dpm.example.com:7944/dp/heartbeat");
+        assert_eq!(
+            telemetry_url(&hb),
+            "https://dpm.example.com:7944/dp/telemetry"
+        );
+        assert_eq!(dpmgr_origin(&hb), "https://dpm.example.com:7944");
+        assert_eq!(
+            derive_cp_etcd_url(&cfg.managed).unwrap(),
+            "https://dpm.example.com:7944"
+        );
+    }
+
+    /// `cp_etcd_endpoint` is the field with the opposite convention:
+    /// `derive_cp_etcd_url` prepends `https://` itself, so an operator
+    /// who writes one — the natural mistake now that the neighbouring
+    /// field takes a scheme — used to get
+    /// `https://https://etcd.example.com:7943`, a dial the supervisor
+    /// retries forever while the proxy listener never binds.
+    #[test]
+    fn managed_etcd_url_survives_a_scheme_on_the_endpoint() {
+        let file = tempfile::Builder::new().suffix(".yaml").tempfile().unwrap();
+        std::fs::write(
+            file.path(),
+            r#"
+etcd:
+  endpoints: ["http://127.0.0.1:2379"]
+  prefix: "/aibp"
+proxy:
+  addr: "0.0.0.0:3000"
+admin:
+  addr: "127.0.0.1:3001"
+  admin_keys: ["k1"]
+managed:
+  enabled: true
+  cp_base_url: "dpm.example.com:7944"
+  cp_etcd_endpoint: "https://etcd.example.com:7943"
+"#,
+        )
+        .unwrap();
+        let cfg = aibp_core::Config::load_from_path(Some(file.path())).unwrap();
+        assert_eq!(
+            derive_cp_etcd_url(&cfg.managed).unwrap(),
+            "https://etcd.example.com:7943"
+        );
+    }
+
+    /// A trailing slash on the base must not double up in the derived
+    /// paths — normalisation deliberately leaves it in place and the
+    /// call sites own the trimming.
+    #[test]
+    fn managed_urls_tolerate_a_trailing_slash_on_the_base() {
+        let hb = heartbeat::heartbeat_url("https://dpm.example.com:7944/");
+        assert_eq!(hb, "https://dpm.example.com:7944/dp/heartbeat");
+        assert_eq!(dpmgr_origin(&hb), "https://dpm.example.com:7944");
+    }
+
+    /// A base carrying a path is accepted (the shipped managed example
+    /// uses one), and the three derivations must still agree on it. The
+    /// telemetry URL is the one that can drift: derived by rewriting
+    /// every `/dp/heartbeat` it finds, a base ending in that path would
+    /// have produced `…/dp/telemetry/dp/telemetry` while `dpmgr_origin`
+    /// returned the origin untouched.
+    #[test]
+    fn managed_urls_agree_on_a_base_carrying_a_path() {
+        let hb = heartbeat::heartbeat_url("https://cp.example.com/api");
+        assert_eq!(hb, "https://cp.example.com/api/dp/heartbeat");
+        assert_eq!(
+            telemetry_url(&hb),
+            "https://cp.example.com/api/dp/telemetry"
+        );
+        assert_eq!(dpmgr_origin(&hb), "https://cp.example.com/api");
+
+        let hb = heartbeat::heartbeat_url("https://cp.example.com/dp/heartbeat");
+        assert_eq!(hb, "https://cp.example.com/dp/heartbeat/dp/heartbeat");
+        assert_eq!(
+            telemetry_url(&hb),
+            "https://cp.example.com/dp/heartbeat/dp/telemetry"
+        );
+        assert_eq!(dpmgr_origin(&hb), "https://cp.example.com/dp/heartbeat");
+    }
+
+    #[test]
+    fn derive_etcd_url_errors_without_base_url() {
+        let m = managed_with_urls(None, None);
+        let err = derive_cp_etcd_url(&m).unwrap_err();
+        assert!(err.to_string().contains("cp_base_url"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn derive_etcd_url_errors_on_empty_base_url() {
+        let m = managed_with_urls(Some(""), None);
+        let err = derive_cp_etcd_url(&m).unwrap_err();
+        assert!(err.to_string().contains("cp_base_url"), "unexpected: {err}");
+    }
+
+    /// The `upstream_protocol` metric label (AIBP-Cloud#1403) MUST
+    /// agree with the bridge `build_hub()` actually dispatches to.
+    ///
+    /// `aibp_gateway::upstream_protocol` is a pure function of the
+    /// ProviderKey row — it has to be, because the metric emit path
+    /// resolves the row once per request and has no Hub in hand. That
+    /// makes it a SECOND copy of `Hub::dispatch_two_tier`'s rule, and
+    /// this test is what keeps the copy honest: it sweeps the REGISTERED
+    /// specialized vendors (so a third one cannot be added without being
+    /// covered) crossed with every `Adapter` variant plus the absent
+    /// adapter, and asserts the label equals the dispatched bridge's own
+    /// `wire_protocol()`.
+    ///
+    /// A mismatch is not a cosmetic label bug: it puts one ProviderKey's
+    /// traffic under a protocol it never spoke, which is exactly the
+    /// misattribution the label was added to remove.
+    #[test]
+    fn upstream_protocol_label_matches_dispatched_bridge() {
+        let hub = build_hub();
+        let mut vendors = hub.specialized_vendors();
+        // A vendor with no specialized registration, to exercise the
+        // family tier the long-tail catalog resolves through.
+        vendors.push("some-long-tail-vendor".to_string());
+
+        let adapters: Vec<Option<aibp_core::Adapter>> = std::iter::once(None)
+            .chain(aibp_core::Adapter::ALL.into_iter().map(Some))
+            .collect();
+
+        for vendor in &vendors {
+            for adapter in &adapters {
+                let adapter_field = match adapter {
+                    Some(a) => format!(r#","adapter":"{}""#, a.wire_protocol()),
+                    None => String::new(),
+                };
+                let pk: aibp_core::ProviderKey = serde_json::from_str(&format!(
+                    r#"{{"display_name":"pk","secret":"k","provider":"{vendor}"{adapter_field}}}"#
+                ))
+                .unwrap();
+                let dispatched = hub
+                    .dispatch_two_tier(&pk)
+                    .map(|b| b.wire_protocol())
+                    .unwrap_or(aibp_gateway::UPSTREAM_PROTOCOL_UNKNOWN);
+                assert_eq!(
+                    aibp_gateway::upstream_protocol(&pk),
+                    dispatched,
+                    "provider={vendor:?} adapter={adapter:?}: the upstream_protocol \
+                     label disagrees with the bridge dispatch selects",
+                );
+            }
+        }
+    }
+
+    /// A vendor with no specialized bridge and no `adapter` reaches no
+    /// bridge at all, so its protocol is genuinely unknown rather than a
+    /// guess at the most common wire shape. Pinned separately because
+    /// the sweep above would still pass if BOTH sides defaulted to
+    /// `"openai"`.
+    #[test]
+    fn upstream_protocol_is_unknown_without_a_resolvable_bridge() {
+        let pk: aibp_core::ProviderKey = serde_json::from_str(
+            r#"{"display_name":"pk","secret":"k","provider":"some-long-tail-vendor"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            aibp_gateway::upstream_protocol(&pk),
+            "unknown",
+            "an unresolvable ProviderKey must not be labelled with a guessed protocol",
+        );
+        assert!(build_hub().dispatch_two_tier(&pk).is_none());
+    }
+
+    /// The canonical `provider: "openai"` / `provider: "anthropic"` keys
+    /// cp-api writes reach a SPECIALIZED bridge, so their protocol comes
+    /// from the vendor tier — reading `pk.adapter` alone would report
+    /// `unknown` for a key that omits it.
+    #[test]
+    fn upstream_protocol_reads_the_specialized_tier_before_the_adapter() {
+        for (vendor, want) in [("openai", "openai"), ("anthropic", "anthropic")] {
+            let pk: aibp_core::ProviderKey = serde_json::from_str(&format!(
+                r#"{{"display_name":"pk","secret":"k","provider":"{vendor}"}}"#
+            ))
+            .unwrap();
+            assert!(pk.adapter.is_none());
+            assert_eq!(aibp_gateway::upstream_protocol(&pk), want);
+        }
+    }
+
+    /// `build_hub()` must NOT register `cohere` as a specialized chat
+    /// bridge. Post-#302 Phase A, Cohere's chat surface is served by
+    /// the `Adapter::Openai` family bridge: cp-api stores Cohere's PK
+    /// with `adapter: "openai"` and `api_base: "https://api.cohere.com/compatibility/v1"`
+    /// (per <https://docs.cohere.com/reference/chat>). A specialized
+    /// chat bridge here would re-introduce the vendor-enumeration
+    /// pattern the clean cut deleted.
+    #[test]
+    fn build_hub_does_not_register_cohere_as_specialized_chat_bridge() {
+        let hub = build_hub();
+        assert!(
+            hub.get_specialized("cohere").is_none(),
+            "cohere chat must fall through to `Adapter::Openai` family — \
+             a specialized chat registration re-introduces the deleted vendor-enumeration pattern",
+        );
+    }
+
+    /// `build_hub()` must NOT register `jina` as a specialized chat
+    /// bridge. Jina is rerank-only (#213 Phase 2) — its
+    /// `/v1/chat/completions` traffic falls through to the family
+    /// bridge `Adapter::Openai`, which is fine because the chat
+    /// envelope is OpenAI-shaped if cp-api populates `adapter`.
+    /// Registering a specialized Jina chat bridge here would
+    /// silently change the metric label / behavior on a future
+    /// `provider: "jina"` chat request.
+    #[test]
+    fn build_hub_does_not_register_jina_for_chat() {
+        let hub = build_hub();
+        assert!(
+            hub.get_specialized("jina").is_none(),
+            "jina is rerank-only (#213 Phase 2); a specialized chat bridge here would \
+             change the metric label silently on the first jina chat request",
+        );
+    }
+
+    /// `build_hub()` MUST register `Adapter::Openai` as a family
+    /// bridge so any catalog vendor admitted by cp-api with
+    /// `adapter: "openai"` (xai, openrouter, groq, mistral, etc. —
+    /// every models.dev long-tail) resolves through the family
+    /// fallthrough. Without it, dispatch returns None and the
+    /// customer sees a 503. Closes the dispatch half of
+    /// api7/AIBP-Cloud#417.
+    #[test]
+    fn build_hub_registers_openai_family_bridge_for_long_tail_catalog_vendors() {
+        let hub = build_hub();
+        // Synthesize a PK for a vendor that's NOT in the specialized
+        // registrations above (e.g. xai). It must resolve via the
+        // family bridge.
+        let pk: aibp_core::ProviderKey = serde_json::from_str(
+            r#"{"display_name":"xai-pk","secret":"sk-test","provider":"xai","adapter":"openai","api_base":"https://api.x.ai/v1"}"#,
+        )
+        .unwrap();
+        let bridge = hub.dispatch_two_tier(&pk).unwrap_or_else(|| {
+            panic!(
+                "Adapter::Openai family bridge must be registered so any catalog \
+                 vendor admitted by cp-api with `adapter: \"openai\"` resolves \
+                 through the family fallthrough — a missing family bridge \
+                 re-introduces api7/AIBP-Cloud#417"
+            )
+        });
+        assert_eq!(
+            bridge.name(),
+            "openai",
+            "OpenAI family bridge MUST be the bare `OpenAiBridge::new()` so it \
+             dispatches through `ProviderKey.api_base` for any vendor",
+        );
+    }
+
+    /// `build_hub()` MUST register `Adapter::Anthropic` as a family
+    /// bridge for symmetry with `Adapter::Openai`. The Anthropic
+    /// family bridge serves any Anthropic-compat vendor cp-api admits.
+    #[test]
+    fn build_hub_registers_anthropic_family_bridge() {
+        let hub = build_hub();
+        // Tighten: assert the dispatch comes from the family tier,
+        // not from an accidentally-registered specialized bridge.
+        // The bare vendor string `"some-anthropic-compat"` is not in
+        // the specialized list, so `dispatch_two_tier` must fall
+        // through to the `Adapter::Anthropic` family registration.
+        assert!(
+            hub.get_specialized("some-anthropic-compat").is_none(),
+            "`some-anthropic-compat` must not be specialized; the test must exercise the family tier"
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(
+            r#"{"display_name":"anth-compat-pk","secret":"sk-test","provider":"some-anthropic-compat","adapter":"anthropic","api_base":"https://example.com"}"#,
+        )
+        .unwrap();
+        let bridge = hub
+            .dispatch_two_tier(&pk)
+            .unwrap_or_else(|| panic!("Adapter::Anthropic family bridge must be registered"));
+        assert_eq!(
+            bridge.name(),
+            "anthropic",
+            "family Anthropic bridge MUST be the bare `AnthropicBridge::new()`",
+        );
+    }
+
+    /// `build_hub()` MUST register the specialized `openai` vendor so a
+    /// ProviderKey with `provider: "openai"` dispatches to the dedicated
+    /// `OpenAiBridge`. This pins the registration end-to-end against the
+    /// real `build_hub()` registry (not a stub Hub), so it fails the
+    /// moment the registration disappears.
+    #[test]
+    fn build_hub_registers_specialized_openai_vendor() {
+        let hub = build_hub();
+        let bridge = hub
+            .get_specialized("openai")
+            .expect("openai vendor must be registered as specialized");
+        assert_eq!(
+            bridge.name(),
+            "openai",
+            "specialized 'openai' MUST be `OpenAiBridge::new()` (bridge name 'openai')",
+        );
+    }
+
+    /// Parallel of the openai specialized-registration test, for the
+    /// Anthropic side.
+    #[test]
+    fn build_hub_registers_specialized_anthropic_vendor() {
+        let hub = build_hub();
+        let bridge = hub
+            .get_specialized("anthropic")
+            .expect("anthropic vendor must be registered as specialized");
+        assert_eq!(
+            bridge.name(),
+            "anthropic",
+            "specialized 'anthropic' MUST be `AnthropicBridge::new()` (bridge name 'anthropic')",
+        );
+    }
+
+    /// One accept path, and it has to keep setting `TCP_NODELAY`.
+    ///
+    /// This stays a source probe because the option is invisible from
+    /// outside: a listener wired without it serves correctly, benchmarks
+    /// identically, and only pays the delayed-ACK tax on streamed
+    /// responses. One accept path is what makes that cheap to guard, so
+    /// the invariant is that there is still only one — a second would be
+    /// a second place to forget the option, the connection count and the
+    /// version sniff.
+    #[test]
+    fn the_gateway_has_one_accept_path_and_it_sets_tcp_nodelay() {
+        let src = include_str!("main.rs");
+        let production = src
+            .split("\n#[cfg(test)]\nmod ")
+            .next()
+            .expect("production half");
+
+        let sites: Vec<usize> = production
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains("listener.accept()"))
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(
+            sites.len(),
+            1,
+            "expected exactly one accept site, found {}. A second one is a \
+             second place TCP_NODELAY, the connection count and the version \
+             sniff can be forgotten; fold it into `accept_loop` instead",
+            sites.len(),
+        );
+
+        let armed: Vec<usize> = production
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains("set_nodelay(true)"))
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(
+            armed.len(),
+            1,
+            "expected exactly one TCP_NODELAY site, found {}",
+            armed.len(),
+        );
+        assert!(
+            sites[0] < armed[0],
+            "TCP_NODELAY must be set on the socket this accept produced",
+        );
+
+        // And on the accept path itself, not inside the connection task:
+        // a socket handed off before the option is set would serve a
+        // request or two with Nagle still on.
+        let lines: Vec<&str> = production.lines().collect();
+        let between = lines[sites[0]..armed[0]].join(" ");
+        assert!(
+            !between.contains("tokio::spawn("),
+            "TCP_NODELAY must be set before the connection is handed to a task",
+        );
+    }
+
+    /// The preface decides, and the bytes it consumed have to come back.
+    /// A sniff that swallowed them would leave hyper reading an HTTP/2
+    /// connection that starts four bytes in.
+    #[tokio::test]
+    async fn sniffing_recognises_the_http2_preface_and_replays_it() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let mut client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        client.write_all(PREFACE).await.expect("write preface");
+        let (accepted, _peer) = listener.accept().await.expect("accept");
+
+        let (version, mut stream) = sniff_downstream_version(accepted, None)
+            .await
+            .expect("sniff");
+        assert_eq!(version, Downstream::Http2);
+
+        let mut seen = vec![0u8; PREFACE.len()];
+        stream
+            .read_exact(&mut seen)
+            .await
+            .expect("replayed preface");
+        assert_eq!(
+            seen, PREFACE,
+            "hyper must still see the connection from byte zero"
+        );
+    }
+
+    /// The HTTP/1.1 side of the same contract.
+    #[tokio::test]
+    async fn sniffing_falls_back_to_http1_and_replays_what_it_read() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const HEAD: &[u8] = b"GET /livez HTTP/1.1\r\n\r\n";
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let mut client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        client.write_all(HEAD).await.expect("write head");
+        let (accepted, _peer) = listener.accept().await.expect("accept");
+
+        let (version, mut stream) = sniff_downstream_version(accepted, None)
+            .await
+            .expect("sniff");
+        assert_eq!(version, Downstream::Http1);
+
+        let mut seen = vec![0u8; HEAD.len()];
+        stream.read_exact(&mut seen).await.expect("replayed head");
+        assert_eq!(seen, HEAD);
+    }
+
+    /// A peer that opens a connection and closes it without speaking
+    /// must not be read as HTTP/2, and must not hang the task.
+    #[tokio::test]
+    async fn sniffing_treats_an_empty_connection_as_http1() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let (accepted, _peer) = listener.accept().await.expect("accept");
+        drop(client);
+
+        let (version, _stream) = sniff_downstream_version(accepted, None)
+            .await
+            .expect("sniff");
+        assert_eq!(version, Downstream::Http1);
+    }
+
+    /// A peer that connects and then says nothing holds a connection
+    /// slot. hyper's own version read has no timer, so this is the one
+    /// place the configured idle timeout can bound it
+    /// (AIBP-Cloud#1126).
+    #[tokio::test]
+    async fn sniffing_gives_up_on_a_peer_that_sends_nothing() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let _client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let (accepted, _peer) = listener.accept().await.expect("accept");
+
+        let err = match sniff_downstream_version(accepted, Some(Duration::from_millis(50))).await {
+            Ok(_) => panic!("a silent peer must not be waited on forever"),
+            Err(e) => e,
+        };
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    /// The replay has to survive a reader that takes fewer bytes than
+    /// are buffered — hyper reads into whatever buffer it has.
+    #[tokio::test]
+    async fn rewind_replays_across_short_reads() {
+        use tokio::io::AsyncReadExt;
+
+        let (mut client, server) = tokio::io::duplex(64);
+        tokio::io::AsyncWriteExt::write_all(&mut client, b"XYZ")
+            .await
+            .expect("write tail");
+        drop(client);
+
+        let mut stream = Rewind::new(b"PRI ".to_vec(), server);
+        let mut all = Vec::new();
+        let mut one = [0u8; 1];
+        while stream.read(&mut one).await.expect("read") == 1 {
+            all.push(one[0]);
+        }
+        assert_eq!(all, b"PRI XYZ");
+    }
+
+    /// A listener running the real `accept_loop`, plus the two levers a
+    /// shutdown pulls: `retire` at the start of the drain, `cancel` at
+    /// the end.
+    struct DrainHarness {
+        addr: std::net::SocketAddr,
+        retire: watch::Sender<bool>,
+        cancel: watch::Sender<bool>,
+        serving: tokio::task::JoinHandle<anyhow::Result<()>>,
+    }
+
+    async fn drain_harness() -> DrainHarness {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let (retire, retire_rx) = watch::channel(false);
+        let (cancel, cancel_rx) = watch::channel(false);
+        let router = axum::Router::new()
+            .route("/", axum::routing::get(|| async { "ok" }))
+            .route(
+                "/slow",
+                axum::routing::get(|| async {
+                    tokio::time::sleep(Duration::from_millis(1_500)).await;
+                    "ok"
+                }),
+            )
+            .route(
+                "/upgrade-slow",
+                axum::routing::get(|| async {
+                    // An upgrade handler that awaits before answering, as
+                    // `/v1/realtime` does whenever authentication has to
+                    // go out (a JWKS fetch).
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    axum::http::Response::builder()
+                        .status(axum::http::StatusCode::SWITCHING_PROTOCOLS)
+                        .header("connection", "upgrade")
+                        .header("upgrade", "websocket")
+                        .body(axum::body::Body::empty())
+                        .expect("101")
+                }),
+            );
+        let serving = tokio::spawn(accept_loop(
+            listener,
+            router,
+            None,
+            None,
+            ShutdownWatch {
+                retire: retire_rx,
+                cancel: cancel_rx,
+            },
+            "test",
+            None,
+            None,
+        ));
+        DrainHarness {
+            addr,
+            retire,
+            cancel,
+            serving,
+        }
+    }
+
+    async fn get_ok<B>(sender: &mut hyper::client::conn::http1::SendRequest<B>) -> hyper::Result<()>
+    where
+        B: hyper::body::Body + Default + Send + 'static + Unpin,
+        B::Data: Send,
+        B::Error: Into<Box<dyn StdError + Send + Sync>>,
+    {
+        use http_body_util::BodyExt;
+        let response = sender
+            .send_request(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .body(B::default())
+                    .expect("request"),
+            )
+            .await?;
+        assert_eq!(response.status(), 200);
+        // An HTTP/1.1 connection cannot carry the next request until the
+        // previous body is read off it.
+        response.into_body().collect().await?;
+        Ok(())
+    }
+
+    /// A connection accepted before the drain ended that asks to upgrade
+    /// afterwards gets its 101 with `Connection: upgrade` intact. Retiring
+    /// it while the handler is still running would make hyper stamp
+    /// `Connection: close` over it, and a WebSocket client rejects that.
+    #[tokio::test]
+    async fn an_upgrade_after_the_drain_ended_keeps_connection_upgrade() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let harness = drain_harness().await;
+        let mut tcp = tokio::net::TcpStream::connect(harness.addr)
+            .await
+            .expect("connect");
+        // Accepted before the listener closes, or the kernel resets it.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        harness.retire.send(true).expect("retire");
+        harness.cancel.send(true).expect("cancel");
+        tcp.write_all(
+            b"GET /upgrade-slow HTTP/1.1\r\nhost: 127.0.0.1\r\n\
+              connection: upgrade\r\nupgrade: websocket\r\n\r\n",
+        )
+        .await
+        .expect("write");
+
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = tokio::time::timeout(Duration::from_secs(5), tcp.read(&mut buf))
+                .await
+                .expect("response head in time")
+                .expect("read");
+            assert!(n > 0, "closed before a response head: {head:?}");
+            head.extend_from_slice(&buf[..n]);
+        }
+        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+        assert!(head.starts_with("http/1.1 101"), "{head}");
+        assert!(head.contains("\r\nconnection: upgrade\r\n"), "{head}");
+        drop(tcp);
+        harness.serving.await.expect("join").expect("serve");
+    }
+
+    /// The same, on a pooled connection that has already served a request
+    /// and asks to upgrade while the drain ends: it is not idle, so it is
+    /// not retired under the running upgrade handler.
+    #[tokio::test]
+    async fn an_upgrade_on_a_pooled_connection_keeps_connection_upgrade_when_the_drain_ends() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn read_head(tcp: &mut tokio::net::TcpStream) -> String {
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                let n = tokio::time::timeout(Duration::from_secs(5), tcp.read(&mut byte))
+                    .await
+                    .expect("response head in time")
+                    .expect("read");
+                assert!(n > 0, "closed before a response head: {head:?}");
+                head.push(byte[0]);
+            }
+            String::from_utf8_lossy(&head).to_ascii_lowercase()
+        }
+
+        let harness = drain_harness().await;
+        let mut tcp = tokio::net::TcpStream::connect(harness.addr)
+            .await
+            .expect("connect");
+        tcp.write_all(b"GET / HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n")
+            .await
+            .expect("write");
+        let first = read_head(&mut tcp).await;
+        assert!(first.starts_with("http/1.1 200"), "{first}");
+        let mut body = [0u8; 2];
+        tcp.read_exact(&mut body).await.expect("body");
+
+        tcp.write_all(
+            b"GET /upgrade-slow HTTP/1.1\r\nhost: 127.0.0.1\r\n\
+              connection: upgrade\r\nupgrade: websocket\r\n\r\n",
+        )
+        .await
+        .expect("write");
+        // The handler is now running; the drain ends under it.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        harness.retire.send(true).expect("retire");
+        harness.cancel.send(true).expect("cancel");
+
+        let head = read_head(&mut tcp).await;
+        assert!(head.starts_with("http/1.1 101"), "{head}");
+        assert!(head.contains("\r\nconnection: upgrade\r\n"), "{head}");
+        drop(tcp);
+        harness.serving.await.expect("join").expect("serve");
+    }
+
+    /// The whole of AIBP-Cloud#1395: an HTTP/2 downstream is told to
+    /// retire when the drain STARTS, not when the listener finally
+    /// closes. Asserted against a real hyper client, because GOAWAY is
+    /// only observable as a peer: the connection future resolves once
+    /// the frame lands and the streams it permits are done.
+    #[tokio::test]
+    async fn an_http2_downstream_is_retired_when_the_drain_starts() {
+        use http_body_util::BodyExt;
+
+        let harness = drain_harness().await;
+        let tcp = tokio::net::TcpStream::connect(harness.addr)
+            .await
+            .expect("connect");
+        let (mut sender, conn) = hyper::client::conn::http2::handshake::<_, _, axum::body::Body>(
+            hyper_util::rt::TokioExecutor::new(),
+            hyper_util::rt::TokioIo::new(tcp),
+        )
+        .await
+        .expect("h2 handshake");
+        let driving = tokio::spawn(conn);
+
+        let response = sender
+            .send_request(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .body(axum::body::Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("first request");
+        assert_eq!(response.status(), 200);
+        response.into_body().collect().await.expect("body");
+
+        // A stream still running when the drain starts. GOAWAY asks the
+        // peer to open no NEW streams; RFC 9113 §6.8's second frame names
+        // this one as processed, so it has to be answered, not reset.
+        let slow = sender
+            .send_request(
+                axum::http::Request::builder()
+                    .uri("/slow")
+                    .body(axum::body::Body::empty())
+                    .expect("request"),
+            )
+            .await;
+
+        // The drain starts. The listener is NOT closed; the only thing
+        // that can reach this peer is a frame.
+        harness.retire.send(true).expect("retire");
+
+        let slow = slow.expect("in-flight response head");
+        assert_eq!(slow.status(), 200);
+        assert_eq!(
+            slow.into_body()
+                .collect()
+                .await
+                .expect("in-flight body")
+                .to_bytes(),
+            "ok".as_bytes(),
+            "GOAWAY must not cut off a stream it named as processed",
+        );
+
+        let ended = tokio::time::timeout(Duration::from_secs(5), driving)
+            .await
+            .expect("the h2 connection must end after GOAWAY, not hang until the listener closes")
+            .expect("join");
+        assert!(
+            ended.is_ok(),
+            "GOAWAY should end the connection cleanly, not error it: {ended:?}",
+        );
+
+        harness.cancel.send(true).expect("cancel");
+        let _ = tokio::time::timeout(Duration::from_secs(5), harness.serving).await;
+    }
+
+    /// The other half of the same decision. An HTTP/1.1 connection is
+    /// retired in band, by `Connection: close` on the responses it
+    /// carries — never by the server closing it. Disabling keep-alive
+    /// here would close an idle pooled connection, and a client
+    /// dispatching onto it in that instant loses the request
+    /// (AIBP-Cloud#1394).
+    #[tokio::test]
+    async fn an_http1_downstream_is_not_closed_when_the_drain_starts() {
+        let harness = drain_harness().await;
+        let tcp = tokio::net::TcpStream::connect(harness.addr)
+            .await
+            .expect("connect");
+        let (mut sender, conn) = hyper::client::conn::http1::handshake::<_, axum::body::Body>(
+            hyper_util::rt::TokioIo::new(tcp),
+        )
+        .await
+        .expect("h1 handshake");
+        let driving = tokio::spawn(conn);
+
+        get_ok(&mut sender).await.expect("first request");
+
+        harness.retire.send(true).expect("retire");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        get_ok(&mut sender)
+            .await
+            .expect("the connection must still serve after the drain starts");
+        assert!(
+            !driving.is_finished(),
+            "h1 connection was closed by the server"
+        );
+
+        harness.cancel.send(true).expect("cancel");
+        let _ = tokio::time::timeout(Duration::from_secs(5), harness.serving).await;
+    }
+
+    /// Retiring connections must not take the listener with it. A
+    /// balancer only learns about the `/readyz` 503 on its next probe,
+    /// and everything it routes here in between still has to be served.
+    #[tokio::test]
+    async fn the_listener_keeps_accepting_after_the_drain_starts() {
+        let harness = drain_harness().await;
+        harness.retire.send(true).expect("retire");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let tcp = tokio::net::TcpStream::connect(harness.addr)
+            .await
+            .expect("a connection opened during the drain must be accepted");
+        let (mut sender, conn) = hyper::client::conn::http1::handshake::<_, axum::body::Body>(
+            hyper_util::rt::TokioIo::new(tcp),
+        )
+        .await
+        .expect("h1 handshake");
+        let _driving = tokio::spawn(conn);
+        get_ok(&mut sender)
+            .await
+            .expect("a request arriving during the drain must be served");
+
+        harness.cancel.send(true).expect("cancel");
+        let _ = tokio::time::timeout(Duration::from_secs(5), harness.serving).await;
+    }
+
+    /// The listener staying open is only worth something if what it
+    /// accepts is actually served. A connection opened during the drain
+    /// is retired the moment it is accepted, because `retire` is already
+    /// true — so this asks the question that matters: does its FIRST
+    /// request still get an answer, or did retiring it refuse exactly
+    /// the traffic the open listener exists to take?
+    ///
+    /// RFC 9113 §6.8's two-phase form is what makes the answer yes. The
+    /// advisory `GOAWAY(2^31-1)` goes out first and explicitly allows
+    /// in-flight stream creation; the settled GOAWAY that bounds it only
+    /// follows a PING round trip. The request lands inside that window
+    /// and is one of the streams the second frame names as processed.
+    #[tokio::test]
+    async fn an_http2_connection_opened_during_the_drain_still_serves_its_request() {
+        use http_body_util::BodyExt;
+
+        let harness = drain_harness().await;
+        harness.retire.send(true).expect("retire");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let tcp = tokio::net::TcpStream::connect(harness.addr)
+            .await
+            .expect("a connection opened during the drain must be accepted");
+        let (mut sender, conn) = hyper::client::conn::http2::handshake::<_, _, axum::body::Body>(
+            hyper_util::rt::TokioExecutor::new(),
+            hyper_util::rt::TokioIo::new(tcp),
+        )
+        .await
+        .expect("h2 handshake");
+        let _driving = tokio::spawn(conn);
+
+        let response = sender
+            .send_request(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .body(axum::body::Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("a request arriving during the drain must be served");
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response
+                .into_body()
+                .collect()
+                .await
+                .expect("body")
+                .to_bytes(),
+            "ok".as_bytes(),
+        );
+
+        harness.cancel.send(true).expect("cancel");
+        let _ = tokio::time::timeout(Duration::from_secs(5), harness.serving).await;
+    }
+
+    /// And the end of the drain does close it, and does return — an
+    /// accept loop that outlived its cancel would hold the process up
+    /// until the platform killed it.
+    #[tokio::test]
+    async fn the_listener_stops_accepting_when_the_drain_ends() {
+        let harness = drain_harness().await;
+        let tcp = tokio::net::TcpStream::connect(harness.addr)
+            .await
+            .expect("connect");
+        let (mut sender, conn) = hyper::client::conn::http1::handshake::<_, axum::body::Body>(
+            hyper_util::rt::TokioIo::new(tcp),
+        )
+        .await
+        .expect("h1 handshake");
+        let _driving = tokio::spawn(conn);
+        get_ok(&mut sender).await.expect("first request");
+
+        harness.cancel.send(true).expect("cancel");
+        let served = tokio::time::timeout(Duration::from_secs(5), harness.serving)
+            .await
+            .expect("accept_loop must return once the drain ends")
+            .expect("join");
+        assert!(served.is_ok(), "{served:?}");
+
+        assert!(
+            tokio::net::TcpStream::connect(harness.addr)
+                .await
+                .and_then(|s| s.peer_addr())
+                .is_err(),
+            "the listener must be closed once the drain has ended",
+        );
+    }
+
+    /// The count is what tells an operator during a drain whether the
+    /// balancer has stopped routing here. Nothing else checks that the
+    /// slot comes back: every drain assertion is "at least one", so a
+    /// guard that outlived its connection would keep them all green
+    /// while the number climbed for the life of the process.
+    #[tokio::test]
+    async fn an_accepted_connection_holds_a_slot_until_its_task_ends() {
+        let livez = std::sync::Arc::new(aibp_proxy::LivezState::new());
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let (_retire, retire_rx) = watch::channel(false);
+        let (cancel, cancel_rx) = watch::channel(false);
+        let router = axum::Router::new().route("/", axum::routing::get(|| async { "ok" }));
+        let serving = tokio::spawn(accept_loop(
+            listener,
+            router,
+            None,
+            None,
+            ShutdownWatch {
+                retire: retire_rx,
+                cancel: cancel_rx,
+            },
+            "test",
+            Some(livez.clone()),
+            None,
+        ));
+
+        let tcp = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let (mut sender, conn) = hyper::client::conn::http1::handshake::<_, axum::body::Body>(
+            hyper_util::rt::TokioIo::new(tcp),
+        )
+        .await
+        .expect("h1 handshake");
+        let driving = tokio::spawn(conn);
+        get_ok(&mut sender).await.expect("first request");
+        assert_eq!(livez.open_connections(), 1);
+
+        drop(sender);
+        let _ = driving.await;
+        for _ in 0..50 {
+            if livez.open_connections() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            livez.open_connections(),
+            0,
+            "the slot must go back when the connection's task ends",
+        );
+
+        cancel.send(true).expect("cancel");
+        let _ = tokio::time::timeout(Duration::from_secs(5), serving).await;
+    }
+}
