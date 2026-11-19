@@ -88,3 +88,123 @@ async function scrapeBothSeries(app: SpawnedApp): Promise<string> {
     if (ready || Date.now() > deadline) return body;
     await new Promise((r) => setTimeout(r, 100));
   }
+}
+
+function startStreamingUpstream(): Promise<OpenAiUpstream> {
+  return startOpenAiUpstream({
+    streamEvents: [
+      '{"id":"buckets","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',
+      '{"id":"buckets","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}',
+      '{"id":"buckets","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+      "[DONE]",
+    ],
+    eventDelayMs: 20,
+  });
+}
+
+describe("histogram buckets e2e: TTFT and e2e latency expose distinct default edges", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+
+  beforeAll(async () => {
+    upstream = await startStreamingUpstream();
+    app = await spawnApp({ resourcesFile: resources(upstream.baseUrl) });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("the two series carry their own edges, and TTFT is not a copy of e2e", async () => {
+    await streamOnce(app!);
+    const body = await scrapeBothSeries(app!);
+
+    // The published default sets. Pinned literally: moving an edge breaks
+    // every dashboard that selects on it, so it must be a deliberate edit.
+    expect(edgesOf(body, E2E_SERIES)).toEqual([
+      "0.005",
+      "0.01",
+      "0.025",
+      "0.05",
+      "0.1",
+      "0.25",
+      "0.5",
+      "1",
+      "2",
+      "5",
+      "10",
+      "30",
+      "60",
+      "120",
+      "300",
+      "420",
+      "600",
+      "+Inf",
+    ]);
+    expect(edgesOf(body, TTFT_SERIES)).toEqual([
+      "0.05",
+      "0.1",
+      "0.25",
+      "0.5",
+      "1",
+      "2",
+      "5",
+      "10",
+      "30",
+      "60",
+      "120",
+      "300",
+      "+Inf",
+    ]);
+
+    // The property behind those two lists, stated directly: TTFT drops the
+    // millisecond edges it can never reach through a hosted provider, and
+    // e2e keeps the headroom above 300s that a long generation needs.
+    for (const le of ["0.005", "0.01", "0.025"]) {
+      expect(edgesOf(body, TTFT_SERIES), `TTFT must not carry le=${le}`).not.toContain(le);
+      expect(edgesOf(body, E2E_SERIES), `e2e must keep le=${le}`).toContain(le);
+    }
+    expect(edgesOf(body, E2E_SERIES)).toContain("600");
+    expect(edgesOf(body, TTFT_SERIES)).not.toContain("600");
+
+    // Still a well-formed histogram: +Inf last, and the sum/count pair
+    // histogram_quantile() needs.
+    for (const series of [E2E_SERIES, TTFT_SERIES]) {
+      expect(edgesOf(body, series).at(-1)).toBe("+Inf");
+      expect(body).toContain(`${series}_sum`);
+      expect(body).toContain(`${series}_count`);
+    }
+  });
+});
+
+describe("histogram buckets e2e: an operator override replaces only the named metric", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+
+  beforeAll(async () => {
+    upstream = await startStreamingUpstream();
+    app = await spawnApp({
+      resourcesFile: resources(upstream.baseUrl),
+      extraEnv: {
+        AIBP_OBSERVABILITY__METRICS__BUCKETS__REQUEST_TTFT: "0.5,3",
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("the overridden series uses the supplied edges; the others keep defaults", async () => {
+    await streamOnce(app!);
+    const body = await scrapeBothSeries(app!);
+
+    expect(edgesOf(body, TTFT_SERIES)).toEqual(["0.5", "3", "+Inf"]);
+    // Overriding one metric must not re-cut the others — the reason the
+    // knob is per-metric rather than one list for every histogram.
+    expect(edgesOf(body, E2E_SERIES).at(0)).toBe("0.005");
+    expect(edgesOf(body, E2E_SERIES).at(-2)).toBe("600");
+  });
+});

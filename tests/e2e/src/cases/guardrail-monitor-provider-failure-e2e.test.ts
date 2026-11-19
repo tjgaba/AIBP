@@ -68,3 +68,215 @@ async function startModerationMock(
         JSON.stringify({
           Code: 200,
           Data: {
+            RiskLevel: "high",
+            Result: [{ Label: "violent_content" }],
+          },
+          RequestId: "mock-req-flag-all",
+        }),
+      );
+    });
+  });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  mock.baseUrl = `http://127.0.0.1:${port}`;
+  mock.close = async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+  };
+  return mock;
+}
+
+function guardrailBody(
+  enforcementMode: "block" | "monitor",
+  endpoint: string,
+) {
+  return {
+    name: "gr-monitor-failure-e2e",
+    enabled: true,
+    hook_point: "input",
+    enforcement_mode: enforcementMode,
+    // Fail closed on paper: without monitor mode a provider outage must
+    // 422; with monitor mode it must not.
+    fail_open: false,
+    kind: "aliyun_text_moderation",
+    region: "cn-shanghai",
+    endpoint,
+    access_key_id: "LTAI_E2E",
+    access_key_secret: "e2e-secret",
+    risk_level_threshold: "high",
+  };
+}
+
+describe("guardrail e2e: monitor mode never blocks, even on provider failure (#1010)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let broken: ModerationMock | undefined;
+  let flagAll: ModerationMock | undefined;
+  let seed: SeedClient | undefined;
+  let guardrailId = "";
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    broken = await startModerationMock("http500");
+    flagAll = await startModerationMock("flagAll");
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-monitor-failure",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "a clean reply" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+      },
+    });
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "gr-monitor-failure-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "gr-monitor-failure-model",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["gr-monitor-failure-model"],
+    });
+
+    const g = await seed.createGuardrail(guardrailBody("block", broken.baseUrl));
+    guardrailId = g.id;
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await broken?.close();
+    await flagAll?.close();
+  });
+
+  function client(): OpenAI {
+    return new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app!.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+  }
+
+  async function probe(): Promise<{ status: number } | { ok: true }> {
+    try {
+      await client().chat.completions.create({
+        model: "gr-monitor-failure-model",
+        messages: [{ role: "user", content: "an ordinary question" }],
+      });
+      return { ok: true };
+    } catch (e) {
+      if (e instanceof APIError) {
+        // status is undefined for connection-class errors; report a
+        // sentinel so gates keep polling instead of failing the test.
+        return { status: typeof e.status === "number" ? e.status : 0 };
+      }
+      throw e;
+    }
+  }
+
+  test("block mode + fail_open=false: provider outage fails the request closed (422)", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // Gate: poll until the guardrail is live and failing closed. This is
+    // the one guardrail-path mechanism that can produce the symptom in
+    // AIBP-Cloud#1010 (0 tokens, 422, latency = moderation call time).
+    await waitConfigPropagation(async () => {
+      const r = await probe();
+      return "status" in r && r.status === 422;
+    });
+
+    let caught: unknown;
+    try {
+      await client().chat.completions.create({
+        model: "gr-monitor-failure-model",
+        messages: [{ role: "user", content: "an ordinary question" }],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(APIError);
+    if (!(caught instanceof APIError)) throw new Error("unreachable");
+    expect(caught.status).toBe(422);
+    expect((caught.error as { type?: unknown })?.type).toBe("content_filter");
+  });
+
+  test("monitor mode: the same provider outage no longer blocks traffic", async (ctx) => {
+    if (!etcdReachable || !app || !upstream || !broken) {
+      ctx.skip();
+      return;
+    }
+    await seed!.update("guardrails", guardrailId, guardrailBody("monitor", broken.baseUrl));
+
+    // The flip from 422 to 200 can only mean monitor mode took effect —
+    // the moderation endpoint is still hard-down.
+    await waitConfigPropagation(async () => {
+      const r = await probe();
+      return "ok" in r;
+    });
+
+    const upstreamBefore = upstream.receivedRequests.length;
+    const brokenBefore = broken.requests;
+    const res = await client().chat.completions.create({
+      model: "gr-monitor-failure-model",
+      messages: [{ role: "user", content: "an ordinary question" }],
+    });
+    expect(res.choices[0]?.message.role).toBe("assistant");
+    // The request reached the upstream, and the (failing) moderation
+    // provider was still consulted — monitored, not skipped.
+    expect(upstream.receivedRequests.length).toBe(upstreamBefore + 1);
+    expect(broken.requests).toBeGreaterThan(brokenBefore);
+  });
+
+  // The "observed" half (the would_block monitor hit) is pinned at the
+  // unit layer — build.rs monitor_mode tests + guardrail-monitor-telemetry
+  // e2e; this case pins the traffic half for a remote provider.
+  test("monitor mode: flagged content is not blocked", async (ctx) => {
+    if (!etcdReachable || !app || !upstream || !flagAll) {
+      ctx.skip();
+      return;
+    }
+    await seed!.update("guardrails", guardrailId, guardrailBody("monitor", flagAll.baseUrl));
+
+    // Gate on the endpoint switch: the flag-all mock starts receiving
+    // the moderation calls.
+    const flagBefore = flagAll.requests;
+    await waitConfigPropagation(async () => {
+      const r = await probe();
+      if (!("ok" in r)) return false;
+      return flagAll!.requests > flagBefore;
+    });
+
+    const upstreamBefore = upstream.receivedRequests.length;
+    const res = await client().chat.completions.create({
+      model: "gr-monitor-failure-model",
+      messages: [{ role: "user", content: "content the provider grades as high risk" }],
+    });
+    expect(res.choices[0]?.message.role).toBe("assistant");
+    expect(upstream.receivedRequests.length).toBe(upstreamBefore + 1);
+  });
+});
