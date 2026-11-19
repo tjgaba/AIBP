@@ -63,3 +63,177 @@ describe("data plane identifies itself via Server header on every response", () 
   let etcdReachable = false;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream();
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "server-header-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "server-header-model",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: VALID_KEY_HASH,
+      allowed_models: ["server-header-model"],
+    });
+
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${VALID_PLAINTEXT}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "server-header-model",
+          messages: [{ role: "user", content: "ready-probe" }],
+        }),
+      });
+      await res.text();
+      return res.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("every response — success, 401, 404, livez — carries the same AIBP/<version> token", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    // 1. Happy-path chat completion.
+    const ok = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${VALID_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "server-header-model",
+        messages: [{ role: "user", content: "hello" }],
+      }),
+    });
+    await ok.text();
+    expect(ok.status).toBe(200);
+    const okServer = ok.headers.get("server");
+    expect(okServer, "success response missing Server header").not.toBeNull();
+    expect(okServer).toMatch(SERVER_HEADER_PATTERN);
+
+    // 2. Auth-failure envelope (401).
+    const unauth = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${UNKNOWN_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "server-header-model",
+        messages: [{ role: "user", content: "bad auth" }],
+      }),
+    });
+    await unauth.text();
+    expect(unauth.status).toBe(401);
+    const unauthServer = unauth.headers.get("server");
+    expect(unauthServer, "401 envelope missing Server header").not.toBeNull();
+    expect(unauthServer).toMatch(SERVER_HEADER_PATTERN);
+
+    // 3. Routing-failure envelope (404 unknown model).
+    const notfound = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${VALID_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "does-not-exist",
+        messages: [{ role: "user", content: "missing model" }],
+      }),
+    });
+    await notfound.text();
+    expect(notfound.status).toBe(404);
+    const notfoundServer = notfound.headers.get("server");
+    expect(notfoundServer, "404 envelope missing Server header").not.toBeNull();
+    expect(notfoundServer).toMatch(SERVER_HEADER_PATTERN);
+
+    // 4. Bare liveness probe.
+    const livez = await fetch(`${app.proxyUrl}/livez`);
+    await livez.text();
+    expect(livez.status).toBe(200);
+    const livezServer = livez.headers.get("server");
+    expect(livezServer, "livez missing Server header").not.toBeNull();
+    expect(livezServer).toMatch(SERVER_HEADER_PATTERN);
+
+    // 5. SSE / streaming chat completion. Response headers are flushed
+    // at handler-return-time, before body framing starts — a regression
+    // where a streaming route is mounted outside the identity layer
+    // (or where the streaming response is constructed via a hyper Body
+    // pipeline that bypasses tower-http) would lose the Server header
+    // on every streamed call. Drain so the connection closes cleanly.
+    const sse = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${VALID_PLAINTEXT}`,
+        "content-type": "application/json",
+        accept: "text/event-stream",
+      },
+      body: JSON.stringify({
+        model: "server-header-model",
+        messages: [{ role: "user", content: "stream me" }],
+        stream: true,
+      }),
+    });
+    await sse.text();
+    expect(sse.status).toBe(200);
+    expect(sse.headers.get("content-type")).toMatch(/text\/event-stream/);
+    const sseServer = sse.headers.get("server");
+    expect(sseServer, "SSE response missing Server header").not.toBeNull();
+    expect(sseServer).toMatch(SERVER_HEADER_PATTERN);
+
+    // 6. Anthropic-shape error envelope (`/v1/messages` rejects auth
+    // through a separate `into_anthropic_response()` rendering path
+    // from the OpenAI envelope). A regression that builds the
+    // Anthropic 401 via a Response constructor bypassing the outer
+    // layer would slip past an OpenAI-only test.
+    const anth401 = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "x-api-key": UNKNOWN_PLAINTEXT,
+        "content-type": "application/json",
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: "server-header-model",
+        max_tokens: 10,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    await anth401.text();
+    expect(anth401.status).toBe(401);
+    const anth401Server = anth401.headers.get("server");
+    expect(anth401Server, "Anthropic-envelope 401 missing Server header").not.toBeNull();
+    expect(anth401Server).toMatch(SERVER_HEADER_PATTERN);
+
+    // The gateway's identity must be stable across paths — clients
+    // observing different `Server` values on success vs. error would
+    // (legitimately) treat that as two different servers in the chain.
+    expect(unauthServer).toBe(okServer);
+    expect(notfoundServer).toBe(okServer);
+    expect(livezServer).toBe(okServer);
+    expect(sseServer).toBe(okServer);
+    expect(anth401Server).toBe(okServer);
+  });
+});

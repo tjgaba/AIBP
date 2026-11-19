@@ -108,3 +108,150 @@ describe("responses streaming with monitor-mode output guardrail (AIBP-Cloud#101
   let guardrailId: string | undefined;
 
   beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      streamEvents: STREAM_EVENTS,
+      firstEventDelayMs: 25,
+    });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "gr-1010-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "gr-1010-model",
+      provider: "openai",
+      model_name: "gpt-5-codex",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["gr-1010-model"],
+    });
+    // Start in BLOCK mode so phase 1 proves the rule is loaded + enforcing
+    // before the flip.
+    const g = await seed.createGuardrail(guardrailBody("block"));
+    guardrailId = g.id as string;
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  async function streamOnce(): Promise<{ status: number; body: string }> {
+    const r = await fetch(`${app!.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "gr-1010-model",
+        input: "write a very long program",
+        stream: true,
+      }),
+    });
+    return { status: r.status, body: await r.text() };
+  }
+
+  test("block mode fails the oversized stream closed; monitor mode releases it live", async (ctx) => {
+    if (!etcdReachable || !app || !upstream || !seed || !guardrailId) {
+      ctx.skip();
+      return;
+    }
+
+    // 1. Block mode: the >256 KiB stream must fail closed (422
+    //    content_filter) — the rule is loaded and the secure default holds.
+    await waitConfigPropagation(async () => {
+      const { status } = await streamOnce();
+      return status === 422;
+    });
+    const metricsBeforeResponse = await fetch(`${app.metricsUrl}/metrics`);
+    expect(metricsBeforeResponse.status).toBe(200);
+    const metricsBefore = await metricsBeforeResponse.text();
+    const blocked = await streamOnce();
+    expect(blocked.status).toBe(422);
+    expect(blocked.body).toContain("content_filter");
+    expect(blocked.body).not.toContain(DELTA_TEXT);
+    const metricsAfterResponse = await fetch(`${app.metricsUrl}/metrics`);
+    expect(metricsAfterResponse.status).toBe(200);
+    const metricsAfter = await metricsAfterResponse.text();
+    expect(
+      counterValue(metricsAfter, "aibp_guardrail_blocks_total") -
+        counterValue(metricsBefore, "aibp_guardrail_blocks_total"),
+      "buffer-cap fail-closed is still a guardrail-blocked request even though no member executed",
+    ).toBe(1);
+    const lowCardLabels = {
+      endpoint: "/v1/responses",
+      model: "gr-1010-model",
+      provider: "openai",
+      streaming: "true",
+      status_class: "4xx",
+      side: "upstream",
+    };
+    expect(
+      metricValue(metricsAfter, "aibp_request_ttft_seconds_count", lowCardLabels) -
+        metricValue(metricsBefore, "aibp_request_ttft_seconds_count", lowCardLabels),
+    ).toBe(1);
+    expect(
+      metricValue(metricsAfter, "aibp_request_ttft_seconds_sum", lowCardLabels) -
+        metricValue(metricsBefore, "aibp_request_ttft_seconds_sum", lowCardLabels),
+    ).toBeGreaterThan(0);
+    const detailedLabels = {
+      endpoint: "/v1/responses",
+      model: "gr-1010-model",
+      provider: "openai",
+      inbound_protocol: "openai",
+      upstream_protocol: "openai",
+      side: "upstream",
+    };
+    expect(
+      metricValue(
+        metricsAfter,
+        "aibp_llm_time_to_first_token_seconds_count",
+        detailedLabels,
+      ) -
+        metricValue(
+          metricsBefore,
+          "aibp_llm_time_to_first_token_seconds_count",
+          detailedLabels,
+        ),
+    ).toBe(1);
+    expect(
+      metricValue(
+        metricsAfter,
+        "aibp_llm_time_to_first_token_seconds_sum",
+        detailedLabels,
+      ) -
+        metricValue(
+          metricsBefore,
+          "aibp_llm_time_to_first_token_seconds_sum",
+          detailedLabels,
+        ),
+    ).toBeGreaterThan(0);
+
+    // 2. Flip the SAME rule to monitor (full-resource PUT).
+    await seed.update("guardrails", guardrailId, guardrailBody("monitor"));
+
+    // 3. Monitor mode: the same oversized stream is released in full — 200,
+    //    live SSE, no content_filter rejection. Pre-#1010-fix this stayed
+    //    422 forever.
+    await waitConfigPropagation(async () => {
+      const { status } = await streamOnce();
+      return status === 200;
+    });
+    const released = await streamOnce();
+    expect(released.status).toBe(200);
+    expect(released.body.length).toBeGreaterThan(262_144);
+    expect(released.body).toContain(FORBIDDEN_WORD);
+    expect(released.body).toContain("[DONE]");
+    expect(released.body).not.toContain('"content_filter"');
+  }, 120_000);
+});
