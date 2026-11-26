@@ -66,3 +66,95 @@ describe("provider_key api_base re-point reaches the new host", () => {
     hostB = await startOpenAiUpstream({
       nonStreamBody: chatBody("cmpl-host-b", "from-b"),
     });
+
+    app = await spawnApp({ admin: false });
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "repoint-pk",
+      secret: "sk-mock",
+      api_base: `${hostA.baseUrl}/v1`,
+    });
+    pkId = pk.id;
+    await seed.createModel({
+      display_name: "repoint-model",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["repoint-model"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await hostA?.close();
+    await hostB?.close();
+  });
+
+  test("requests follow an in-place api_base edit to the new upstream", async (ctx) => {
+    if (!etcdReachable || !app || !hostA || !hostB || !pkId) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Readiness + warm the URL path on host A. Several requests, so any
+    // per-key URL cache is definitely populated before the edit.
+    await waitConfigPropagation(async () => {
+      try {
+        const probe = await client.chat.completions.create({
+          model: "repoint-model",
+          messages: [{ role: "user", content: "ready" }],
+        });
+        return probe.choices[0]?.message.content === "from-a";
+      } catch {
+        return false;
+      }
+    });
+    for (let i = 0; i < 3; i++) {
+      const r = await client.chat.completions.create({
+        model: "repoint-model",
+        messages: [{ role: "user", content: `warm-${i}` }],
+      });
+      expect(r.choices[0]?.message.content).toBe("from-a");
+    }
+
+    // In-place re-point: same id + secret, api_base moves to host B.
+    await seed!.update("provider_keys", pkId, {
+      provider: "openai",
+      adapter: "openai",
+      display_name: "repoint-pk",
+      secret: "sk-mock",
+      api_base: `${hostB!.baseUrl}/v1`,
+    });
+
+    // After propagation every request must land on host B. A stale
+    // cached URL would keep answering "from-a" forever.
+    await waitConfigPropagation(async () => {
+      try {
+        const probe = await client.chat.completions.create({
+          model: "repoint-model",
+          messages: [{ role: "user", content: "moved?" }],
+        });
+        return probe.choices[0]?.message.content === "from-b";
+      } catch {
+        return false;
+      }
+    });
+    for (let i = 0; i < 3; i++) {
+      const r = await client.chat.completions.create({
+        model: "repoint-model",
+        messages: [{ role: "user", content: `post-${i}` }],
+      });
+      expect(r.choices[0]?.message.content).toBe("from-b");
+    }
+  });
+});
