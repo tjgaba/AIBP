@@ -59,3 +59,175 @@ describe("weighted round-robin distribution e2e: 70/30 split is exact over one W
         model: "gpt-4o-mini",
         choices: [
           {
+            index: 0,
+            message: { role: "assistant", content: "served by A" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      },
+    });
+    upstreamB = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-wr-b",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "served by B" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      },
+    });
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    // Two distinct ProviderKeys so each Model points at its own
+    // upstream — necessary for receivedRequests counts to be
+    // attributable per side.
+    const pkA = await seed.createProviderKey({
+      display_name: "wr-a-pk",
+      secret: "sk-mock",
+      api_base: `${upstreamA.baseUrl}/v1`,
+    });
+    const pkB = await seed.createProviderKey({
+      display_name: "wr-b-pk",
+      secret: "sk-mock",
+      api_base: `${upstreamB.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "wr-a",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pkA.id,
+    });
+    await seed.createModel({
+      display_name: "wr-b",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pkB.id,
+    });
+    // Virtual Model: routing-only, weighted round-robin. round_robin
+    // honours each target's `weight` integer exactly (smooth WRR).
+    await seed.createModel({
+      display_name: "wr-virtual",
+      routing: {
+        strategy: "round_robin",
+        targets: [
+          { model: "wr-a", weight: HEAVY_WEIGHT },
+          { model: "wr-b", weight: LIGHT_WEIGHT },
+        ],
+      },
+    });
+    // Caller is allowed all three Models so the readiness probes can
+    // hit the leaves directly without firing the WRR dispatcher.
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["wr-virtual", "wr-a", "wr-b"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstreamA?.close();
+    await upstreamB?.close();
+  });
+
+  test("100 sequential calls split inside the declared 70/30 tolerance window", async (ctx) => {
+    if (!etcdReachable || !app || !upstreamA || !upstreamB) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Two-stage readiness gate: probe each leaf Model directly so
+    // both ProviderKey registrations are observed by the proxy
+    // before we exercise the virtual router. Probing through
+    // `wr-virtual` here would fire the WRR dispatcher and
+    // pollute the count baseline.
+    await waitConfigPropagation(async () => {
+      try {
+        const probe = await client.chat.completions.create({
+          model: "wr-a",
+          messages: [{ role: "user", content: "ready-probe-a" }],
+        });
+        return probe.choices[0]?.message.content === "served by A";
+      } catch {
+        return false;
+      }
+    });
+    await waitConfigPropagation(async () => {
+      try {
+        const probe = await client.chat.completions.create({
+          model: "wr-b",
+          messages: [{ role: "user", content: "ready-probe-b" }],
+        });
+        return probe.choices[0]?.message.content === "served by B";
+      } catch {
+        return false;
+      }
+    });
+    // One probe through the virtual Model so the WRR dispatcher's
+    // lazy state is constructed before we start counting. Periodicity
+    // makes the exact assertion below offset-independent.
+    await waitConfigPropagation(async () => {
+      try {
+        const probe = await client.chat.completions.create({
+          model: "wr-virtual",
+          messages: [{ role: "user", content: "ready-probe-virtual" }],
+        });
+        const content = probe.choices[0]?.message.content;
+        return content === "served by A" || content === "served by B";
+      } catch {
+        return false;
+      }
+    });
+
+    // Snapshot upstream counts AFTER probes so the assertion
+    // measures only the effect of the weighted-distribution batch.
+    const aBaseline = upstreamA.receivedRequests.length;
+    const bBaseline = upstreamB.receivedRequests.length;
+
+    for (let i = 0; i < TOTAL_REQUESTS; i++) {
+      const completion = await client.chat.completions.create({
+        model: "wr-virtual",
+        messages: [{ role: "user", content: `req-${i}` }],
+      });
+      // Sanity: every dispatch lands on one of the two upstreams,
+      // returning the canned content from whichever served the call.
+      const content = completion.choices[0]?.message.content;
+      expect(content === "served by A" || content === "served by B").toBe(true);
+    }
+
+    const aDelta = upstreamA.receivedRequests.length - aBaseline;
+    const bDelta = upstreamB.receivedRequests.length - bBaseline;
+
+    // Total call accounting: every test request hit exactly one
+    // upstream (no double-dispatch, no retries). Without this gate
+    // a regression that quietly retried each call against both
+    // upstreams could still appear "balanced" by ratio.
+    expect(aDelta + bDelta).toBe(TOTAL_REQUESTS);
+
+    // Distribution assertion: smooth WRR is exact over one full period
+    // (total weight = 100 = TOTAL_REQUESTS), at any starting offset. An
+    // equal-rotation regression lands 50/50; a pin-to-one regression
+    // lands 100/0; a random-sampling regression flakes around 70 — all
+    // fail an exact gate.
+    expect(aDelta).toBe(HEAVY_WEIGHT);
+    expect(bDelta).toBe(LIGHT_WEIGHT);
+    // Per-test timeout lifted to 90s. The default suite timeout
+    // (60s, vitest.config.ts) is tight for 100 sequential round-trips
+    // when upstream latency drifts above ~50ms/call; 90s leaves
+    // headroom without changing the global cap for other cases.
+  }, 90_000);
+});

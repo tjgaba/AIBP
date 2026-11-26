@@ -26,3 +26,11 @@ chrono.workspace = true
 async-trait.workspace = true
 dashmap.workspace = true
 etcd-client.workspace = true
+aibp-obs = { path = "../aibp-obs" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+aibp-gateway = { path = "../aibp-gateway" }
+aibp-provider-openai = { path = "../aibp-provider-openai" }
+aibp-core = { path = "../aibp-core" }
+wiremock.workspace = true

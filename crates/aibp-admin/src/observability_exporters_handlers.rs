@@ -29,3 +29,4 @@ pub async fn get_observability_exporter(
         .await?
         .ok_or(AdminError::NotFound)?;
     Ok(Json(entry))
+}
