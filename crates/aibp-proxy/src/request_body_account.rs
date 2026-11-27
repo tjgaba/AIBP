@@ -34,3 +34,52 @@ impl BodyAccount {
     fn add(&self, n: usize) {
         if n == 0 {
             return;
+        }
+        if self.bytes.fetch_add(n, Ordering::Relaxed) == 0 {
+            BODIES.fetch_add(1, Ordering::Relaxed);
+        }
+        BYTES.fetch_add(n, Ordering::Relaxed);
+    }
+}
+
+/// A request's [`BodyAccount`], published as a request extension so the
+/// dispatch can tell how large the inbound body was once it is read.
+#[derive(Clone)]
+pub(crate) struct InboundBody(Arc<BodyAccount>);
+
+impl std::fmt::Debug for InboundBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("InboundBody").field(&self.bytes()).finish()
+    }
+}
+
+impl InboundBody {
+    /// Body bytes read so far: the whole body once the handler has it.
+    pub(crate) fn bytes(&self) -> usize {
+        self.0.bytes.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for BodyAccount {
+    fn drop(&mut self) {
+        let bytes = *self.bytes.get_mut();
+        if bytes > 0 {
+            BODIES.fetch_sub(1, Ordering::Relaxed);
+            BYTES.fetch_sub(bytes, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Count `body` as it is read, into an account the caller keeps until the
+/// request is done.
+pub(crate) fn counted(body: axum::body::Body) -> (axum::body::Body, InboundBody) {
+    let account = Arc::new(BodyAccount::default());
+    let reader = Arc::clone(&account);
+    let body = body.map_frame(move |frame| {
+        if let Some(data) = frame.data_ref() {
+            reader.add(data.len());
+        }
+        frame
+    });
+    (axum::body::Body::new(body), InboundBody(account))
+}
