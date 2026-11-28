@@ -37,3 +37,64 @@ pub fn resolve_model_ref<'a>(
     snapshot: &AibpSnapshot,
     name: &'a str,
     id: Option<&'a str>,
+) -> Cow<'a, str> {
+    match id {
+        Some(id) => match snapshot.models.get_by_id(id) {
+            Some(entry) => Cow::Owned(entry.value.display_name.clone()),
+            None => Cow::Borrowed(id),
+        },
+        None => Cow::Borrowed(name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Model;
+    use crate::resource::ResourceEntry;
+
+    fn snapshot_with(models: &[(&str, &str)]) -> AibpSnapshot {
+        let snap = AibpSnapshot::default();
+        for (id, display_name) in models {
+            let model: Model = serde_json::from_str(&format!(
+                r#"{{
+                  "display_name": "{display_name}",
+                  "provider": "openai",
+                  "model_name": "gpt-4o",
+                  "provider_key_id": "11111111-1111-1111-1111-111111111111"
+                }}"#
+            ))
+            .unwrap();
+            snap.models.insert(ResourceEntry::new(*id, model, 1));
+        }
+        snap
+    }
+
+    #[test]
+    fn absent_id_keeps_the_name() {
+        let snap = snapshot_with(&[("m-1", "gpt")]);
+        assert_eq!(resolve_model_ref(&snap, "whatever", None), "whatever");
+    }
+
+    #[test]
+    fn present_id_wins_over_the_name() {
+        let snap = snapshot_with(&[("m-1", "gpt"), ("m-2", "claude")]);
+        assert_eq!(resolve_model_ref(&snap, "claude", Some("m-1")), "gpt");
+    }
+
+    #[test]
+    fn present_id_follows_a_rename() {
+        let before = snapshot_with(&[("m-1", "gpt")]);
+        assert_eq!(resolve_model_ref(&before, "", Some("m-1")), "gpt");
+        let after = snapshot_with(&[("m-1", "gpt-v2")]);
+        assert_eq!(resolve_model_ref(&after, "", Some("m-1")), "gpt-v2");
+    }
+
+    #[test]
+    fn unresolvable_id_yields_a_name_that_resolves_to_nothing() {
+        let snap = snapshot_with(&[("m-1", "gpt")]);
+        let resolved = resolve_model_ref(&snap, "gpt", Some("m-gone"));
+        assert_eq!(resolved, "m-gone");
+        assert!(snap.models.get_by_name(&resolved).is_none());
+    }
+}
