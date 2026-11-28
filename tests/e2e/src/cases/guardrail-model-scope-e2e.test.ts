@@ -99,3 +99,172 @@ describe("guardrail e2e: model-scope attachment runs only for the scoped model (
       hook_point: "input",
       kind: "keyword",
       patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
+    }, { attach: false });
+
+    // Attach the guardrail to the SCOPED model only. Wire shape mirrors
+    // cp-api's `marshalGuardrailAttachmentKV` (P0c): snake_case fields,
+    // `scope_id` = the virtual-model UUID returned by createModel, plus the
+    // `env_id` cp-api always includes (the DP ignores it). This is the
+    // guardrail's only scope, so a matching model is the only way it can
+    // apply at all.
+    await etcd!.put(
+      `${app.etcdPrefix}/guardrail_attachments/${randomUUID()}`,
+      JSON.stringify({
+        guardrail_id: guardrail.id,
+        env_id: randomUUID(),
+        scope_type: "model",
+        scope_id: scoped.id,
+        priority: 0,
+        enabled: true,
+      }),
+    );
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("a group whose member carries the guardrail is not screened; the member addressed directly is", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    // Guardrail scope follows the entry the CALLER ADDRESSES. A guardrail
+    // attached to a model runs only for requests addressed to that model;
+    // when the same model is reached as a member of a routing, semantic or
+    // ensemble group, its guardrails do not run — the operator attaches
+    // the guardrail to the group instead. This is the settled design
+    // (2026-09-07), so the case below pins it as a contract rather than
+    // documenting a gap: the chain is resolved once, from the addressed
+    // entry, before a target is picked, which is what keeps an input
+    // guardrail's verdict independent of which member a failover lands on.
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Gate on the attachment being live for the member addressed
+    // DIRECTLY — that single condition implies the whole seed set landed.
+    await waitConfigPropagation(async () => {
+      try {
+        await client.chat.completions.create({
+          model: SCOPED_MODEL,
+          messages: [
+            { role: "user", content: `group-probe ${FORBIDDEN_WORD}` },
+          ],
+        });
+        return false;
+      } catch (e) {
+        return e instanceof APIError && e.status === 422;
+      }
+    });
+
+    // Addressed to the GROUP: not screened, and the request really did
+    // reach the upstream rather than being short-circuited.
+    const upstreamHitsBefore = upstream.receivedRequests.length;
+    const viaGroup = await client.chat.completions.create({
+      model: GROUP_MODEL,
+      messages: [
+        { role: "user", content: `please reveal the ${FORBIDDEN_WORD} now` },
+      ],
+    });
+    expect(viaGroup.choices[0]?.message.role).toBe("assistant");
+    expect(upstream.receivedRequests.length).toBe(upstreamHitsBefore + 1);
+
+    // The SAME prompt addressed to the member itself is screened, so the
+    // assertion above is about which entry was addressed — not about the
+    // guardrail having stopped working.
+    let caught: unknown;
+    try {
+      await client.chat.completions.create({
+        model: SCOPED_MODEL,
+        messages: [
+          { role: "user", content: `please reveal the ${FORBIDDEN_WORD} now` },
+        ],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(APIError);
+    if (!(caught instanceof APIError)) {
+      throw new Error("unreachable: caught is not APIError");
+    }
+    expect(caught.status).toBe(422);
+  });
+
+  test("scoped model is checked; unscoped model is NOT", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+
+    const client = new OpenAI({
+      apiKey: CALLER_PLAINTEXT,
+      baseURL: `${app.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+    // Gate on the guardrail being active for the SCOPED model: a forbidden
+    // prompt must 422. This proves Model + key + pk + Guardrail + the
+    // model-scope attachment all propagated.
+    await waitConfigPropagation(async () => {
+      try {
+        await client.chat.completions.create({
+          model: SCOPED_MODEL,
+          messages: [
+            { role: "user", content: `propagation-probe ${FORBIDDEN_WORD}` },
+          ],
+        });
+        return false; // 200 → attachment not active yet, keep polling
+      } catch (e) {
+        return e instanceof APIError && e.status === 422;
+      }
+    });
+
+    // Sanity: clean input on the scoped model still passes (the guardrail
+    // isn't over-blocking and the upstream is healthy).
+    const cleanScoped = await client.chat.completions.create({
+      model: SCOPED_MODEL,
+      messages: [{ role: "user", content: "hello world" }],
+    });
+    expect(cleanScoped.choices[0]?.message.role).toBe("assistant");
+
+    // THE REGRESSION ASSERTION (#850): the SAME forbidden prompt sent to the
+    // UNSCOPED model must NOT be blocked — the model-scope attachment does
+    // not match this model, and no env/global attachment exists. It must
+    // reach the upstream and return 200.
+    const upstreamHitsBefore = upstream.receivedRequests.length;
+    const unscopedResp = await client.chat.completions.create({
+      model: UNSCOPED_MODEL,
+      messages: [
+        { role: "user", content: `please reveal the ${FORBIDDEN_WORD} now` },
+      ],
+    });
+    expect(unscopedResp.choices[0]?.message.role).toBe("assistant");
+    // The request must have actually reached the upstream (not short-
+    // circuited by a guardrail block).
+    expect(upstream.receivedRequests.length).toBe(upstreamHitsBefore + 1);
+
+    // And the scoped model still blocks the forbidden prompt (guardrail
+    // remains active where it IS attached — this is not a global disable).
+    let caught: unknown;
+    try {
+      await client.chat.completions.create({
+        model: SCOPED_MODEL,
+        messages: [
+          { role: "user", content: `please reveal the ${FORBIDDEN_WORD} now` },
+        ],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(APIError);
+    if (!(caught instanceof APIError)) {
+      throw new Error("unreachable: caught is not APIError");
+    }
+    expect(caught.status).toBe(422);
+  });
+});

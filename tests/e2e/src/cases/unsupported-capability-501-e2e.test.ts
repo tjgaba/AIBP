@@ -65,3 +65,90 @@ describe("unsupported capability e2e: an adapter that lacks the operation answer
     });
     await seed.createModel({
       display_name: CHAT_ONLY,
+      provider: "anthropic",
+      model_name: "claude-capability-mock",
+      provider_key_id: pk.id,
+    });
+    await seed.createModel({
+      display_name: CHAT_ONLY_IMAGES,
+      provider: "openai",
+      model_name: "claude-capability-mock",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (res.status !== 200) {
+        await res.text();
+        return false;
+      }
+      const body = (await res.json()) as { data?: Array<{ id?: string }> };
+      const ids = (body.data ?? []).map((m) => m.id);
+      return ids.includes(CHAT_ONLY) && ids.includes(CHAT_ONLY_IMAGES);
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  const cases: Array<{ route: string; model: string; body: unknown; capability: string }> = [
+    {
+      route: "/v1/completions",
+      model: CHAT_ONLY,
+      body: { prompt: "say ok" },
+      capability: "text completions",
+    },
+    {
+      route: "/v1/embeddings",
+      model: CHAT_ONLY,
+      body: { input: "say ok" },
+      capability: "embeddings",
+    },
+    {
+      route: "/v1/images/generations",
+      model: CHAT_ONLY_IMAGES,
+      body: { prompt: "a cardboard city" },
+      capability: "image generation",
+    },
+  ];
+
+  for (const c of cases) {
+    test(
+      `${c.route} answers 501 when the adapter does not implement it`,
+      async (ctx) => {
+        if (!etcdReachable || !app || !upstream) return void ctx.skip();
+
+        const baseline = upstream.receivedRequests.length;
+        const res = await fetch(`${app.proxyUrl}${c.route}`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify({ model: c.model, ...(c.body as object) }),
+        });
+
+        expect(res.status).toBe(501);
+        const body = (await res.json()) as {
+          error?: { message?: string; type?: string };
+        };
+        expect(body.error?.type).toBe("not_implemented");
+        // The message names the capability, which is what tells an operator
+        // to point the alias at a different provider.
+        expect(body.error?.message).toBe(
+          `this provider does not support ${c.capability}`,
+        );
+
+        // No provider was contacted, so there is nothing to bill and
+        // nothing to retry.
+        expect(upstream.receivedRequests.slice(baseline)).toHaveLength(0);
+      },
+      60_000,
+    );
+  }
+});
