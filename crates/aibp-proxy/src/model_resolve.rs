@@ -119,3 +119,192 @@ pub(crate) fn row_serves_name(model: &Model, requested: &str) -> bool {
     if model.is_routing() || model.is_ensemble() || model.is_semantic() {
         return false;
     }
+    // Exact equality FIRST, and for wildcard rows too. `resolve_model` starts
+    // with `get_by_name(requested)`, so a caller can address `wan/*`
+    // literally and be served by that row — which makes the pattern a name
+    // the row serves, however odd it looks. Narrowing this to the glob would
+    // make the two functions disagree about the same request.
+    model.display_name == requested
+        || (model.display_name.contains('*')
+            && wildcard_capture(&model.display_name, requested).is_some())
+}
+
+/// The `display_name` of the wildcard row that would serve `requested`,
+/// for metric-label bounding: successful wildcard traffic must label as
+/// the configured row (`openai/*`), never as the caller-minted concrete
+/// string — the #451 cardinality guard extended to resolvable names.
+pub(crate) fn wildcard_row_name(snapshot: &AibpSnapshot, requested: &str) -> Option<String> {
+    best_wildcard_row(snapshot, requested).map(|(entry, _)| entry.value.display_name.clone())
+}
+
+/// The `(display_name, model_name template)` pair of the wildcard row
+/// serving `requested` — the bounded identities for BOTH metric labels:
+/// with `model_name: "*"` the substituted upstream id is caller-derived
+/// too, so `upstream_model` must label as the configured template, not
+/// the capture.
+pub(crate) fn wildcard_row_identity(
+    snapshot: &AibpSnapshot,
+    requested: &str,
+) -> Option<(String, String)> {
+    best_wildcard_row(snapshot, requested).map(|(entry, _)| {
+        (
+            entry.value.display_name.clone(),
+            entry
+                .value
+                .model_name
+                .clone()
+                .unwrap_or_else(|| "*".to_string()),
+        )
+    })
+}
+
+/// The concrete upstream model a wildcard `row` dispatches for the
+/// caller-facing name `requested`, as [`resolve_model`] builds it. `None`
+/// when the row's pattern does not cover the name.
+pub(crate) fn wildcard_upstream_model(row: &Model, requested: &str) -> Option<String> {
+    let capture = wildcard_capture(&row.display_name, requested)?;
+    Some(resolve_upstream_model_name(row, &capture))
+}
+
+/// Concrete upstream model id for a wildcard match: substitute the captured
+/// segment into the `model_name` template's `*`, keep the template as-is when it
+/// has no `*` (a fixed upstream for every match), or send the captured segment
+/// verbatim when there is no template.
+fn resolve_upstream_model_name(model: &Model, capture: &str) -> String {
+    match model.model_name.as_deref() {
+        Some(t) if t.contains('*') => t.replacen('*', capture, 1),
+        Some(t) => t.to_string(),
+        None => capture.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aibp_core::snapshot::ResourceTable;
+
+    fn direct_model(display_name: &str, model_name: Option<&str>) -> Model {
+        serde_json::from_value(serde_json::json!({
+            "display_name": display_name,
+            "provider": "openai",
+            "model_name": model_name,
+            "provider_key_id": "pk-1",
+        }))
+        .unwrap()
+    }
+
+    /// `row_serves_name` gates a name that did NOT arrive on a live request
+    /// body — it decides whether the gateway will echo a caller-supplied
+    /// string back as its own `model`. A row must accept every name it
+    /// really serves and refuse everything else.
+    #[test]
+    fn row_serves_name_accepts_only_names_the_row_would_serve() {
+        let exact = direct_model("wan-turbo", Some("wan-upstream"));
+        assert!(row_serves_name(&exact, "wan-turbo"));
+        assert!(!row_serves_name(&exact, "wan-turbo-forged"));
+        assert!(!row_serves_name(&exact, "anything-at-all"));
+
+        let wildcard = direct_model("wan/*", Some("wan-*"));
+        // Every name the glob covers — the whole reason the poll echoes the
+        // caller's string rather than the row's own.
+        assert!(row_serves_name(&wildcard, "wan/turbo"));
+        assert!(row_serves_name(&wildcard, "wan/plus"));
+        // The pattern itself IS accepted, and deliberately so: `resolve_model`
+        // resolves `wan/*` by exact name lookup before it ever tries globbing,
+        // so that string is a name this row really serves. Narrowing it here
+        // would make the echo refuse a name the dispatcher accepts.
+        assert!(row_serves_name(&wildcard, "wan/*"));
+        // A bare prefix is not covered by the glob.
+        assert!(!row_serves_name(&wildcard, "wan"));
+        // Outside the glob: a forged id must not get its string echoed.
+        assert!(!row_serves_name(&wildcard, "other/turbo"));
+        assert!(!row_serves_name(&wildcard, "anything-at-all"));
+    }
+
+    fn snapshot_with(models: Vec<(&str, Model)>) -> AibpSnapshot {
+        let table = ResourceTable::default();
+        for (id, model) in models {
+            table.insert(ResourceEntry::new(id, model, 1));
+        }
+        AibpSnapshot {
+            models: table,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn exact_match_wins_over_wildcard() {
+        let snap = snapshot_with(vec![
+            ("m-star", direct_model("openai/*", Some("*"))),
+            (
+                "m-exact",
+                direct_model("openai/gpt-4o", Some("gpt-4o-2024")),
+            ),
+        ]);
+        let resolved = resolve_model(&snap, "openai/gpt-4o").unwrap();
+        assert_eq!(resolved.id, "m-exact");
+        assert_eq!(resolved.value.model_name.as_deref(), Some("gpt-4o-2024"));
+    }
+
+    #[test]
+    fn wildcard_substitutes_capture_into_template() {
+        let snap = snapshot_with(vec![("m-star", direct_model("openai/*", Some("*")))]);
+        let resolved = resolve_model(&snap, "openai/gpt-4o").unwrap();
+        // Attribution stays on the wildcard Model; upstream id is the capture.
+        assert_eq!(resolved.id, "m-star");
+        assert_eq!(resolved.value.model_name.as_deref(), Some("gpt-4o"));
+        // The resolved clone keeps the ROW's display_name — the bounded
+        // identity metric labels and rate-limit buckets key on.
+        assert_eq!(resolved.value.display_name, "openai/*");
+    }
+
+    #[test]
+    fn wildcard_row_name_bounds_caller_minted_aliases() {
+        let snap = snapshot_with(vec![
+            ("m-star", direct_model("openai/*", Some("*"))),
+            ("m-exact", direct_model("openai/gpt-4o", Some("gpt-4o"))),
+        ]);
+        // A caller-minted suffix maps to the serving row's name…
+        assert_eq!(
+            wildcard_row_name(&snap, "openai/anything-i-like").as_deref(),
+            Some("openai/*")
+        );
+        // …and an unservable name maps to nothing.
+        assert_eq!(wildcard_row_name(&snap, "azure/gpt-4o"), None);
+    }
+
+    #[test]
+    fn wildcard_with_fixed_template_pins_all_matches() {
+        let snap = snapshot_with(vec![("m-star", direct_model("gpt-*", Some("gpt-4o")))]);
+        let resolved = resolve_model(&snap, "gpt-anything").unwrap();
+        assert_eq!(resolved.value.model_name.as_deref(), Some("gpt-4o"));
+    }
+
+    #[test]
+    fn most_specific_wildcard_wins() {
+        let snap = snapshot_with(vec![
+            ("m-broad", direct_model("openai/*", Some("*"))),
+            ("m-narrow", direct_model("openai/gpt-*", Some("*"))),
+        ]);
+        let resolved = resolve_model(&snap, "openai/gpt-4o").unwrap();
+        assert_eq!(resolved.id, "m-narrow");
+        // `openai/gpt-*` captures only `4o`.
+        assert_eq!(resolved.value.model_name.as_deref(), Some("4o"));
+    }
+
+    #[test]
+    fn no_match_returns_none() {
+        let snap = snapshot_with(vec![("m-star", direct_model("openai/*", Some("*")))]);
+        assert!(resolve_model(&snap, "anthropic/claude").is_none());
+    }
+
+    #[test]
+    fn wildcard_upstream_model_rebuilds_what_dispatch_sent() {
+        let row = direct_model("openai/*", Some("*"));
+        assert_eq!(
+            wildcard_upstream_model(&row, "openai/gpt-4o").as_deref(),
+            Some("gpt-4o")
+        );
+        assert_eq!(wildcard_upstream_model(&row, "anthropic/claude"), None);
+    }
+}
