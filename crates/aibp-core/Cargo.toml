@@ -34,3 +34,21 @@ sha2.workspace = true
 ring.workspace = true
 hex.workspace = true
 # Trusted-proxy CIDR parsing/validation for proxy.real_ip (#492)
+ipnet.workspace = true
+# `managed.cp_base_url` is validated as an http(s) URL at load so the
+# heartbeat / telemetry / budget call sites cannot be handed a value
+# reqwest fails to parse (AIBP-Cloud#1643).
+url.workspace = true
+# Header-name parsing/validation for proxy.request_id.accept_headers
+# (AIBP-Cloud#1288) — same role ipnet plays for real_ip.
+http.workspace = true
+# filesource: resources.yaml parsing + deterministic UUIDv5 resource ids
+yaml-rust2.workspace = true
+uuid.workspace = true
+# `tokio::sync::watch` backs ConfigStatus::wait_until_applied — the
+# awaitable first-apply signal the boot path gates the proxy listener on.
+# Runtime-agnostic: no reactor or driver is pulled into this crate.
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
