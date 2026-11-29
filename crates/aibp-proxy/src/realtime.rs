@@ -785,3 +785,1804 @@ async fn run_session(
         api_key_id: &auth.entry.id,
         team_id: auth.key().team_id.as_deref(),
     };
+    let chain = state.guardrail_index.resolve(&guardrail_ctx);
+    // Read back on every terminal emit below — the session's own event and
+    // the upstream-connect failure (AIBP-Cloud#1330 / #1024).
+    let audit = chain.audit_log();
+
+    let (mut client_tx, mut client_rx) = client_ws.split();
+
+    // The upstream wait of a session is everything from the dial on, so
+    // the gateway's own share is the time before it (`gateway_overhead_ms`).
+    // Measured here because the session runs detached from the request's
+    // attribution scope that measures every other family.
+    let dial_started = Instant::now();
+    let mut upstream_response_headers = std::collections::BTreeMap::new();
+    let upstream = match connect_upstream(upstream_request).await {
+        Ok((ws, resp)) => {
+            // A completed upgrade answers `101`, which is a success; the
+            // deployment families classify by HTTP outcome, so it counts as
+            // a `200`.
+            crate::attempt::RoutingTelemetry::record_deployment(&state, &model_entry.id, 200);
+            let names = crate::client_ip::exported_header_names(&state.snapshot.load(), true);
+            if !names.is_empty() {
+                upstream_response_headers =
+                    aibp_gateway::capture_header_values(resp.headers(), &names);
+            }
+            ws
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, model = %requested_model, "realtime upstream connect failed");
+            // The same 502 the request families record for this failure.
+            crate::attempt::RoutingTelemetry::record_deployment(&state, &model_entry.id, 502);
+            let _ = client_tx
+                .send(AxMessage::Text(
+                    serde_json::json!({
+                        "type": "error",
+                        "error": {
+                            "type": "upstream_error",
+                            "message": "failed to connect to the upstream realtime endpoint"
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await;
+            let _ = client_tx
+                .send(AxMessage::Close(Some(CloseFrame {
+                    code: 1011,
+                    reason: "upstream connect failed".into(),
+                })))
+                .await;
+            // `note_failure` hands the error back, so the same value that
+            // drove the cooldown decision also names the failure in the
+            // access log instead of being rebuilt.
+            let connect_err = ProxyError::Bridge(crate::cooldown::note_failure(
+                &state.runtime_status,
+                &model_entry.id,
+                model_entry.value.cooldown.as_ref(),
+                aibp_gateway::BridgeError::Transport(aibp_gateway::error_with_causes(&e)),
+            ));
+            emit_access_log(
+                &Method::GET,
+                502,
+                started.elapsed(),
+                &request_id,
+                Some(&auth.entry.id),
+                Some((&provider_label, &requested_model)),
+                Some(&connect_err),
+                None,
+            );
+            // One load shared by the ProviderKey resolution below and the
+            // usage event, like the session's own terminal path (#941) —
+            // and, as there, not by `request_metrics::record`, which takes
+            // its own for the model-label collapse.
+            let snap = state.snapshot.load();
+            // Count the failure like the session that did open, and like
+            // every pre-dispatch rejection above — logs and the
+            // request-rate metrics must not disagree about whether these
+            // requests exist. Attribution is fully resolved here: `prepare`
+            // has already picked the model and the ProviderKey, so this
+            // carries the same labels a successful session would, not the
+            // `unknown` placeholders of a path that never selected a
+            // target.
+            let pk = crate::usage_attr::ResolvedPk::resolve(&snap, &pk_id);
+            crate::request_metrics::record(
+                &state,
+                "/v1/realtime",
+                crate::request_metrics::Caller::new(&auth),
+                crate::request_metrics::Upstream {
+                    provider: &provider_label,
+                    model: &model_entry.value.display_name,
+                    upstream_model: model_entry
+                        .value
+                        .upstream_model()
+                        .unwrap_or(crate::request_metrics::UNKNOWN),
+                    pk: pk.labels(),
+                    ..Default::default()
+                },
+                502,
+                started.elapsed(),
+            );
+            let mut event = crate::usage_attr::build_error_usage_event(
+                "realtime",
+                &request_id,
+                &requested_model,
+                &auth.entry.id,
+                502,
+                crate::usage_attr::EventError::class_only("transport"),
+                // Failing to open the upstream socket is not a guardrail
+                // decision, whatever the chain went on to allow.
+                /* guardrail_blocked */
+                false,
+                &client,
+                crate::usage_attr::applied_guardrails(&audit),
+                crate::usage_attr::enforced_hits(&audit),
+                crate::usage_attr::guardrail_scores(&audit),
+                crate::usage_attr::bypass_reason(&audit),
+            );
+            // Same reason as the session-end event: no attribution cell here.
+            // Realtime serves only direct models, so the entry is the target.
+            event.model_id = model_entry.id.clone();
+            event.requested_model_id = model_entry.id.clone();
+            let model = crate::usage_attr::usage_event_model_label(&snap, &requested_model);
+            crate::usage_attr::emit_prepared_usage_event(
+                &state,
+                &snap,
+                crate::operation::REALTIME,
+                event,
+                crate::usage_attr::usage_event_labels(
+                    &model,
+                    &crate::usage_attr::ResolvedPk::unresolved(),
+                ),
+                client.trace.as_ref(),
+            );
+            return;
+        }
+    };
+    let (mut up_tx, mut up_rx) = upstream.split();
+
+    let mut usage = SessionUsage::default();
+    let mut monitor_hits: Vec<aibp_core::GuardrailMonitorHit> = Vec::new();
+    let mut close_status: u16 = 200;
+    // Paired with `close_status`: every branch that sets a FAILING status
+    // also names the failure, so the access log can say why a session
+    // ended (AIBP-Cloud#1093).
+    //
+    // A client-side transport error (`Some(Err(_))` on the receive half)
+    // is deliberately not one of them: it keeps `close_status` 200 and
+    // stays `None`. Reclassifying it is a behaviour change, not a logging
+    // one — `RequestOutcome::from_status` would flip that session from
+    // `success` to `client_error` and move every operator's realtime
+    // success rate. That belongs with the termination-reason taxonomy
+    // (`downstream_remote_disconnect` and friends) the issue asks for
+    // separately, which needs its own status decision.
+    let mut session_error: Option<ProxyError> = None;
+    // Stream idle deadline, resolved model → `upstream.stream_timeout_ms`
+    // / `timeout_ms`. Realtime sessions are long-lived by design, so the
+    // deployment default (6000 s) only reaps sessions with no traffic in
+    // either direction for that long; `timeout: 0` on the model lifts it.
+    let idle_cap =
+        crate::routing::effective_timeouts(&model_entry.value, None, state.default_timeouts).stream;
+
+    loop {
+        let next = async {
+            tokio::select! {
+                m = client_rx.next() => Dir::FromClient(m),
+                m = up_rx.next() => Dir::FromUpstream(m),
+            }
+        };
+        let event = match idle_cap {
+            Some(cap) => match tokio::time::timeout(cap, next).await {
+                Ok(r) => r,
+                Err(_) => {
+                    let _ = client_tx
+                        .send(AxMessage::Close(Some(CloseFrame {
+                            code: 1001,
+                            reason: "idle timeout".into(),
+                        })))
+                        .await;
+                    close_status = 504;
+                    session_error = Some(ProxyError::Bridge(BridgeError::Timeout {
+                        elapsed_ms: cap.as_millis() as u64,
+                        cause: "no realtime frame within the stream idle budget".into(),
+                    }));
+                    break;
+                }
+            },
+            None => next.await,
+        };
+
+        match event {
+            Dir::FromClient(m) => match m {
+                Some(Ok(AxMessage::Text(text))) => {
+                    if !chain.is_empty() {
+                        if let Some(resp) = guardrail_block_event(
+                            &chain,
+                            &model_entry.value.display_name,
+                            &text,
+                            true,
+                            &mut monitor_hits,
+                        )
+                        .await
+                        {
+                            let (resp, refusal) = resp;
+                            let _ = client_tx.send(AxMessage::Text(resp)).await;
+                            let _ = client_tx
+                                .send(AxMessage::Close(Some(CloseFrame {
+                                    code: 1011,
+                                    reason: "content policy".into(),
+                                })))
+                                .await;
+                            close_status = 400;
+                            session_error = Some(refusal);
+                            break;
+                        }
+                    }
+                    let text = restamp_session_model_in(text, &requested_model, &upstream_model);
+                    if up_tx.send(TgMessage::Text(text)).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(AxMessage::Binary(b))) => {
+                    if up_tx.send(TgMessage::Binary(b)).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(AxMessage::Close(frame))) => {
+                    // The transport has already queued its reply (the
+                    // client's code, or the library's 1002 for one that may
+                    // not be sent); it goes out on the flush, and without
+                    // one the client sees 1006.
+                    let _ = client_tx.close().await;
+                    // A client code that may not be sent arrives as the
+                    // library's substitute; the upstream gets 1011, not a
+                    // 1002 the client never sent.
+                    let frame = frame.map(|f| {
+                        if (f.code, f.reason.as_ref()) == LIBRARY_REJECTED_CLOSE {
+                            TgCloseFrame {
+                                code: 1011.into(),
+                                reason: "".into(),
+                            }
+                        } else {
+                            TgCloseFrame {
+                                code: f.code.into(),
+                                reason: f.reason.to_string().into(),
+                            }
+                        }
+                    });
+                    close_upstream(&mut up_tx, &mut up_rx, frame, &mut usage).await;
+                    break;
+                }
+                Some(Ok(_)) => {} // ping/pong handled by the transports
+                Some(Err(_)) | None => {
+                    close_upstream(&mut up_tx, &mut up_rx, None, &mut usage).await;
+                    break;
+                }
+            },
+            Dir::FromUpstream(m) => match m {
+                Some(Ok(TgMessage::Text(text))) => {
+                    usage.absorb(&text);
+                    if !chain.is_empty() {
+                        if let Some(resp) = guardrail_block_event(
+                            &chain,
+                            &model_entry.value.display_name,
+                            &text,
+                            false,
+                            &mut monitor_hits,
+                        )
+                        .await
+                        {
+                            let (resp, refusal) = resp;
+                            let _ = client_tx.send(AxMessage::Text(resp)).await;
+                            let _ = client_tx
+                                .send(AxMessage::Close(Some(CloseFrame {
+                                    code: 1011,
+                                    reason: "content policy".into(),
+                                })))
+                                .await;
+                            close_status = 400;
+                            session_error = Some(refusal);
+                            break;
+                        }
+                    }
+                    let text = restamp_session_model_out(text, &requested_model);
+                    if client_tx.send(AxMessage::Text(text)).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(TgMessage::Binary(b))) => {
+                    if client_tx.send(AxMessage::Binary(b)).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(TgMessage::Close(frame))) => {
+                    let end = match &frame {
+                        Some(f) => UpstreamEnd::Close(f.code.into(), &f.reason),
+                        None => UpstreamEnd::NoStatus,
+                    };
+                    close_client_after_upstream(&mut client_tx, end).await;
+                    break;
+                }
+                Some(Ok(_)) => {} // ping/pong/raw frames
+                Some(Err(e)) => {
+                    tracing::debug!(error = %e, "realtime upstream stream error");
+                    let error = aibp_gateway::error_with_causes(&e);
+                    close_client_after_upstream(&mut client_tx, UpstreamEnd::Failed(&error)).await;
+                    close_status = 502;
+                    session_error = Some(ProxyError::Bridge(BridgeError::Transport(error)));
+                    break;
+                }
+                None => {
+                    close_client_after_upstream(&mut client_tx, UpstreamEnd::Dropped).await;
+                    break;
+                }
+            },
+        }
+    }
+
+    // Every other way out of the loop leaves the upstream half open: send
+    // its Close, or flush the reply to the one it sent.
+    let _ = tokio::time::timeout(UPSTREAM_CLOSE_ACK, up_tx.close()).await;
+
+    let elapsed = started.elapsed();
+    let total_tokens = usage.input_tokens + usage.output_tokens;
+    reservation.commit_tokens(total_tokens).await;
+
+    emit_access_log(
+        &Method::GET,
+        close_status,
+        elapsed,
+        &request_id,
+        Some(&auth.entry.id),
+        Some((&provider_label, &requested_model)),
+        session_error.as_ref(),
+        Some((usage.input_tokens, usage.output_tokens)),
+    );
+    // A realtime session can run for minutes, so its terminal emits read a
+    // FRESH snapshot rather than the one `prepare` resolved against (#941) —
+    // one ProviderKey lookup shared by the request metric, the usage event
+    // and `record_usage` below, where each used to do its own. The load
+    // itself is shared by everything here except `request_metrics::record`,
+    // which takes its own for the model-label collapse.
+    let snap = state.snapshot.load();
+    let pk = crate::usage_attr::ResolvedPk::resolve(&snap, &pk_id);
+    // Priced off the same fresh snapshot, through the index every other
+    // reader of a model's price uses: `pricing_key` first, inline `cost`
+    // second.
+    let pricing = state.pricing.for_snapshot(&snap);
+    crate::request_metrics::record(
+        &state,
+        "/v1/realtime",
+        crate::request_metrics::Caller::new(&auth),
+        crate::request_metrics::Upstream {
+            provider: &provider_label,
+            model: &model_entry.value.display_name,
+            // AIBP-Cloud#1325: a session that ends on an upstream error
+            // still names the key it was talking to — these two used to be
+            // `unknown` on every realtime sample, success included.
+            upstream_model: model_entry.value.upstream_model().unwrap_or("unknown"),
+            pk: pk.labels(),
+            ..Default::default()
+        },
+        close_status,
+        elapsed,
+    );
+    let mut event = UsageEvent {
+        request_id: request_id.clone(),
+        occurred_at: aibp_obs::UsageEvent::occurred_at_now(),
+        model_id: model_entry.id.clone(),
+        api_key_id: auth.entry.id.clone(),
+        requested_model: requested_model.clone(),
+        // The session runs outside the request scope, so the emit
+        // chokepoint cannot read it off the attribution cell; realtime
+        // serves direct models only, which address themselves.
+        requested_model_id: model_entry.id.clone(),
+        prompt_tokens: usage.input_tokens.min(u32::MAX as u64) as u32,
+        completion_tokens: usage.output_tokens.min(u32::MAX as u64) as u32,
+        total_tokens: usage.upstream_total.recorded(),
+        cached_prompt_tokens: usage.cached_tokens.min(u32::MAX as u64) as u32,
+        modality_tokens: usage.modality,
+        status_code: close_status,
+        // Single-attempt endpoint: the attempt spans the whole request, so
+        // the upstream figure and what the caller waited for coincide.
+        upstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        downstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        gateway_overhead_ms: Some(
+            dial_started
+                .saturating_duration_since(started)
+                .as_millis()
+                .min(u32::MAX as u128) as u32,
+        ),
+        upstream_response_headers,
+        cost_usd: pricing
+            .resolve(&model_entry.value)
+            .map(|c| c.calculate(usage.input_tokens, usage.output_tokens))
+            .unwrap_or(0.0),
+        inbound_protocol: "realtime".to_string(),
+        client_source_ip: client.source_ip.clone(),
+        client_user_agent: client.user_agent.clone(),
+        request_headers: client.request_headers.clone(),
+        // A frame the chain refused ends the session, so the session's one
+        // terminal event is where the refusal has to be recorded — this is
+        // the only realtime row the "Guardrail blocks" view can ever see
+        // (AIBP-Cloud#1428).
+        guardrail_blocked: session_error
+            .as_ref()
+            .is_some_and(ProxyError::is_guardrail_block),
+        // Whatever ended the session names itself, as on every other
+        // surface and as the session's access-log line does: a guardrail
+        // refusal, or the upstream failure or timeout that cut it off. The
+        // message is the gateway's own text only — empty for an upstream
+        // failure, whose text the upstream wrote.
+        error_class: session_error
+            .as_ref()
+            .map(|e| crate::attempt::error_class(e).to_string())
+            .unwrap_or_default(),
+        error_message: session_error
+            .as_ref()
+            .map(crate::attempt::gateway_error_message)
+            .unwrap_or_default(),
+        guardrail_monitor_hits: monitor_hits,
+        applied_guardrails: crate::usage_attr::applied_guardrails(&audit),
+        guardrail_enforced_hits: crate::usage_attr::enforced_hits(&audit),
+        guardrail_scores: crate::usage_attr::guardrail_scores(&audit),
+        guardrail_bypassed_reason: crate::usage_attr::bypass_reason(&audit),
+        ..Default::default()
+    };
+    crate::usage_attr::apply_pk_telemetry(&mut event, &pk);
+    crate::usage_attr::apply_caller_identity(&mut event, auth.jwt.as_ref(), &auth.caller());
+    let usage_model =
+        crate::usage_attr::usage_event_model_label(&snap, &event.requested_model).into_owned();
+    crate::usage_attr::emit_usage(
+        &state,
+        &snap,
+        crate::operation::REALTIME,
+        event.clone(),
+        crate::usage_attr::usage_event_labels(&usage_model, &pk),
+        None,
+        client.trace.as_ref(),
+        /* terminal */ true,
+        /* dispatched */ true,
+    );
+    // A realtime session bills real tokens against a real model, and this is
+    // the only place that knows the session's totals.
+    crate::request_metrics::record_usage(
+        &state,
+        "/v1/realtime",
+        crate::request_metrics::Caller::new(&auth),
+        crate::request_metrics::Upstream {
+            provider: &provider_label,
+            // The requested string so the emit chokepoint folds a
+            // wildcard-served alias's pair to the row's identities
+            // (non-wildcard: requested == display_name, unchanged).
+            model: &requested_model,
+            upstream_model: model_entry.value.upstream_model().unwrap_or("unknown"),
+            pk: pk.labels(),
+            ..Default::default()
+        },
+        crate::request_metrics::Tokens {
+            input: usage.input_tokens.min(u32::MAX as u64) as u32,
+            output: usage.output_tokens.min(u32::MAX as u64) as u32,
+            total: total_tokens.min(u32::MAX as u64) as u32,
+            // The Realtime session reports its cache hits in the
+            // OpenAI shape — inside `input_tokens`, never beside it.
+            cached: usage.cached_tokens.min(u32::MAX as u64) as u32,
+            cache_read: 0,
+            cache_creation: 0,
+            client_type: state.client_classifier.classify(&client.user_agent),
+        },
+    );
+}
+
+/// How long a session that the client closed waits for the upstream to
+/// acknowledge its own close before dropping the connection.
+const UPSTREAM_CLOSE_ACK: Duration = Duration::from_secs(2);
+
+/// Close the upstream socket and wait, briefly, for its acknowledgement,
+/// so the upstream sees a completed handshake rather than a reset. Usage
+/// in the frames that arrive meanwhile (a response finishing) still counts.
+async fn close_upstream<T, R>(
+    up_tx: &mut T,
+    up_rx: &mut R,
+    frame: Option<TgCloseFrame<'static>>,
+    usage: &mut SessionUsage,
+) where
+    T: futures::Sink<TgMessage> + Unpin,
+    R: futures::Stream<Item = Result<TgMessage, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    if up_tx.send(TgMessage::Close(frame)).await.is_err() {
+        return;
+    }
+    let _ = tokio::time::timeout(UPSTREAM_CLOSE_ACK, async {
+        while let Some(Ok(m)) = up_rx.next().await {
+            match m {
+                TgMessage::Text(text) => usage.absorb(&text),
+                TgMessage::Close(_) => break,
+                _ => {}
+            }
+        }
+    })
+    .await;
+}
+
+/// Close codes an endpoint may put in a Close frame (RFC 6455 §7.4.1 and
+/// the IANA registry), plus the 3000–4999 application range.
+fn sendable_close_code(code: u16) -> bool {
+    matches!(code, 1000..=1003 | 1007..=1014 | 3000..=4999)
+}
+
+/// The longest reason a Close frame carries: 125 payload bytes minus the
+/// two-byte code.
+const CLOSE_REASON_MAX_BYTES: usize = 123;
+
+/// How the upstream's half of a session ended.
+enum UpstreamEnd<'a> {
+    /// A Close frame with a status code and reason.
+    Close(u16, &'a str),
+    /// A Close frame without a status code.
+    NoStatus,
+    /// A transport or protocol error, with its description.
+    Failed(&'a str),
+    /// The stream ended without a Close frame.
+    Dropped,
+}
+
+/// tungstenite (under both the upstream client and axum's server side)
+/// replaces a received Close whose code may not be sent (1004, 1016–2999,
+/// …) with exactly this frame and drops the original code, so it is
+/// indistinguishable from the peer sending it itself.
+const LIBRARY_REJECTED_CLOSE: (u16, &str) = (1002, "Protocol violation");
+
+/// Relay the upstream's end of the session to the client: its code and
+/// reason when the upstream closed with one that may be sent, 1011
+/// otherwise. An end other than a normal close is preceded by a Realtime
+/// `error` event describing it, since many clients surface only events.
+async fn close_client_after_upstream<S>(client_tx: &mut S, end: UpstreamEnd<'_>)
+where
+    S: futures::Sink<AxMessage> + Unpin,
+{
+    let (code, reason, message) = match end {
+        UpstreamEnd::Close(1000, reason) => (1000, reason, None),
+        UpstreamEnd::Close(code, reason) if (code, reason) == LIBRARY_REJECTED_CLOSE => (
+            1011,
+            "",
+            Some(
+                "upstream websocket sent a close frame the gateway cannot relay: an invalid \
+                 close code, or 1002 \"Protocol violation\""
+                    .to_string(),
+            ),
+        ),
+        UpstreamEnd::Close(code, reason) => (
+            if sendable_close_code(code) {
+                code
+            } else {
+                1011
+            },
+            reason,
+            Some(if reason.is_empty() {
+                format!("upstream websocket closed with code {code}")
+            } else {
+                format!("upstream websocket closed with code {code}: {reason}")
+            }),
+        ),
+        UpstreamEnd::NoStatus => (
+            1011,
+            "",
+            Some("upstream websocket closed without a status code".to_string()),
+        ),
+        UpstreamEnd::Failed(error) => (
+            1011,
+            "upstream error",
+            Some(format!("upstream websocket connection failed: {error}")),
+        ),
+        UpstreamEnd::Dropped => (
+            1011,
+            "",
+            Some("upstream websocket connection ended without a close frame".to_string()),
+        ),
+    };
+    if let Some(message) = message {
+        let event = serde_json::json!({
+            "type": "error",
+            "error": { "type": "server_error", "message": message }
+        });
+        let _ = client_tx.send(AxMessage::Text(event.to_string())).await;
+    }
+    let mut cut = reason.len().min(CLOSE_REASON_MAX_BYTES);
+    while !reason.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let _ = client_tx
+        .send(AxMessage::Close(Some(CloseFrame {
+            code,
+            reason: reason[..cut].to_string().into(),
+        })))
+        .await;
+}
+
+enum Dir {
+    FromClient(Option<Result<AxMessage, axum::Error>>),
+    FromUpstream(Option<Result<TgMessage, tokio_tungstenite::tungstenite::Error>>),
+}
+
+/// Whole-frame guardrail scan (the `/passthrough` blob precedent applied
+/// per WS text frame). Returns the client-facing error event on Block,
+/// with the refusal it reports.
+async fn guardrail_block_event(
+    chain: &aibp_guardrails::GuardrailChain,
+    model_name: &str,
+    text: &str,
+    input_side: bool,
+    monitor_hits: &mut Vec<aibp_core::GuardrailMonitorHit>,
+) -> Option<(String, ProxyError)> {
+    let (verdict, hits) = if input_side {
+        let chat = aibp_gateway::ChatFormat::new(
+            model_name,
+            vec![aibp_gateway::ChatMessage::user(text.to_string())],
+        );
+        aibp_guardrails::Guardrail::check_input_unmaskable_observed(chain, &chat).await
+    } else {
+        let synth = aibp_gateway::ChatResponse {
+            logprobs: None,
+            more_choices: Vec::new(),
+            id: String::new(),
+            model: model_name.to_string(),
+            message: aibp_gateway::ChatMessage::assistant(text.to_string()),
+            finish_reason: aibp_gateway::FinishReason::Stop,
+            usage: aibp_gateway::UsageStats::default(),
+            service_tier: None,
+        };
+        aibp_guardrails::Guardrail::check_output_unmaskable_observed(chain, &synth).await
+    };
+    monitor_hits.extend(hits);
+    if let aibp_guardrails::GuardrailVerdict::Block {
+        reason,
+        guardrail_name,
+        unavailable,
+    } = verdict
+    {
+        let side = if input_side { "input" } else { "output" };
+        tracing::warn!(
+            guardrail_name = crate::guardrail_stream::guardrail_name_field(guardrail_name.as_deref()),
+            guardrail_hook = side,
+            reason = %reason,
+            "guardrail blocked realtime frame",
+        );
+        let refusal = crate::error::guardrail_block_error(
+            if input_side { "request" } else { "response" },
+            guardrail_name.as_deref(),
+            unavailable.as_deref(),
+        );
+        let event = serde_json::json!({
+            "type": "error",
+            "error": {
+                "type": "invalid_request_error",
+                "code": "content_filtered",
+                "message": refusal.to_string(),
+            }
+        })
+        .to_string();
+        return Some((event, refusal));
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_access_log(
+    method: &Method,
+    status: u16,
+    elapsed: Duration,
+    request_id: &str,
+    api_key_id: Option<&str>,
+    target: Option<(&str, &str)>,
+    error: Option<&ProxyError>,
+    // The session's `(input, output)` totals, the same figures its usage
+    // event records. `None` before a session ran.
+    tokens: Option<(u64, u64)>,
+) {
+    // A session that counted nothing carries no token columns, as on every
+    // other line.
+    let tokens = tokens.filter(|(input, output)| input + output > 0);
+    let (error_kind, error) = match error {
+        Some(e) => {
+            let (kind, msg) = crate::attempt::access_log_error(e);
+            (Some(kind), Some(msg))
+        }
+        None => (None, None),
+    };
+    let log_target = crate::attribution::AccessLogTarget::current();
+    crate::attribution::emit_access_log(AccessLog {
+        method: method.as_str(),
+        path: "/v1/realtime",
+        status,
+        latency: elapsed,
+        duration: elapsed,
+        provider: target.map(|(p, _)| p).filter(|p| !p.is_empty()),
+        model: target.map(|(_, m)| m),
+        upstream_model: log_target.upstream_model(),
+        provider_key_id: log_target.provider_key_id(),
+        api_key_id,
+        prompt_tokens: tokens.map(|(input, _)| input),
+        completion_tokens: tokens.map(|(_, output)| output),
+        // OpenAI's realtime usage reports a cache hit as a subset of
+        // `input_tokens`, so the cache-inclusive total is the plain sum.
+        total_tokens: tokens.map(|(input, output)| input + output),
+        request_id,
+        provider_request_id: None,
+        served_by_model: None,
+        routing_attempt_count: None,
+        routing_fallback_count: None,
+        error_kind,
+        error: error.as_deref(),
+        mcp: None,
+        cache: None,
+        request_body_bytes: None,
+        response_body_bytes: None,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    /// `LIBRARY_REJECTED_CLOSE` mirrors a literal private to tungstenite;
+    /// this fails if a tungstenite bump changes what it substitutes.
+    #[tokio::test]
+    async fn library_rejected_close_matches_what_tungstenite_substitutes() {
+        use futures::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        // A Close carrying 1004, a code that may not be sent: unmasked as
+        // the upstream sends it to the gateway's client role, and masked
+        // (all-zero key) as a client sends it to axum's server role.
+        for (role, frame) in [
+            (Role::Client, &[0x88, 0x04, 0x03, 0xEC, b'r', b'1'][..]),
+            (
+                Role::Server,
+                &[0x88, 0x84, 0, 0, 0, 0, 0x03, 0xEC, b'r', b'1'][..],
+            ),
+        ] {
+            let (local, mut remote) = tokio::io::duplex(64);
+            let mut ws =
+                tokio_tungstenite::WebSocketStream::from_raw_socket(local, role, None).await;
+            remote.write_all(frame).await.unwrap();
+            let Some(Ok(TgMessage::Close(Some(close)))) = ws.next().await else {
+                panic!("expected a Close frame ({role:?})");
+            };
+            assert_eq!(
+                (u16::from(close.code), close.reason.as_ref()),
+                super::LIBRARY_REJECTED_CLOSE,
+                "{role:?}"
+            );
+        }
+    }
+
+    /// JSON lets both a key and a string value be spelled with escapes, and
+    /// the two halves are handled in different places — so they are pinned
+    /// separately.
+    ///
+    /// The KEY half is the one that was broken: the splice walker decodes
+    /// keys and matches `"\u0073ession"` fine, but `splice_or_keep`'s fast
+    /// path tested only for the literal spelling and returned before the
+    /// walker ran, leaking the upstream model id.
+    #[test]
+    fn an_escaped_session_key_is_still_restamped() {
+        let frame = r#"{"type":"session.created","\u0073ession":{"model":"up-1"}}"#;
+        let out = restamp_session_model_out(frame.to_string(), "echo-realtime");
+        assert!(
+            out.contains(r#""model":"echo-realtime""#),
+            "the fast path must not skip an escaped key: {out}"
+        );
+        assert!(!out.contains("up-1"));
+    }
+
+    /// The VALUE half needs no special handling and this proves it rather
+    /// than assuming it: the walker offers the DECODED text to the rewrite
+    /// closure, so an alias spelled with escapes compares equal and is
+    /// translated back to the provider's own id.
+    #[test]
+    fn an_escaped_alias_value_still_translates_back_upstream() {
+        let frame = r#"{"type":"session.update","session":{"model":"echo-\u0072ealtime"}}"#;
+        let out = restamp_session_model_in(frame.to_string(), "echo-realtime", "gpt-realtime");
+        assert!(
+            out.contains(r#""model":"gpt-realtime""#),
+            "an escaped spelling of the alias is still the alias: {out}"
+        );
+    }
+
+    /// The fast path still skips the frames it exists for. An audio delta is
+    /// base64 with no backslash and no session, so it must come back as the
+    /// very same allocation-free string.
+    #[test]
+    fn an_audio_delta_takes_the_fast_path_unchanged() {
+        let frame =
+            r#"{"type":"response.output_audio.delta","delta":"UklGRiQAAABXQVZFZm10IBAAAAA="}"#;
+        assert_eq!(
+            restamp_session_model_out(frame.to_string(), "echo-realtime"),
+            frame
+        );
+        assert_eq!(
+            restamp_session_model_in(frame.to_string(), "echo-realtime", "gpt-realtime"),
+            frame
+        );
+    }
+    use super::*;
+    use aibp_core::resource::ResourceEntry;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AibpSnapshot, ApiKey, Model, ProxyConfig};
+    use aibp_gateway::Hub;
+    use aibp_obs::{UsageEvent as ObsUsageEvent, UsageSink};
+    use futures::{SinkExt, StreamExt};
+    use std::sync::{Arc, Mutex};
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    /// An upstream that accepts the connection and then never answers
+    /// the upgrade must fail on the configured budget. Without one the
+    /// dial has no deadline at all — the session's idle cap only starts
+    /// once the socket is up — so the upgrade hangs for as long as the
+    /// far end keeps the socket open.
+    #[tokio::test]
+    async fn a_silent_upstream_fails_the_dial_on_its_budget() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Accept and hold: the sockets stay open and unanswered for as
+        // long as this task lives.
+        let _silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                held.push(sock);
+            }
+        });
+
+        let request = format!("ws://{addr}/v1/realtime")
+            .into_client_request()
+            .unwrap();
+        let budget = Duration::from_millis(300);
+        // The outer bound is the assertion: unbudgeted, the dial simply
+        // never returns, so a plain `.await` here would hang the suite
+        // rather than fail it.
+        let err = tokio::time::timeout(
+            Duration::from_secs(5),
+            connect_upstream_within(Some(budget), request),
+        )
+        .await
+        .expect("the dial must end on its own budget")
+        .err()
+        .expect("a silent upstream cannot complete the handshake");
+        assert!(
+            matches!(&err, tokio_tungstenite::tungstenite::Error::Io(e)
+                if e.kind() == std::io::ErrorKind::TimedOut),
+            "the failure must reach `run_session`'s upstream-connect branch \
+             as a transport error, not as something it reports differently: {err}"
+        );
+    }
+
+    /// [`connect_upstream_within`] takes its budget as an argument, so
+    /// only its production caller binds it to the operator's setting. The
+    /// workspace scan in `upstream_http` cannot see that binding — this
+    /// module names the config too — so pin it to the function body.
+    #[test]
+    fn the_production_dial_takes_its_budget_from_the_upstream_config() {
+        let src = include_str!("realtime.rs");
+        let body = src
+            .split_once("async fn connect_upstream(")
+            .expect("connect_upstream is defined in this file")
+            .1
+            .split_once("\n}\n")
+            .expect("its body ends at a top-level brace")
+            .0;
+        assert!(
+            body.contains("upstream_http::config().connect_timeout"),
+            "the Realtime dial must pass `upstream.connect_timeout` as its budget: {body}"
+        );
+    }
+
+    fn cfg() -> ProxyConfig {
+        ProxyConfig {
+            addr: "127.0.0.1:0".into(),
+            request_body_limit_bytes: 1_048_576,
+            real_ip: Default::default(),
+            request_id: Default::default(),
+            url_rewrites: Vec::new(),
+            expose_debug_headers: false,
+            tls: None,
+            listeners: Vec::new(),
+            thread_per_core: None,
+            workers: None,
+        }
+    }
+
+    const PK_ID: &str = "22222222-2222-2222-2222-222222222222";
+    // sha256("sk-caller") — the plaintext used by all tests below.
+    const CALLER_HASH: &str = "8b6712790a2089c67aa97a2d80022df18cc65c7814350e33baebe79aab508891";
+
+    fn snapshot(api_base: &str, adapter: &str, provider: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        let pk_json = format!(
+            r#"{{"display_name":"rt-pk","secret":"sk-up","api_base":"{api_base}","provider":"{provider}","adapter":"{adapter}"}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&pk_json).unwrap();
+        snap.provider_keys.insert(ResourceEntry::new(PK_ID, pk, 1));
+        let m_json = format!(
+            r#"{{"display_name":"rt-model","provider":"{provider}","model_name":"gpt-realtime","provider_key_id":"{PK_ID}"}}"#
+        );
+        let m: Model = serde_json::from_str(&m_json).unwrap();
+        snap.models.insert(ResourceEntry::new("m-rt", m, 1));
+        let k_json = format!(r#"{{"key_hash":"{CALLER_HASH}","allowed_models":["*"]}}"#);
+        let k: ApiKey = serde_json::from_str(&k_json).unwrap();
+        snap.apikeys.insert(ResourceEntry::new("k-1", k, 1));
+        snap
+    }
+
+    /// [`snapshot`] whose ProviderKey opted into forwarding `forward`.
+    fn snapshot_forwarding(api_base: &str, forward: &[&str]) -> AibpSnapshot {
+        let snap = snapshot(api_base, "openai", "openai");
+        let pk_json = format!(
+            r#"{{"display_name":"rt-pk","secret":"sk-up","api_base":"{api_base}",
+                 "provider":"openai","adapter":"openai",
+                 "request":{{"forward_client_headers":{}}}}}"#,
+            serde_json::to_string(forward).unwrap()
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&pk_json).unwrap();
+        snap.provider_keys.insert(ResourceEntry::new(PK_ID, pk, 1));
+        snap
+    }
+
+    /// Bind the full proxy router on a real TCP port (WS handshakes need a
+    /// live connection; `oneshot` can't upgrade).
+    async fn serve(
+        snap: AibpSnapshot,
+    ) -> (
+        std::net::SocketAddr,
+        crate::ProxyState,
+        tokio::sync::mpsc::Receiver<ObsUsageEvent>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::channel::<ObsUsageEvent>(16);
+        let hub = Arc::new(Hub::new());
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service())
+                .await
+                .unwrap();
+        });
+        (addr, state, rx)
+    }
+
+    /// One header's value as a string, `""` when absent — the mock
+    /// records the whole map, and every assertion below reads one name.
+    fn header_str(headers: &HeaderMap, name: &str) -> String {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// Scripted mock upstream: accepts ONE WebSocket, records the request
+    /// path and its FULL header map, waits for one text frame, replies
+    /// with a `response.done` usage frame, then closes.
+    type SeenHandshake = Option<(String, HeaderMap)>;
+
+    async fn spawn_upstream() -> (
+        std::net::SocketAddr,
+        Arc<Mutex<SeenHandshake>>,
+        Arc<Mutex<Vec<String>>>,
+    ) {
+        let seen_handshake: Arc<Mutex<SeenHandshake>> = Arc::new(Mutex::new(None));
+        let seen_frames: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hs = seen_handshake.clone();
+        let frames = seen_frames.clone();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let hs2 = hs.clone();
+            let ws = tokio_tungstenite::accept_hdr_async(
+                stream,
+                move |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                      resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                    *hs2.lock().unwrap() = Some((req.uri().to_string(), req.headers().clone()));
+                    Ok(resp)
+                },
+            )
+            .await
+            .unwrap();
+            let (mut tx, mut rx) = ws.split();
+            while let Some(Ok(msg)) = rx.next().await {
+                if let TgMessage::Text(t) = msg {
+                    frames.lock().unwrap().push(t.clone());
+                    tx.send(TgMessage::Text(
+                        serde_json::json!({
+                            "type": "response.done",
+                            "response": {"usage": {
+                                "input_tokens": 7,
+                                "output_tokens": 3,
+                                "input_token_details": {"cached_tokens": 1}
+                            }}
+                        })
+                        .to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                    tx.send(TgMessage::Close(None)).await.ok();
+                    break;
+                }
+            }
+        });
+        (addr, seen_handshake, seen_frames)
+    }
+
+    /// The upstream dial failing is still the direct model's event: it
+    /// names that model in `model_id`, not just in `requested_model_id`.
+    #[tokio::test]
+    async fn a_failed_upstream_dial_names_the_direct_model() {
+        let snap = snapshot("http://127.0.0.1:1/v1", "openai", "openai");
+        let (addr, _state, mut rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let _client = tokio_tungstenite::connect_async(req).await;
+
+        let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("usage event expected")
+            .expect("sink closed");
+        assert_eq!(ev.status_code, 502, "{ev:?}");
+        assert_eq!(ev.error_class, "transport", "{ev:?}");
+        assert_eq!(ev.model_id, "m-rt");
+        assert_eq!(ev.requested_model_id, "m-rt");
+    }
+
+    #[tokio::test]
+    async fn a_response_finishing_while_the_client_closes_still_counts() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let (mut tx, mut rx) = ws.split();
+            while let Some(Ok(msg)) = rx.next().await {
+                if let TgMessage::Text(_) = msg {
+                    // Finish the response after the client has hung up.
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    let done = serde_json::json!({
+                        "type": "response.done",
+                        "response": {"usage": {"input_tokens": 5, "output_tokens": 2}}
+                    });
+                    let _ = tx.send(TgMessage::Text(done.to_string())).await;
+                }
+            }
+        });
+        let snap = snapshot(&format!("http://{up_addr}/v1"), "openai", "openai");
+        let (addr, _state, mut rx) = serve(snap).await;
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("handshake");
+        let (mut tx, mut client_rx) = ws.split();
+        tx.send(TgMessage::Text(r#"{"type":"response.create"}"#.into()))
+            .await
+            .unwrap();
+        tx.send(TgMessage::Close(None)).await.unwrap();
+        while let Some(Ok(msg)) = client_rx.next().await {
+            if matches!(msg, TgMessage::Close(_)) {
+                break;
+            }
+        }
+        let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("usage event expected")
+            .expect("sink closed");
+        assert_eq!((ev.prompt_tokens, ev.completion_tokens), (5, 2));
+    }
+
+    #[tokio::test]
+    async fn relays_frames_and_emits_aggregated_usage_event() {
+        let (up_addr, handshake, frames) = spawn_upstream().await;
+        let snap = snapshot(&format!("http://{up_addr}/v1"), "openai", "openai");
+        let (addr, _state, mut rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("handshake");
+        let (mut tx, mut client_rx) = ws.split();
+
+        tx.send(TgMessage::Text(
+            serde_json::json!({"type": "session.update", "session": {"instructions": "hi"}})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+
+        // The upstream's response.done frame must reach the client verbatim.
+        let mut got_done = false;
+        while let Some(Ok(msg)) = client_rx.next().await {
+            match msg {
+                TgMessage::Text(t) if t.contains("response.done") => {
+                    got_done = true;
+                }
+                TgMessage::Close(_) => break,
+                _ => {}
+            }
+        }
+        assert!(got_done, "client must receive the upstream response.done");
+
+        // Upstream saw the relayed client frame + the gateway's provider auth.
+        assert_eq!(frames.lock().unwrap().len(), 1);
+        assert!(frames.lock().unwrap()[0].contains("session.update"));
+        let (uri, seen) = handshake
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("handshake recorded");
+        let auth = header_str(&seen, "authorization");
+        let beta = seen.get("openai-beta").map(|_| ());
+        assert!(
+            uri.contains("/v1/realtime") && uri.contains("model=gpt-realtime"),
+            "upstream URI must be the realtime path with the UPSTREAM model id, got {uri}"
+        );
+        assert_eq!(auth, "Bearer sk-up");
+        assert_eq!(
+            beta, None,
+            "a caller that did not opt in must not have `openai-beta` forwarded upstream: \
+             OpenAI's GA endpoint rejects it with beta_api_shape_disabled"
+        );
+
+        // Session-aggregate usage event.
+        let ev = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("usage event expected")
+            .expect("sink closed");
+        assert_eq!(ev.inbound_protocol, "realtime");
+        assert_eq!(ev.prompt_tokens, 7);
+        assert_eq!(ev.completion_tokens, 3);
+        assert_eq!(ev.cached_prompt_tokens, 1);
+        assert_eq!(ev.requested_model, "rt-model");
+        assert_eq!(ev.requested_model_id, "m-rt");
+        assert_eq!(ev.api_key_id, "k-1");
+    }
+
+    /// `/v1/realtime` builds its upstream handshake by hand rather than
+    /// through the shared bridge pipeline, which is exactly where a
+    /// per-request mechanism goes silently missing: the operator
+    /// configured `forward_client_headers` on this ProviderKey and every
+    /// other `/v1/*` endpoint honoured it.
+    #[tokio::test]
+    async fn a_named_client_header_rides_the_upstream_handshake() {
+        let (up_addr, handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot_forwarding(
+            &format!("http://{up_addr}/v1"),
+            &["x-user-jwt", "sec-websocket-extensions", "x-*"],
+        );
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        req.headers_mut()
+            .insert("x-user-jwt", "eyJraw".parse().unwrap());
+        // A handshake slot the gateway's own client did NOT set, so
+        // nothing would decline it on the way out — only the surface
+        // list stops it.
+        req.headers_mut().insert(
+            "sec-websocket-extensions",
+            "permessage-deflate".parse().unwrap(),
+        );
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("handshake");
+        let (mut tx, mut client_rx) = ws.split();
+        tx.send(TgMessage::Text("{\"type\":\"session.update\"}".into()))
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), client_rx.next()).await;
+
+        let (_uri, seen) = handshake
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("handshake recorded");
+        assert_eq!(header_str(&seen, "x-user-jwt"), "eyJraw");
+        // The caller did not name `authorization`, so the gateway's own
+        // provider credential still authenticates the session.
+        assert_eq!(header_str(&seen, "authorization"), "Bearer sk-up");
+        // A `"*"`-shaped pattern is not consent to relay the handshake
+        // this surface owns. `permessage-deflate` at the upstream would
+        // enable a compression the gateway's own codec never negotiated,
+        // so the relay would decode garbage.
+        assert_eq!(
+            header_str(&seen, "sec-websocket-extensions"),
+            "",
+            "the caller's own handshake negotiation must not reach the upstream"
+        );
+    }
+
+    /// A header value the WebSocket client cannot render as text fails
+    /// the whole upstream connection, not just that header — so the
+    /// session must still open, minus the one entry. The same value is
+    /// forwarded byte-for-byte on every other face.
+    ///
+    /// Driven over a raw socket rather than through `connect_async`:
+    /// tungstenite renders the handshake as text on the way OUT too, so a
+    /// tungstenite client cannot send this header at all. A browser can,
+    /// and hyper accepts it inbound — which is exactly why the gateway
+    /// has to handle it.
+    #[tokio::test]
+    async fn a_non_ascii_forwarded_value_does_not_sink_the_session() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (up_addr, handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot_forwarding(&format!("http://{up_addr}/v1"), &["x-*"]);
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
+        // Latin-1 `José` in `x-user-name`: legal in a header value, and
+        // `x-*` admits it alongside the readable `x-user-jwt`.
+        let mut req = Vec::new();
+        req.extend_from_slice(b"GET /v1/realtime?model=rt-model HTTP/1.1\r\n");
+        req.extend_from_slice(format!("Host: {addr}\r\n").as_bytes());
+        req.extend_from_slice(b"Upgrade: websocket\r\nConnection: Upgrade\r\n");
+        req.extend_from_slice(b"Sec-WebSocket-Version: 13\r\n");
+        req.extend_from_slice(b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n");
+        req.extend_from_slice(b"Authorization: Bearer sk-caller\r\n");
+        req.extend_from_slice(b"x-user-jwt: eyJraw\r\n");
+        req.extend_from_slice(b"x-user-name: Jos\xe9\r\n");
+        req.extend_from_slice(b"\r\n");
+        sock.write_all(&req).await.unwrap();
+
+        let mut buf = [0u8; 256];
+        let n = tokio::time::timeout(Duration::from_secs(5), sock.read(&mut buf))
+            .await
+            .expect("the gateway must answer the upgrade")
+            .unwrap();
+        let status = String::from_utf8_lossy(&buf[..n]).to_string();
+        assert!(
+            status.starts_with("HTTP/1.1 101"),
+            "one unreadable header must not fail the session, got: {}",
+            status.lines().next().unwrap_or_default()
+        );
+
+        // The upstream handshake happened, carrying the readable header
+        // and not the other one.
+        let (_uri, seen) = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(h) = handshake.lock().unwrap().clone() {
+                    return h;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("upstream handshake recorded");
+        assert_eq!(header_str(&seen, "x-user-jwt"), "eyJraw");
+        assert!(seen.get("x-user-name").is_none());
+    }
+
+    /// The credential collision, on this face as on every other: the
+    /// operator declared that this upstream reads the caller's own
+    /// credential, so the ProviderKey's stands aside rather than joining
+    /// it on the wire.
+    #[tokio::test]
+    async fn a_named_credential_slot_displaces_the_provider_key_s_own() {
+        let (up_addr, handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot_forwarding(&format!("http://{up_addr}/v1"), &["authorization"]);
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("handshake");
+        let (mut tx, mut client_rx) = ws.split();
+        tx.send(TgMessage::Text("{\"type\":\"session.update\"}".into()))
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), client_rx.next()).await;
+
+        let (_uri, seen) = handshake
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("handshake recorded");
+        assert_eq!(header_str(&seen, "authorization"), "Bearer sk-caller");
+        // And alone: a second value would let the upstream pick.
+        assert_eq!(seen.get_all("authorization").iter().count(), 1);
+    }
+
+    /// The browser flow puts the caller's own AIBP key in
+    /// `sec-websocket-protocol`. Relaying that list would hand the
+    /// provider the credential this gateway authenticates with, so no
+    /// pattern reaches it — not even one naming it in full.
+    #[tokio::test]
+    async fn the_browser_credential_never_rides_the_upstream_handshake() {
+        let (up_addr, handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot_forwarding(
+            &format!("http://{up_addr}/v1"),
+            &["sec-websocket-protocol", "*"],
+        );
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut().insert(
+            "sec-websocket-protocol",
+            "realtime, openai-insecure-api-key.sk-caller"
+                .parse()
+                .unwrap(),
+        );
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("subprotocol auth must be accepted");
+        let (mut tx, mut client_rx) = ws.split();
+        tx.send(TgMessage::Text("{\"type\":\"session.update\"}".into()))
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), client_rx.next()).await;
+
+        let (_uri, seen) = handshake
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("handshake recorded");
+        assert!(
+            !header_str(&seen, "sec-websocket-protocol").contains("sk-caller"),
+            "the caller's gateway key must not reach the provider"
+        );
+    }
+
+    #[tokio::test]
+    async fn subprotocol_key_authenticates_and_realtime_is_echoed() {
+        let (up_addr, _handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot(&format!("http://{up_addr}/v1"), "openai", "openai");
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        // Browser flow: no headers, key rides the subprotocol list.
+        req.headers_mut().insert(
+            "sec-websocket-protocol",
+            "realtime, openai-insecure-api-key.sk-caller, openai-beta.realtime-v1"
+                .parse()
+                .unwrap(),
+        );
+        let (ws, resp) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("subprotocol auth must be accepted");
+        assert_eq!(
+            resp.headers()
+                .get("sec-websocket-protocol")
+                .and_then(|v| v.to_str().ok()),
+            Some("realtime"),
+            "the gateway must echo the `realtime` subprotocol"
+        );
+        drop(ws);
+    }
+
+    /// A browser may split its subprotocol offer across repeated header
+    /// fields; the credential must still be found wherever it lands.
+    #[tokio::test]
+    async fn subprotocol_credential_is_found_in_a_repeated_header_field() {
+        let (up_addr, handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot(&format!("http://{up_addr}/v1"), "openai", "openai");
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        // Two fields: the credential and the beta opt-in ride the second.
+        req.headers_mut()
+            .append("sec-websocket-protocol", "realtime".parse().unwrap());
+        req.headers_mut().append(
+            "sec-websocket-protocol",
+            "openai-insecure-api-key.sk-caller, openai-beta.realtime-v1"
+                .parse()
+                .unwrap(),
+        );
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("a credential in a later subprotocol field must authenticate");
+        let (mut tx, mut client_rx) = ws.split();
+        tx.send(TgMessage::Text(
+            serde_json::json!({"type": "session.update"}).to_string(),
+        ))
+        .await
+        .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), client_rx.next()).await;
+
+        // The opt-in rode the same later field, so it reaches upstream.
+        let (_uri, seen) = handshake
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("handshake recorded");
+        assert_eq!(header_str(&seen, "openai-beta"), "realtime=v1");
+    }
+
+    /// The predicate itself: neither channel set => GA (no header).
+    #[test]
+    fn beta_opt_in_is_recognised_on_both_channels() {
+        let hm = |k: &'static str, v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(k, v.parse().unwrap());
+            h
+        };
+        assert!(!client_requested_beta_realtime(&HeaderMap::new()));
+        assert!(client_requested_beta_realtime(&hm(
+            "openai-beta",
+            "realtime=v1"
+        )));
+        assert!(client_requested_beta_realtime(&hm(
+            "openai-beta",
+            "Realtime=v1"
+        )));
+        // Browser flow: the opt-in rides the subprotocol list.
+        assert!(client_requested_beta_realtime(&hm(
+            "sec-websocket-protocol",
+            "realtime, openai-insecure-api-key.sk-x, openai-beta.realtime-v1"
+        )));
+        // A plain browser handshake carrying only the credential is GA.
+        assert!(!client_requested_beta_realtime(&hm(
+            "sec-websocket-protocol",
+            "realtime, openai-insecure-api-key.sk-x"
+        )));
+        // Assistants-style beta values are not the realtime opt-in.
+        assert!(!client_requested_beta_realtime(&hm(
+            "openai-beta",
+            "assistants=v2"
+        )));
+        // A near match must NOT opt in: the value is a list item, not a
+        // substring, so a future `realtime=v10` stays GA.
+        assert!(!client_requested_beta_realtime(&hm(
+            "openai-beta",
+            "realtime=v10"
+        )));
+        // List-valued: the opt-in counts wherever it sits in the list.
+        assert!(client_requested_beta_realtime(&hm(
+            "openai-beta",
+            "assistants=v2, realtime=v1"
+        )));
+        // Repeated headers: `HeaderMap::get` would only see the first.
+        let mut repeated = HeaderMap::new();
+        repeated.append("openai-beta", "assistants=v2".parse().unwrap());
+        repeated.append("openai-beta", "realtime=v1".parse().unwrap());
+        assert!(client_requested_beta_realtime(&repeated));
+        // Same for the subprotocol list, which browsers may also repeat.
+        let mut split_proto = HeaderMap::new();
+        split_proto.append("sec-websocket-protocol", "realtime".parse().unwrap());
+        split_proto.append(
+            "sec-websocket-protocol",
+            "openai-beta.realtime-v1".parse().unwrap(),
+        );
+        assert!(client_requested_beta_realtime(&split_proto));
+    }
+
+    /// A caller that DOES opt in still gets the beta header forwarded,
+    /// so legacy beta clients keep working against upstreams that serve
+    /// the beta shape.
+    #[tokio::test]
+    async fn client_beta_opt_in_is_forwarded_upstream() {
+        let (up_addr, handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot(&format!("http://{up_addr}/v1"), "openai", "openai");
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        req.headers_mut()
+            .insert("openai-beta", "realtime=v1".parse().unwrap());
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("handshake");
+        let (mut tx, mut client_rx) = ws.split();
+        tx.send(TgMessage::Text(
+            serde_json::json!({"type": "session.update"}).to_string(),
+        ))
+        .await
+        .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(3), client_rx.next()).await;
+
+        let (_uri, seen) = handshake
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("handshake recorded");
+        assert_eq!(
+            header_str(&seen, "openai-beta"),
+            "realtime=v1",
+            "an explicit client opt-in must reach the upstream"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_auth_rejects_the_handshake() {
+        let snap = snapshot("http://127.0.0.1:9/v1", "openai", "openai");
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        let err = tokio_tungstenite::connect_async(req)
+            .await
+            .expect_err("handshake must fail without credentials");
+        let msg = err.to_string();
+        assert!(msg.contains("401"), "expected 401 rejection, got: {msg}");
+    }
+
+    #[tokio::test]
+    async fn missing_model_param_rejects_with_400() {
+        let snap = snapshot("http://127.0.0.1:9/v1", "openai", "openai");
+        let (addr, _state, mut rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let err = tokio_tungstenite::connect_async(req)
+            .await
+            .expect_err("handshake must fail without ?model=");
+        assert!(err.to_string().contains("400"), "got: {err}");
+
+        // The failure surfaces in Logs under the SAME protocol tag as a
+        // successful realtime session, so protocol filtering catches both.
+        let ev = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("a failed realtime handshake must emit an error UsageEvent")
+            .expect("sink closed");
+        assert_eq!(ev.status_code, 400);
+        assert_eq!(
+            ev.inbound_protocol, "realtime",
+            "error event must carry the realtime protocol tag, not \"openai\""
+        );
+    }
+
+    #[tokio::test]
+    async fn non_realtime_capable_adapter_is_rejected() {
+        let snap = snapshot("http://127.0.0.1:9", "anthropic", "anthropic");
+        let (addr, _state, _rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let err = tokio_tungstenite::connect_async(req)
+            .await
+            .expect_err("handshake must fail on a non-OpenAI-protocol provider");
+        assert!(err.to_string().contains("400"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn model_acl_rejects_unauthorized_key() {
+        let (up_addr, _h, _f) = spawn_upstream().await;
+        let snap = snapshot(&format!("http://{up_addr}/v1"), "openai", "openai");
+        // Restrict the caller key to a different model.
+        let k_json = format!(r#"{{"key_hash":"{CALLER_HASH}","allowed_models":["other-model"]}}"#);
+        let k: ApiKey = serde_json::from_str(&k_json).unwrap();
+        snap.apikeys.insert(ResourceEntry::new("k-1", k, 2));
+        let (addr, state, mut rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let err = tokio_tungstenite::connect_async(req)
+            .await
+            .expect_err("handshake must fail on model ACL");
+        assert!(err.to_string().contains("403"), "got: {err}");
+
+        // Auth succeeded before the ACL refused, so the error event must
+        // name the caller — pre-#932 it was emitted as if anonymous.
+        let ev = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("the refusal must emit an error UsageEvent")
+            .expect("sink closed");
+        assert_eq!(ev.status_code, 403);
+        assert_eq!(
+            ev.api_key_id, "k-1",
+            "a post-auth refusal must attribute the resolved key"
+        );
+
+        // Second surface of the same fix: the request-rate metric label
+        // set names the caller instead of `unknown`.
+        let scrape = state.metrics.render();
+        assert!(
+            scrape.contains(r#"api_key_id="k-1""#),
+            "the refusal metric must carry the caller label, got: {scrape}"
+        );
+    }
+
+    /// State + router + usage receiver for driving the endpoint's
+    /// REJECTION paths with `oneshot` (no live connection needed — the
+    /// point is that no upgrade happens).
+    fn oneshot_router() -> (
+        axum::Router,
+        crate::ProxyState,
+        tokio::sync::mpsc::Receiver<ObsUsageEvent>,
+    ) {
+        let (tx, rx) = tokio::sync::mpsc::channel::<ObsUsageEvent>(4);
+        let state = crate::ProxyState::new(
+            SnapshotHandle::new(AibpSnapshot::new()),
+            Arc::new(Hub::new()),
+            &cfg(),
+        )
+        .without_cache()
+        .with_usage_sink(UsageSink::new(tx));
+        (crate::build_router(state.clone()), state, rx)
+    }
+
+    async fn body_json(response: axum::response::Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap_or_default();
+        serde_json::from_slice(&bytes).expect("an error envelope, not a bare rejection body")
+    }
+
+    #[tokio::test]
+    async fn non_websocket_request_is_recorded_and_enveloped() {
+        use tower::ServiceExt as _;
+        // Pre-#885 a plain GET (no upgrade headers) got axum's bare
+        // rejection: nothing in the access log, metrics, or the usage
+        // pipeline. It now takes this endpoint's normal error arm —
+        // envelope + usage event + request metrics — keeping axum's 400
+        // classification for bad/missing upgrade headers.
+        let (router, state, mut rx) = oneshot_router();
+        let response = router
+            .oneshot(
+                axum::http::Request::get("/v1/realtime?model=probe-model")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        let json = body_json(response).await;
+        assert_eq!(json["error"]["type"], "websocket_upgrade_required");
+
+        let event = rx.try_recv().expect("the refusal is recorded");
+        assert_eq!(event.status_code, 400);
+        assert_eq!(event.inbound_protocol, "realtime");
+        // The handler authenticates only after the upgrade is accepted
+        // as upgradable, so a rejected upgrade never reaches auth — no
+        // key is attributed; the requested model rides along.
+        assert_eq!(event.api_key_id, "");
+        assert_eq!(event.requested_model, "probe-model");
+
+        // Logs and the request-rate metrics must not disagree about
+        // whether these requests exist.
+        let scrape = state.metrics.render();
+        assert!(
+            scrape.contains(r#"status="400""#) && scrape.contains(r#"model="unresolved""#),
+            "the refusal must be counted, got: {scrape}"
+        );
+    }
+
+    #[tokio::test]
+    async fn non_upgradable_connection_keeps_its_426() {
+        use tower::ServiceExt as _;
+        // Correct WebSocket headers over a connection that cannot upgrade
+        // (a `oneshot` request carries no hyper upgrade extension) is
+        // axum's ConnectionNotUpgradable — 426 Upgrade Required. The
+        // status must survive the envelope mapping rather than being
+        // flattened to 400, and the response must name the protocol to
+        // switch to (RFC 9110 §15.5.22).
+        let (router, _state, mut rx) = oneshot_router();
+        let response = router
+            .oneshot(
+                axum::http::Request::get("/v1/realtime")
+                    .header("connection", "upgrade")
+                    .header("upgrade", "websocket")
+                    .header("sec-websocket-version", "13")
+                    .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::UPGRADE_REQUIRED,
+            "axum's 426 classification must survive"
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("upgrade")
+                .and_then(|v| v.to_str().ok()),
+            Some("websocket")
+        );
+        let json = body_json(response).await;
+        assert_eq!(json["error"]["type"], "websocket_upgrade_required");
+        assert_eq!(rx.try_recv().expect("recorded").status_code, 426);
+    }
+
+    #[tokio::test]
+    async fn head_request_keeps_its_405_and_allow_header() {
+        use tower::ServiceExt as _;
+        // axum's `get()` also serves HEAD, so a HEAD request reaches the
+        // extractor's method check — 405, with the Allow header RFC 9110
+        // §15.5.6 requires, and recorded like every other refusal.
+        let (router, _state, mut rx) = oneshot_router();
+        let response = router
+            .oneshot(
+                axum::http::Request::head("/v1/realtime")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::METHOD_NOT_ALLOWED
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("allow")
+                .and_then(|v| v.to_str().ok()),
+            Some("GET, HEAD")
+        );
+        assert_eq!(rx.try_recv().expect("recorded").status_code, 405);
+    }
+
+    /// AIBP-Cloud#1330 / #1024: a realtime session's terminal usage
+    /// event is emitted once, when the socket closes — including when a
+    /// guardrail refused a frame and closed it. The audit handle is read
+    /// there rather than at chain resolution because an output-hook mask
+    /// can land at any point in the session's life.
+    #[tokio::test]
+    async fn blocked_frame_names_the_policy_on_the_session_usage_event() {
+        let (up_addr, _handshake, _frames) = spawn_upstream().await;
+        let snap = snapshot(&format!("http://{up_addr}/v1"), "openai", "openai");
+        let g: aibp_core::Guardrail = serde_json::from_str(
+            r#"{"name":"test-block","enabled":true,"hook_point":"input","fail_open":false,"kind":"keyword","patterns":[{"kind":"literal","value":"BLOCKME"}]}"#,
+        )
+        .unwrap();
+        crate::seed_env_scoped_guardrail(
+            &snap,
+            aibp_core::resource::ResourceEntry::new("g-1", g, 1),
+        );
+        let (addr, _state, mut rx) = serve(snap).await;
+
+        let mut req = format!("ws://{addr}/v1/realtime?model=rt-model")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", "Bearer sk-caller".parse().unwrap());
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("handshake");
+        let (mut tx, mut client_rx) = ws.split();
+
+        tx.send(TgMessage::Text(
+            serde_json::json!({"type": "session.update", "session": {"instructions": "please BLOCKME"}})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+        // Drain until the gateway closes the socket, so the session's
+        // terminal emit has run.
+        while let Some(Ok(msg)) = client_rx.next().await {
+            if matches!(msg, TgMessage::Close(_)) {
+                break;
+            }
+        }
+
+        let ev = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("the session must emit a UsageEvent")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].guardrail_name, "test-block");
+        assert_eq!(ev.guardrail_enforced_hits[0].hook, "input");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "blocked");
+        let wire = serde_json::to_string(&ev).unwrap();
+        assert!(!wire.contains("BLOCKME"), "{wire}");
+    }
+}
