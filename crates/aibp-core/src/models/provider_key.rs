@@ -345,3 +345,895 @@ impl ProviderKey {
     /// `None` for a base the gateway cannot parse as a URL, for one whose
     /// authority is an address literal, and for a key with no base at all:
     /// none of them has a name to resolve, so the connection is left
+    /// exactly as it was.
+    fn base_hostname(&self) -> Option<String> {
+        let base = self.api_base.as_deref()?.trim();
+        match url::Url::parse(base).ok()?.host()? {
+            url::Host::Domain(domain) => Some(domain.to_string()),
+            url::Host::Ipv4(_) | url::Host::Ipv6(_) => None,
+        }
+    }
+}
+
+/// Default header-strip list for a freshly-created ProviderKey
+/// on the passthrough endpoint, per issue #411. These four headers
+/// are credentials that the upstream LLM provider has no legitimate
+/// use for. Stripping by default protects against accidental
+/// session-token disclosure. Customers can remove entries via the
+/// dashboard (with a warning) if they have a specific audit /
+/// forwarding need.
+pub fn default_strip_headers() -> Vec<String> {
+    vec![
+        "authorization".to_string(),
+        "cookie".to_string(),
+        "set-cookie".to_string(),
+        "x-api-key".to_string(),
+    ]
+}
+
+/// Normalize a single strip-list entry: trim whitespace, lowercase
+/// ASCII. Returns `None` for entries that, post-trim, are empty or
+/// reference-invalid HTTP header names. Non-ASCII chars survive
+/// `to_ascii_lowercase` (no-op for them) but are unusual in practice.
+/// the passthrough handler's `to_ascii_lowercase` comparison will
+/// still match correctly.
+fn normalize_strip_entry(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
+/// Deserialize + normalize: drop empties, lowercase, dedup. Preserves
+/// first-occurrence order so a hand-curated list reads sanely in the
+/// dashboard. Per issue #411 audit MEDIUM-1.
+fn deserialize_normalized_strip_headers<'de, D>(de: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize as _;
+    let raw: Vec<String> = Vec::deserialize(de)?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(raw.len());
+    for entry in raw {
+        if let Some(normalized) = normalize_strip_entry(&entry) {
+            if seen.insert(normalized.clone()) {
+                out.push(normalized);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Provider-key category: `catalog` for curated providers, `byo` for
+/// bring-your-own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TelemetryKind {
+    Catalog,
+    Byo,
+}
+
+impl TelemetryKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Catalog => "catalog",
+            Self::Byo => "byo",
+        }
+    }
+}
+
+/// Telemetry attribution tags emitted with requests routed through this provider key.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+pub struct TelemetryTags {
+    /// Provider-key category, such as `"catalog"` for curated providers or
+    /// `"byo"` for bring-your-own providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TelemetryKind>,
+
+    /// Whether this provider is surfaced in the featured list.
+    #[serde(default)]
+    pub featured: bool,
+
+    /// Branded provider slug for catalog entries, such as `"openai"` or
+    /// `"anthropic"`. Bring-your-own providers leave this field unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branded_provider: Option<String>,
+
+    /// Operator-defined label for this provider key, such as `"production"` or
+    /// `"shared-test"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pk_label: Option<String>,
+
+    /// Operator-defined label for bring-your-own entries, such as an internal
+    /// team name. Catalog entries leave this field unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byo_label: Option<String>,
+}
+
+/// Per-`ProviderKey` request-shape overrides. Use these fields to rename
+/// request body parameters, clamp supported numeric parameters, add fallback
+/// outbound headers, or add fallback outbound body fields.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+pub struct RequestOverrides {
+    /// `apply_param_renames` input. Top-level body keys named on the left are renamed to the right. Leave empty to preserve request parameter names.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub param_renames: HashMap<String, String>,
+
+    /// Parameter constraints applied to the outbound request. If omitted,
+    /// no clamping is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param_constraints: Option<ParamConstraints>,
+
+    /// Top-level headers added to the outbound request when the caller did
+    /// not set them. Values may reference the request context with `${...}`
+    /// variables, such as `"${request.api_key.team_id}"`; a header whose
+    /// variables do not all resolve is dropped rather than sent blank. See
+    /// [`crate::header_template`] for the closed variable vocabulary.
+    ///
+    /// "When the caller did not set them" includes the gateway itself:
+    /// an entry naming the slot this ProviderKey's credential occupies
+    /// is not applied. Use `forward_client_headers` to put the caller's
+    /// own credential there instead.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub default_headers: HashMap<String, String>,
+
+    /// Inbound client headers forwarded to the upstream, as single-`*`
+    /// glob patterns matched case-insensitively against the header name
+    /// (`"anthropic-beta"`, `"x-trace-*"`, `"authorization"`). Empty — the
+    /// default — forwards nothing, which is the behavior of every
+    /// standard-protocol endpoint before AIBP-Cloud#1167.
+    ///
+    /// A header the caller sends more than once is forwarded with its
+    /// first value only; the upstream receives one well-formed header
+    /// rather than a list this gateway never interpreted. An HTTP/2
+    /// caller may split `cookie` across several header fields, and only
+    /// the first of them is forwarded.
+    ///
+    /// A header named here reaches the upstream whatever the gateway would
+    /// otherwise do with it. Naming a credential slot — `authorization`,
+    /// `proxy-authorization`, `x-api-key`, `api-key`, `x-goog-api-key`,
+    /// `cookie`, and the AWS SigV4 trio `x-amz-security-token` /
+    /// `x-amz-date` / `x-amz-content-sha256` — hands the upstream the
+    /// caller's own credential in place of the
+    /// one this ProviderKey would inject there, never both. That is what lets an
+    /// internal service that already authorizes on the end user's
+    /// `Authorization` keep doing so unchanged. Any OTHER header the
+    /// gateway had already set is left alone: it selects how the exchange
+    /// works, not who it is from.
+    ///
+    /// A credential slot, and `traceparent` / `tracestate`, are forwarded
+    /// only when a pattern names them exactly — a glob such as `"*"` or
+    /// `"x-*"` is a statement about the operator's own headers, not
+    /// consent to hand a third party the caller's credential or to graft
+    /// the caller's trace onto that party's telemetry.
+    ///
+    /// Two cases where a named header still does not reach the upstream. A
+    /// `default_headers` entry of the same name wins it for every name
+    /// except a credential slot: both are operator configuration and the
+    /// static one is the more specific choice, but in a credential slot the
+    /// forwarded value is precisely the one that was asked for, so it takes
+    /// the slot from the static entry. And on an AWS Bedrock provider the
+    /// request signer owns `authorization`, `x-amz-date`,
+    /// `x-amz-content-sha256`, `x-amz-security-token`, `x-amz-target` and
+    /// `x-amzn-bedrock-accept`, and drops any supplied value — a value
+    /// there would not authenticate anyone: it either loses to the signer
+    /// or breaks the signature.
+    ///
+    /// Naming a credential slot needs a data plane new enough to honor
+    /// it; an older one refuses those names outright, so the pattern has
+    /// no effect there rather than a different one.
+    ///
+    /// Headers whose forwarding would break the exchange rather than
+    /// change who it comes from are never forwarded whatever the patterns
+    /// say: `host`, the hop-by-hop headers that describe the caller's own
+    /// connection, and the gateway's `x-aibp-*` namespace. The headers
+    /// describing a body this gateway re-serializes or a response shape it
+    /// parses (`content-type`, `content-length`, `accept`,
+    /// `anthropic-version`, `x-stainless-*`) are excluded for the same
+    /// reason. `traceparent` and `tracestate` are forwarded only when a
+    /// pattern names them exactly — a glob is not read as consent to graft
+    /// the caller's trace onto the upstream's telemetry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_client_headers: Vec<String>,
+
+    /// `apply_default_body_fields` input. Top-level body fields added
+    /// when the caller did not set them. `serde_json::Map` preserves
+    /// insertion order on serialize, matching the etcd round-trip.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub default_body_fields: Map<String, Value>,
+}
+
+/// Numeric range clamps applied to chat-completion request bodies.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq)]
+pub struct ParamConstraints {
+    /// Upper bound for `temperature`. Values above this are clamped
+    /// to this value. If omitted, no upper bound is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_max: Option<f64>,
+
+    /// Lower bound for `temperature`. Values below this are clamped
+    /// to this value. If omitted, no lower bound is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature_min: Option<f64>,
+}
+
+/// Per-`ProviderKey` response-shape overrides. Use these fields to describe
+/// stream termination behavior, flatten list-style content when needed, select
+/// an error envelope strategy, or lift provider-specific reasoning content.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+pub struct ResponseOverrides {
+    /// Stream `[DONE]` terminator expectation. If omitted, either presence
+    /// or absence of the terminator is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_done_marker: Option<StreamDoneMarker>,
+
+    /// When `true`, the request-body `messages[*].content` array of text blocks gets flattened to a single string before dispatch.
+    #[serde(default)]
+    pub content_list_to_string: bool,
+
+    /// Stored error-envelope preference for compatibility with control-plane
+    /// configuration. The proxy does not currently apply this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_envelope: Option<String>,
+
+    /// Path used to extract reasoning content from the provider response.
+    /// If omitted or empty, no reasoning field is lifted. Example:
+    /// `"delta.reasoning_content"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_field: Option<String>,
+}
+
+/// Stream `[DONE]` terminator policy for an SSE response. Values are `"required"`, `"optional"`, or `"none"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum StreamDoneMarker {
+    /// Upstream is expected to emit `data: [DONE]`. Absence is logged as a diagnostic warning.
+    Required,
+    /// Either presence or absence is acceptable. Used when the
+    /// upstream is OpenAI-compatible but does not require the terminator.
+    Optional,
+    /// Upstream is expected to omit the marker and terminate on connection close.
+    None,
+}
+
+impl Resource for ProviderKey {
+    fn id(&self) -> &str {
+        &self.runtime_id
+    }
+
+    fn name(&self) -> &str {
+        &self.display_name
+    }
+
+    fn kind() -> &'static str {
+        "provider_keys"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserialises_minimal_provider_key() {
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"openai-prod","secret":"sk-prod-xxxx"}"#)
+                .unwrap();
+        assert_eq!(p.display_name, "openai-prod");
+        assert_eq!(p.api_key, "sk-prod-xxxx");
+        assert!(p.api_base.is_none());
+    }
+
+    #[test]
+    fn deserialises_with_api_base() {
+        let p: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"openai-proxy","secret":"sk-x","api_base":"https://proxy.example.com/v1"}"#,
+        )
+        .unwrap();
+        assert_eq!(p.api_base.as_deref(), Some("https://proxy.example.com/v1"));
+    }
+
+    #[test]
+    fn tolerates_unknown_fields_for_forward_compat() {
+        // cp-api may ship new fields ahead of the DP rolling out; serde
+        // must accept them. The write path still rejects them via the
+        // strict schema validator (validate_provider_key in
+        // models/schema.rs).
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"x","secret":"k","extra":1}"#).unwrap();
+        assert_eq!(p.display_name, "x");
+    }
+
+    // ---- `resolve_addresses` ----
+
+    fn pk(json: serde_json::Value) -> ProviderKey {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_key_with_no_overrides_dispatches_on_the_shared_pool() {
+        let key = pk(serde_json::json!({
+            "display_name": "plain",
+            "api_key": "sk-x",
+            "api_base": "https://api.example.com/v1",
+            "tls": {},
+        }));
+        assert_eq!(key.upstream_connection(), None);
+    }
+
+    #[test]
+    fn resolve_addresses_override_the_api_base_hostname() {
+        let key = pk(serde_json::json!({
+            "display_name": "private-link",
+            "api_key": "sk-x",
+            "api_base": "https://vendor.example.com:8443/v1",
+            "resolve_addresses": ["10.1.2.3"],
+        }));
+        let conn = key.upstream_connection().expect("an override is set");
+        assert_eq!(conn.tls, None);
+        assert_eq!(
+            conn.resolve,
+            vec![(
+                "vendor.example.com".to_string(),
+                vec!["10.1.2.3".parse::<IpAddr>().unwrap()]
+            )]
+        );
+    }
+
+    /// Order is the operator's, and it is the order the connector tries.
+    /// Sorting or deduplicating here would quietly change which address a
+    /// request lands on first.
+    #[test]
+    fn several_addresses_keep_the_order_they_were_written_in() {
+        let key = pk(serde_json::json!({
+            "display_name": "multi-az",
+            "api_key": "sk-x",
+            "api_base": "https://vendor.example.com/v1",
+            "resolve_addresses": ["10.0.3.9", "10.0.1.4", "2001:db8::7"],
+        }));
+        let (host, addrs) = key.upstream_connection().unwrap().resolve.remove(0);
+        assert_eq!(host, "vendor.example.com");
+        assert_eq!(
+            addrs,
+            ["10.0.3.9", "10.0.1.4", "2001:db8::7"]
+                .map(|a| a.parse::<IpAddr>().unwrap())
+                .to_vec()
+        );
+    }
+
+    /// The override follows the NAME, so a second protocol declared on
+    /// the same host is covered by the same entry — and one on a
+    /// different host is deliberately not, rather than being silently
+    /// redirected onto the private link.
+    #[test]
+    fn resolve_addresses_are_scoped_to_the_api_base_hostname() {
+        let key = pk(serde_json::json!({
+            "display_name": "two-surfaces",
+            "api_key": "sk-x",
+            "api_base": "https://vendor.example.com/v1",
+            "apis": {
+                "messages": {"base": "https://elsewhere.example.net/v1"},
+                "responses": {"base": "https://vendor.example.com/openai"},
+            },
+            "resolve_addresses": ["2001:db8::5"],
+        }));
+        let addr: IpAddr = "2001:db8::5".parse().unwrap();
+        assert_eq!(
+            key.upstream_connection().unwrap().resolve,
+            vec![("vendor.example.com".to_string(), vec![addr])]
+        );
+    }
+
+    /// Nothing to resolve: an address literal in the base URL is already
+    /// the connection target, a key with no base has no hostname at all,
+    /// and an empty list asks for nothing. All three leave the connection
+    /// exactly as it was.
+    #[test]
+    fn resolve_addresses_are_inert_without_a_hostname_to_override() {
+        for (base, addrs) in [
+            (None, serde_json::json!(["10.1.2.3"])),
+            (Some("https://10.0.0.7/v1"), serde_json::json!(["10.1.2.3"])),
+            (
+                Some("https://[2001:db8::1]/v1"),
+                serde_json::json!(["10.1.2.3"]),
+            ),
+            (Some("https://vendor.example.com/v1"), serde_json::json!([])),
+        ] {
+            let mut doc = serde_json::json!({
+                "display_name": "no-hostname",
+                "api_key": "sk-x",
+                "resolve_addresses": addrs,
+            });
+            if let Some(base) = base {
+                doc["api_base"] = serde_json::json!(base);
+            }
+            assert_eq!(pk(doc).upstream_connection(), None, "base {base:?}");
+        }
+    }
+
+    /// The two overrides are independent, and a key setting both must get
+    /// one client carrying both — not one of the two.
+    #[test]
+    fn tls_and_resolve_addresses_travel_together() {
+        let key = pk(serde_json::json!({
+            "display_name": "both",
+            "api_key": "sk-x",
+            "api_base": "https://vendor.example.com/v1",
+            "resolve_addresses": ["10.1.2.3"],
+            "tls": {"verify": false},
+        }));
+        let conn = key.upstream_connection().expect("an override is set");
+        assert_eq!(conn.tls.map(|t| t.verify), Some(false));
+        assert_eq!(conn.resolve.len(), 1);
+    }
+
+    /// A value that is not an address fails the row rather than being
+    /// ignored: the operator asked for a specific connection target, and
+    /// dialling the DNS one instead would be a silent downgrade.
+    #[test]
+    fn a_non_address_entry_is_rejected() {
+        let err = serde_json::from_value::<ProviderKey>(serde_json::json!({
+            "display_name": "bad",
+            "api_key": "sk-x",
+            "resolve_addresses": ["10.1.2.3", "vendor.example.com"],
+        }))
+        .unwrap_err();
+        assert!(err.to_string().contains("invalid IP address"), "{err}");
+    }
+
+    // ---- `secret` → `api_key` rename ----
+
+    #[test]
+    fn accepts_canonical_api_key_spelling() {
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"openai-prod","api_key":"sk-prod-xxxx"}"#)
+                .unwrap();
+        assert_eq!(p.api_key, "sk-prod-xxxx");
+    }
+
+    #[test]
+    fn legacy_secret_spelling_still_deserialises() {
+        // Stored documents written before the rename spell the field
+        // `secret`; the serde alias must keep loading them. (Most other
+        // fixtures in this module double as coverage for this, but pin
+        // it explicitly so the intent survives fixture migrations.)
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"openai-prod","secret":"sk-legacy"}"#).unwrap();
+        assert_eq!(p.api_key, "sk-legacy");
+    }
+
+    #[test]
+    fn serialises_credential_under_api_key_only() {
+        // Emission contract: re-serialization (admin GET responses,
+        // admin-written documents) uses the canonical name, never the
+        // former spelling.
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"x","secret":"sk-x"}"#).unwrap();
+        let s = serde_json::to_string(&p).unwrap();
+        assert!(s.contains(r#""api_key":"sk-x""#), "got: {s}");
+        assert!(!s.contains(r#""secret""#), "got: {s}");
+    }
+
+    #[test]
+    fn rejects_document_carrying_both_spellings() {
+        // serde maps the alias onto the same field, so a document that
+        // carries both spellings is a duplicate-field error — the
+        // ambiguity is rejected instead of one value silently winning.
+        let r: Result<ProviderKey, _> =
+            serde_json::from_str(r#"{"display_name":"x","api_key":"sk-new","secret":"sk-old"}"#);
+        let err = r.expect_err("both spellings in one document must be rejected");
+        assert!(
+            err.to_string().contains("duplicate field"),
+            "expected a duplicate-field error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn resource_trait_routes_through_display_name() {
+        let mut p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"openai-prod","secret":"sk-x"}"#).unwrap();
+        p.runtime_id = "uuid-pk-1".into();
+        assert_eq!(<ProviderKey as Resource>::kind(), "provider_keys");
+        assert_eq!(p.id(), "uuid-pk-1");
+        assert_eq!(p.name(), "openai-prod");
+    }
+
+    // ---- issue #302 Phase A skeleton ----
+
+    #[test]
+    fn legacy_payload_without_phase_a_fields_deserialises_with_defaults() {
+        // Wire-shape proof for the on-disk compatibility contract: an
+        // existing payload from before Phase A (no `provider`, no
+        // `adapter`, no `telemetry_tags`) must still deserialize, and
+        // the new fields must land at their zero values.
+        let p: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"openai-prod","secret":"sk-x","api_base":"https://api.openai.com/v1"}"#,
+        )
+        .unwrap();
+        assert_eq!(p.provider, "");
+        assert_eq!(p.adapter, None);
+        assert_eq!(p.telemetry_tags, TelemetryTags::default());
+    }
+
+    #[test]
+    fn payload_with_all_phase_a_fields_deserialises() {
+        let p: ProviderKey = serde_json::from_str(
+            r#"{
+                "display_name": "deepseek-prod",
+                "secret": "sk-x",
+                "api_base": "https://api.deepseek.com/v1",
+                "provider": "deepseek",
+                "adapter": "openai",
+                "telemetry_tags": {
+                    "kind": "catalog",
+                    "featured": true,
+                    "branded_provider": "deepseek",
+                    "pk_label": "production"
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(p.provider, "deepseek");
+        assert_eq!(p.adapter, Some(Adapter::Openai));
+        assert_eq!(p.telemetry_tags.kind, Some(TelemetryKind::Catalog));
+        assert!(p.telemetry_tags.featured);
+        assert_eq!(
+            p.telemetry_tags.branded_provider.as_deref(),
+            Some("deepseek")
+        );
+        assert_eq!(p.telemetry_tags.pk_label.as_deref(), Some("production"));
+        assert_eq!(p.telemetry_tags.byo_label, None);
+    }
+
+    #[test]
+    fn byo_telemetry_shape_deserialises() {
+        // BYO entries have null branded_provider and a non-null
+        // byo_label — the dual-label shape Phase A introduces.
+        let p: ProviderKey = serde_json::from_str(
+            r#"{
+                "display_name": "internal-llm",
+                "secret": "sk-x",
+                "telemetry_tags": {
+                    "kind": "byo",
+                    "branded_provider": null,
+                    "byo_label": "platform-team"
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(p.telemetry_tags.kind, Some(TelemetryKind::Byo));
+        assert!(!p.telemetry_tags.featured);
+        assert_eq!(p.telemetry_tags.branded_provider, None);
+        assert_eq!(p.telemetry_tags.byo_label.as_deref(), Some("platform-team"));
+    }
+
+    #[test]
+    fn telemetry_tags_tolerates_unknown_field_for_forward_compat() {
+        // cp-api may ship a new tag ahead of the DP rolling out; serde
+        // must accept it. The write path still rejects it via the
+        // strict schema validator (validate_provider_key in
+        // models/schema.rs).
+        let p: ProviderKey = serde_json::from_str(
+            r#"{
+                "display_name": "x",
+                "secret": "k",
+                "telemetry_tags": { "unknown_tag": "v", "featured": true }
+            }"#,
+        )
+        .unwrap();
+        assert!(p.telemetry_tags.featured);
+    }
+
+    #[test]
+    fn adapter_rejects_unknown_string() {
+        // `adapter` is the closed `Adapter` enum — unknown shape
+        // strings must fail loudly rather than silently fall through.
+        let r: Result<ProviderKey, _> = serde_json::from_str(
+            r#"{"display_name":"x","secret":"k","adapter":"not-a-real-adapter"}"#,
+        );
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn round_trip_omits_default_phase_a_fields() {
+        // A ProviderKey built without setting the Phase A fields
+        // serializes with `provider:""` and `telemetry_tags` defaulted,
+        // and `adapter` / `request` / `response` absent (skipped
+        // because None). Re-deserializing must reproduce the original
+        // struct.
+        let original = ProviderKey {
+            display_name: "openai-prod".into(),
+            api_key: "sk-x".into(),
+            api_base: None,
+            provider: String::new(),
+            adapter: None,
+            apis: None,
+            telemetry_tags: TelemetryTags::default(),
+            request: None,
+            response: None,
+            strip_headers: default_strip_headers(),
+            tls: None,
+            resolve_addresses: None,
+            runtime_id: String::new(),
+        };
+        let s = serde_json::to_string(&original).unwrap();
+        let back: ProviderKey = serde_json::from_str(&s).unwrap();
+        assert_eq!(original, back);
+    }
+
+    /// A stored document written before `tls` existed must keep loading,
+    /// and must land on "verify, no extra roots" rather than on a derived
+    /// `Default` that would leave `verify` false.
+    #[test]
+    fn a_document_without_tls_loads_with_no_override() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"legacy","api_key":"sk-x","strip_headers":[]}"#,
+        )
+        .unwrap();
+        assert!(pk.tls.is_none());
+    }
+
+    /// `tls: {}` and `tls: {"ca_cert": ...}` both have to verify unless
+    /// the operator says otherwise, since `verify` is the one field whose
+    /// absent value is dangerous.
+    #[test]
+    fn tls_verify_defaults_to_on_when_the_block_omits_it() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"n","api_key":"k","strip_headers":[],"tls":{}}"#,
+        )
+        .unwrap();
+        let tls = pk.tls.expect("tls block present");
+        assert!(tls.verify);
+        assert!(
+            tls.is_noop(),
+            "an empty block must not split the client pool"
+        );
+
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"n","api_key":"k","strip_headers":[],
+                "tls":{"ca_cert":"-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"}}"#,
+        )
+        .unwrap();
+        let tls = pk.tls.expect("tls block present");
+        assert!(tls.verify);
+        assert!(!tls.is_noop());
+    }
+
+    // ---- issue #302 Phase A2.5: ProviderKey.request / .response ----
+
+    #[test]
+    fn legacy_payload_without_request_response_blocks_deserialises_to_none() {
+        // Backward-compat: an existing on-disk payload that pre-dates
+        // the Phase A2.5 PR must still deserialize, and `request` /
+        // `response` must land at `None`.
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"openai-prod","secret":"sk-x"}"#).unwrap();
+        assert!(p.request.is_none());
+        assert!(p.response.is_none());
+    }
+
+    #[test]
+    fn request_overrides_empty_object_deserialises_to_defaults() {
+        // `{"request": {}}` must succeed and yield an all-default
+        // RequestOverrides — empty maps, no constraints.
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"x","secret":"k","request":{}}"#).unwrap();
+        let req = p.request.expect("request was Some");
+        assert!(req.param_renames.is_empty());
+        assert!(req.param_constraints.is_none());
+        assert!(req.default_headers.is_empty());
+        assert!(req.default_body_fields.is_empty());
+    }
+
+    #[test]
+    fn request_overrides_full_payload_deserialises() {
+        // Mirror the on-disk example in issue #302 §5 exactly.
+        let p: ProviderKey = serde_json::from_str(
+            r#"{
+                "display_name": "deepseek-prod",
+                "secret": "sk-x",
+                "request": {
+                    "param_renames":      { "max_completion_tokens": "max_tokens" },
+                    "param_constraints":  { "temperature_max": 1.0 },
+                    "default_headers":    { "X-Foo": "bar" },
+                    "default_body_fields": { "safe_prompt": true }
+                }
+            }"#,
+        )
+        .unwrap();
+        let req = p.request.expect("request was Some");
+        assert_eq!(
+            req.param_renames.get("max_completion_tokens"),
+            Some(&"max_tokens".to_string())
+        );
+        let constraints = req.param_constraints.expect("param_constraints was Some");
+        assert_eq!(constraints.temperature_max, Some(1.0));
+        assert_eq!(constraints.temperature_min, None);
+        assert_eq!(req.default_headers.get("X-Foo"), Some(&"bar".to_string()));
+        assert_eq!(
+            req.default_body_fields.get("safe_prompt"),
+            Some(&serde_json::Value::Bool(true))
+        );
+    }
+
+    #[test]
+    fn request_overrides_tolerates_unknown_field_for_forward_compat() {
+        // cp-api may ship new override fields ahead of the DP rolling
+        // out; serde must accept them. Typos on the write path are
+        // still rejected by the strict schema validator
+        // (validate_provider_key in models/schema.rs).
+        let p: ProviderKey = serde_json::from_str(
+            r#"{
+                "display_name": "x",
+                "secret": "k",
+                "request": { "param_rename": {}, "default_headers": { "X-Foo": "bar" } }
+            }"#,
+        )
+        .unwrap();
+        let req = p.request.expect("request was Some");
+        assert_eq!(req.default_headers.get("X-Foo"), Some(&"bar".to_string()));
+    }
+
+    #[test]
+    fn response_overrides_empty_object_deserialises_to_defaults() {
+        let p: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"x","secret":"k","response":{}}"#).unwrap();
+        let resp = p.response.expect("response was Some");
+        assert!(resp.stream_done_marker.is_none());
+        assert!(!resp.content_list_to_string);
+        assert!(resp.error_envelope.is_none());
+        assert!(resp.reasoning_field.is_none());
+    }
+
+    #[test]
+    fn response_overrides_full_payload_deserialises() {
+        // Mirror the on-disk example in issue #302 §5 exactly.
+        let p: ProviderKey = serde_json::from_str(
+            r#"{
+                "display_name": "deepseek-prod",
+                "secret": "sk-x",
+                "response": {
+                    "stream_done_marker":     "required",
+                    "content_list_to_string": false,
+                    "error_envelope":         "openai",
+                    "reasoning_field":        "delta.reasoning_content"
+                }
+            }"#,
+        )
+        .unwrap();
+        let resp = p.response.expect("response was Some");
+        assert_eq!(resp.stream_done_marker, Some(StreamDoneMarker::Required));
+        assert!(!resp.content_list_to_string);
+        assert_eq!(resp.error_envelope.as_deref(), Some("openai"));
+        assert_eq!(
+            resp.reasoning_field.as_deref(),
+            Some("delta.reasoning_content")
+        );
+    }
+
+    #[test]
+    fn response_overrides_tolerates_unknown_field_for_forward_compat() {
+        // cp-api may ship new override fields ahead of the DP rolling
+        // out; serde must accept them (the strict write-path schema
+        // still rejects them — validate_provider_key in models/schema.rs).
+        let p: ProviderKey = serde_json::from_str(
+            r#"{
+                "display_name": "x",
+                "secret": "k",
+                "response": { "reasoning_fields": "delta.foo", "error_envelope": "openai" }
+            }"#,
+        )
+        .unwrap();
+        let resp = p.response.expect("response was Some");
+        assert_eq!(resp.error_envelope.as_deref(), Some("openai"));
+    }
+
+    #[test]
+    fn stream_done_marker_deserialises_all_three_variants() {
+        // The on-disk wire form is the lowercased variant — verify
+        // every literal the cp-api spec promises.
+        for (raw, expected) in [
+            ("required", StreamDoneMarker::Required),
+            ("optional", StreamDoneMarker::Optional),
+            ("none", StreamDoneMarker::None),
+        ] {
+            let resp: ResponseOverrides =
+                serde_json::from_str(&format!(r#"{{"stream_done_marker":"{raw}"}}"#)).unwrap();
+            assert_eq!(resp.stream_done_marker, Some(expected));
+        }
+    }
+
+    #[test]
+    fn stream_done_marker_rejects_unknown_variant() {
+        // Closed enum — uppercase or unknown variants must fail loudly.
+        let r: Result<ResponseOverrides, _> =
+            serde_json::from_str(r#"{"stream_done_marker":"Required"}"#);
+        assert!(r.is_err());
+
+        let r: Result<ResponseOverrides, _> =
+            serde_json::from_str(r#"{"stream_done_marker":"maybe"}"#);
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn param_constraints_round_trips() {
+        // Both clamps set → both come back identical after a
+        // JSON round-trip. f64 equality holds for finite values.
+        let original = ParamConstraints {
+            temperature_max: Some(1.0),
+            temperature_min: Some(0.0),
+        };
+        let s = serde_json::to_string(&original).unwrap();
+        let back: ParamConstraints = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.temperature_max, Some(1.0));
+        assert_eq!(back.temperature_min, Some(0.0));
+    }
+
+    #[test]
+    fn param_constraints_tolerates_unknown_field_for_forward_compat() {
+        // cp-api may ship a new clamp ahead of the DP rolling out;
+        // serde must accept it (the strict write-path schema still
+        // rejects it — validate_provider_key in models/schema.rs).
+        let c: ParamConstraints =
+            serde_json::from_str(r#"{"top_p_max": 0.9, "temperature_max": 1.0}"#).unwrap();
+        assert_eq!(c.temperature_max, Some(1.0));
+    }
+
+    // ---- Issue #411 strip_headers deserialize/normalize ----
+
+    fn pk_with_strip(strip_json: &str) -> ProviderKey {
+        let json = format!(r#"{{"display_name":"x","secret":"sk","strip_headers":{strip_json}}}"#);
+        serde_json::from_str(&json).unwrap()
+    }
+
+    #[test]
+    fn strip_headers_default_applies_when_field_absent() {
+        let pk: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"x","secret":"sk"}"#).unwrap();
+        assert_eq!(pk.strip_headers, default_strip_headers());
+    }
+
+    #[test]
+    fn strip_headers_explicit_empty_array_is_preserved() {
+        // The "customer cleared all defaults" override case must
+        // produce an empty Vec, NOT fall through to the default.
+        let pk = pk_with_strip("[]");
+        assert!(pk.strip_headers.is_empty());
+    }
+
+    #[test]
+    fn strip_headers_trims_whitespace() {
+        // Without the normalize hook, "  cookie  " would never match
+        // an inbound `cookie` header → silent credential leak.
+        let pk = pk_with_strip(r#"["  cookie  ", "\tauthorization\n"]"#);
+        assert_eq!(pk.strip_headers, vec!["cookie", "authorization"]);
+    }
+
+    #[test]
+    fn strip_headers_lowercases_input() {
+        let pk = pk_with_strip(r#"["Authorization", "COOKIE", "X-Custom-Header"]"#);
+        assert_eq!(
+            pk.strip_headers,
+            vec!["authorization", "cookie", "x-custom-header"]
+        );
+    }
+
+    #[test]
+    fn strip_headers_drops_empty_entries() {
+        // Operators pasting from a comma-split tool may end up with
+        // stray empty strings. Silently ignored, not fatal.
+        let pk = pk_with_strip(r#"["", "  ", "cookie", ""]"#);
+        assert_eq!(pk.strip_headers, vec!["cookie"]);
+    }
+
+    #[test]
+    fn strip_headers_dedupes_case_insensitively() {
+        // Customer accidentally added "Cookie" and "cookie" both.
+        // Dedup post-lowercase. First-occurrence order is preserved
+        // so the dashboard reads sanely.
+        let pk = pk_with_strip(r#"["Cookie", "x-trace", "cookie", "X-Trace"]"#);
+        assert_eq!(pk.strip_headers, vec!["cookie", "x-trace"]);
+    }
+}

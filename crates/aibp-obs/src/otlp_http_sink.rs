@@ -1066,3 +1066,2889 @@ fn operation_span_name(record: &SinkRecord) -> String {
         let target = if event.inbound_protocol == "passthrough" {
             event.passthrough_route_name.as_str()
         } else {
+            upstream(record)
+                .filter(|u| !u.request_model_caller_named)
+                .map_or("", |u| u.request_model.as_str())
+        };
+        (operation, target)
+    };
+    if target.is_empty() || target.len() > MAX_SPAN_NAME_TARGET {
+        operation.to_string()
+    } else {
+        format!("{operation} {target}")
+    }
+}
+
+fn server_span_name(record: &SinkRecord) -> String {
+    match record.facts.as_ref().and_then(|f| f.http.as_ref()) {
+        Some(http) => http.span_name(),
+        None => "HTTP".to_string(),
+    }
+}
+
+fn upstream(record: &SinkRecord) -> Option<&crate::genai::UpstreamFacts> {
+    record.facts.as_ref().and_then(|f| f.upstream.as_ref())
+}
+
+/// Append `extra`, skipping any key `attributes` already carries.
+fn merge_attributes(attributes: &mut Vec<Value>, extra: Vec<Value>) {
+    for attr in extra {
+        let key = attr["key"].as_str().unwrap_or_default();
+        if !attributes.iter().any(|a| a["key"] == key) {
+            attributes.push(attr);
+        }
+    }
+}
+
+/// The keys every span of a request shares, so a backend can group them.
+fn joining_attributes(event: &UsageEvent, exporter_name: &str) -> Vec<Value> {
+    let mut attributes = vec![
+        attr_string("aibp.exporter_name", exporter_name),
+        attr_string("aibp.request_id", &event.request_id),
+    ];
+    if !event.operation.is_empty() {
+        attributes.push(attr_string("aibp.operation", &event.operation));
+    }
+    attributes
+}
+
+/// What the caller's HTTP request looked like, under the HTTP and client
+/// conventions' names: the resolved caller address, its `User-Agent`, and
+/// the operator-selected request headers.
+fn inbound_request_attributes(record: &SinkRecord) -> Vec<Value> {
+    let event = &record.usage;
+    let mut attributes = Vec::new();
+    if !event.client_source_ip.is_empty() {
+        attributes.push(attr_string("client.address", &event.client_source_ip));
+    }
+    if !event.client_user_agent.is_empty() {
+        attributes.push(attr_string("user_agent.original", &event.client_user_agent));
+    }
+    // `http.request.header.<lowercase name>` is a string array; one element
+    // here, because repeated occurrences were already joined into one value.
+    for (name, value) in &record.request_headers {
+        attributes.push(attr_string_array(
+            &format!("http.request.header.{name}"),
+            std::slice::from_ref(value),
+        ));
+    }
+    attributes
+}
+
+/// The SERVER span's attributes: the HTTP server convention's request
+/// shape, the response status, the inbound-request attributes, and the
+/// joining keys.
+fn server_attributes(record: &SinkRecord, exporter_name: &str) -> Vec<Value> {
+    let event = &record.usage;
+    let mut attributes = Vec::new();
+    if let Some(http) = record.facts.as_ref().and_then(|f| f.http.as_ref()) {
+        attributes.push(attr_string("http.request.method", http.method));
+        if let Some(original) = &http.method_original {
+            attributes.push(attr_string("http.request.method_original", original));
+        }
+        attributes.push(attr_string("url.path", &http.path));
+        if let Some(scheme) = http.scheme {
+            attributes.push(attr_string("url.scheme", scheme));
+        }
+        if let Some(route) = http.route {
+            attributes.push(attr_string("http.route", route));
+        }
+        if let Some(query) = &http.query {
+            attributes.push(attr_string("url.query", query));
+        }
+    }
+    attributes.push(attr_int(
+        "http.response.status_code",
+        event.status_code as i64,
+    ));
+    attributes.extend(inbound_request_attributes(record));
+    attributes.extend(joining_attributes(event, exporter_name));
+    attributes
+}
+
+/// The GenAI operation span's attributes: the event's full attribute set,
+/// plus captured content when the record carries it.
+fn event_attributes(record: &SinkRecord, exporter_name: &str) -> Vec<Value> {
+    let event = &record.usage;
+    let facts = record.facts.as_deref();
+    let upstream = facts.and_then(|f| f.upstream.as_ref());
+    let mcp = is_mcp(event);
+    let a2a = is_a2a(event);
+    let operation = genai_operation_name(event);
+
+    let mut attributes = Vec::new();
+    if let Some(operation) = operation {
+        attributes.push(attr_string("gen_ai.operation.name", operation));
+    }
+    // The gateway's own, finer reading of the same thing. The convention's
+    // value collapses chat, messages and responses onto `chat`, which
+    // cannot separate them (AIBP-Cloud#1461).
+    if !event.operation.is_empty() {
+        attributes.push(attr_string("aibp.operation", &event.operation));
+    }
+    if mcp {
+        attributes.push(attr_string("mcp.method.name", MCP_TOOL_CALL_METHOD));
+    }
+    if let Some(upstream) = upstream {
+        if !upstream.provider_name.is_empty() {
+            attributes.push(attr_string("gen_ai.provider.name", &upstream.provider_name));
+        }
+        // The model name sent to the upstream — not the alias the caller
+        // addressed, which is `aibp.requested_model`.
+        if !upstream.request_model.is_empty() {
+            attributes.push(attr_string("gen_ai.request.model", &upstream.request_model));
+        }
+        if !upstream.server_address.is_empty() {
+            attributes.push(attr_string("server.address", &upstream.server_address));
+            if let Some(port) = upstream.server_port {
+                attributes.push(attr_int("server.port", i64::from(port)));
+            }
+        }
+    }
+    // The model alias the client sent (`model` field) — a Model-Group name
+    // for routed requests (AIBP-Cloud#790).
+    if !event.requested_model.is_empty() {
+        attributes.push(attr_string("aibp.requested_model", &event.requested_model));
+    }
+    if let Some(params) = facts.and_then(|f| f.request.as_deref()) {
+        push_request_params(&mut attributes, params, upstream);
+    }
+    if !event.provider_model_version.is_empty() {
+        attributes.push(attr_string(
+            "gen_ai.response.model",
+            &event.provider_model_version,
+        ));
+    }
+    if !event.provider_request_id.is_empty() {
+        attributes.push(attr_string(
+            "gen_ai.response.id",
+            &event.provider_request_id,
+        ));
+    }
+    if !event.finish_reason.is_empty() {
+        attributes.push(attr_string_array(
+            "gen_ai.response.finish_reasons",
+            std::slice::from_ref(&event.finish_reason),
+        ));
+    }
+    // Measured from this attempt's dispatch to the upstream's first
+    // streamed frame — the convention's definition, in seconds.
+    if event.upstream_ttft_ms > 0 {
+        attributes.push(attr_double(
+            "gen_ai.response.time_to_first_chunk",
+            f64::from(event.upstream_ttft_ms) / 1000.0,
+        ));
+    }
+    if !mcp {
+        push_usage(&mut attributes, event, operation);
+    }
+    attributes.push(attr_int(
+        "http.response.status_code",
+        event.status_code as i64,
+    ));
+    if !event.api_key_id.is_empty() {
+        // Custom attribute (no semconv yet) so reviewers can join
+        // spans back to the AIBP api_key dashboard.
+        attributes.push(attr_string("aibp.api_key_id", &event.api_key_id));
+    }
+    if !event.api_key_name.is_empty() {
+        attributes.push(attr_string("aibp.api_key_name", &event.api_key_name));
+    }
+    // The org member behind the credential (AIBP-Cloud#1389). Exported
+    // beside the key rather than derived from it downstream: a member can
+    // hold several keys, and a key can be rebound to someone else.
+    if !event.user_id.is_empty() {
+        attributes.push(attr_string("aibp.user_id", &event.user_id));
+    }
+    if !event.team_id.is_empty() {
+        attributes.push(attr_string("aibp.team_id", &event.team_id));
+    }
+    // The request's effective cost-attribution tags, one attribute per tag
+    // key — the same `aibp.tags.<key>` path the Datadog log's nested
+    // `aibp.tags` object facets on.
+    for (key, value) in &event.tags {
+        attributes.push(attr_string(&format!("aibp.tags.{key}"), value));
+    }
+    if !event.model_id.is_empty() {
+        attributes.push(attr_string("aibp.model_id", &event.model_id));
+    }
+    if !event.requested_model_id.is_empty() {
+        attributes.push(attr_string(
+            "aibp.requested_model_id",
+            &event.requested_model_id,
+        ));
+    }
+    // The tier the upstream served on. `openai.request.service_tier`
+    // beside it is what the request asked for, which can differ.
+    if let Some(tier) = &event.service_tier {
+        attributes.push(attr_string("aibp.service_tier", tier));
+    }
+    // Duration cost basis (#457): only the duration-billed audio models
+    // carry it, so it stays off every other span.
+    if event.audio_duration_seconds > 0.0 {
+        attributes.push(attr_double(
+            "aibp.audio.duration_seconds",
+            event.audio_duration_seconds,
+        ));
+    }
+    attributes.push(attr_string("aibp.exporter_name", exporter_name));
+    attributes.push(attr_string("aibp.request_id", &event.request_id));
+    if event.upstream_ttft_ms > 0 {
+        attributes.push(attr_int(
+            "aibp.upstream_ttft_ms",
+            event.upstream_ttft_ms as i64,
+        ));
+    }
+    // Request-scoped: present only on the attempt that delivered the
+    // terminal response, so consumers read a request's caller-facing
+    // latency off that one span rather than summing the group.
+    if event.downstream_latency_ms > 0 {
+        attributes.push(attr_int(
+            "aibp.downstream_latency_ms",
+            event.downstream_latency_ms as i64,
+        ));
+    }
+    if let Some(overhead) = event.gateway_overhead_ms {
+        attributes.push(attr_int("aibp.gateway_overhead_ms", i64::from(overhead)));
+    }
+    if let Some(tpot) = event.upstream_tpot_ms {
+        attributes.push(attr_double("aibp.upstream_tpot_ms", tpot));
+    }
+    // `http.response.header.<lowercase name>`, a string array like its
+    // request twin: this attempt's upstream response, as the exporter
+    // selected it.
+    for (name, value) in &record.upstream_response_headers {
+        attributes.push(attr_string_array(
+            &format!("http.response.header.{name}"),
+            std::slice::from_ref(value),
+        ));
+    }
+    // Per-attempt telemetry (#655). `request_id` is the trace/group key; a
+    // failover request emits one span per attempt sharing it, ordered by
+    // `aibp.attempt_index`. The OTLP encoder is an explicit allowlist, so
+    // these are added here alongside the wire fields.
+    attributes.push(attr_int("aibp.attempt_index", event.attempt_index as i64));
+    if !event.attempt_kind.is_empty() {
+        attributes.push(attr_string("aibp.attempt_kind", &event.attempt_kind));
+    }
+    if !event.attempt_model.is_empty() {
+        attributes.push(attr_string("aibp.attempt_model", &event.attempt_model));
+    }
+    if !event.error_class.is_empty() {
+        attributes.push(attr_string("aibp.error_class", &event.error_class));
+    }
+    if !event.error_message.is_empty() {
+        attributes.push(attr_string("aibp.error_message", &event.error_message));
+    }
+    // Gateway-owned semantic embeddings are child work of this request, not
+    // attempts for its client-selected model. OTLP attributes cannot carry a
+    // nested object, so retain the bounded audit trail as a JSON string and
+    // expose the number of calls omitted from that string separately. The
+    // encoder is an allowlist: without this explicit projection OTLP loses
+    // the audit fields that SLS and other sink records retain.
+    let (gateway_calls, export_dropped) =
+        gateway_embedding_calls_attribute(&event.gateway_embedding_calls);
+    if let Some(calls) = gateway_calls {
+        attributes.push(calls);
+    }
+    let gateway_calls_dropped = event
+        .gateway_embedding_calls_dropped
+        .saturating_add(export_dropped);
+    if gateway_calls_dropped > 0 {
+        attributes.push(attr_int(
+            "aibp.gateway_embedding_calls_dropped",
+            i64::from(gateway_calls_dropped),
+        ));
+    }
+    // End-user identity a passthrough route's `identity_header` extracted —
+    // the per-employee attribution of the forward-proxy scenario. Not gated
+    // on the protocol so a future handler that learns to populate it exports
+    // it without touching this sink.
+    if !event.client_identity.is_empty() {
+        attributes.push(attr_string_capped(
+            "aibp.client_identity",
+            &event.client_identity,
+        ));
+    }
+    // JWT identity attribution (AIBP-Cloud#564): who the request ran as
+    // when it authenticated with a JWT — the identity behind the (possibly
+    // shared) api_key_id.
+    if !event.jwt_subject.is_empty() {
+        attributes.push(attr_string("aibp.jwt_subject", &event.jwt_subject));
+    }
+    if !event.jwt_provider.is_empty() {
+        attributes.push(attr_string("aibp.jwt_provider", &event.jwt_provider));
+    }
+    if !event.jwt_claim_mapping.is_empty() {
+        attributes.push(attr_string(
+            "aibp.jwt_claim_mapping",
+            &event.jwt_claim_mapping,
+        ));
+    }
+    // Gateway-protocol attribution. An A2A or MCP call is not a model
+    // inference, and encoding one as a bare `chat` span left every agent and
+    // tool call in a trace backend indistinguishable from an LLM request —
+    // with the agent, the method and the task it touched recorded nowhere at
+    // all (AIBP-Cloud#1215).
+    if a2a {
+        if !event.a2a_agent_name.is_empty() {
+            attributes.push(attr_string("gen_ai.agent.name", &event.a2a_agent_name));
+        }
+        // An A2A context ties a multi-turn exchange's tasks together —
+        // exactly what semconv means by a conversation id.
+        if !event.a2a_context_id.is_empty() {
+            attributes.push(attr_string_capped(
+                "gen_ai.conversation.id",
+                &event.a2a_context_id,
+            ));
+        }
+        for (key, value) in [
+            ("aibp.a2a.method", &event.a2a_method),
+            ("aibp.a2a.operation", &event.a2a_operation),
+            ("aibp.a2a.protocol_version", &event.a2a_protocol_version),
+            ("aibp.a2a.task_id", &event.a2a_task_id),
+            ("aibp.a2a.task_state", &event.a2a_task_state),
+        ] {
+            if !value.is_empty() {
+                attributes.push(attr_string_capped(key, value));
+            }
+        }
+        if event.a2a_stream_event_count > 0 {
+            attributes.push(attr_int(
+                "aibp.a2a.stream_event_count",
+                i64::from(event.a2a_stream_event_count),
+            ));
+        }
+    } else if mcp {
+        if !event.mcp_tool_name.is_empty() {
+            attributes.push(attr_string_capped("gen_ai.tool.name", &event.mcp_tool_name));
+        }
+        if !event.mcp_server_name.is_empty() {
+            attributes.push(attr_string("aibp.mcp.server_name", &event.mcp_server_name));
+        }
+    } else if event.inbound_protocol == "passthrough" && !event.passthrough_route_name.is_empty() {
+        attributes.push(attr_string(
+            "aibp.passthrough.route_name",
+            &event.passthrough_route_name,
+        ));
+    }
+    if let Some(content) = &record.content {
+        push_content(&mut attributes, event, content);
+    }
+    attributes
+}
+
+/// The request parameters the inference conventions list, as the caller
+/// sent them.
+fn push_request_params(
+    attributes: &mut Vec<Value>,
+    params: &crate::genai::GenAiRequestParams,
+    upstream: Option<&crate::genai::UpstreamFacts>,
+) {
+    if let Some(v) = params.max_tokens {
+        attributes.push(attr_int("gen_ai.request.max_tokens", v));
+    }
+    for (key, value) in [
+        ("gen_ai.request.temperature", params.temperature),
+        ("gen_ai.request.top_p", params.top_p),
+        ("gen_ai.request.top_k", params.top_k),
+        ("gen_ai.request.frequency_penalty", params.frequency_penalty),
+        ("gen_ai.request.presence_penalty", params.presence_penalty),
+    ] {
+        if let Some(v) = value {
+            attributes.push(attr_double(key, v));
+        }
+    }
+    if !params.stop_sequences.is_empty() {
+        attributes.push(attr_string_array(
+            "gen_ai.request.stop_sequences",
+            &params.stop_sequences,
+        ));
+    }
+    if let Some(v) = params.seed {
+        attributes.push(attr_int("gen_ai.request.seed", v));
+    }
+    if let Some(v) = params.choice_count {
+        attributes.push(attr_int("gen_ai.request.choice.count", v));
+    }
+    // Set if and only if the request streamed.
+    if params.stream {
+        attributes.push(attr_bool("gen_ai.request.stream", true));
+    }
+    if let Some(v) = params.output_type {
+        attributes.push(attr_string("gen_ai.output.type", v));
+    }
+    if !params.encoding_formats.is_empty() {
+        attributes.push(attr_string_array(
+            "gen_ai.request.encoding_formats",
+            &params.encoding_formats,
+        ));
+    }
+    if let Some(v) = params.embedding_dimensions {
+        attributes.push(attr_int("gen_ai.embeddings.dimension.count", v));
+    }
+    // Provider-specific attributes belong only on that provider's spans.
+    if let Some(tier) = &params.openai_service_tier {
+        if upstream.is_some_and(|u| u.provider_name == "openai") {
+            attributes.push(attr_string("openai.request.service_tier", tier));
+        }
+    }
+}
+
+/// The usage counters, under the conventions' accounting: input includes
+/// every cached token and output includes reasoning, whatever shape the
+/// upstream reported them in. The cache and reasoning breakdowns appear only
+/// when the upstream reported them. An embeddings span has no output.
+fn push_usage(attributes: &mut Vec<Value>, event: &UsageEvent, operation: Option<&str>) {
+    attributes.push(attr_int(
+        "gen_ai.usage.input_tokens",
+        i64::from(event.genai_input_tokens()),
+    ));
+    let cache_read = event.genai_cache_read_input_tokens();
+    if cache_read > 0 {
+        attributes.push(attr_int(
+            "gen_ai.usage.cache_read.input_tokens",
+            i64::from(cache_read),
+        ));
+    }
+    if let Some(creation) = event.genai_cache_creation_input_tokens() {
+        attributes.push(attr_int(
+            "gen_ai.usage.cache_creation.input_tokens",
+            i64::from(creation),
+        ));
+    }
+    // The conventions define no per-lifetime split of cache writes.
+    for (key, value) in [
+        (
+            "aibp.cache_creation_5m_tokens",
+            event.cache_creation_ttl.cache_creation_5m_tokens,
+        ),
+        (
+            "aibp.cache_creation_1h_tokens",
+            event.cache_creation_ttl.cache_creation_1h_tokens,
+        ),
+    ] {
+        if let Some(v) = value {
+            attributes.push(attr_int(key, i64::from(v)));
+        }
+    }
+    // Modality breakdowns, as the upstream reported them (each a subset of
+    // its side's total). Named after the GenAI conventions' development
+    // registry, which defines them beyond the v1.41 release.
+    for (key, value) in [
+        (
+            "gen_ai.usage.audio.input_tokens",
+            event.modality_tokens.prompt_audio_tokens,
+        ),
+        (
+            "gen_ai.usage.image.input_tokens",
+            event.modality_tokens.prompt_image_tokens,
+        ),
+    ] {
+        if let Some(v) = value {
+            attributes.push(attr_int(key, i64::from(v)));
+        }
+    }
+    if operation == Some("embeddings") {
+        return;
+    }
+    attributes.push(attr_int(
+        "gen_ai.usage.output_tokens",
+        i64::from(event.genai_output_tokens()),
+    ));
+    if event.reasoning_tokens > 0 {
+        attributes.push(attr_int(
+            "gen_ai.usage.reasoning.output_tokens",
+            i64::from(event.reasoning_tokens),
+        ));
+    }
+    for (key, value) in [
+        (
+            "gen_ai.usage.audio.output_tokens",
+            event.modality_tokens.completion_audio_tokens,
+        ),
+        (
+            "gen_ai.usage.image.output_tokens",
+            event.modality_tokens.completion_image_tokens,
+        ),
+    ] {
+        if let Some(v) = value {
+            attributes.push(attr_int(key, i64::from(v)));
+        }
+    }
+}
+
+/// Captured content (`content_mode = full`).
+///
+/// A message-shaped payload whose capture is complete becomes the
+/// conventions' structured attributes, each held to the exporter's
+/// per-field cap. Everything else — a non-message payload (embedding input,
+/// images, audio, jobs, agent text), content the capture cap cut, or content
+/// that does not convert — stays under `aibp.content.prompt` /
+/// `aibp.content.response`, with `aibp.content_truncated` when cut, so a
+/// `gen_ai.*` content attribute is never malformed or partial.
+fn push_content(attributes: &mut Vec<Value>, event: &UsageEvent, content: &SinkContent) {
+    let enc = content.encode(event);
+    for (key, value) in [
+        ("gen_ai.tool.call.arguments", enc.tool_call_arguments),
+        ("gen_ai.tool.call.result", enc.tool_call_result),
+        (
+            "gen_ai.input.messages",
+            enc.structured.input_messages.as_deref(),
+        ),
+        (
+            "gen_ai.system_instructions",
+            enc.structured.system_instructions.as_deref(),
+        ),
+        (
+            "gen_ai.tool.definitions",
+            enc.structured.tool_definitions.as_deref(),
+        ),
+        (
+            "gen_ai.output.messages",
+            enc.structured.output_messages.as_deref(),
+        ),
+        ("aibp.content.prompt", enc.raw_prompt),
+        ("aibp.content.response", enc.raw_response),
+    ] {
+        if let Some(value) = value {
+            attributes.push(attr_string(key, value));
+        }
+    }
+    if content.truncated {
+        attributes.push(attr_bool("aibp.content_truncated", true));
+    }
+}
+
+/// Wrap one or more spans into an OTLP/HTTP-JSON `ExportTraceServiceRequest`.
+/// `service.name` is the gateway's configured `observability.service_name`;
+/// the service and instrumentation-scope versions are the build's.
+fn otlp_export_request(spans: Vec<Value>, service_name: &str) -> Value {
+    let version = &*aibp_core::BUILD_VERSION;
+    json!({
+        "resourceSpans": [{
+            "resource": {
+                "attributes": [
+                    attr_string("service.name", service_name),
+                    attr_string("service.version", version),
+                ],
+            },
+            "scopeSpans": [{
+                "scope": { "name": "aibp-obs.otlp_http_sink", "version": version },
+                "spans": spans,
+            }],
+        }],
+    })
+}
+
+/// One event -> one-span export request over a metadata-only record (the
+/// default shape). Test-only helper for the payload assertions; production
+/// paths build spans via [`build_otlp_span`] and batch them through
+/// [`otlp_export_request`] inside [`OtlpSink`].
+#[cfg(test)]
+fn build_otlp_traces_payload(event: &UsageEvent, exporter_name: &str) -> Value {
+    let record = SinkRecord::metadata_only(event.clone());
+    otlp_export_request(
+        vec![build_otlp_span(&record, exporter_name)],
+        DEFAULT_SERVICE_NAME,
+    )
+}
+
+fn attr_string(key: &str, value: &str) -> Value {
+    json!({
+        "key": key,
+        "value": { "stringValue": value },
+    })
+}
+
+/// Longest caller-supplied attribute value carried on a span.
+///
+/// The gateway-protocol attributes below are copied from the caller's own
+/// JSON-RPC envelope (the method it invoked, the ids it named), and the
+/// request body limit defaults to unlimited, so their length is the caller's
+/// choice. Every span rides in a batched export, so an unbounded value is a
+/// delivery problem as much as a storage one.
+const MAX_PROTOCOL_ATTR_BYTES: usize = 256;
+
+/// Bound the serialized child-work audit on an OTLP span. The source ledger
+/// retains at most 64 calls, but exporter input is public enough that the
+/// encoder also protects itself from a synthetic or malformed `UsageEvent`.
+///
+/// The value is JSON rather than a semconv array because these child calls
+/// have several scalar fields and OTLP attributes have one homogeneous value.
+const MAX_GATEWAY_EMBEDDING_CALLS_ATTR_BYTES: usize = 32 * 1024;
+const MAX_GATEWAY_EMBEDDING_CALLS_ATTR_ITEMS: usize = 64;
+const MAX_GATEWAY_EMBEDDING_MODEL_ID_ATTR_BYTES: usize = 128;
+
+#[derive(serde::Serialize)]
+struct OtlpGatewayEmbeddingCall<'a> {
+    count: u32,
+    purpose: crate::usage::GatewayEmbeddingPurpose,
+    embedding_model_id: &'a str,
+    prompt_tokens: u32,
+    total_tokens: u32,
+    usage_source: crate::usage::GatewayEmbeddingUsageSource,
+    latency_ms: u32,
+    outcome: crate::usage::GatewayEmbeddingOutcome,
+}
+
+/// Encode the retained ordered prefix as valid JSON inside one bounded OTLP
+/// string attribute. `dropped` includes both calls the request ledger omitted
+/// and calls this exporter cannot fit, so a trace never silently looks
+/// complete after either cap applies.
+fn gateway_embedding_calls_attribute(calls: &[GatewayEmbeddingCall]) -> (Option<Value>, u32) {
+    let mut encoded = String::from("[");
+    let mut retained = 0usize;
+    let mut dropped = 0u32;
+
+    for (index, call) in calls.iter().enumerate() {
+        if index == MAX_GATEWAY_EMBEDDING_CALLS_ATTR_ITEMS {
+            dropped = dropped.saturating_add(usize_to_u32(calls.len().saturating_sub(index)));
+            break;
+        }
+        let item = serde_json::to_string(&OtlpGatewayEmbeddingCall {
+            count: call.count,
+            purpose: call.purpose,
+            embedding_model_id: gateway_embedding_model_id(&call.embedding_model_id),
+            prompt_tokens: call.prompt_tokens,
+            total_tokens: call.total_tokens,
+            usage_source: call.usage_source,
+            latency_ms: call.latency_ms,
+            outcome: call.outcome,
+        })
+        // Serializing these scalar fields into an owned String cannot fail.
+        .expect("gateway embedding audit is JSON-serializable");
+        let separator = usize::from(retained > 0);
+        if encoded
+            .len()
+            .saturating_add(separator)
+            .saturating_add(item.len())
+            .saturating_add(1)
+            > MAX_GATEWAY_EMBEDDING_CALLS_ATTR_BYTES
+        {
+            // Preserve an ordered prefix, like the request ledger does, and
+            // make every omitted suffix visible through the count attribute.
+            dropped = dropped.saturating_add(usize_to_u32(calls.len().saturating_sub(index)));
+            break;
+        }
+        if retained > 0 {
+            encoded.push(',');
+        }
+        encoded.push_str(&item);
+        retained += 1;
+    }
+    if retained == 0 {
+        return (None, dropped);
+    }
+    encoded.push(']');
+    debug_assert!(encoded.len() <= MAX_GATEWAY_EMBEDDING_CALLS_ATTR_BYTES);
+    (
+        Some(attr_string("aibp.gateway_embedding_calls", &encoded)),
+        dropped,
+    )
+}
+
+fn usize_to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Return an OTLP-safe embedding resource ID, or `unknown`.
+///
+/// Gateway embedding audit records can originate outside the proxy, so the
+/// exporter treats this as its own final boundary. Reject rather than truncate
+/// an unsafe value: keeping a prefix could still export its contents.
+fn gateway_embedding_model_id(value: &str) -> &str {
+    if !value.is_empty()
+        && value.len() <= MAX_GATEWAY_EMBEDDING_MODEL_ID_ATTR_BYTES
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        value
+    } else {
+        "unknown"
+    }
+}
+
+fn capped_utf8(value: &str, max_bytes: usize) -> &str {
+    let mut end = max_bytes.min(value.len());
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+/// [`attr_string`] for a value a caller controls, cut to
+/// [`MAX_PROTOCOL_ATTR_BYTES`] on a UTF-8 boundary.
+fn attr_string_capped(key: &str, value: &str) -> Value {
+    attr_string(key, capped_utf8(value, MAX_PROTOCOL_ATTR_BYTES))
+}
+
+fn attr_int(key: &str, value: i64) -> Value {
+    json!({
+        "key": key,
+        // OTLP/JSON encodes int as a string to avoid JS Number precision loss.
+        "value": { "intValue": value.to_string() },
+    })
+}
+
+fn attr_double(key: &str, value: f64) -> Value {
+    json!({
+        "key": key,
+        "value": { "doubleValue": value },
+    })
+}
+
+fn attr_bool(key: &str, value: bool) -> Value {
+    json!({
+        "key": key,
+        "value": { "boolValue": value },
+    })
+}
+
+fn attr_string_array(key: &str, values: &[String]) -> Value {
+    let arr: Vec<Value> = values.iter().map(|v| json!({"stringValue": v})).collect();
+    json!({
+        "key": key,
+        "value": { "arrayValue": { "values": arr } },
+    })
+}
+
+/// 16 random bytes as 32 lowercase-hex chars per OTLP/JSON spec.
+fn random_trace_id() -> String {
+    let bytes: [u8; 16] = rand_16();
+    hex32(&bytes)
+}
+
+/// 8 random bytes as 16 lowercase-hex chars per OTLP/JSON spec.
+fn random_span_id() -> String {
+    let bytes: [u8; 8] = rand_8();
+    hex16(&bytes)
+}
+
+fn rand_16() -> [u8; 16] {
+    let u = uuid::Uuid::new_v4();
+    *u.as_bytes()
+}
+
+fn rand_8() -> [u8; 8] {
+    let u = uuid::Uuid::new_v4();
+    let b = u.as_bytes();
+    [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]
+}
+
+fn hex32(bytes: &[u8; 16]) -> String {
+    let mut s = String::with_capacity(32);
+    for b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+fn hex16(bytes: &[u8; 8]) -> String {
+    let mut s = String::with_capacity(16);
+    for b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+fn parse_rfc3339_to_unix_nano(s: &str) -> Option<u128> {
+    // Use chrono if available, fall back to naive epoch parsing.
+    // We avoid pulling chrono into this crate by hand-parsing the
+    // common DP-emitted RFC3339 form: `2006-01-02T15:04:05Z` or with
+    // fractional seconds `.<digits>`.
+    let dt = chrono_like_parse(s)?;
+    let secs = dt.0 as u128;
+    let nanos = dt.1 as u128;
+    secs.checked_mul(1_000_000_000)
+        .and_then(|n| n.checked_add(nanos))
+}
+
+/// Returns (unix_secs, sub_seconds_in_nanos) on success.
+fn chrono_like_parse(s: &str) -> Option<(i64, u32)> {
+    // Cheap-and-cheerful: split on the 'T', the seconds field, and 'Z'.
+    // Wrong handling of timezone offsets — but the DP serialises UTC
+    // with a 'Z' suffix everywhere, so this is sufficient for our
+    // own emit shape.
+    let s = s.strip_suffix('Z')?;
+    let (date, time) = s.split_once('T')?;
+    let mut date_parts = date.split('-');
+    let y: i32 = date_parts.next()?.parse().ok()?;
+    let mo: u32 = date_parts.next()?.parse().ok()?;
+    let d: u32 = date_parts.next()?.parse().ok()?;
+
+    let (h_m_s, frac_str) = match time.split_once('.') {
+        Some((a, b)) => (a, b),
+        None => (time, "0"),
+    };
+    let mut t_parts = h_m_s.split(':');
+    let h: u32 = t_parts.next()?.parse().ok()?;
+    let mi: u32 = t_parts.next()?.parse().ok()?;
+    let se: u32 = t_parts.next()?.parse().ok()?;
+
+    let secs = days_from_civil(y, mo, d).checked_mul(86_400)?
+        + (h as i64) * 3600
+        + (mi as i64) * 60
+        + se as i64;
+
+    // Truncate to 9 fractional digits.
+    let frac_padded: String = frac_str
+        .chars()
+        .chain(std::iter::repeat('0'))
+        .take(9)
+        .collect();
+    let nanos: u32 = frac_padded.parse().ok()?;
+
+    Some((secs, nanos))
+}
+
+/// Howard Hinnant's `days_from_civil` (https://howardhinnant.github.io/date_algorithms.html).
+/// Avoids depending on chrono just for the e2e build.
+fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u32;
+    let doy = (153 * if m > 2 { m - 3 } else { m + 9 } + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    (era as i64) * 146_097 + doe as i64 - 719_468
+}
+
+fn now_unix_nano() -> u128 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+#[allow(dead_code)]
+fn _ensure_arc_clone(_: Arc<()>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_event() -> UsageEvent {
+        UsageEvent {
+            request_id: "req-test-123".into(),
+            occurred_at: "2026-05-01T12:00:00Z".into(),
+            model_id: "mod-uuid".into(),
+            api_key_id: "ak-uuid".into(),
+            prompt_tokens: 10,
+            completion_tokens: 5,
+            upstream_latency_ms: 250,
+            status_code: 200,
+            provider_request_id: "chatcmpl-abc".into(),
+            provider_model_version: "gpt-4o-2024-08-06".into(),
+            finish_reason: "stop".into(),
+            cost_usd: 0.001,
+            operation: "image_generation".into(),
+            ..Default::default()
+        }
+    }
+
+    fn sample_exporter() -> ObservabilityExporter {
+        // Round-trip through serde so the runtime_id (private) gets
+        // populated by the loader path, just like in production. Kept
+        // off the public API on purpose — callers must go through
+        // the loader, not poke the field directly.
+        serde_json::from_value(serde_json::json!({
+            "name": "test-exp",
+            "enabled": true,
+            "kind": "otlp_http",
+            "endpoint": "http://mock-otlp:4318/v1/traces",
+            "headers": {"authorization": "Bearer xyz"}
+        }))
+        .unwrap()
+    }
+
+    fn sls_kind(content_mode: SlsContentMode, max_bytes: u32) -> ExporterKind {
+        ExporterKind::AliyunSls(AliyunSlsConfig {
+            endpoint: "ap-southeast-3.log.aliyuncs.com".into(),
+            project: "p".into(),
+            logstore: "l".into(),
+            credential_ref: "r".into(),
+            content_mode,
+            content_max_bytes: max_bytes,
+        })
+    }
+
+    /// A three-attempt failover bundle with a remote parent, for the
+    /// hierarchy-encoding assertions (AIBP-Cloud#1279).
+    fn hierarchy_record() -> SinkRecord {
+        let (trace_id, parent_span_id, flags) = crate::trace::parse_traceparent(
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        )
+        .unwrap();
+        let bundle =
+            crate::trace::RequestTraceBundle::new(Some(crate::trace::RemoteTraceContext {
+                trace_id,
+                parent_span_id,
+                flags,
+                tracestate: Some("vendor=x".into()),
+            }));
+        bundle.start_attempt(0);
+        bundle.end_attempt(0);
+        bundle.start_attempt(1);
+        bundle.end_attempt(1);
+        let mut event = sample_event();
+        event.attempt_index = 1;
+        SinkRecord::metadata_only(event).with_trace(Some(bundle.emission(true, 1, 250, true)))
+    }
+
+    /// The hierarchy contract (AIBP-Cloud#1279): a terminal record with a
+    /// remote parent encodes SERVER (kind 2, parented to the inbound
+    /// traceparent, carrying traceState) → logical CLIENT → attempt
+    /// CLIENT, all under the caller's trace id, with the event's full
+    /// attribute set on the attempt span only.
+    #[test]
+    fn hierarchy_record_encodes_server_logical_attempt_spans() {
+        let record = hierarchy_record();
+        let spans = build_otlp_spans(&record, "exp-1");
+        assert_eq!(spans.len(), 3);
+
+        for span in &spans {
+            assert_eq!(span["traceId"], "4bf92f3577b34da6a3ce929d0e0e4736");
+        }
+        let server = &spans[0];
+        let logical = &spans[1];
+        let attempt = &spans[2];
+        assert_eq!(server["kind"], 2);
+        assert_eq!(server["parentSpanId"], "00f067aa0ba902b7");
+        assert_eq!(server["traceState"], "vendor=x");
+        // SAMPLED | HAS_IS_REMOTE | IS_REMOTE.
+        assert_eq!(server["flags"], 0x301);
+
+        assert_eq!(logical["kind"], 3);
+        assert_eq!(logical["parentSpanId"], server["spanId"]);
+        assert_eq!(logical["flags"], 0x101);
+        assert!(logical.get("traceState").is_none());
+
+        assert_eq!(attempt["kind"], 3);
+        assert_eq!(attempt["parentSpanId"], logical["spanId"]);
+
+        // The event's full attribute set rides the attempt span; the
+        // structural spans carry only the joining keys.
+        let keys = |span: &Value| -> Vec<String> {
+            span["attributes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a["key"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert!(keys(attempt).contains(&"gen_ai.response.id".to_string()));
+        assert!(!keys(server).contains(&"gen_ai.response.id".to_string()));
+        assert!(keys(server).contains(&"aibp.request_id".to_string()));
+        // The request's kind is one of the joining keys, on every level:
+        // a trace backend filters a whole trace by it at the SERVER root,
+        // which reading it off the attempt span alone would not allow
+        // (AIBP-Cloud#1461).
+        let operation_of = |span: &Value| -> String {
+            span["attributes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["key"] == "aibp.operation")
+                .expect("aibp.operation must be present")["value"]["stringValue"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        for span in [server, logical, attempt] {
+            assert_eq!(operation_of(span), "image_generation");
+        }
+
+        // Timestamps bracket: server ⊇ logical ⊇ attempt.
+        let nanos =
+            |span: &Value, key: &str| -> u128 { span[key].as_str().unwrap().parse().unwrap() };
+        assert!(nanos(server, "startTimeUnixNano") <= nanos(logical, "startTimeUnixNano"));
+        assert!(nanos(logical, "endTimeUnixNano") <= nanos(server, "endTimeUnixNano"));
+        assert!(nanos(logical, "startTimeUnixNano") <= nanos(attempt, "startTimeUnixNano"));
+        assert!(nanos(attempt, "endTimeUnixNano") <= nanos(logical, "endTimeUnixNano"));
+    }
+
+    fn attr<'a>(span: &'a Value, key: &str) -> Option<&'a Value> {
+        span["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == key)
+            .map(|a| &a["value"])
+    }
+
+    fn hierarchy_with(event: UsageEvent, facts: crate::genai::SpanFacts) -> Vec<Value> {
+        let bundle = crate::trace::RequestTraceBundle::new(None);
+        bundle.start_attempt(0);
+        bundle.end_attempt(0);
+        let record = SinkRecord::metadata_only(event)
+            .with_trace(Some(bundle.emission(true, 0, 10, true)))
+            .with_facts(Some(Arc::new(facts)));
+        build_otlp_spans(&record, "exp-1")
+    }
+
+    fn chat_facts() -> crate::genai::SpanFacts {
+        crate::genai::SpanFacts {
+            http: Some(Arc::new(crate::genai::HttpServerFacts::new(
+                "POST",
+                "/v1/chat/completions",
+                Some("/v1/chat/completions"),
+                Some("https"),
+            ))),
+            request: None,
+            upstream: Some(crate::genai::UpstreamFacts {
+                provider_name: "anthropic".into(),
+                request_model: "claude-sonnet-4-5".into(),
+                ..Default::default()
+            }),
+        }
+    }
+
+    /// SERVER follows the HTTP server conventions, the GenAI attributes ride
+    /// the attempt alone, and a logical span grouping attempts carries none
+    /// of them — a backend that maps `gen_ai.operation.name` / a model
+    /// attribute to a model call would otherwise count it twice.
+    #[test]
+    fn only_the_carrier_span_reads_as_a_genai_operation() {
+        let mut event = sample_event();
+        event.operation = "chat".into();
+        event.client_source_ip = "203.0.113.7".into();
+        let spans = hierarchy_with(event, chat_facts());
+        let (server, logical, attempt) = (&spans[0], &spans[1], &spans[2]);
+
+        assert_eq!(server["name"], "POST /v1/chat/completions");
+        assert_eq!(
+            attr(server, "http.request.method").unwrap()["stringValue"],
+            "POST"
+        );
+        assert_eq!(
+            attr(server, "url.path").unwrap()["stringValue"],
+            "/v1/chat/completions"
+        );
+        assert_eq!(attr(server, "url.scheme").unwrap()["stringValue"], "https");
+        assert_eq!(
+            attr(server, "http.route").unwrap()["stringValue"],
+            "/v1/chat/completions"
+        );
+        assert_eq!(
+            attr(server, "client.address").unwrap()["stringValue"],
+            "203.0.113.7"
+        );
+        assert!(attr(attempt, "client.address").is_none());
+
+        assert_eq!(attempt["name"], "chat claude-sonnet-4-5");
+        assert_eq!(logical["name"], "chat claude-sonnet-4-5");
+        for key in [
+            "gen_ai.operation.name",
+            "gen_ai.request.model",
+            "gen_ai.provider.name",
+        ] {
+            assert!(attr(attempt, key).is_some(), "{key} on the attempt");
+            assert!(attr(logical, key).is_none(), "{key} on the logical span");
+            assert!(attr(server, key).is_none(), "{key} on the SERVER span");
+        }
+        for span in &spans {
+            assert!(span.get("status").is_none(), "success leaves status unset");
+        }
+    }
+
+    /// A 4xx is the CLIENT spans' error but not the SERVER span's; a 5xx is
+    /// both; a caller's own hang-up (499) is neither.
+    #[test]
+    fn error_status_follows_the_span_kind() {
+        let status_of = |status: u16, class: &str| {
+            let mut event = sample_event();
+            event.operation = "chat".into();
+            event.status_code = status;
+            event.error_class = class.into();
+            hierarchy_with(event, chat_facts())
+        };
+        let spans = status_of(429, "rate_limit_exceeded");
+        assert!(spans[0].get("status").is_none());
+        assert!(attr(&spans[0], "error.type").is_none());
+        for client in &spans[1..] {
+            assert_eq!(client["status"]["code"], STATUS_ERROR);
+            assert_eq!(
+                attr(client, "error.type").unwrap()["stringValue"],
+                "rate_limit_exceeded"
+            );
+        }
+        let spans = status_of(502, "");
+        for span in &spans {
+            assert_eq!(span["status"]["code"], STATUS_ERROR);
+            assert_eq!(attr(span, "error.type").unwrap()["stringValue"], "502");
+        }
+        let spans = status_of(499, "client_disconnected");
+        for span in &spans {
+            assert!(span.get("status").is_none());
+            assert!(attr(span, "error.type").is_none());
+        }
+    }
+
+    /// `gen_ai.usage.input_tokens` includes every cached token whichever
+    /// shape the upstream reported it in, with the cache breakdown beside it.
+    #[test]
+    fn usage_follows_the_conventions_accounting() {
+        let usage = |event: UsageEvent| build_otlp_span(&SinkRecord::metadata_only(event), "x");
+        let anthropic = usage(UsageEvent {
+            prompt_tokens: 10,
+            cache_read_tokens: 300,
+            cache_creation_tokens: 40,
+            cache_creation_ttl: aibp_gateway::CacheCreationTtl {
+                cache_creation_5m_tokens: Some(0),
+                cache_creation_1h_tokens: Some(40),
+            },
+            completion_tokens: 5,
+            ..sample_event()
+        });
+        assert_eq!(
+            attr(&anthropic, "aibp.cache_creation_5m_tokens").unwrap()["intValue"],
+            "0"
+        );
+        assert_eq!(
+            attr(&anthropic, "aibp.cache_creation_1h_tokens").unwrap()["intValue"],
+            "40"
+        );
+        assert_eq!(
+            attr(&anthropic, "gen_ai.usage.input_tokens").unwrap()["intValue"],
+            "350"
+        );
+        assert_eq!(
+            attr(&anthropic, "gen_ai.usage.cache_read.input_tokens").unwrap()["intValue"],
+            "300"
+        );
+        assert_eq!(
+            attr(&anthropic, "gen_ai.usage.cache_creation.input_tokens").unwrap()["intValue"],
+            "40"
+        );
+
+        let openai = usage(UsageEvent {
+            prompt_tokens: 120,
+            cached_prompt_tokens: 100,
+            cache_write_tokens: Some(20),
+            completion_tokens: 30,
+            reasoning_tokens: 12,
+            ..sample_event()
+        });
+        assert_eq!(
+            attr(&openai, "gen_ai.usage.input_tokens").unwrap()["intValue"],
+            "120"
+        );
+        assert_eq!(
+            attr(&openai, "gen_ai.usage.cache_read.input_tokens").unwrap()["intValue"],
+            "100"
+        );
+        assert_eq!(
+            attr(&openai, "gen_ai.usage.cache_creation.input_tokens").unwrap()["intValue"],
+            "20"
+        );
+        assert_eq!(
+            attr(&openai, "gen_ai.usage.reasoning.output_tokens").unwrap()["intValue"],
+            "12"
+        );
+
+        let plain = usage(sample_event());
+        assert!(attr(&plain, "gen_ai.usage.cache_read.input_tokens").is_none());
+        assert!(attr(&plain, "gen_ai.usage.cache_creation.input_tokens").is_none());
+        assert!(attr(&plain, "aibp.cache_creation_5m_tokens").is_none());
+        assert!(attr(&plain, "aibp.cache_creation_1h_tokens").is_none());
+    }
+
+    /// A complete chat capture becomes the conventions' structured content;
+    /// a cut one stays raw under `aibp.content.*`.
+    #[test]
+    fn chat_content_is_structured_unless_the_capture_was_cut() {
+        let mut event = sample_event();
+        event.operation = "chat".into();
+        let prompt =
+            json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]}).to_string();
+        let record = |cap: u32| {
+            content_record(
+                &otlp_kind(SlsContentMode::Full, cap),
+                &event,
+                Some(&CapturedContent {
+                    prompt: prompt.clone(),
+                    response: "hello there".into(),
+                    truncated: false,
+                    prompt_truncated: false,
+                    response_truncated: false,
+                    output: None,
+                }),
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let span = build_otlp_span(&record(4096), "x");
+        assert_eq!(
+            attr(&span, "gen_ai.input.messages").unwrap()["stringValue"],
+            r#"[{"parts":[{"content":"hi","type":"text"}],"role":"user"}]"#
+        );
+        assert_eq!(
+            attr(&span, "gen_ai.output.messages").unwrap()["stringValue"],
+            r#"[{"finish_reason":"stop","parts":[{"content":"hello there","type":"text"}],"role":"assistant"}]"#
+        );
+        assert!(attr(&span, "aibp.content.prompt").is_none());
+
+        // Only the answer cut: the prompt is still reported structured.
+        let long_answer = content_record(
+            &otlp_kind(SlsContentMode::Full, 2 * prompt.len() as u32),
+            &event,
+            Some(&CapturedContent::new(
+                &prompt,
+                &"x".repeat(4 * prompt.len()),
+                8192,
+            )),
+            None,
+            None,
+        )
+        .unwrap();
+        let half = build_otlp_span(&long_answer, "x");
+        assert!(attr(&half, "gen_ai.input.messages").is_some());
+        assert!(attr(&half, "gen_ai.output.messages").is_none());
+        assert!(attr(&half, "aibp.content.response").is_some());
+        assert!(attr(&half, "aibp.content.prompt").is_none());
+
+        let cut = build_otlp_span(&record(8), "x");
+        assert!(attr(&cut, "gen_ai.input.messages").is_none());
+        assert!(attr(&cut, "gen_ai.output.messages").is_none());
+        assert!(attr(&cut, "aibp.content.prompt").is_some());
+        assert_eq!(
+            attr(&cut, "aibp.content_truncated").unwrap()["boolValue"],
+            true
+        );
+    }
+
+    /// Captured parts become the output message in order — reasoning, text,
+    /// tool call with parsed arguments.
+    #[test]
+    fn structured_output_parts_become_the_output_message() {
+        let mut event = sample_event();
+        event.operation = "chat".into();
+        let prompt =
+            json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]}).to_string();
+        let body = json!({"choices": [{"index": 0, "message": {
+            "role": "assistant",
+            "reasoning_content": "think",
+            "content": "hello",
+            "tool_calls": [{"id": "c1", "type": "function",
+                "function": {"name": "f", "arguments": "{\"a\":1}"}}],
+        }}]});
+        let content = |cap: usize| {
+            CapturedContent::new(&prompt, "hello", 4096).with_output(Some(
+                crate::output::OutputCollector::from_body(
+                    crate::output::OutputWire::OpenAiChat,
+                    cap,
+                    &body,
+                ),
+            ))
+        };
+        let span = |captured: CapturedContent| {
+            let record = content_record(
+                &otlp_kind(SlsContentMode::Full, 4096),
+                &event,
+                Some(&captured),
+                None,
+                None,
+            )
+            .unwrap();
+            build_otlp_span(&record, "x")
+        };
+        let whole = span(content(4096));
+        let output: Value = serde_json::from_str(
+            attr(&whole, "gen_ai.output.messages").unwrap()["stringValue"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            output[0]["parts"],
+            json!([
+                {"type": "reasoning", "content": "think"},
+                {"type": "text", "content": "hello"},
+                {"type": "tool_call", "id": "c1", "name": "f", "arguments": {"a": 1}},
+            ])
+        );
+        assert_eq!(output[0]["finish_reason"], "stop");
+        assert!(attr(&whole, "aibp.content.response").is_none());
+
+        // Parts the cap cut are not reported partially: the flat text
+        // stands in, exactly as before parts were captured.
+        let cut = span(content(6));
+        assert_eq!(
+            attr(&cut, "gen_ai.output.messages").unwrap()["stringValue"],
+            r#"[{"finish_reason":"stop","parts":[{"content":"hello","type":"text"}],"role":"assistant"}]"#
+        );
+    }
+
+    /// The per-request latency breakdown, the key's name, team and tags,
+    /// TPOT and the modality counts each ride the operation span; absent
+    /// ones stay off.
+    #[test]
+    fn span_carries_key_identity_tags_overhead_tpot_and_modality_counts() {
+        let mut ev = sample_event();
+        ev.api_key_name = "team-a-key".into();
+        ev.team_id = "team-1".into();
+        ev.tags = [
+            ("department".to_string(), "rnd".to_string()),
+            ("bg".to_string(), "cloud".to_string()),
+        ]
+        .into();
+        ev.gateway_overhead_ms = Some(7);
+        ev.upstream_tpot_ms = Some(12.5);
+        ev.modality_tokens = aibp_gateway::ModalityTokens {
+            prompt_audio_tokens: Some(30),
+            prompt_image_tokens: Some(0),
+            completion_audio_tokens: Some(40),
+            completion_image_tokens: None,
+        };
+        let body = build_otlp_traces_payload(&ev, "x");
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(
+            attr(span, "aibp.api_key_name").unwrap()["stringValue"],
+            "team-a-key"
+        );
+        assert_eq!(
+            attr(span, "aibp.team_id").unwrap()["stringValue"],
+            "team-1"
+        );
+        assert_eq!(
+            attr(span, "aibp.tags.department").unwrap()["stringValue"],
+            "rnd"
+        );
+        assert_eq!(attr(span, "aibp.tags.bg").unwrap()["stringValue"], "cloud");
+        assert_eq!(
+            attr(span, "aibp.gateway_overhead_ms").unwrap()["intValue"],
+            "7"
+        );
+        assert_eq!(
+            attr(span, "aibp.upstream_tpot_ms").unwrap()["doubleValue"],
+            12.5
+        );
+        assert_eq!(
+            attr(span, "gen_ai.usage.audio.input_tokens").unwrap()["intValue"],
+            "30"
+        );
+        assert_eq!(
+            attr(span, "gen_ai.usage.image.input_tokens").unwrap()["intValue"],
+            "0"
+        );
+        assert_eq!(
+            attr(span, "gen_ai.usage.audio.output_tokens").unwrap()["intValue"],
+            "40"
+        );
+        assert!(attr(span, "gen_ai.usage.image.output_tokens").is_none());
+
+        let bare = build_otlp_traces_payload(&sample_event(), "x").to_string();
+        for key in [
+            "aibp.api_key_name",
+            "aibp.team_id",
+            "aibp.tags.",
+            "aibp.gateway_overhead_ms",
+            "aibp.upstream_tpot_ms",
+            "gen_ai.usage.audio.",
+            "gen_ai.usage.image.",
+        ] {
+            assert!(!bare.contains(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn export_resource_names_the_service_and_build() {
+        let body = otlp_export_request(vec![], "edge-gw");
+        let resource = &body["resourceSpans"][0]["resource"]["attributes"];
+        assert_eq!(resource[0]["key"], "service.name");
+        assert_eq!(resource[0]["value"]["stringValue"], "edge-gw");
+        assert_eq!(resource[1]["key"], "service.version");
+        assert_eq!(
+            body["resourceSpans"][0]["scopeSpans"][0]["scope"]["version"],
+            aibp_core::BUILD_VERSION.as_str()
+        );
+    }
+
+    /// The regenerate-per-retry defect this PR removes: encoding the same
+    /// record twice — what the delivery retry loop does — must produce
+    /// byte-identical ids and timestamps.
+    #[test]
+    fn re_encoding_a_trace_record_is_byte_identical() {
+        let record = hierarchy_record();
+        let a = build_otlp_spans(&record, "exp-1");
+        let b = build_otlp_spans(&record, "exp-1");
+        assert_eq!(a, b);
+    }
+
+    /// A record without a trace snapshot (a synthetic event, or a caller
+    /// predating the bundle) keeps the legacy single-span shape.
+    #[test]
+    fn traceless_record_falls_back_to_the_legacy_single_span() {
+        let record = SinkRecord::metadata_only(sample_event());
+        let spans = build_otlp_spans(&record, "exp-1");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0]["kind"], 3);
+        assert!(spans[0].get("parentSpanId").is_none());
+    }
+
+    fn otlp_kind(content_mode: SlsContentMode, max_bytes: u32) -> ExporterKind {
+        ExporterKind::OtlpHttp(OtlpHttpConfig {
+            endpoint: "https://x/v1/traces".into(),
+            headers: Default::default(),
+            sample_rate: None,
+            content_mode,
+            content_max_bytes: max_bytes,
+        })
+    }
+
+    fn datadog_kind(content_mode: SlsContentMode, max_bytes: u32) -> ExporterKind {
+        ExporterKind::Datadog(DatadogConfig {
+            site: "datadoghq.com".into(),
+            credential_ref: "r".into(),
+            service: "ai-gateway".into(),
+            ddsource: "aibp-ai-gateway".into(),
+            tags: vec![],
+            content_mode,
+            content_max_bytes: max_bytes,
+        })
+    }
+
+    #[test]
+    fn content_record_targets_only_full_capture_sls() {
+        let event = sample_event();
+        let captured = CapturedContent {
+            prompt: "the prompt".into(),
+            response: "the response".into(),
+            truncated: false,
+            prompt_truncated: false,
+            response_truncated: false,
+            output: None,
+        };
+
+        // otlp on its default (metadata_only) never carries content, even
+        // when content was captured.
+        let otlp = otlp_kind(SlsContentMode::MetadataOnly, 1024);
+        assert!(content_record(&otlp, &event, Some(&captured), None, None).is_none());
+
+        // object_store never carries content either — content_record gates on
+        // the AliyunSls variant, so any other kind gets metadata-only even when
+        // content was captured (no prompt/response leak into S3 / GCS / Azure).
+        let objstore = serde_json::from_value::<ObservabilityExporter>(serde_json::json!({
+            "name": "o",
+            "enabled": true,
+            "kind": "object_store",
+            "provider": "s3",
+            "bucket": "b",
+            "prefix": "p",
+            "credential_ref": "r"
+        }))
+        .unwrap()
+        .kind;
+        assert!(content_record(&objstore, &event, Some(&captured), None, None).is_none());
+
+        // sls metadata_only → no content.
+        let meta = sls_kind(SlsContentMode::MetadataOnly, 1024);
+        assert!(content_record(&meta, &event, Some(&captured), None, None).is_none());
+
+        // sls full but nothing captured → falls back to metadata.
+        let full = sls_kind(SlsContentMode::Full, 1024);
+        assert!(content_record(&full, &event, None, None, None).is_none());
+
+        // sls full + captured content → a content-bearing record that still
+        // carries the metadata.
+        let rec = content_record(&full, &event, Some(&captured), None, None)
+            .expect("full-capture sls with content yields a content record");
+        let c = rec.content.as_ref().expect("content attached");
+        assert_eq!(c.prompt, "the prompt");
+        assert_eq!(c.response, "the response");
+        assert!(!c.truncated);
+        assert_eq!(rec.usage.request_id, "req-test-123");
+
+        // Per-exporter cap truncates + flags.
+        let big = CapturedContent {
+            prompt: "a".repeat(500),
+            response: "ok".into(),
+            truncated: false,
+            prompt_truncated: false,
+            response_truncated: false,
+            output: None,
+        };
+        let rec = content_record(
+            &sls_kind(SlsContentMode::Full, 16),
+            &event,
+            Some(&big),
+            None,
+            None,
+        )
+        .unwrap();
+        let c = rec.content.as_ref().unwrap();
+        assert_eq!(c.prompt.len(), 16);
+        assert!(c.truncated, "oversize content must flag truncated");
+
+        // Handler-side truncation propagates even when the per-exporter cap
+        // did not cut.
+        let pre = CapturedContent {
+            prompt: "short".into(),
+            response: "short".into(),
+            truncated: true,
+            prompt_truncated: true,
+            response_truncated: false,
+            output: None,
+        };
+        let rec = content_record(&full, &event, Some(&pre), None, None).unwrap();
+        assert!(
+            rec.content.as_ref().unwrap().truncated,
+            "source truncation must propagate"
+        );
+
+        // datadog behaves identically to sls: metadata_only → no content,
+        // full + captured content → a content-bearing record (same shared
+        // `SlsContentMode` plumbing).
+        let dd_meta = datadog_kind(SlsContentMode::MetadataOnly, 1024);
+        assert!(content_record(&dd_meta, &event, Some(&captured), None, None).is_none());
+        let dd_full = datadog_kind(SlsContentMode::Full, 1024);
+        assert!(content_record(&dd_full, &event, None, None, None).is_none());
+        let rec = content_record(&dd_full, &event, Some(&captured), None, None)
+            .expect("full-capture datadog with content yields a content record");
+        let c = rec.content.as_ref().expect("content attached");
+        assert_eq!(c.prompt, "the prompt");
+        assert_eq!(c.response, "the response");
+        // Per-exporter cap truncates a datadog record too.
+        let rec = content_record(
+            &datadog_kind(SlsContentMode::Full, 16),
+            &event,
+            Some(&big),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(rec.content.as_ref().unwrap().prompt.len(), 16);
+        assert!(rec.content.as_ref().unwrap().truncated);
+
+        // otlp_http behaves identically (#519 B.2): full + captured content →
+        // a content-bearing record; full with nothing captured → metadata.
+        let otlp_full = otlp_kind(SlsContentMode::Full, 1024);
+        assert!(content_record(&otlp_full, &event, None, None, None).is_none());
+        let rec = content_record(&otlp_full, &event, Some(&captured), None, None)
+            .expect("full-capture otlp with content yields a content record");
+        let c = rec.content.as_ref().expect("content attached");
+        assert_eq!(c.prompt, "the prompt");
+        assert_eq!(c.response, "the response");
+        // Per-exporter cap truncates an otlp record too.
+        let rec = content_record(
+            &otlp_kind(SlsContentMode::Full, 16),
+            &event,
+            Some(&big),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(rec.content.as_ref().unwrap().prompt.len(), 16);
+        assert!(rec.content.as_ref().unwrap().truncated);
+    }
+
+    #[test]
+    fn span_carries_content_attrs_only_for_content_bearing_records() {
+        let event = sample_event();
+
+        // Metadata-only record (the default): no content keys on the span.
+        let meta = SinkRecord::metadata_only(event.clone());
+        let span = build_otlp_span(&meta, "x");
+        let keys: Vec<&str> = span["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["key"].as_str().unwrap())
+            .collect();
+        assert!(!keys.contains(&"gen_ai.prompt"));
+        assert!(!keys.contains(&"gen_ai.completion"));
+        assert!(!keys.contains(&"aibp.content_truncated"));
+
+        // Content-bearing record (content_mode = full) of a payload that is
+        // not a message list (the sample is an image generation): it rides
+        // the bounded `aibp.content.*` keys, never a `gen_ai.*` message.
+        let captured = CapturedContent {
+            prompt: "what is 2+2?".into(),
+            response: "4".into(),
+            truncated: false,
+            prompt_truncated: false,
+            response_truncated: false,
+            output: None,
+        };
+        let rec = content_record(
+            &otlp_kind(SlsContentMode::Full, 1024),
+            &event,
+            Some(&captured),
+            None,
+            None,
+        )
+        .unwrap();
+        let span = build_otlp_span(&rec, "x");
+        let attrs = span["attributes"].as_array().unwrap();
+        let find = |k: &str| attrs.iter().find(|a| a["key"] == k);
+        assert_eq!(
+            find("aibp.content.prompt").expect("prompt attr")["value"]["stringValue"],
+            "what is 2+2?"
+        );
+        assert_eq!(
+            find("aibp.content.response").expect("response attr")["value"]["stringValue"],
+            "4"
+        );
+        for retired in [
+            "gen_ai.prompt",
+            "gen_ai.completion",
+            "gen_ai.input.messages",
+        ] {
+            assert!(find(retired).is_none(), "{retired} must not be emitted");
+        }
+        // Nothing was truncated → no flag.
+        assert!(find("aibp.content_truncated").is_none());
+
+        // Truncation (here: per-exporter cap cut the prompt) flags the span.
+        let big = CapturedContent {
+            prompt: "a".repeat(500),
+            response: "ok".into(),
+            truncated: false,
+            prompt_truncated: false,
+            response_truncated: false,
+            output: None,
+        };
+        let rec = content_record(
+            &otlp_kind(SlsContentMode::Full, 16),
+            &event,
+            Some(&big),
+            None,
+            None,
+        )
+        .unwrap();
+        let span = build_otlp_span(&rec, "x");
+        let attrs = span["attributes"].as_array().unwrap();
+        let flag = attrs
+            .iter()
+            .find(|a| a["key"] == "aibp.content_truncated")
+            .expect("truncated flag");
+        assert_eq!(flag["value"]["boolValue"], true);
+    }
+
+    #[test]
+    fn sampling_extremes_drop_all_or_keep_all() {
+        let ids: Vec<String> = (0..1000).map(|i| format!("req-{i}")).collect();
+        for id in &ids {
+            // Absent (None) = 1.0 = the pre-knob behaviour: keep everything.
+            assert!(otlp_should_sample(None, id));
+            assert!(otlp_should_sample(Some(1.0), id));
+            // 0.0 drops everything.
+            assert!(!otlp_should_sample(Some(0.0), id));
+        }
+    }
+
+    #[test]
+    fn sampling_is_deterministic_and_roughly_proportional() {
+        // Same id → same decision, every time (the all-or-nothing guarantee
+        // for a request's per-attempt spans, which share request_id).
+        for id in ["req-a", "req-b", "req-c"] {
+            let first = otlp_should_sample(Some(0.5), id);
+            for _ in 0..10 {
+                assert_eq!(otlp_should_sample(Some(0.5), id), first);
+            }
+        }
+
+        // Across many distinct ids the kept fraction tracks the rate. The
+        // per-process salt makes the exact count vary between runs, so the
+        // band is wide: at n=1000, p=0.5 the standard deviation is ~16, and
+        // ±150 is over nine of them.
+        let kept = (0..1000)
+            .filter(|i| otlp_should_sample(Some(0.5), &format!("req-{i}")))
+            .count();
+        assert!(
+            (350..=650).contains(&kept),
+            "rate 0.5 kept {kept}/1000 — hash badly skewed"
+        );
+    }
+
+    // AIBP-Cloud#1288: the request id is caller-supplied, so the sampling
+    // bucket must not be a pure function of it. Without the salt a caller can
+    // grind ids offline until one falls outside a sampled exporter's bucket
+    // and never appear in a trace again.
+    #[test]
+    fn sampling_bucket_is_not_predictable_from_the_request_id_alone() {
+        // The unsalted hash is what an attacker can compute off the wire.
+        // Over many ids it must disagree with the real decision often enough
+        // that precomputing an evasive id is not possible.
+        let disagreements = (0..1000)
+            .filter(|i| {
+                let id = format!("req-{i}");
+                let unsalted = fnv1a_64(id.as_bytes()) % SAMPLE_PRECISION
+                    < (0.5 * SAMPLE_PRECISION as f64) as u64;
+                unsalted != otlp_should_sample(Some(0.5), &id)
+            })
+            .count();
+        assert!(
+            disagreements > 100,
+            "only {disagreements}/1000 ids differ from the unsalted bucket — \
+             the salt is not reaching the hash"
+        );
+    }
+
+    #[test]
+    fn fingerprint_otlp_covers_the_new_knobs() {
+        let base = OtlpHttpConfig {
+            endpoint: "https://x/v1/traces".into(),
+            headers: Default::default(),
+            sample_rate: None,
+            content_mode: SlsContentMode::MetadataOnly,
+            content_max_bytes: 128 * 1024,
+        };
+        assert_eq!(
+            fingerprint_otlp(&base),
+            fingerprint_otlp(&base.clone()),
+            "same config must fingerprint identically"
+        );
+
+        // Each knob edit must rebuild the pipeline (#519 B.2).
+        let mut sampled = base.clone();
+        sampled.sample_rate = Some(0.5);
+        assert_ne!(fingerprint_otlp(&base), fingerprint_otlp(&sampled));
+
+        let mut full = base.clone();
+        full.content_mode = SlsContentMode::Full;
+        assert_ne!(fingerprint_otlp(&base), fingerprint_otlp(&full));
+
+        let mut capped = base.clone();
+        capped.content_max_bytes = 4096;
+        assert_ne!(fingerprint_otlp(&base), fingerprint_otlp(&capped));
+
+        let mut moved = base.clone();
+        moved.endpoint = "https://y/v1/traces".into();
+        assert_ne!(fingerprint_otlp(&base), fingerprint_otlp(&moved));
+    }
+
+    #[test]
+    fn content_capture_cap_picks_max_enabled_full_sls() {
+        fn sls(name: &str, enabled: bool, mode: &str, max: u32) -> ObservabilityExporter {
+            serde_json::from_value(serde_json::json!({
+                "name": name,
+                "enabled": enabled,
+                "kind": "aliyun_sls",
+                "endpoint": "ap-southeast-3.log.aliyuncs.com",
+                "project": "p",
+                "logstore": "l",
+                "credential_ref": "r",
+                "content_mode": mode,
+                "content_max_bytes": max,
+            }))
+            .unwrap()
+        }
+
+        // No exporter wants content → None (handler skips capture).
+        let otlp = sample_exporter();
+        let meta = sls("a", true, "metadata_only", 1024);
+        assert_eq!(content_capture_cap([&otlp, &meta]), None);
+
+        // One full-capture sls → its cap.
+        let full = sls("a", true, "full", 4096);
+        assert_eq!(content_capture_cap([&full]), Some(4096));
+
+        // Max across several full-capture exporters.
+        let full_b = sls("b", true, "full", 8192);
+        assert_eq!(content_capture_cap([&full, &full_b]), Some(8192));
+
+        // A disabled full-capture exporter is ignored.
+        let disabled = sls("a", false, "full", 4096);
+        assert_eq!(content_capture_cap([&disabled]), None);
+
+        // A full-capture datadog exporter counts toward the cap too, and the
+        // max is taken across both kinds.
+        fn datadog(name: &str, enabled: bool, mode: &str, max: u32) -> ObservabilityExporter {
+            serde_json::from_value(serde_json::json!({
+                "name": name,
+                "enabled": enabled,
+                "kind": "datadog",
+                "site": "datadoghq.com",
+                "credential_ref": "r",
+                "service": "ai-gateway",
+                "content_mode": mode,
+                "content_max_bytes": max,
+            }))
+            .unwrap()
+        }
+        let dd_full = datadog("dd", true, "full", 16384);
+        assert_eq!(content_capture_cap([&dd_full]), Some(16384));
+        assert_eq!(content_capture_cap([&full, &dd_full]), Some(16384));
+        let dd_meta = datadog("dd", true, "metadata_only", 4096);
+        assert_eq!(content_capture_cap([&dd_meta]), None);
+
+        // A full-capture otlp_http exporter counts toward the cap too
+        // (#519 B.2); a metadata-only one (the default) does not — the
+        // `sample_exporter()` fixture above already proved the default shape
+        // yields None.
+        fn otlp_exp(name: &str, mode: &str, max: u32) -> ObservabilityExporter {
+            serde_json::from_value(serde_json::json!({
+                "name": name,
+                "enabled": true,
+                "kind": "otlp_http",
+                "endpoint": "https://x/v1/traces",
+                "content_mode": mode,
+                "content_max_bytes": max,
+            }))
+            .unwrap()
+        }
+        let otlp_full = otlp_exp("ot", "full", 32768);
+        assert_eq!(content_capture_cap([&otlp_full]), Some(32768));
+        assert_eq!(content_capture_cap([&dd_full, &otlp_full]), Some(32768));
+        assert_eq!(
+            content_capture_cap([&otlp_exp("ot", "metadata_only", 4096)]),
+            None
+        );
+    }
+
+    /// GenAI `output_tokens` includes reasoning. A record that counts its
+    /// reasoning beside the completion (Gemini thoughts) exports the sum;
+    /// one that counts it inside (OpenAI) exports the completion as is.
+    #[test]
+    fn output_tokens_include_reasoning_counted_beside_the_completion() {
+        let output = |event: UsageEvent| {
+            let body = build_otlp_traces_payload(&event, "test-exp");
+            let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+                .as_array()
+                .unwrap()
+                .clone();
+            attrs
+                .iter()
+                .find(|a| a["key"] == "gen_ai.usage.output_tokens")
+                .expect("output tokens exported")["value"]["intValue"]
+                .clone()
+        };
+        let gemini = UsageEvent {
+            prompt_tokens: 100,
+            completion_tokens: 20,
+            reasoning_tokens: 30,
+            total_tokens: 150,
+            ..sample_event()
+        };
+        assert_eq!(output(gemini), serde_json::json!("50"));
+        let openai = UsageEvent {
+            prompt_tokens: 40,
+            completion_tokens: 25,
+            reasoning_tokens: 10,
+            total_tokens: 65,
+            ..sample_event()
+        };
+        assert_eq!(output(openai), serde_json::json!("25"));
+    }
+
+    #[test]
+    fn payload_carries_genai_semconv_attributes() {
+        let body = build_otlp_traces_payload(&sample_event(), "test-exp");
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        // An operation the conventions have no value for is named by the
+        // gateway's own; no upstream was resolved, so there is no target.
+        assert_eq!(span["name"], "image_generation");
+        // Success leaves the status unset.
+        assert!(span.get("status").is_none());
+        let attrs = span["attributes"].as_array().unwrap();
+        let keys: Vec<&str> = attrs.iter().map(|a| a["key"].as_str().unwrap()).collect();
+        assert!(
+            !keys.contains(&"gen_ai.system"),
+            "replaced by gen_ai.provider.name"
+        );
+        assert!(!keys.contains(&"error.type"));
+        assert_eq!(
+            attrs
+                .iter()
+                .find(|a| a["key"] == "gen_ai.operation.name")
+                .unwrap()["value"]["stringValue"],
+            "image_generation"
+        );
+        // The semconv value collapses every OpenAI-shaped route onto `chat`;
+        // this is the one that says which endpoint (AIBP-Cloud#1461), so the
+        // VALUE is what has to be checked — the key alone would be satisfied
+        // by an empty attribute.
+        let operation = attrs
+            .iter()
+            .find(|a| a["key"] == "aibp.operation")
+            .expect("aibp.operation must be present");
+        assert_eq!(operation["value"]["stringValue"], "image_generation");
+        assert!(keys.contains(&"gen_ai.response.model"));
+        assert!(keys.contains(&"gen_ai.response.id"));
+        assert!(keys.contains(&"gen_ai.usage.input_tokens"));
+        assert!(keys.contains(&"gen_ai.usage.output_tokens"));
+        assert!(keys.contains(&"gen_ai.response.finish_reasons"));
+        assert!(keys.contains(&"http.response.status_code"));
+        assert!(keys.contains(&"aibp.api_key_id"));
+        assert!(keys.contains(&"aibp.model_id"));
+        assert!(keys.contains(&"aibp.exporter_name"));
+        assert!(keys.contains(&"aibp.request_id"));
+    }
+
+    #[test]
+    fn an_a2a_call_exports_as_an_agent_span_not_a_chat_one() {
+        // Every gateway-protocol event used to be encoded as `chat` /
+        // `chat.completions`, so an agent call was indistinguishable from a
+        // model inference in a trace backend and the agent, method and task it
+        // touched appeared nowhere (AIBP-Cloud#1215).
+        let mut ev = sample_event();
+        ev.inbound_protocol = "a2a".into();
+        ev.a2a_agent_name = "invoice-processor".into();
+        ev.a2a_method = "SendStreamingMessage".into();
+        ev.a2a_operation = "message/stream".into();
+        ev.a2a_protocol_version = "1.0".into();
+        ev.a2a_task_id = "task-9".into();
+        ev.a2a_context_id = "ctx-4".into();
+        ev.a2a_task_state = "working".into();
+
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(span["name"], "invoke_agent invoice-processor");
+        let attrs = span["attributes"].as_array().unwrap();
+        let find = |k: &str| attrs.iter().find(|a| a["key"] == k);
+        let string_at = |k: &str| find(k).unwrap()["value"]["stringValue"].clone();
+        assert_eq!(string_at("gen_ai.operation.name"), "invoke_agent");
+        assert_eq!(string_at("gen_ai.agent.name"), "invoice-processor");
+        // A2A's context id is semconv's conversation id — the thread a
+        // multi-turn exchange's tasks hang off.
+        assert_eq!(string_at("gen_ai.conversation.id"), "ctx-4");
+        assert_eq!(string_at("aibp.a2a.method"), "SendStreamingMessage");
+        assert_eq!(string_at("aibp.a2a.operation"), "message/stream");
+        assert_eq!(string_at("aibp.a2a.protocol_version"), "1.0");
+        assert_eq!(string_at("aibp.a2a.task_id"), "task-9");
+        assert_eq!(string_at("aibp.a2a.task_state"), "working");
+    }
+
+    #[test]
+    fn a_passthrough_relay_exports_route_and_identity_not_a_chat_span() {
+        // The passthrough handler emits usage events with
+        // `inbound_protocol = "passthrough"`; without the explicit branch a
+        // Copilot relay exported as a bare `chat.completions` span with the
+        // route and the device-injected end-user identity recorded nowhere.
+        let mut ev = sample_event();
+        ev.inbound_protocol = "passthrough".into();
+        ev.operation = "passthrough".into();
+        ev.passthrough_route_name = "copilot-chat".into();
+        ev.client_identity = "alice@example.com".into();
+
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(span["name"], "passthrough copilot-chat");
+        let attrs = span["attributes"].as_array().unwrap();
+        let find = |k: &str| attrs.iter().find(|a| a["key"] == k);
+        let string_at = |k: &str| find(k).unwrap()["value"]["stringValue"].clone();
+        assert_eq!(string_at("gen_ai.operation.name"), "passthrough");
+        assert_eq!(string_at("aibp.passthrough.route_name"), "copilot-chat");
+        assert_eq!(string_at("aibp.client_identity"), "alice@example.com");
+    }
+
+    #[test]
+    fn client_identity_exports_without_a_protocol_gate() {
+        // The identity attribute must not depend on the passthrough branch:
+        // any handler that populates the field gets it exported.
+        let mut ev = sample_event();
+        ev.client_identity = "bob@example.com".into();
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        let attrs = span["attributes"].as_array().unwrap();
+        let id = attrs
+            .iter()
+            .find(|a| a["key"] == "aibp.client_identity")
+            .unwrap();
+        assert_eq!(id["value"]["stringValue"], "bob@example.com");
+    }
+
+    #[test]
+    fn a_streamed_a2a_call_carries_its_event_count() {
+        // A unary call has no count, and exporting a zero would read as "the
+        // stream carried nothing" rather than "there was no stream".
+        let mut streamed = sample_event();
+        streamed.inbound_protocol = "a2a".into();
+        streamed.a2a_agent_name = "invoice-processor".into();
+        streamed.a2a_stream_event_count = 17;
+        let body = build_otlp_traces_payload(&streamed, "test-exp");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            attrs
+                .iter()
+                .find(|a| a["key"] == "aibp.a2a.stream_event_count")
+                .unwrap()["value"]["intValue"],
+            "17"
+        );
+
+        let mut unary = sample_event();
+        unary.inbound_protocol = "a2a".into();
+        let body = build_otlp_traces_payload(&unary, "test-exp");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(attrs
+            .iter()
+            .all(|a| a["key"] != "aibp.a2a.stream_event_count"));
+    }
+
+    #[test]
+    fn an_mcp_call_exports_as_a_tool_span() {
+        let mut ev = sample_event();
+        ev.inbound_protocol = "mcp".into();
+        ev.mcp_server_name = "github".into();
+        ev.mcp_tool_name = "create_issue".into();
+
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        // MCP's own naming: `{mcp.method.name} {gen_ai.tool.name}`.
+        assert_eq!(span["name"], "tools/call create_issue");
+        let attrs = span["attributes"].as_array().unwrap();
+        let find = |k: &str| attrs.iter().find(|a| a["key"] == k);
+        assert_eq!(
+            find("gen_ai.operation.name").unwrap()["value"]["stringValue"],
+            "execute_tool"
+        );
+        assert_eq!(
+            find("gen_ai.tool.name").unwrap()["value"]["stringValue"],
+            "create_issue"
+        );
+        assert_eq!(
+            find("aibp.mcp.server_name").unwrap()["value"]["stringValue"],
+            "github"
+        );
+        assert_eq!(
+            find("mcp.method.name").unwrap()["value"]["stringValue"],
+            "tools/call"
+        );
+        // A tool call has no token usage to report.
+        assert!(find("gen_ai.usage.input_tokens").is_none());
+    }
+
+    #[test]
+    fn a_caller_chosen_target_cannot_grow_the_span_name() {
+        // An MCP tool name is the caller's own `tools/call` `params.name`,
+        // recorded before the tool is known to exist, and the request body
+        // limit defaults to unlimited. A trace backend indexes span names, so
+        // an oversized one falls back to the bare operation and travels as an
+        // attribute instead — itself cut to a fixed cap.
+        let mut ev = sample_event();
+        ev.inbound_protocol = "mcp".into();
+        ev.mcp_tool_name = "t".repeat(4096);
+
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(span["name"], "tools/call");
+        let attrs = span["attributes"].as_array().unwrap();
+        let tool = attrs
+            .iter()
+            .find(|a| a["key"] == "gen_ai.tool.name")
+            .unwrap()["value"]["stringValue"]
+            .as_str()
+            .unwrap();
+        assert_eq!(tool.len(), MAX_PROTOCOL_ATTR_BYTES);
+    }
+
+    #[test]
+    fn a_capped_attribute_is_cut_on_a_char_boundary() {
+        // A multi-byte character straddling the cap must not produce invalid
+        // UTF-8 in the export body.
+        let mut ev = sample_event();
+        ev.inbound_protocol = "a2a".into();
+        ev.a2a_method = "情".repeat(200);
+
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let method = attrs
+            .iter()
+            .find(|a| a["key"] == "aibp.a2a.method")
+            .unwrap()["value"]["stringValue"]
+            .as_str()
+            .unwrap();
+        assert!(method.len() <= MAX_PROTOCOL_ATTR_BYTES);
+        assert!(method.chars().all(|c| c == '情'));
+    }
+
+    #[test]
+    fn a_gateway_protocol_span_without_a_target_keeps_a_bare_name() {
+        // A pre-dispatch rejection resolves no agent, so there is no
+        // low-cardinality target to append — semconv says name the span after
+        // the operation alone rather than inventing one.
+        let mut ev = sample_event();
+        ev.inbound_protocol = "a2a".into();
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        assert_eq!(
+            body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["name"],
+            "invoke_agent"
+        );
+    }
+
+    /// A wildcard row's upstream model is the caller's own substitution, so
+    /// it stays out of the span name (unbounded cardinality) but is still
+    /// the request-model attribute.
+    #[test]
+    fn a_caller_named_upstream_model_stays_out_of_the_span_name() {
+        let mut ev = sample_event();
+        ev.operation = "chat".into();
+        let record =
+            SinkRecord::metadata_only(ev).with_facts(Some(Arc::new(crate::genai::SpanFacts {
+                upstream: Some(crate::genai::UpstreamFacts {
+                    request_model: "anything-the-caller-sent".into(),
+                    request_model_caller_named: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })));
+        let span = build_otlp_span(&record, "x");
+        assert_eq!(span["name"], "chat");
+        assert_eq!(
+            attr(&span, "gen_ai.request.model").unwrap()["stringValue"],
+            "anything-the-caller-sent"
+        );
+    }
+
+    #[test]
+    fn requested_model_id_rides_beside_model_id() {
+        // A group request: the addressed group and the dispatched target are
+        // two ids, and a span must carry both so it stays joinable to the
+        // group across a rename.
+        let mut ev = sample_event();
+        ev.requested_model = "smart-group".into();
+        ev.requested_model_id = "group-uuid".into();
+        let span = build_otlp_span(&SinkRecord::metadata_only(ev), "x");
+        assert_eq!(
+            attr(&span, "aibp.requested_model_id").unwrap()["stringValue"],
+            "group-uuid"
+        );
+        assert_eq!(
+            attr(&span, "aibp.model_id").unwrap()["stringValue"],
+            "mod-uuid"
+        );
+
+        // Nothing resolved: no blank attribute, the same as `aibp.model_id`.
+        let span = build_otlp_span(&SinkRecord::metadata_only(UsageEvent::default()), "x");
+        assert!(attr(&span, "aibp.requested_model_id").is_none());
+        assert!(attr(&span, "aibp.model_id").is_none());
+    }
+
+    #[test]
+    fn served_service_tier_is_its_own_attribute() {
+        let mut ev = sample_event();
+        ev.service_tier = Some("priority".into());
+        let span = build_otlp_span(&SinkRecord::metadata_only(ev), "x");
+        assert_eq!(
+            attr(&span, "aibp.service_tier").unwrap()["stringValue"],
+            "priority"
+        );
+
+        let span = build_otlp_span(&SinkRecord::metadata_only(sample_event()), "x");
+        assert!(attr(&span, "aibp.service_tier").is_none());
+    }
+
+    #[test]
+    fn inference_spans_are_named_by_operation_and_requested_model() {
+        // Every chat-shaped route maps onto the conventions' `chat`, the
+        // legacy completions route onto `text_completion` and embeddings onto
+        // `embeddings`; the span is named after the model the request was
+        // made to, not the caller's alias.
+        for (operation, genai) in [
+            ("chat", "chat"),
+            ("messages", "chat"),
+            ("responses", "chat"),
+            ("completions", "text_completion"),
+            ("embeddings", "embeddings"),
+            ("rerank", "rerank"),
+        ] {
+            let mut ev = sample_event();
+            ev.operation = operation.into();
+            ev.requested_model = "my-alias".into();
+            let record =
+                SinkRecord::metadata_only(ev).with_facts(Some(Arc::new(crate::genai::SpanFacts {
+                    upstream: Some(crate::genai::UpstreamFacts {
+                        provider_name: "openai".into(),
+                        request_model: "gpt-4o".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })));
+            let span = build_otlp_span(&record, "test-exp");
+            assert_eq!(span["name"], format!("{genai} gpt-4o"), "{operation}");
+            let attrs = span["attributes"].as_array().unwrap();
+            let string_at = |k: &str| {
+                attrs.iter().find(|a| a["key"] == k).unwrap()["value"]["stringValue"].clone()
+            };
+            assert_eq!(string_at("gen_ai.operation.name"), genai);
+            assert_eq!(string_at("gen_ai.request.model"), "gpt-4o");
+            assert_eq!(string_at("aibp.requested_model"), "my-alias");
+            assert_eq!(string_at("gen_ai.provider.name"), "openai");
+        }
+    }
+
+    #[test]
+    fn payload_carries_per_attempt_attributes() {
+        // A failed fallback attempt (#655): zero tokens, error info, target.
+        let mut ev = sample_event();
+        ev.attempt_index = 1;
+        ev.attempt_kind = "fallback".into();
+        ev.attempt_model = "secondary".into();
+        ev.error_class = "upstream_status".into();
+        ev.error_message = "upstream returned 502".into();
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        let find = |k: &str| attrs.iter().find(|a| a["key"] == k);
+        assert_eq!(
+            find("aibp.attempt_index").unwrap()["value"]["intValue"],
+            "1"
+        );
+        assert_eq!(
+            find("aibp.attempt_kind").unwrap()["value"]["stringValue"],
+            "fallback"
+        );
+        assert_eq!(
+            find("aibp.attempt_model").unwrap()["value"]["stringValue"],
+            "secondary"
+        );
+        assert_eq!(
+            find("aibp.error_class").unwrap()["value"]["stringValue"],
+            "upstream_status"
+        );
+        assert_eq!(
+            find("aibp.error_message").unwrap()["value"]["stringValue"],
+            "upstream returned 502"
+        );
+
+        // A direct (non-routing) success omits the routing-only attrs but
+        // still carries attempt_index=0.
+        let plain = build_otlp_traces_payload(&sample_event(), "test-exp");
+        let plain_attrs = plain["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        let keys: Vec<&str> = plain_attrs
+            .iter()
+            .map(|a| a["key"].as_str().unwrap())
+            .collect();
+        assert!(keys.contains(&"aibp.attempt_index"));
+        assert!(!keys.contains(&"aibp.attempt_kind"));
+        assert!(!keys.contains(&"aibp.attempt_model"));
+        assert!(!keys.contains(&"aibp.error_class"));
+    }
+
+    #[test]
+    fn payload_carries_a_bounded_gateway_embedding_child_audit() {
+        let mut event = sample_event();
+        // These belong only to the parent event. The child-audit schema has
+        // no text, provider-error, or credential fields, so they must never
+        // cross into its serialized OTLP attribute.
+        event.error_message = "provider-error-sentinel".into();
+        event.api_key_id = "credential-sentinel".into();
+        event.requested_model = "caller-text-sentinel".into();
+        // One more than the OTLP resource-ID cap, with an unsafe multibyte
+        // value: both caps must remain visible without exporting the input.
+        event.gateway_embedding_calls = (0..=MAX_GATEWAY_EMBEDDING_CALLS_ATTR_ITEMS)
+            .map(|index| GatewayEmbeddingCall {
+                count: 1,
+                purpose: crate::usage::GatewayEmbeddingPurpose::SemanticRoute,
+                embedding_model_id: format!("{}-{index}", "情".repeat(100)),
+                prompt_tokens: index as u32,
+                total_tokens: index as u32 + 1,
+                usage_source: crate::usage::GatewayEmbeddingUsageSource::Reported,
+                latency_ms: index as u32 + 2,
+                outcome: crate::usage::GatewayEmbeddingOutcome::Succeeded,
+            })
+            .collect();
+        event.gateway_embedding_calls_dropped = 7;
+
+        let body = build_otlp_traces_payload(&event, "test-exp");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        let find = |key: &str| attrs.iter().find(|attr| attr["key"] == key);
+        let encoded = find("aibp.gateway_embedding_calls")
+            .expect("child audit is in the OTLP allowlist")["value"]["stringValue"]
+            .as_str()
+            .expect("child audit is serialized JSON");
+        assert!(encoded.len() <= MAX_GATEWAY_EMBEDDING_CALLS_ATTR_BYTES);
+        let calls: Vec<Value> =
+            serde_json::from_str(encoded).expect("the bounded child audit remains valid JSON");
+        assert_eq!(calls.len(), MAX_GATEWAY_EMBEDDING_CALLS_ATTR_ITEMS);
+        for sentinel in [
+            "provider-error-sentinel",
+            "credential-sentinel",
+            "caller-text-sentinel",
+        ] {
+            assert!(
+                !encoded.contains(sentinel),
+                "parent-only sentinel leaked into child audit: {sentinel}"
+            );
+        }
+        assert_eq!(calls[0]["purpose"], "semantic_route");
+        let model_id = calls[0]["embedding_model_id"].as_str().unwrap();
+        assert_eq!(model_id, "unknown");
+        assert!(!encoded.contains('情'));
+        assert_eq!(
+            find("aibp.gateway_embedding_calls_dropped")
+                .expect("ledger and exporter truncation are both visible")["value"]["intValue"],
+            "8",
+        );
+    }
+
+    #[test]
+    fn gateway_embedding_audit_ids_are_sanitized_at_the_otlp_boundary() {
+        let unsafe_ids = [
+            ("chinese-leak-", "chinese-leak-情".to_owned()),
+            ("control-leak-", "control-leak-\u{1b}[31m".to_owned()),
+            ("at-leak-", "at-leak@example".to_owned()),
+            (
+                "long-leak-",
+                format!(
+                    "long-leak-{}",
+                    "a".repeat(MAX_GATEWAY_EMBEDDING_MODEL_ID_ATTR_BYTES)
+                ),
+            ),
+        ];
+        let mut audit_calls = vec![GatewayEmbeddingCall {
+            count: 1,
+            purpose: crate::usage::GatewayEmbeddingPurpose::SemanticRoute,
+            embedding_model_id: "embed_model-01".into(),
+            prompt_tokens: 0,
+            total_tokens: 0,
+            usage_source: crate::usage::GatewayEmbeddingUsageSource::Unavailable,
+            latency_ms: 0,
+            outcome: crate::usage::GatewayEmbeddingOutcome::Failed,
+        }];
+        audit_calls.extend(unsafe_ids.iter().map(|(_, id)| GatewayEmbeddingCall {
+            count: 1,
+            purpose: crate::usage::GatewayEmbeddingPurpose::SemanticRoute,
+            embedding_model_id: id.clone(),
+            prompt_tokens: 0,
+            total_tokens: 0,
+            usage_source: crate::usage::GatewayEmbeddingUsageSource::Unavailable,
+            latency_ms: 0,
+            outcome: crate::usage::GatewayEmbeddingOutcome::Failed,
+        }));
+
+        let (attribute, dropped) = gateway_embedding_calls_attribute(&audit_calls);
+        assert_eq!(dropped, 0);
+        let attribute = attribute.expect("audit attribute is retained");
+        let encoded = attribute["value"]["stringValue"]
+            .as_str()
+            .expect("audit attribute is JSON text");
+        let calls: Vec<Value> =
+            serde_json::from_str(encoded).expect("audit attribute remains valid JSON");
+        assert_eq!(calls[0]["embedding_model_id"], "embed_model-01");
+        for (call, (prefix, _)) in calls.iter().skip(1).zip(unsafe_ids.iter()) {
+            assert_eq!(call["embedding_model_id"], "unknown");
+            assert!(
+                !encoded.contains(prefix),
+                "unsafe embedding resource ID prefix leaked into OTLP JSON: {prefix}"
+            );
+        }
+    }
+
+    #[test]
+    fn payload_carries_client_attribution_when_present() {
+        let mut ev = sample_event();
+        ev.client_source_ip = "203.0.113.7".into();
+        ev.client_user_agent = "codex-cli/1.2".into();
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        // Under the client / user-agent conventions' names, replacing the
+        // former `aibp.client_*` keys.
+        let ip = attrs.iter().find(|a| a["key"] == "client.address");
+        let ua = attrs.iter().find(|a| a["key"] == "user_agent.original");
+        assert_eq!(
+            ip.expect("client.address attr")["value"]["stringValue"],
+            "203.0.113.7"
+        );
+        assert_eq!(
+            ua.expect("user_agent.original attr")["value"]["stringValue"],
+            "codex-cli/1.2"
+        );
+        assert!(!body.to_string().contains("aibp.client_source_ip"));
+        assert!(!body.to_string().contains("aibp.client_user_agent"));
+    }
+
+    /// Each exporter reports only the names in its own lists: the record
+    /// built for an exporter selecting `x-sub-user` drops `x-department`
+    /// although the request carried it, and response headers ride the
+    /// span under `http.response.header.<name>`.
+    #[test]
+    fn payload_carries_the_exporters_own_headers_as_semconv_string_arrays() {
+        let mut ev = sample_event();
+        ev.request_headers = [
+            ("x-sub-user".to_string(), "alice".to_string()),
+            ("x-department".to_string(), "eng, ops".to_string()),
+        ]
+        .into();
+        ev.upstream_response_headers = [
+            ("x-upstream-region".to_string(), "us-east".to_string()),
+            ("x-other".to_string(), "unselected".to_string()),
+        ]
+        .into();
+        let record = SinkRecord::metadata_only(ev).with_exporter_headers(
+            &["x-sub-user".to_string(), "x-department".to_string()],
+            &["x-upstream-region".to_string()],
+        );
+        let body = otlp_export_request(
+            vec![build_otlp_span(&record, "test-exp")],
+            DEFAULT_SERVICE_NAME,
+        );
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        assert!(!body.to_string().contains("x-other"));
+        for (key, value) in [
+            ("http.request.header.x-sub-user", "alice"),
+            ("http.request.header.x-department", "eng, ops"),
+            ("http.response.header.x-upstream-region", "us-east"),
+        ] {
+            let attr = attrs
+                .iter()
+                .find(|a| a["key"] == key)
+                .unwrap_or_else(|| panic!("{key} attr missing"));
+            assert_eq!(
+                attr["value"],
+                json!({"arrayValue": {"values": [{"stringValue": value}]}}),
+            );
+        }
+        let mut unselected = sample_event();
+        unselected.request_headers = [("x-sub-user".to_string(), "alice".to_string())].into();
+        let none = build_otlp_traces_payload(&unselected, "x");
+        assert!(!none.to_string().contains("http.request.header."));
+    }
+
+    #[test]
+    fn payload_omits_client_attribution_when_empty() {
+        let body = build_otlp_traces_payload(&sample_event(), "x");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        let keys: Vec<&str> = attrs.iter().map(|a| a["key"].as_str().unwrap()).collect();
+        assert!(!keys.contains(&"client.address"));
+        assert!(!keys.contains(&"user_agent.original"));
+    }
+
+    #[test]
+    fn payload_marks_5xx_as_error_status() {
+        let mut ev = sample_event();
+        ev.status_code = 503;
+        let body = build_otlp_traces_payload(&ev, "x");
+        assert_eq!(
+            body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["status"]["code"],
+            2
+        );
+    }
+
+    fn otlp_test_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap()
+    }
+
+    fn batch_of(n: usize) -> EventBatch {
+        let records = (0..n)
+            .map(|_| Arc::new(crate::sink::SinkRecord::metadata_only(sample_event())))
+            .collect();
+        EventBatch::new(records)
+    }
+
+    #[tokio::test]
+    async fn otlp_sink_posts_one_request_with_all_spans() {
+        let server = wiremock::MockServer::builder().start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1/traces"))
+            .respond_with(wiremock::ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let sink = OtlpSink::new(
+            "test-exp",
+            format!("{}/v1/traces", server.uri()),
+            BTreeMap::new(),
+            OtlpHttpFanOut::new().inner.client.clone(),
+        );
+
+        let ack = sink
+            .append_batch(&batch_of(3), &IdempotencyMarker::None)
+            .await
+            .expect("2xx delivers the batch");
+        assert_eq!(ack.accepted, 3);
+
+        let reqs = server.received_requests().await.unwrap();
+        assert_eq!(reqs.len(), 1, "one batched request, not three spawns");
+        assert_eq!(
+            reqs[0].headers["user-agent"],
+            format!("aibp-dp/{}", &*aibp_core::BUILD_VERSION)
+        );
+        let body: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+        let spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            .as_array()
+            .unwrap();
+        assert_eq!(spans.len(), 3, "all three spans in one export request");
+    }
+
+    #[tokio::test]
+    async fn otlp_sink_classifies_5xx_as_transient() {
+        let server = wiremock::MockServer::builder().start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(wiremock::ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let sink = OtlpSink::new("e", server.uri(), BTreeMap::new(), otlp_test_client());
+        let err = sink
+            .append_batch(&batch_of(1), &IdempotencyMarker::None)
+            .await
+            .unwrap_err();
+        assert!(err.is_transient(), "5xx must be retryable: {err}");
+    }
+
+    #[tokio::test]
+    async fn otlp_sink_classifies_4xx_as_permanent() {
+        let server = wiremock::MockServer::builder().start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(wiremock::ResponseTemplate::new(400))
+            .mount(&server)
+            .await;
+        let sink = OtlpSink::new("e", server.uri(), BTreeMap::new(), otlp_test_client());
+        let err = sink
+            .append_batch(&batch_of(1), &IdempotencyMarker::None)
+            .await
+            .unwrap_err();
+        assert!(!err.is_transient(), "4xx must be permanent: {err}");
+    }
+
+    /// The `last_error` a pipeline records for `sink`'s first failed
+    /// delivery — the text the warn log and the heartbeat carry too.
+    async fn first_last_error(sink: OtlpSink) -> String {
+        let (handle, worker) = crate::sink::SinkPipeline::new(
+            Arc::new(sink),
+            PipelineConfig {
+                flush_interval: Duration::from_millis(20),
+                ..PipelineConfig::default()
+            },
+        );
+        let (cancel_tx, cancel) = tokio::sync::watch::channel(false);
+        let run = tokio::spawn(worker.run(cancel));
+        assert!(handle.try_enqueue(Arc::new(SinkRecord::metadata_only(sample_event()))));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let last = loop {
+            if let Some(e) = handle.stats().last_error {
+                break e;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no delivery error recorded"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        cancel_tx.send(true).unwrap();
+        run.abort();
+        last
+    }
+
+    /// The headers carry the receiver's credential, which must not reach
+    /// `last_error` through a receiver that echoes it back in its error
+    /// body. A configured endpoint is reported as configured, userinfo
+    /// included — it gets no special handling.
+    #[tokio::test]
+    async fn otlp_delivery_errors_carry_no_configured_credential() {
+        let headers = BTreeMap::from([(
+            "authorization".to_string(),
+            "Bearer otlp-header-token".to_string(),
+        )]);
+        let closed = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let unreachable = first_last_error(OtlpSink::new(
+            "e",
+            format!("http://otlp-user:otlp-pass@127.0.0.1:{closed}/v1/traces"),
+            headers.clone(),
+            otlp_test_client(),
+        ))
+        .await;
+        assert!(
+            unreachable.contains(&format!(
+                "POST http://otlp-user:otlp-pass@127.0.0.1:{closed}/v1/traces"
+            )),
+            "the endpoint is reported as configured: {unreachable}"
+        );
+
+        let server = wiremock::MockServer::builder().start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(401)
+                    .set_body_string("rejected token otlp-header-token"),
+            )
+            .mount(&server)
+            .await;
+        let echoed = first_last_error(OtlpSink::new(
+            "e",
+            server
+                .uri()
+                .replace("http://", "http://otlp-user:otlp-pass@"),
+            headers,
+            otlp_test_client(),
+        ))
+        .await;
+        assert!(echoed.contains("HTTP 401"), "{echoed}");
+
+        for last in [unreachable, echoed] {
+            assert!(
+                !last.contains("otlp-header-token"),
+                "the header credential leaked into: {last}"
+            );
+        }
+    }
+
+    #[test]
+    fn payload_omits_empty_optional_fields() {
+        let mut ev = sample_event();
+        ev.provider_request_id = String::new();
+        ev.provider_model_version = String::new();
+        ev.finish_reason = String::new();
+        let body = build_otlp_traces_payload(&ev, "x");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        let keys: Vec<&str> = attrs.iter().map(|a| a["key"].as_str().unwrap()).collect();
+        assert!(!keys.contains(&"gen_ai.response.id"));
+        assert!(!keys.contains(&"gen_ai.response.model"));
+        assert!(!keys.contains(&"gen_ai.response.finish_reasons"));
+        // ttft_ms = 0 (default) → omitted
+        assert!(!keys.contains(&"aibp.upstream_ttft_ms"));
+    }
+
+    #[test]
+    fn payload_includes_ttft_when_set() {
+        let mut ev = sample_event();
+        ev.upstream_ttft_ms = 42;
+        let body = build_otlp_traces_payload(&ev, "test-exp");
+        let attrs = body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
+            .as_array()
+            .unwrap();
+        let ttft_attr = attrs.iter().find(|a| a["key"] == "aibp.upstream_ttft_ms");
+        assert!(
+            ttft_attr.is_some(),
+            "aibp.upstream_ttft_ms should be present"
+        );
+        assert_eq!(ttft_attr.unwrap()["value"]["intValue"], "42");
+    }
+
+    #[test]
+    fn rfc3339_round_trip() {
+        // 2026-05-01T12:00:00Z = 1_777_636_800 unix seconds.
+        // (epoch + 56 years + 14 leap days + 120 days into 2026 + 12h)
+        let nanos = parse_rfc3339_to_unix_nano("2026-05-01T12:00:00Z").unwrap();
+        assert_eq!(nanos, 1_777_636_800 * 1_000_000_000);
+    }
+
+    #[test]
+    fn rfc3339_with_fractional_seconds() {
+        let nanos = parse_rfc3339_to_unix_nano("2026-05-01T12:00:00.5Z").unwrap();
+        assert_eq!(nanos, 1_777_636_800 * 1_000_000_000 + 500_000_000);
+    }
+
+    #[test]
+    fn fan_out_is_a_no_op_on_empty_exporter_list() {
+        // Smoke: building the fan-out struct + calling on an empty
+        // iterator shouldn't panic and shouldn't spawn tasks. We
+        // can't easily count spawned tasks, but if the call returned
+        // and the test process didn't hang, we're good.
+        let f = OtlpHttpFanOut::new();
+        f.fan_out(&sample_event(), None, None, None, std::iter::empty());
+    }
+
+    #[test]
+    fn disabled_exporter_is_skipped() {
+        // Build a disabled exporter with a deliberately bogus
+        // endpoint; if the fan-out tried to POST to it the spawned
+        // task would log a warning, but never panic. We can't easily
+        // assert "no task was spawned" without instrumentation;
+        // contenting ourselves with "doesn't crash" + the
+        // production code path's `if !exp.enabled { continue }`.
+        let mut exp = sample_exporter();
+        exp.enabled = false;
+        let f = OtlpHttpFanOut::new();
+        f.fan_out(&sample_event(), None, None, None, std::iter::once(&exp));
+    }
+
+    #[tokio::test]
+    async fn fan_out_sampling_zero_skips_only_that_exporter() {
+        // Two otlp exporters on one fan-out: `sampled-out` at rate 0.0 and
+        // `control` with the rate absent (= 1.0). One event must reach the
+        // control's receiver while the rate-0 exporter enqueues nothing —
+        // its pipeline is never even created.
+        let zero_srv = wiremock::MockServer::builder().start().await;
+        let ctrl_srv = wiremock::MockServer::builder().start().await;
+        for srv in [&zero_srv, &ctrl_srv] {
+            wiremock::Mock::given(wiremock::matchers::method("POST"))
+                .respond_with(wiremock::ResponseTemplate::new(200))
+                .mount(srv)
+                .await;
+        }
+        let mk = |name: &str, uri: &str, rate: Option<f64>| -> ObservabilityExporter {
+            let mut v = serde_json::json!({
+                "name": name,
+                "enabled": true,
+                "kind": "otlp_http",
+                "endpoint": format!("{uri}/v1/traces"),
+            });
+            if let Some(r) = rate {
+                v["sample_rate"] = serde_json::json!(r);
+            }
+            serde_json::from_value(v).unwrap()
+        };
+        let zero = mk("sampled-out", &zero_srv.uri(), Some(0.0));
+        let control = mk("control", &ctrl_srv.uri(), None);
+
+        let f = OtlpHttpFanOut::new();
+        f.fan_out(&sample_event(), None, None, None, [&zero, &control]);
+
+        // The control's span lands after the 1s flush…
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !ctrl_srv.received_requests().await.unwrap().is_empty() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "control exporter saw no OTLP POST within 5s"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        // …while the rate-0 exporter never even created a pipeline (stats
+        // read before shutdown, which tears pipelines down)…
+        assert!(!f.exporter_stats().contains_key("sampled-out"));
+        assert!(f.exporter_stats().contains_key("control"));
+        f.shutdown().await;
+
+        // …and delivered nothing: shutdown drained every pipeline, so
+        // anything enqueued would have been flushed by now.
+        assert!(zero_srv.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn fan_out_delivers_a_span_to_a_real_receiver() {
+        // The new fan-out enqueues into a per-exporter pipeline (1s flush);
+        // a single request's span lands at the receiver after the flush.
+        let server = wiremock::MockServer::builder().start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1/traces"))
+            .respond_with(wiremock::ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let exp: ObservabilityExporter = serde_json::from_value(serde_json::json!({
+            "name": "real-otlp",
+            "enabled": true,
+            "kind": "otlp_http",
+            "endpoint": format!("{}/v1/traces", server.uri()),
+            "headers": {}
+        }))
+        .unwrap();
+
+        let f = OtlpHttpFanOut::new();
+        f.fan_out(&sample_event(), None, None, None, std::iter::once(&exp));
+
+        // Poll for the batched POST (flush_interval is 1s).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if !server.received_requests().await.unwrap().is_empty() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no OTLP POST within 5s"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        f.shutdown().await;
+    }
+
+    /// #954: publishing a snapshot that deletes one exporter and disables
+    /// another drops both from the delivery-health report — the view the
+    /// managed-mode heartbeat sends the control plane — with no traffic in
+    /// between, while the exporter that is still configured keeps its
+    /// pipeline.
+    #[tokio::test]
+    async fn config_publish_reaps_deleted_and_disabled_exporters() {
+        let receiver = wiremock::MockServer::builder().start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(wiremock::ResponseTemplate::new(200))
+            .mount(&receiver)
+            .await;
+        let endpoint = format!("{}/v1/traces", receiver.uri());
+        let exporter = |name: &str, enabled: bool| -> ObservabilityExporter {
+            serde_json::from_value(serde_json::json!({
+                "name": name,
+                "enabled": enabled,
+                "kind": "otlp_http",
+                "endpoint": endpoint,
+            }))
+            .unwrap()
+        };
+        let snapshot_with = |rows: &[(&str, bool)]| {
+            let snap = AibpSnapshot::new();
+            for (name, enabled) in rows {
+                snap.observability_exporters
+                    .insert(aibp_core::ResourceEntry::new(
+                        format!("id-{name}"),
+                        exporter(name, *enabled),
+                        1,
+                    ));
+            }
+            snap
+        };
+        let handle = SnapshotHandle::new(snapshot_with(&[
+            ("keep", true),
+            ("gone", true),
+            ("off", true),
+        ]));
+        let f = OtlpHttpFanOut::new();
+        let live = handle.load().observability_exporters.entries();
+        f.fan_out(
+            &sample_event(),
+            None,
+            None,
+            None,
+            live.iter().map(|e| &e.value),
+        );
+        let mut names: Vec<_> = f.exporter_stats().into_keys().collect();
+        names.sort();
+        assert_eq!(names, ["gone", "keep", "off"]);
+
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let reaper = tokio::spawn(f.clone().reap_on_config_change(handle.clone(), cancel_rx));
+        handle.store(snapshot_with(&[("keep", true), ("off", false)]));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while f.exporter_stats().len() != 1 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "deleted/disabled exporters still reported: {:?}",
+                f.exporter_stats().keys().collect::<Vec<_>>()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(f.exporter_stats().contains_key("keep"));
+
+        // A request that loaded the snapshot before the publish emits after
+        // the reap: the removed exporters' pipelines stay stopped.
+        f.fan_out(
+            &sample_event(),
+            None,
+            None,
+            None,
+            live.iter().map(|e| &e.value),
+        );
+        assert_eq!(
+            f.exporter_stats().into_keys().collect::<Vec<_>>(),
+            ["keep"],
+            "a stale snapshot restarted a reaped pipeline"
+        );
+
+        cancel_tx.send(true).unwrap();
+        reaper.await.unwrap();
+        f.shutdown().await;
+    }
+}
