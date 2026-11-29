@@ -21,3 +21,4 @@
     "fail_mode": {
       "allOf": [
         {
+          "$ref": "#/definitions/BudgetFailMode"

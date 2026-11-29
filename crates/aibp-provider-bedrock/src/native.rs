@@ -114,3 +114,7 @@ impl BedrockBridge {
                         }
                     }
                     Ok(None) => break,
+                    Err(e) => {
+                        let err = stream_error(&e);
+                        yield Ok(platform::error_frame(err.kind, &err.message));
+                        break;
