@@ -38,3 +38,42 @@ jobs:
           ETCD_ADVERTISE_CLIENT_URLS: http://0.0.0.0:2379
     env:
       AIBP_E2E_OPENAI_EMBEDDING_MODEL: ${{ vars.AIBP_E2E_OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small' }}
+      AIBP_E2E_OPENAI_EMBEDDING_DIMENSIONS: ${{ vars.AIBP_E2E_OPENAI_EMBEDDING_DIMENSIONS || '1536' }}
+      AIBP_E2E_OPENAI_CHAT_MODEL: ${{ vars.AIBP_E2E_OPENAI_CHAT_MODEL || 'gpt-4o-mini' }}
+      AIBP_E2E_ETCD_ENDPOINTS: http://127.0.0.1:2379
+      AIBP_E2E_MAX_FORKS: "1"
+      E2E_THREAD_PER_CORE: "false"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: require protected provider credential
+        env:
+          AIBP_E2E_OPENAI_API_KEY: ${{ secrets.AIBP_E2E_OPENAI_API_KEY }}
+        run: |
+          if [ -z "$AIBP_E2E_OPENAI_API_KEY" ]; then
+            echo "::error::AIBP_E2E_OPENAI_API_KEY is absent from the real-provider-e2e environment."
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-protoc
+      - uses: Swatinem/rust-cache@v2
+      - name: build gateway for the smoke
+        run: cargo build -p aibp-server --bin aibp
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+      - name: install e2e harness
+        working-directory: tests/e2e
+        run: pnpm install --frozen-lockfile
+      - name: typecheck e2e harness and real-provider smoke
+        working-directory: tests/e2e
+        run: pnpm exec tsc --noEmit
+      - name: run real OpenAI semantic-embedding smoke
+        working-directory: tests/e2e
+        env:
+          AIBP_E2E_OPENAI_API_KEY: ${{ secrets.AIBP_E2E_OPENAI_API_KEY }}
+        run: pnpm exec vitest run --config vitest.real-provider.config.ts

@@ -44,3 +44,65 @@ describe("path-param rejection e2e: :param routes answer the envelope", () => {
     throw new Error("seeded key never became active");
   }, 60_000);
 
+  afterAll(async () => {
+    await app?.exit();
+  });
+
+  test("malformed :param answers the OpenAI envelope on every family member", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+
+    for (const [method, path] of [
+      ["POST", "/a2a/%ff"],
+      ["GET", "/mcp/%ff"],
+      ["GET", "/v1/files/%ff"],
+      ["GET", "/v1/batches/%ff"],
+      ["GET", "/v1/fine_tuning/jobs/%ff"],
+      ["GET", "/v1/videos/%ff"],
+      // `/passthrough/*` is not in the :param family: it is a path-prefix
+      // namespace, so an unclaimed path is an ordinary 404 miss, not a 400.
+    ] as const) {
+      const res = await fetch(`${app.proxyUrl}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${KEY}` },
+      });
+      expect(res.status, `${method} ${path}`).toBe(400);
+      const body = (await res.json()) as {
+        error?: { type?: string; message?: string };
+      };
+      expect(body.error?.type, `${method} ${path}`).toBe(
+        "invalid_request_error",
+      );
+    }
+  });
+
+  test("multipart content-type mismatch answers the envelope too", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+
+    // Same silent class one extractor over: JSON sent to a multipart
+    // endpoint used to get axum's bare 400.
+    for (const path of [
+      "/v1/audio/transcriptions",
+      "/v1/audio/translations",
+      "/v1/files",
+    ]) {
+      const res = await fetch(`${app.proxyUrl}${path}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${KEY}`,
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+      expect(res.status, path).toBe(400);
+      const body = (await res.json()) as { error?: { type?: string } };
+      expect(body.error?.type, path).toBe("invalid_request_error");
+    }
+  });
+
+  test("an unauthenticated malformed :param is still 401 first", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+
+    const res = await fetch(`${app.proxyUrl}/v1/files/%ff`);
+    expect(res.status).toBe(401);
+  });
+});
