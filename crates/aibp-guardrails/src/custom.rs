@@ -399,3 +399,5 @@ impl CustomGuardrail {
             tracing::error!(guardrail_name = %self.row_name, error = %e, "custom guardrail context start failed");
             ScriptFailure::Engine
         })?;
+
+        let script = Arc::clone(&self.script);

@@ -339,3 +339,5 @@ impl AliyunTextModerationGuardrail {
             // id. Logging the raw body therefore leaked every moderated prompt
             // the moment someone fanned an access key wrong. `Code` is a symbolic
             // error class from a closed vocabulary and structurally cannot carry
+            // request content, so it is the only field taken (#153).
+            //

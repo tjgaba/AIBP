@@ -103,3 +103,4 @@ describe("vision messages edges e2e: multi-image, detail param, mixed-source", (
   beforeAll(async () => {
     const etcd = new EtcdClient();
     etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
