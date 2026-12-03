@@ -67,3 +67,161 @@ async function startAliyunMock(): Promise<{ baseUrl: string; close(): Promise<vo
             ? {
                 Code: 200,
                 Message: "OK",
+                RequestId: "ALIYUN-200",
+                Data: { RiskLevel: "none", Suggestion: "pass", Result: [] },
+              }
+            : { Code: code, Message: "mock failure", RequestId: `ALIYUN-${code}` },
+        ),
+      );
+    });
+  });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      ),
+  };
+}
+
+const KINDS = [
+  { kind: "aliyun_text_moderation", extra: { risk_level_threshold: "high" } },
+  { kind: "aliyun_ai_guardrail", extra: {} },
+] as const;
+
+const CASES = [
+  { code: 588, marker: QUOTA_MARKER, tag: "aliyun_throttled", meaning: "EXCEED_QUOTA" },
+  { code: 581, marker: TIMEOUT_MARKER, tag: "aliyun_timeout", meaning: "TIMEOUT" },
+] as const;
+
+const modelFor = (kind: string, code: number) => `${kind}-code-${code}`;
+
+describe("aliyun guardrails classify body Code 588 / 581", () => {
+  let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let aliyun: Awaited<ReturnType<typeof startAliyunMock>> | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    aliyun = await startAliyunMock();
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-body-code",
+        object: "chat.completion",
+        model: "gpt-4o-mini",
+        choices: [
+          { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+      },
+    });
+    sls = await startMockSls();
+    app = await spawnApp({
+      extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: "mock-akid",
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: "mock-secret",
+      },
+    });
+
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "sls-aliyun-body-code",
+      enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: "aibp-e2e-obs",
+      logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,
+    });
+    const pk = await seed.createProviderKey({
+      display_name: "aliyun-body-code-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+
+    for (const { kind, extra } of KINDS) {
+      const guardrail = await seed.createGuardrail(
+        {
+          name: `${kind}-body-code`,
+          enabled: true,
+          hook_point: "input",
+          fail_open: true,
+          kind,
+          region: "cn-shanghai",
+          endpoint: aliyun.baseUrl,
+          access_key_id: "LTAI_E2E",
+          access_key_secret: "e2e-secret",
+          ...extra,
+        },
+        { attach: false },
+      );
+      // One model per (kind, code) so each usage event is found by its
+      // requested model, a field independent of the one under test.
+      for (const { code } of CASES) {
+        const model = await seed.createModel({
+          display_name: modelFor(kind, code),
+          provider: "openai",
+          model_name: "gpt-4o-mini",
+          provider_key_id: pk.id,
+        });
+        await seed.attachGuardrailToModel(guardrail.id, model.id);
+      }
+    }
+
+    await seed.createApiKey({ key_hash: sha256(KEY), allowed_models: ["*"] });
+    const proxy = new ProxyClient(app.proxyUrl, KEY);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  }, 90_000);
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await sls?.close();
+    await aliyun?.close();
+  });
+
+  for (const { kind } of KINDS) {
+    for (const { code, marker, tag, meaning } of CASES) {
+      test(`${kind}: HTTP 200 + Code ${code} bypasses as ${tag}`, async (ctx) => {
+        if (!etcdReachable || !app || !sls) return ctx.skip();
+        const model = modelFor(kind, code);
+
+        const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${KEY}` },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: "user", content: `please ${marker} now` }],
+          }),
+        });
+        // fail_open: the guardrail could not decide, so the request passes.
+        expect(res.status).toBe(200);
+
+        const log = await waitForSlsLog(
+          sls,
+          LOGSTORE,
+          (entry) => entry.get("requested_model") === model,
+          `${model} usage event`,
+        );
+        expect(log.get("guardrail_bypassed_reason") ?? "").toBe(tag);
+
+        // The log line names Aliyun's own code, which is what separates an
+        // Aliyun-side 581 from our `timeout_ms` elapsing under the same tag.
+        await waitForLogLine(
+          app,
+          (line) =>
+            line.includes(`${kind}-body-code`) &&
+            line.includes(`Code ${code} ${meaning}`),
+          `${kind} log line naming Code ${code}`,
+        );
+      });
+    }
+  }
+});

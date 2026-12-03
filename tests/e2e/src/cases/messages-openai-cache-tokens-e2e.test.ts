@@ -115,3 +115,240 @@ interface MockDatadog {
   site: string;
   requests: CapturedLog[];
   close(): Promise<void>;
+}
+
+/** Mock Datadog Logs intake — the DP's e2e window onto the full UsageEvent. */
+async function startMockDatadog(): Promise<MockDatadog> {
+  const requests: CapturedLog[] = [];
+  const server: Server = createServer((req: IncomingMessage, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const path = (req.url ?? "").split("?")[0];
+      if (req.method === "POST" && path === INTAKE_PATH) {
+        let logs: Record<string, unknown>[] = [];
+        let decodeError: string | undefined;
+        try {
+          const parsed: unknown = JSON.parse(gunzipSync(Buffer.concat(chunks)).toString("utf8"));
+          if (Array.isArray(parsed)) {
+            logs = parsed as Record<string, unknown>[];
+          } else {
+            decodeError = `intake body decoded to ${typeof parsed}, expected a JSON array`;
+          }
+        } catch (err) {
+          // Keep the reason. Swallowing it would turn "the DP changed its
+          // intake encoding" into an unrelated poll timeout below.
+          decodeError = `intake body is not gzipped JSON: ${String(err)}`;
+        }
+        requests.push({ path, logs, decodeError });
+      }
+      res.statusCode = 202;
+      res.end();
+    });
+  });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    site: `127.0.0.1:${port}`,
+    requests,
+    async close() {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    },
+  };
+}
+
+/**
+ * Poll the intake for a UsageEvent of one model. `/v1/messages` does not
+ * emit the `x-aibp-call-id` response header the chat handler does, so the
+ * streaming and non-streaming legs use a model each and match on that —
+ * every event for a given model came from the same canned upstream, so any
+ * of them carries the counts under test.
+ */
+async function waitForUsageEvent(
+  dd: MockDatadog,
+  model: string,
+  timeoutMs = 15_000,
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    for (const req of dd.requests) {
+      // A body the mock could not decode is a harness/wire failure, not a
+      // slow event — fail on it as itself instead of waiting out the poll.
+      if (req.decodeError) throw new Error(req.decodeError);
+      const hit = req.logs.find((l) => l["aibp.requested_model"] === model);
+      if (hit) return hit;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`no usage event for model ${model} within ${timeoutMs}ms`);
+}
+
+async function postMessages(
+  app: SpawnedApp,
+  model: string,
+  stream: boolean,
+): Promise<Response> {
+  return fetch(`${app.proxyUrl}/v1/messages`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": CALLER_PLAINTEXT,
+      "user-agent": "claude-cli/2.1.118 (external, cli)",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: 200,
+      stream,
+      messages: [{ role: "user", content: "issue 1405 regression" }],
+    }),
+  });
+}
+
+/** The closing `message_delta` — the only frame that can carry final usage. */
+function closingUsage(sse: string): Record<string, unknown> {
+  for (const line of sse.split("\n")) {
+    const data = line.startsWith("data: ") ? line.slice(6) : undefined;
+    if (!data) continue;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(data) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (parsed.type === "message_delta") {
+      return (parsed.usage ?? {}) as Record<string, unknown>;
+    }
+  }
+  throw new Error(`no message_delta in stream:\n${sse}`);
+}
+
+describe("/v1/messages keeps an OpenAI upstream's prompt-cache hit (AIBP-Cloud#1405)", () => {
+  let etcd: EtcdClient | undefined;
+  let etcdReachable = false;
+  let app: SpawnedApp | undefined;
+  let nonStreamUpstream: OpenAiUpstream | undefined;
+  let streamUpstream: OpenAiUpstream | undefined;
+  let dd: MockDatadog | undefined;
+
+  beforeAll(async () => {
+    etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    nonStreamUpstream = await startOpenAiUpstream({ nonStreamBody: NON_STREAM_BODY });
+    streamUpstream = await startOpenAiUpstream({ streamEvents: STREAM_EVENTS });
+    dd = await startMockDatadog();
+
+    app = await spawnApp({
+      admin: false,
+      extraEnv: { [`DD_CRED_${CREDENTIAL_REF.toUpperCase()}_API_KEY`]: DD_API_KEY },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "cache-tokens-datadog",
+      enabled: true,
+      kind: "datadog",
+      site: dd.site,
+      credential_ref: CREDENTIAL_REF,
+      service: "aibp-e2e",
+      content_mode: "metadata_only",
+    });
+
+    for (const [model, upstream] of [
+      [NON_STREAM_MODEL, nonStreamUpstream],
+      [STREAM_MODEL, streamUpstream],
+    ] as const) {
+      const pk = await seed.createProviderKey({
+        display_name: `${model}-pk`,
+        secret: "sk-mock-minimax",
+        api_base: `${upstream.baseUrl}/v1`,
+        provider: "openai",
+        adapter: "openai",
+      });
+      await seed.createModel({
+        display_name: model,
+        provider: "openai",
+        model_name: "MiniMax-M3",
+        provider_key_id: pk.id,
+      });
+    }
+    // Caller key last, so gating on it authenticating implies the whole
+    // seed set has landed (tests/e2e/AGENTS.md).
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [NON_STREAM_MODEL, STREAM_MODEL],
+    });
+
+    // Gate on an independent, non-throwing condition: driving `/v1/messages`
+    // here would let a usage regression surface as a propagation timeout
+    // instead of as the assertion that actually broke.
+    const probe = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      if (res.status !== 200) return false;
+      const data = (res.body as { data?: Array<{ id?: string }> }).data ?? [];
+      return [NON_STREAM_MODEL, STREAM_MODEL].every((m) =>
+        data.some((row) => row.id === m),
+      );
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await nonStreamUpstream?.close();
+    await streamUpstream?.close();
+    await dd?.close();
+  });
+
+  test("non-streaming: cache read reaches the Anthropic client and the usage event", async (ctx) => {
+    if (!etcdReachable || !app || !dd) {
+      ctx.skip();
+      return;
+    }
+    const res = await postMessages(app, NON_STREAM_MODEL, false);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { usage?: Record<string, unknown> };
+    const usage = body.usage ?? {};
+
+    // Anthropic semantics: input_tokens is the NON-cached input.
+    expect(usage.input_tokens).toBe(UNCACHED_TOKENS);
+    expect(usage.cache_read_input_tokens).toBe(CACHED_TOKENS);
+    expect(usage.output_tokens).toBe(COMPLETION_TOKENS);
+    // An OpenAI upstream reports no cache WRITE — never fabricate one.
+    expect(usage.cache_creation_input_tokens).toBeUndefined();
+
+    // UsageEvent keeps the upstream's own OpenAI shape.
+    const event = await waitForUsageEvent(dd, NON_STREAM_MODEL);
+    expect(event["gen_ai.usage.input_tokens"]).toBe(PROMPT_TOKENS);
+    expect(event["aibp.cached_prompt_tokens"]).toBe(CACHED_TOKENS);
+    expect(event["gen_ai.usage.output_tokens"]).toBe(COMPLETION_TOKENS);
+    // The hit is a SUBSET of prompt_tokens, so the Anthropic-shape
+    // additive counters stay absent and the total is not double-counted.
+    expect(event["aibp.cache_read_tokens"]).toBeUndefined();
+    expect(event["aibp.cache_creation_tokens"]).toBeUndefined();
+    expect(event["aibp.inbound_protocol"]).toBe("anthropic");
+  });
+
+  test("streaming: cache read rides the closing message_delta and the usage event", async (ctx) => {
+    if (!etcdReachable || !app || !dd) {
+      ctx.skip();
+      return;
+    }
+    const res = await postMessages(app, STREAM_MODEL, true);
+    expect(res.status).toBe(200);
+    const usage = closingUsage(await res.text());
+
+    expect(usage.input_tokens).toBe(UNCACHED_TOKENS);
+    expect(usage.cache_read_input_tokens).toBe(CACHED_TOKENS);
+    expect(usage.output_tokens).toBe(COMPLETION_TOKENS);
+    expect(usage.cache_creation_input_tokens).toBeUndefined();
+
+    const event = await waitForUsageEvent(dd, STREAM_MODEL);
+    expect(event["gen_ai.usage.input_tokens"]).toBe(PROMPT_TOKENS);
+    expect(event["aibp.cached_prompt_tokens"]).toBe(CACHED_TOKENS);
+    expect(event["gen_ai.usage.output_tokens"]).toBe(COMPLETION_TOKENS);
+    expect(event["aibp.cache_read_tokens"]).toBeUndefined();
+  });
+});
