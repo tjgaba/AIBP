@@ -29,3 +29,43 @@ const RANGE_SIZE = 800;
 // beyond this shares a port range with an earlier one.
 export const RANGE_SLOTS = 14; // 21000..32199, below the ephemeral range
 
+function rangeSlot(): number {
+  const poolId = Number(process.env.VITEST_POOL_ID);
+  if (Number.isFinite(poolId) && poolId >= 0) return poolId % RANGE_SLOTS;
+  return process.pid % RANGE_SLOTS;
+}
+
+let cursor = 0;
+
+/** True when the port can be bound on 127.0.0.1 right now. */
+function canBind(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const srv = createServer();
+    srv.once("error", () => resolve(false));
+    srv.listen(port, "127.0.0.1", () => {
+      srv.close(() => resolve(true));
+    });
+  });
+}
+
+/**
+ * Hand out the next free port from this process's dedicated range.
+ * See the module comment for why this is not "ask the OS for :0".
+ */
+export async function pickFreePort(): Promise<number> {
+  const base = RANGE_BASE + rangeSlot() * RANGE_SIZE;
+  for (let i = 0; i < RANGE_SIZE; i++) {
+    const port = base + (cursor++ % RANGE_SIZE);
+    if (await canBind(port)) return port;
+  }
+  throw new Error(
+    `no free port in range ${base}-${base + RANGE_SIZE - 1} after ${RANGE_SIZE} attempts`,
+  );
+}
+
+/** Pick N free ports in sequence. */
+export async function pickFreePorts(n: number): Promise<number[]> {
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(await pickFreePort());
+  return out;
+}
