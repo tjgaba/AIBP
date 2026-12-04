@@ -32,3 +32,25 @@ pub fn api_root(base: &str) -> &str {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_root_accepts_both_control_plane_forms() {
+        for base in [
+            "https://api.cohere.com",
+            "https://api.cohere.com/",
+            "https://api.cohere.com/compatibility/v1",
+            "https://api.cohere.com/compatibility/v1/",
+            " https://api.cohere.com/compatibility/v1 ",
+            "https://api.cohere.com/v1",
+            "https://api.cohere.com/v2/",
+        ] {
+            assert_eq!(api_root(base), "https://api.cohere.com", "{base:?}");
+        }
+        assert_eq!(
+            api_root("http://127.0.0.1:9000/proxy/compatibility/v1"),
+            "http://127.0.0.1:9000/proxy"
+        );
+    }
+}
