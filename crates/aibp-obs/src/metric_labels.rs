@@ -295,3 +295,765 @@ pub static METRIC_DEFINITIONS: &[MetricDefinition] = &[
     metric!(
         M_LLM_REQUEST_DURATION,
         REQUEST_DURATION,
+        extra = &["is_fallback", "api_key_name", "team_name"]
+    ),
+    metric!(
+        M_LLM_TTFT,
+        LLM_TTFT,
+        extra = CALLER_NAMES,
+        always = SIDE_ALWAYS
+    ),
+    metric!(
+        M_LLM_TOKENS_BY_CLIENT_TOTAL,
+        &["client_type", "model", "token_type"]
+    ),
+    metric!(
+        M_PROXY_IN_FLIGHT,
+        &["endpoint", "inbound_protocol"],
+        required = &["endpoint"]
+    ),
+    metric!(M_PROXY_REQUESTS_TOTAL, REQUEST, extra = CALLER_NAMES),
+    metric!(M_PROXY_FAILED_REQUESTS_TOTAL, REQUEST, extra = CALLER_NAMES),
+    metric!(
+        M_PROXY_REQUEST_DURATION,
+        REQUEST_DURATION,
+        extra = &["is_fallback", "api_key_name", "team_name"]
+    ),
+    metric!(
+        M_PROXY_CLIENT_CANCELLED_TOTAL,
+        &["endpoint", "model", "provider_key_id", "provider_key_name"]
+    ),
+    metric!(
+        M_PROXY_BODY_LIMIT_REJECTIONS_TOTAL,
+        &["endpoint", "inbound_protocol", "outcome"]
+    ),
+    metric!(
+        M_DEPLOYMENT_REQUESTS_TOTAL,
+        DEPLOYMENT,
+        extra = &["provider_key_name"]
+    ),
+    metric!(
+        M_DEPLOYMENT_SUCCESS_TOTAL,
+        DEPLOYMENT,
+        extra = &["provider_key_name"]
+    ),
+    metric!(
+        M_DEPLOYMENT_FAILURE_TOTAL,
+        DEPLOYMENT,
+        extra = &["provider_key_name"]
+    ),
+    metric!(M_DEPLOYMENT_STATE, DEPLOYMENT, required = DEPLOYMENT),
+    metric!(
+        M_DEPLOYMENT_COOLED_DOWN_TOTAL,
+        DEPLOYMENT,
+        extra = &["provider_key_name"]
+    ),
+    metric!(
+        M_ROUTING_SUCCESSFUL_FALLBACKS_TOTAL,
+        &["model", "fallback_model"]
+    ),
+    metric!(
+        M_ROUTING_FAILED_FALLBACKS_TOTAL,
+        &["model", "fallback_model"]
+    ),
+    metric!(
+        M_RATELIMIT_REMAINING_REQUESTS,
+        &["api_key_id", "model"],
+        extra = &["api_key_name"],
+        required = &["api_key_id", "model"]
+    ),
+    metric!(
+        M_RATELIMIT_REMAINING_TOKENS,
+        &["api_key_id", "model"],
+        extra = &["api_key_name"],
+        required = &["api_key_id", "model"]
+    ),
+    metric!(
+        M_BUDGET_LIMIT_USD,
+        BUDGET,
+        extra = CALLER_NAMES,
+        required = BUDGET
+    ),
+    metric!(
+        M_BUDGET_SPENT_USD,
+        BUDGET,
+        extra = CALLER_NAMES,
+        required = BUDGET
+    ),
+    metric!(
+        M_BUDGET_REMAINING_USD,
+        BUDGET,
+        extra = CALLER_NAMES,
+        required = BUDGET
+    ),
+    metric!(
+        M_BUDGET_RESET_SECONDS,
+        BUDGET,
+        extra = CALLER_NAMES,
+        required = BUDGET
+    ),
+    metric!(
+        M_BUDGET_DETAILS_PRESENT,
+        BUDGET,
+        extra = CALLER_NAMES,
+        required = BUDGET
+    ),
+    metric!(M_REDIS_FAILURES_TOTAL, &["operation"]),
+    metric!(
+        M_USAGE_EVENT_DROPS_TOTAL,
+        &[
+            "reason",
+            "model",
+            "provider_key_id",
+            "provider_key_name",
+            "user_id",
+            "user_name",
+            "upstream_protocol"
+        ]
+    ),
+    metric!(M_USAGE_EVENTS_REJECTED_TOTAL, &[]),
+    metric!(M_GUARDRAIL_BLOCKS_TOTAL, &[]),
+    metric!(M_GUARDRAIL_BYPASSES_TOTAL, &["reason"]),
+    metric!(M_AUTH_DECISIONS_TOTAL, &["method", "result", "reason"]),
+    metric!(
+        M_GUARDRAIL_LATENCY_SECONDS,
+        &[
+            "env_id",
+            "guardrail",
+            "kind",
+            "phase",
+            "result",
+            "error_type"
+        ]
+    ),
+    metric!(
+        M_USAGE_EVENT_EMITS_TOTAL,
+        &[
+            "handler",
+            "status_code",
+            "status",
+            "inbound_protocol",
+            "upstream_protocol",
+            "model",
+            "provider_key_id",
+            "provider_key_name",
+            "user_id",
+            "user_name"
+        ]
+    ),
+    metric!(M_CACHE_REQUESTS_TOTAL, &["policy", "outcome"]),
+    metric!(M_CACHE_SEMANTIC_EMBED_SECONDS, &["policy"]),
+    metric!(M_CACHE_SEMANTIC_EMBED_FAILURES_TOTAL, &["policy", "cause"]),
+    metric!(M_CACHE_SEMANTIC_STORE_FAILURES_TOTAL, &["policy", "op"]),
+    metric!(M_OTLP_FANOUT_DROPS_TOTAL, &["exporter", "reason"]),
+    metric!(M_OTLP_FANOUT_FAILURES_TOTAL, &["exporter"]),
+    metric!(
+        M_REQUEST_E2E_LATENCY_SECONDS,
+        LATENCY,
+        extra = USAGE_EXTRA,
+        always = SIDE_ALWAYS
+    ),
+    metric!(
+        M_REQUEST_TTFT_SECONDS,
+        LATENCY,
+        extra = USAGE_EXTRA,
+        always = SIDE_ALWAYS
+    ),
+    metric!(M_A2A_REQUESTS_TOTAL, &["agent", "operation", "status"]),
+    metric!(M_A2A_TTFB_SECONDS, &["agent", "operation"]),
+    metric!(M_A2A_STREAM_EVENTS_TOTAL, &["agent", "operation"]),
+    metric!(M_A2A_TASK_STATE_TOTAL, &["agent", "state"]),
+    metric!(M_CONFIG_LAST_RELOAD_SUCCESSFUL, &[]),
+    metric!(M_CONFIG_LAST_RELOAD_SUCCESS_TIMESTAMP, &[]),
+    metric!(M_CONFIG_RELOADS_TOTAL, &[]),
+    metric!(M_CONFIG_RELOAD_FAILURES_TOTAL, &["reason"]),
+    metric!(M_CONFIG_REJECTED_RESOURCES, &["kind"], required = &["kind"]),
+    metric!(
+        M_CONFIG_PARTIALLY_COMPATIBLE_RESOURCES,
+        &["kind"],
+        required = &["kind"]
+    ),
+    metric!(
+        M_CONFIG_STALE_SERVED_RESOURCES,
+        &["kind"],
+        required = &["kind"]
+    ),
+    metric!(
+        M_CONFIG_UNKNOWN_KIND_RESOURCES,
+        &["kind"],
+        required = &["kind"]
+    ),
+    metric!(M_CONFIG_OBSERVED_REVISION, &[]),
+    metric!(M_CONFIG_APPLIED_REVISION, &[]),
+    metric!(M_CONFIG_HASH_INFO, &["hash"], required = &["hash"]),
+    metric!(M_CONFIG_SOURCE_CONNECTED, &[]),
+    metric!(
+        M_CONFIG_APPLY_DURATION_SECONDS,
+        &["trigger"],
+        required = &["trigger"]
+    ),
+    metric!(
+        M_CONFIG_APPLY_BATCH_EVENTS,
+        &["trigger"],
+        required = &["trigger"]
+    ),
+    metric!(M_LOG_LINES_DROPPED_TOTAL, &[]),
+    metric!(M_USAGE_DELIVERY_UNHEALTHY_SECONDS, &[]),
+    metric!(M_ALLOCATOR_BYTES, &["stat"], required = &["stat"]),
+    metric!(M_MEMORY_LIMIT_BYTES, &[]),
+    metric!(M_PROCESS_RESIDENT_MEMORY_BYTES, &[]),
+    metric!(M_PROCESS_VIRTUAL_MEMORY_BYTES, &[]),
+    metric!(M_PROCESS_THREADS, &[]),
+    metric!(M_PROCESS_OPEN_FDS, &[]),
+    metric!(M_PROCESS_MAX_FDS, &[]),
+    metric!(M_PROCESS_CPU_SECONDS_TOTAL, &[]),
+    metric!(M_PROCESS_START_TIME_SECONDS, &[]),
+    metric!(M_RUNTIME_ALIVE_TASKS, &["runtime"], required = &["runtime"]),
+    metric!(
+        M_RUNTIME_GLOBAL_QUEUE_DEPTH,
+        &["runtime"],
+        required = &["runtime"]
+    ),
+    metric!(M_COMPONENT_ENTRIES, COMPONENT, required = COMPONENT),
+    metric!(M_COMPONENT_BYTES, &["component"], required = &["component"]),
+    metric!(
+        M_HEAP_PROFILE_DUMPS_TOTAL,
+        &["trigger", "result"],
+        required = &["trigger", "result"]
+    ),
+];
+
+#[derive(Debug)]
+pub struct LabelSelection {
+    labels: HashMap<String, Vec<String>>,
+}
+
+impl LabelSelection {
+    pub fn compile(config: &BTreeMap<String, Vec<String>>) -> Result<Self, String> {
+        for (name, labels) in config {
+            if aibp_core::config::RETIRED_METRIC_FAMILIES.contains(&name.as_str()) {
+                continue;
+            }
+            let definition = METRIC_DEFINITIONS
+                .iter()
+                .find(|metric| metric.name == name)
+                .ok_or_else(|| {
+                    format!("observability.metrics.labels: unknown metric family {name:?}")
+                })?;
+            let mut seen = HashSet::new();
+            for label in labels {
+                if !definition.supports(label) {
+                    return Err(format!(
+                        "observability.metrics.labels.{name}: unsupported variable {label:?}"
+                    ));
+                }
+                if !seen.insert(label) {
+                    return Err(format!(
+                        "observability.metrics.labels.{name}: duplicate variable {label:?}"
+                    ));
+                }
+            }
+            for required in definition.required_labels {
+                if !labels.iter().any(|label| label == required) {
+                    return Err(format!("observability.metrics.labels.{name}: must retain identity label {required:?}"));
+                }
+            }
+        }
+        let mut labels: HashMap<String, Vec<String>> = METRIC_DEFINITIONS
+            .iter()
+            .map(|metric| {
+                (
+                    metric.name.to_owned(),
+                    metric
+                        .default_labels
+                        .iter()
+                        .map(|label| (*label).to_owned())
+                        .collect(),
+                )
+            })
+            .collect();
+        labels.extend(config.clone());
+        for metric in METRIC_DEFINITIONS {
+            let selected = labels
+                .get_mut(metric.name)
+                .expect("every metric has a selection");
+            for always in metric.always_labels {
+                if !selected.iter().any(|label| label == always) {
+                    selected.push((*always).to_owned());
+                }
+            }
+        }
+        Ok(Self { labels })
+    }
+
+    fn project(&self, key: &Key, env_id: &str) -> Key {
+        let Some(selected) = self.labels.get(key.name()) else {
+            return key.clone();
+        };
+        if key.labels().len() == selected.len()
+            && key
+                .labels()
+                .all(|label| selected.iter().any(|name| name == label.key()))
+        {
+            return key.clone();
+        }
+        let labels = selected
+            .iter()
+            .map(|name| {
+                let value = if name == "env_id" {
+                    env_id
+                } else {
+                    key.labels()
+                        .find(|label| label.key() == name)
+                        .map_or("unknown", Label::value)
+                };
+                Label::new(name.to_owned(), value.to_owned())
+            })
+            .collect::<Vec<_>>();
+        Key::from_parts(key.name().to_owned(), labels)
+    }
+}
+
+pub(crate) struct LabelRecorder {
+    inner: Arc<PrometheusRecorder>,
+    selection: LabelSelection,
+    env_id: String,
+    counters: Mutex<HashMap<Key, Counter>>,
+}
+
+impl LabelRecorder {
+    pub(crate) fn selected_labels(&self, metric: &str) -> &[String] {
+        self.selection.labels.get(metric).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn new(inner: Arc<PrometheusRecorder>, selection: LabelSelection, env_id: &str) -> Self {
+        Self {
+            inner,
+            selection,
+            env_id: if env_id.is_empty() { "unknown" } else { env_id }.to_owned(),
+            counters: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+struct ProjectedCounter {
+    target: Counter,
+    last: AtomicU64,
+}
+
+impl CounterFn for ProjectedCounter {
+    fn increment(&self, value: u64) {
+        self.last.fetch_add(value, Ordering::Relaxed);
+        self.target.increment(value);
+    }
+
+    fn absolute(&self, value: u64) {
+        // Each original counter owns its own absolute value. Taking the
+        // maximum on the merged handle would lose the other sources.
+        let previous = self.last.fetch_max(value, Ordering::Relaxed);
+        if value > previous {
+            self.target.increment(value - previous);
+        }
+    }
+}
+
+impl Recorder for LabelRecorder {
+    fn describe_counter(&self, key: KeyName, unit: Option<Unit>, description: SharedString) {
+        self.inner.describe_counter(key, unit, description);
+    }
+
+    fn describe_gauge(&self, key: KeyName, unit: Option<Unit>, description: SharedString) {
+        self.inner.describe_gauge(key, unit, description);
+    }
+
+    fn describe_histogram(&self, key: KeyName, unit: Option<Unit>, description: SharedString) {
+        self.inner.describe_histogram(key, unit, description);
+    }
+
+    fn register_counter(&self, key: &Key, metadata: &Metadata<'_>) -> Counter {
+        let projected = self.selection.project(key, &self.env_id);
+        // Only ConfigStatus counters supply absolute source values. Keep
+        // those sources separate; increment-only traffic counters can share
+        // the projected handle without retaining the removed label values.
+        if !matches!(
+            key.name(),
+            M_CONFIG_RELOADS_TOTAL | M_CONFIG_RELOAD_FAILURES_TOTAL
+        ) || key
+            .labels()
+            .all(|label| projected.labels().any(|selected| selected == label))
+        {
+            return self.inner.register_counter(&projected, metadata);
+        }
+        self.counters
+            .lock()
+            .expect("projected counters")
+            .entry(key.clone())
+            .or_insert_with(|| {
+                Counter::from_arc(Arc::new(ProjectedCounter {
+                    target: self.inner.register_counter(&projected, metadata),
+                    last: AtomicU64::new(0),
+                }))
+            })
+            .clone()
+    }
+
+    fn register_gauge(&self, key: &Key, metadata: &Metadata<'_>) -> Gauge {
+        self.inner
+            .register_gauge(&self.selection.project(key, &self.env_id), metadata)
+    }
+
+    fn register_histogram(&self, key: &Key, metadata: &Metadata<'_>) -> Histogram {
+        self.inner
+            .register_histogram(&self.selection.project(key, &self.env_id), metadata)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn selection(name: &str, labels: &[&str]) -> BTreeMap<String, Vec<String>> {
+        BTreeMap::from([(
+            name.to_owned(),
+            labels.iter().map(|label| (*label).to_owned()).collect(),
+        )])
+    }
+
+    fn sample<'a>(out: &'a str, name: &str) -> Vec<&'a str> {
+        out.lines()
+            .filter(|line| {
+                line.starts_with(name)
+                    && matches!(line.as_bytes().get(name.len()), Some(b'{' | b' '))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn selected_counter_labels_merge_observations_and_keep_unconfigured_defaults() {
+        let metrics = Metrics::new_with_labels(
+            "test-env",
+            &HistogramBuckets::default(),
+            &selection(M_PROXY_REQUESTS_TOTAL, &["provider", "env_id"]),
+        )
+        .unwrap();
+        for name in ["key-a", "key-b", "key-a"] {
+            metrics.record_proxy_request(
+                RequestLabels {
+                    provider: "openai",
+                    provider_key_name: name,
+                    ..Default::default()
+                },
+                Duration::from_millis(100),
+            );
+        }
+        let out = metrics.render();
+        let selected = sample(&out, M_PROXY_REQUESTS_TOTAL);
+        assert_eq!(selected.len(), 1, "{out}");
+        assert!(selected[0].contains("provider=\"openai\""));
+        assert!(selected[0].contains("env_id=\"test-env\""));
+        assert!(!selected[0].contains("provider_key_name"));
+        assert!(selected[0].ends_with(" 3"));
+        let defaults = sample(&out, "aibp_proxy_request_duration_seconds_count");
+        assert_eq!(
+            defaults.len(),
+            2,
+            "unconfigured family preserves the key split: {out}"
+        );
+    }
+
+    #[test]
+    fn selected_histogram_labels_partition_buckets_sum_and_count() {
+        let metrics = Metrics::new_with_labels(
+            "env",
+            &HistogramBuckets::default(),
+            &selection(M_REQUEST_TTFT_SECONDS, &["provider_key_name"]),
+        )
+        .unwrap();
+        for (name, ms) in [("primary", 100), ("backup", 200), ("primary", 300)] {
+            metrics.record_request_ttft(
+                LatencyLabels {
+                    streaming: true,
+                    details: UsageLabels {
+                        provider_key_name: name,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                LatencySide::Upstream,
+                Duration::from_millis(ms),
+            );
+        }
+        let out = metrics.render();
+        for suffix in ["_bucket", "_sum", "_count"] {
+            let name = format!("{M_REQUEST_TTFT_SECONDS}{suffix}");
+            let rows = sample(&out, &name);
+            assert!(!rows.is_empty());
+            assert!(rows.iter().all(|line| line.contains("provider_key_name=")));
+            assert!(rows.iter().all(|line| !line.contains("endpoint=")));
+        }
+        let counts = sample(&out, "aibp_request_ttft_seconds_count");
+        assert_eq!(counts.len(), 2);
+        assert!(counts
+            .iter()
+            .any(|line| line.contains("\"primary\"") && line.ends_with(" 2")));
+        assert!(counts
+            .iter()
+            .any(|line| line.contains("\"backup\"") && line.ends_with(" 1")));
+        let sums = sample(&out, "aibp_request_ttft_seconds_sum");
+        assert!(
+            sums.iter()
+                .any(|line| line.contains("\"primary\"") && line.ends_with(" 0.4")),
+            "{out}"
+        );
+        assert!(
+            out.lines()
+                .any(|line| line.contains("provider_key_name=\"primary\"")
+                    && line.contains("le=\"0.1\"")
+                    && line.ends_with(" 1")),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn ttft_side_is_kept_by_every_label_selection() {
+        let selections: [&[&str]; 3] = [&[], &["provider_key_name"], &["side", "model"]];
+        for labels in selections {
+            let config = BTreeMap::from([
+                (
+                    M_REQUEST_TTFT_SECONDS.to_owned(),
+                    labels.iter().map(|l| (*l).to_owned()).collect(),
+                ),
+                (
+                    M_LLM_TTFT.to_owned(),
+                    labels.iter().map(|l| (*l).to_owned()).collect(),
+                ),
+            ]);
+            let metrics =
+                Metrics::new_with_labels("env", &HistogramBuckets::default(), &config).unwrap();
+            let latency = LatencyLabels {
+                streaming: true,
+                ..Default::default()
+            };
+            metrics.record_ttft(
+                latency,
+                Duration::from_millis(100),
+                Duration::from_millis(300),
+            );
+            // No downstream stamp: only the upstream side observes.
+            metrics.record_ttft(latency, Duration::from_millis(100), Duration::ZERO);
+            // No upstream stamp: neither side observes.
+            metrics.record_ttft(latency, Duration::ZERO, Duration::from_millis(300));
+            let out = metrics.render();
+            for name in [
+                "aibp_request_ttft_seconds_count",
+                "aibp_llm_time_to_first_token_seconds_count",
+            ] {
+                let rows = sample(&out, name);
+                assert_eq!(rows.len(), 2, "{labels:?}: {out}");
+                assert!(
+                    rows.iter()
+                        .any(|l| l.contains("side=\"upstream\"") && l.ends_with(" 2")),
+                    "{labels:?}: {out}"
+                );
+                assert!(
+                    rows.iter()
+                        .any(|l| l.contains("side=\"downstream\"") && l.ends_with(" 1")),
+                    "{labels:?}: {out}"
+                );
+            }
+        }
+    }
+
+    /// The end-to-end histogram's two sides are two measurements, so a
+    /// selection that leaves `side` out must not merge them into one series.
+    #[test]
+    fn e2e_side_is_kept_by_every_label_selection() {
+        let selections: [&[&str]; 3] = [&[], &["provider_key_name"], &["side", "model"]];
+        for labels in selections {
+            let config = BTreeMap::from([(
+                M_REQUEST_E2E_LATENCY_SECONDS.to_owned(),
+                labels.iter().map(|l| (*l).to_owned()).collect(),
+            )]);
+            let metrics =
+                Metrics::new_with_labels("env", &HistogramBuckets::default(), &config).unwrap();
+            let latency = LatencyLabels::default();
+            metrics.record_request_e2e_latency(
+                latency,
+                LatencySide::Downstream,
+                Duration::from_millis(300),
+            );
+            metrics.record_request_e2e_latency(
+                latency,
+                LatencySide::Upstream,
+                Duration::from_millis(100),
+            );
+            let out = metrics.render();
+            let rows = sample(&out, "aibp_request_e2e_latency_seconds_count");
+            assert_eq!(rows.len(), 2, "{labels:?}: {out}");
+            for side in ["upstream", "downstream"] {
+                assert!(
+                    rows.iter()
+                        .any(|l| l.contains(&format!("side=\"{side}\"")) && l.ends_with(" 1")),
+                    "{labels:?}: {out}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn removing_all_labels_merges_absolute_counters_without_losing_sources() {
+        let inner = Arc::new(PrometheusRecorder::new(
+            metrics_exporter_prometheus::DistributionBuilder::new(
+                metrics_util::parse_quantiles(&[0.0, 0.5, 0.9, 0.95, 0.99, 0.999, 1.0]),
+                None,
+                None,
+                None,
+                None,
+            ),
+        ));
+        let handle = inner.clone();
+        let recorder = LabelRecorder::new(
+            inner,
+            LabelSelection::compile(&selection(M_CONFIG_RELOAD_FAILURES_TOTAL, &[])).unwrap(),
+            "env",
+        );
+        metrics::with_local_recorder(&recorder, || {
+            metrics::counter!(M_CONFIG_RELOAD_FAILURES_TOTAL, "reason" => "parse").absolute(3);
+            metrics::counter!(M_CONFIG_RELOAD_FAILURES_TOTAL, "reason" => "io").absolute(5);
+            metrics::counter!(M_CONFIG_RELOAD_FAILURES_TOTAL, "reason" => "parse").absolute(4);
+            metrics::counter!(M_CONFIG_RELOAD_FAILURES_TOTAL, "reason" => "io").absolute(5);
+        });
+        let out = handle.render();
+        assert_eq!(
+            sample(&out, M_CONFIG_RELOAD_FAILURES_TOTAL),
+            vec!["aibp_config_reload_failures_total 9"]
+        );
+    }
+
+    /// A family the gateway no longer emits is accepted and ignored, so a
+    /// config written for an older gateway still boots; any other unknown
+    /// name still fails.
+    #[test]
+    fn a_retired_family_is_ignored_and_an_unknown_one_still_fails() {
+        let retired = selection("aibp_llm_spend_micro_usd_total", &["endpoint"]);
+        let metrics = Metrics::new_with_labels("env", &HistogramBuckets::default(), &retired)
+            .expect("a retired family must not fail boot");
+        assert!(!metrics.render().contains("aibp_llm_spend_micro_usd_total"));
+        assert!(
+            LabelSelection::compile(&selection("aibp_no_such_family", &["endpoint"]))
+                .unwrap_err()
+                .contains("unknown metric family")
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_families_variables_and_duplicate_selections() {
+        for (name, labels) in [
+            ("typo", vec![]),
+            (
+                "aibp_request_ttft_seconds_bucket",
+                vec!["provider_key_name"],
+            ),
+            (M_REQUEST_TTFT_SECONDS, vec!["request_id"]),
+            (M_REQUEST_TTFT_SECONDS, vec!["le"]),
+            (
+                M_REQUEST_TTFT_SECONDS,
+                vec!["provider_key_name", "provider_key_name"],
+            ),
+            (M_PROXY_IN_FLIGHT, vec!["provider_key_name"]),
+            (M_PROXY_IN_FLIGHT, vec![]),
+            (
+                M_DEPLOYMENT_STATE,
+                vec!["provider", "model", "upstream_model"],
+            ),
+        ] {
+            assert!(
+                LabelSelection::compile(&selection(name, &labels)).is_err(),
+                "{name}: {labels:?}"
+            );
+        }
+    }
+
+    /// Every family that can carry an identifier label can carry its
+    /// readable name as well, so nobody has to map ids to names through the
+    /// Admin API. `env_id` is exempt: one process serves one environment.
+    /// `aibp_deployment_state` is exempt for `provider_key_id`: it is
+    /// written only on a health transition, so a renamed credential would
+    /// keep its old name there until the next one.
+    #[test]
+    fn every_identifier_label_can_be_paired_with_its_name() {
+        const EXEMPT: &[(&str, &str)] = &[(M_DEPLOYMENT_STATE, "provider_key_id")];
+        for metric in METRIC_DEFINITIONS {
+            for label in metric
+                .default_labels
+                .iter()
+                .chain(metric.extra_labels)
+                .chain(metric.always_labels)
+            {
+                let Some(base) = label.strip_suffix("_id") else {
+                    continue;
+                };
+                if *label == "env_id" || EXEMPT.contains(&(metric.name, label)) {
+                    continue;
+                }
+                let name = format!("{base}_name");
+                assert!(
+                    metric.supports(&name),
+                    "{} offers {label} but not {name}",
+                    metric.name
+                );
+            }
+        }
+    }
+
+    /// A name label is selectable, never a default: adding one to a
+    /// default would change what every existing deployment scrapes.
+    #[test]
+    fn name_labels_stay_out_of_the_new_default_sets() {
+        for metric in METRIC_DEFINITIONS {
+            for name in ["api_key_name", "team_name", "policy_name"] {
+                assert!(
+                    !metric.default_labels.contains(&name),
+                    "{} defaults to {name}",
+                    metric.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_covers_each_metric_constant_and_documents_every_variable() {
+        let source = include_str!("metrics.rs");
+        let names = regex::Regex::new(r#"pub const M_\w+: &str =\s*\"([^\"]+)\""#).unwrap();
+        let actual: HashSet<_> = names
+            .captures_iter(source)
+            .map(|cap| cap[1].to_owned())
+            .collect();
+        let registered: HashSet<_> = METRIC_DEFINITIONS
+            .iter()
+            .map(|metric| metric.name.to_owned())
+            .collect();
+        assert_eq!(actual, registered);
+        assert_eq!(registered.len(), METRIC_DEFINITIONS.len());
+        let variables: HashSet<_> = METRIC_VARIABLES
+            .iter()
+            .map(|variable| variable.name)
+            .collect();
+        assert_eq!(variables.len(), METRIC_VARIABLES.len());
+        for metric in METRIC_DEFINITIONS {
+            for label in metric
+                .default_labels
+                .iter()
+                .chain(metric.extra_labels)
+                .chain(metric.always_labels)
+            {
+                assert!(
+                    variables.contains(label),
+                    "{} uses undocumented {label}",
+                    metric.name
+                );
+            }
+        }
+    }
+}
