@@ -55,3 +55,70 @@ pub use cache_policy::{AppliesTo, CacheBackend, CachePolicy, CacheScope, Semanti
 pub use claim_mapping::{ClaimMapping, ClaimMatch, ClaimMatchOp, ClaimResolve};
 pub use embedding::EmbeddingConfig;
 pub use ensemble::{EnsembleConfig, Judge, PanelMember};
+pub use guardrail::{
+    AliyunAiGuardrailConfig, AliyunTextModerationConfig, AppliedGuardrail,
+    AzureContentSafetyConfig, AzureContentSafetyTextModerationConfig, BedrockAWSCredentials,
+    BedrockConfig, BedrockLatencyMode, CustomConfig, Guardrail, GuardrailAttachment,
+    GuardrailEnforcedHit, GuardrailExecution, GuardrailHookPoint, GuardrailInputMessages,
+    GuardrailKind, GuardrailMetricsSink, GuardrailMonitorHit, GuardrailScopeType, GuardrailScore,
+    KeywordConfig, KeywordPattern, LakeraConfig, OpenaiModerationConfig, PiiConfig,
+    PiiCustomPattern, PiiDetectorConfig, PresidioConfig, PresidioEntityConfig, SemanticConfig,
+};
+pub use mcp_auth_settings::{McpAnonymousAccess, McpAuthSettings, McpServerAllowlist};
+pub use mcp_policy::{McpAccess, McpPolicy, McpPolicyScope};
+pub use mcp_ref::{LiveMcpServerIndex, McpServerIndex, McpToolRef};
+pub use mcp_server::{
+    McpAuthType, McpProtocolVersion, McpServer, McpServerType, McpTokenExchangeProfile,
+    McpTransport,
+};
+pub use model::{
+    Adapter, BackgroundModelCheck, CooldownConfig, EffortAction, MappedEffort, Model,
+    DEFAULT_COOLDOWN_TRIGGER_STATUSES,
+};
+pub use model_ref::resolve_model_ref;
+pub use observability_exporter::{
+    AliyunSlsConfig, DatadogConfig, ExporterKind, ObjectStoreCompression, ObjectStoreConfig,
+    ObjectStoreProvider, ObservabilityExporter, OtlpHttpConfig, SlsContentMode,
+};
+pub use oidc_provider::{BoundClaimExpect, HmacSecret, OidcProvider, HMAC_SECRET_MIN_BYTES};
+pub use passthrough_route::{PassthroughAuthMode, PassthroughCredentialMode, PassthroughRoute};
+pub use policy_conditions::{
+    eval_condition_nodes, validate_condition_nodes, ConditionGroup, ConditionInput, ConditionLogic,
+    ConditionNode, ConditionOperator, ConditionValue, GroupByDimension, PolicyAction,
+    PolicyCondition, PolicyDimension,
+};
+pub use pricing::{LivePricingIndex, Pricing, PricingIndex};
+pub use provider_key::{
+    ApiEndpoint, ApiSurface, ParamConstraints, ProviderApis, ProviderKey, RequestOverrides,
+    ResponseOverrides, StreamDoneMarker, TelemetryKind, TelemetryTags,
+};
+pub use rate_limit::{McpRateLimit, RateLimit};
+pub use rate_limit_policy::{PolicyScope, PolicyWindow, RateLimitPolicy};
+pub use routing::{
+    default_hash_on, HashOnSource, HashOnType, Routing, RoutingStrategy, RoutingTarget,
+    WhenAllUnavailablePolicy,
+};
+pub use schema::{
+    unknown_field_paths, validate_a2a_agent, validate_a2a_agent_lenient, validate_apikey,
+    validate_apikey_lenient, validate_budget, validate_budget_lenient, validate_budget_policy,
+    validate_budget_policy_lenient, validate_cache_policy, validate_cache_policy_lenient,
+    validate_claim_mapping, validate_claim_mapping_lenient, validate_guardrail,
+    validate_guardrail_attachment, validate_guardrail_attachment_lenient,
+    validate_guardrail_lenient, validate_mcp_auth_settings, validate_mcp_auth_settings_lenient,
+    validate_mcp_policy, validate_mcp_policy_lenient, validate_mcp_server,
+    validate_mcp_server_lenient, validate_model, validate_model_lenient,
+    validate_observability_exporter, validate_observability_exporter_lenient,
+    validate_oidc_provider, validate_oidc_provider_lenient, validate_passthrough_route,
+    validate_passthrough_route_lenient, validate_pricing, validate_pricing_lenient,
+    validate_provider_key, validate_provider_key_lenient, validate_rate_limit_policy,
+    validate_rate_limit_policy_lenient, validate_team, validate_team_lenient, validate_user,
+    validate_user_lenient, SchemaError,
+};
+pub use semantic::{
+    Aggregation, ClassifierType, DistanceMetric, EmbeddingFailureMode, OnEmbeddingFailure,
+    Semantic, SemanticClassifier, SemanticMatch, SemanticRoute, TYPESAFE_PROVIDER,
+};
+pub use snapshot::{AibpSnapshot, KeyOwnerNames};
+pub use tags::{effective_tags, is_valid_tag_key, Tags, TAG_KEY_PATTERN};
+pub use team::Team;
+pub use user::User;
