@@ -353,3 +353,856 @@ describe("client-facing model echo e2e: the response names what the caller asked
         input: "say ok",
         stream: true,
       }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expectAliasNotUpstreamId(text, "echo-eof-tail");
+    // Both snapshot frames, the unterminated one included.
+    expect(text.split('"model":"echo-eof-tail"').length - 1).toBe(2);
+    // The tail is delivered, not withheld: there is no scan to bypass here.
+    expect(text).toContain('"total_tokens":6');
+    expect(text).toContain('"delta":"ok"');
+  });
+
+  test("/v1/completions echoes the alias", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl_echo_01",
+        object: "text_completion",
+        created: Math.floor(Date.now() / 1000),
+        model: UPSTREAM_REPORTED_MODEL,
+        choices: [{ index: 0, text: "ok", finish_reason: "stop" }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      },
+    });
+    upstreams.push(upstream);
+    await seedAlias("echo-completions", upstream);
+
+    const res = await fetch(`${app.proxyUrl}/v1/completions`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ model: "echo-completions", prompt: "say ok" }),
+    });
+    expect(res.status).toBe(200);
+    expectAliasNotUpstreamId(await res.text(), "echo-completions");
+  });
+
+  test("/v1/rerank: a Jina-shaped response echoes the alias", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    // Among the supported rerank backends only Jina's response names a
+    // model, and it names it at the top level. Cohere's and the
+    // OpenAI-compatible shape carry none, so they are covered by the
+    // byte-for-byte relay assertions in `rerank-e2e` rather than here.
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        model: UPSTREAM_REPORTED_MODEL,
+        results: [
+          { index: 2, relevance_score: 0.92, document: { text: "Paris" } },
+          { index: 0, relevance_score: 0.31, document: { text: "Berlin" } },
+        ],
+        usage: { total_tokens: 11 },
+      },
+    });
+    upstreams.push(upstream);
+    await seedAlias("echo-rerank", upstream, { provider: "jina" });
+
+    const res = await fetch(`${app.proxyUrl}/v1/rerank`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-rerank",
+        query: "What is the capital of France?",
+        documents: ["Berlin", "London", "Paris"],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expectAliasNotUpstreamId(text, "echo-rerank");
+    // The rest of the document is relayed as the provider wrote it — the
+    // scores above all, since a re-serialised body would silently reorder
+    // or re-spell them and break a RAG caller's ranking.
+    const body = JSON.parse(text) as {
+      results?: Array<{ index?: number; relevance_score?: number }>;
+      usage?: { total_tokens?: number };
+    };
+    expect(body.results?.[0]?.index).toBe(2);
+    expect(body.results?.[0]?.relevance_score).toBe(0.92);
+    expect(body.results?.[1]?.index).toBe(0);
+    expect(body.results?.[1]?.relevance_score).toBe(0.31);
+    expect(body.usage?.total_tokens).toBe(11);
+  });
+
+  test("/v1/videos: the poll echoes the name the caller submitted under, not the wildcard row's", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    // A wildcard row serves many caller-minted names, so the row's own
+    // `display_name` (`wan-echo/*`) is NOT what the caller addressed. The
+    // submit response already echoed the caller's name; the poll answers
+    // about the same job and must not rename it mid-flight.
+    // Static (not scripted): submit and poll parse the same DashScope
+    // envelope, and the readiness probe would otherwise consume a step.
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        output: { task_id: "task-echo-01", task_status: "RUNNING" },
+        request_id: "req-echo-01",
+      },
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-videos",
+      secret: "sk-mock-dashscope",
+      api_base: upstream.baseUrl,
+      provider: "alibaba",
+    });
+    await seed.createModel({
+      display_name: "wan-echo/*",
+      provider: "alibaba",
+      model_name: "wan-echo-upstream",
+      provider_key_id: pk.id,
+    });
+    // A wildcard row is deliberately absent from `/v1/models`, so it cannot
+    // be the gate — and neither can the caller key, which earlier tests in
+    // this suite already seeded under the same hash, leaving that condition
+    // true before this test writes anything. Seed a sentinel row AFTER the
+    // wildcard one instead: etcd applies in revision order, so the sentinel
+    // showing up implies the provider key and the wildcard row landed too.
+    // The gate must not be a submit — that is behavior this test asserts, and
+    // a broken submit would surface as a propagation timeout rather than as
+    // the assertion naming the defect.
+    await seed.createModel({
+      display_name: "wan-echo-ready",
+      provider: "alibaba",
+      model_name: "wan-echo-upstream",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "wan-echo-ready");
+    });
+
+    const created = await fetch(`${app.proxyUrl}/v1/videos`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ model: "wan-echo/turbo", prompt: "a cardboard city" }),
+    });
+    expect(created.status).toBe(200);
+    const video = (await created.json()) as { id?: string; model?: unknown };
+    expect(video.model).toBe("wan-echo/turbo");
+
+    const polled = await fetch(`${app.proxyUrl}/v1/videos/${video.id}`, {
+      method: "GET",
+      headers: { authorization: HEADERS.authorization },
+      redirect: "manual",
+    });
+    expect(polled.status).toBe(200);
+    const job = (await polled.json()) as { model?: unknown; id?: unknown };
+    expect(job.id).toBe(video.id);
+    // The failure this pins: the poll used to answer with the row's
+    // `display_name`, renaming the caller's job to `wan-echo/*`.
+    expect(job.model).toBe("wan-echo/turbo");
+
+    // The alias is decoded from the id the CLIENT holds, so a forged one
+    // must not be echoed back as though the gateway had attested it. Mint an
+    // id for the same row carrying a name the row does not serve: the poll
+    // falls back to the row's own name instead of parroting the forgery.
+    const [entryId] = Buffer.from(video.id!, "base64url")
+      .toString("utf8")
+      .split(":");
+    const forged = Buffer.from(
+      `${entryId}:${Buffer.from("not-a-name-this-row-serves").toString("base64url")}:task-echo-01`,
+    ).toString("base64url");
+    const forgedPoll = await fetch(`${app.proxyUrl}/v1/videos/${forged}`, {
+      method: "GET",
+      headers: { authorization: HEADERS.authorization },
+      redirect: "manual",
+    });
+    expect(forgedPoll.status).toBe(200);
+    const forgedJob = (await forgedPoll.json()) as { model?: unknown };
+    expect(forgedJob.model).toBe("wan-echo/*");
+  });
+
+  test("/v1/embeddings echoes the alias", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        object: "list",
+        model: UPSTREAM_REPORTED_MODEL,
+        data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2] }],
+        usage: { prompt_tokens: 4, total_tokens: 4 },
+      },
+    });
+    upstreams.push(upstream);
+    await seedAlias("echo-embeddings", upstream);
+
+    const res = await fetch(`${app.proxyUrl}/v1/embeddings`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({ model: "echo-embeddings", input: "say ok" }),
+    });
+    expect(res.status).toBe(200);
+    expectAliasNotUpstreamId(await res.text(), "echo-embeddings");
+  });
+});
+
+// A block-capable output guardrail must see the whole response before any of
+// it reaches the caller, so a streamed `/v1/responses` request with one
+// attached is BUFFERED and returned as a single body — never touching the
+// live relay that splices frame-by-frame. That branch needs the same restamp,
+// or attaching a guardrail silently changes which model name the caller is
+// told. Its own app: an env-scoped attachment applies to every request, so it
+// cannot share the suite above.
+describe("client-facing model echo e2e: a buffering output guardrail keeps the alias", () => {
+  let app: SpawnedApp | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+  const upstreams: OpenAiUpstream[] = [];
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+    // BOTH tests here need the hold-back policy in force, so it is seeded
+    // once for the app rather than by whichever test happens to run first.
+    // `keyword` on the output hook is block-capable, which is what makes the
+    // gateway buffer a streamed response instead of forwarding it live. The
+    // pattern deliberately never matches: the point is the buffered delivery
+    // path, not a block.
+    await seed.createGuardrail({
+      name: "gr-model-echo-holdback",
+      enabled: true,
+      hook_point: "output",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: "ABSOLUTELYFORBIDDENWORD" }],
+    });
+    // Mask-capable, for the #1091 cases below: a buffered response's last
+    // frame has to be masked as well as scanned, and those are two different
+    // passes over the same bytes. Masks nothing in the cases above.
+    await seed.createGuardrail({
+      name: "gr-model-echo-mask",
+      enabled: true,
+      hook_point: "output",
+      kind: "pii",
+      detectors: [{ type: "email", action: "mask" }],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+  });
+
+  test("/v1/responses streamed behind a block-capable output guardrail still echoes the alias", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const snapshot = (status: string) =>
+      `"id":"resp_guarded","object":"response","status":"${status}","model":"${UPSTREAM_REPORTED_MODEL}"`;
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: response.created\ndata: {"type":"response.created","response":{${snapshot("in_progress")}}}\n\n`,
+        `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"perfectly fine text"}\n\n`,
+        `event: response.completed\ndata: {"type":"response.completed","response":{${snapshot("completed")},"usage":{"input_tokens":4,"output_tokens":3,"total_tokens":7}}}\n\n`,
+        `data: [DONE]\n\n`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-guarded",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "echo-guarded",
+      provider: "openai",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-guarded");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-guarded",
+        input: "say something fine",
+        stream: true,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expectAliasNotUpstreamId(text, "echo-guarded");
+    // Both snapshot frames, and the held stream released intact.
+    expect(text.split('"model":"echo-guarded"').length - 1).toBe(2);
+    expect(text).toContain('"delta":"perfectly fine text"');
+    expect(text.trimEnd().endsWith("data: [DONE]")).toBe(true);
+  });
+
+  // The same hold-back policy on `/v1/messages`, with an upstream that dies
+  // mid-JSON. Nothing can extract that fragment's text, so no pass can scan
+  // it, and releasing it would be a way around the very check hold-back
+  // exists to apply — it is cut. (A fragment that PARSES is a different
+  // case: it is sealed and released, scanned and masked like any other
+  // frame. That one is two tests below.)
+  test("/v1/messages hold-back drops an unscannable tail instead of releasing it", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: message_start\ndata: {"type":"message_start","message":{"id":"msg_tail","type":"message","role":"assistant","model":"${UPSTREAM_REPORTED_MODEL}","content":[],"usage":{"input_tokens":4,"output_tokens":0}}}\n\n`,
+        `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"delivered text"}}\n\n`,
+        // No terminator: the stream ends mid-frame.
+        `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"NEVERSCANNEDTAIL"`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-tail",
+      secret: "sk-mock",
+      api_base: upstream.baseUrl,
+      provider: "anthropic",
+      adapter: "anthropic",
+    });
+    await seed.createModel({
+      display_name: "echo-tail",
+      provider: "anthropic",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    // Gate on THIS test's row, not on the key: the preceding test in this
+    // suite already seeded the same key hash, so key-authenticates-200 is
+    // true before this test writes anything and would not wait at all.
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-tail");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-tail",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "say ok" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    // The scanned frames are delivered, with the alias restamped...
+    expect(text).toContain('"model":"echo-tail"');
+    expect(text).toContain('"text":"delivered text"');
+    // ...and the unparseable, never-scanned tail is not.
+    expect(text).not.toContain("NEVERSCANNEDTAIL");
+  });
+  // #1091. An upstream that ends mid-frame leaves a fragment behind, and the
+  // two passes a buffered response goes through used to read it differently:
+  // the block scan walks lines, the redactor walks terminator-delimited
+  // frames. Whichever pass missed it, something unscanned reached the caller.
+  // The three cases below are the shapes that produced, in order: a forbidden
+  // literal nobody scanned, and PII nobody masked — on both routes that
+  // buffer.
+
+  test("/v1/responses: a truncated final frame is dropped, not released past the block scan", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: response.created\ndata: {"type":"response.created","response":{"id":"resp_cut","object":"response","status":"in_progress","model":"${UPSTREAM_REPORTED_MODEL}"}}\n\n`,
+        `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"m","delta":"perfectly fine text"}\n\n`,
+        // Cut mid-JSON. The scan reads `data:` lines and parses each one, so
+        // this frame's text is invisible to it — including the literal the
+        // guardrail blocks on.
+        `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"m","delta":"ABSOLUTELYFORBIDDENWORD`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-cut-tail",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "echo-cut-tail",
+      provider: "openai",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-cut-tail");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-cut-tail",
+        input: "say something",
+        stream: true,
+      }),
+    });
+    // 200, not a 422: the scanned frames cleared, so the response is
+    // delivered — with the unscannable frame cut out of it. Asserting the
+    // status is what separates "dropped" from "blocked" here, since a block
+    // envelope would also not carry the literal.
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('"delta":"perfectly fine text"');
+    expect(text).not.toContain("ABSOLUTELYFORBIDDENWORD");
+  });
+
+  test("/v1/responses: a final frame missing only its terminator is masked, not released raw", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: response.created\ndata: {"type":"response.created","response":{"id":"resp_tail","object":"response","status":"in_progress","model":"${UPSTREAM_REPORTED_MODEL}"}}\n\n`,
+        `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"m","delta":"write to "}\n\n`,
+        // Complete JSON — only the blank line is missing. The block scan sees
+        // this one; the redactor did not, and appended it verbatim.
+        `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"m","delta":"tail@example.com"}`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-mask-tail",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "echo-mask-tail",
+      provider: "openai",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-mask-tail");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-mask-tail",
+        input: "who do I write to",
+        stream: true,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("tail@example.com");
+    // Kept and masked, not dropped: the frame parses, so it is scanned
+    // content like any other — and the caller gets a frame it can parse.
+    expect(text).toContain("[EMAIL_REDACTED]");
+    expect(text.endsWith("\n\n")).toBe(true);
+  });
+
+  test("/v1/messages hold-back: a final frame missing only its terminator is masked too", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: message_start\ndata: {"type":"message_start","message":{"id":"msg_mask_tail","type":"message","role":"assistant","model":"${UPSTREAM_REPORTED_MODEL}","content":[],"usage":{"input_tokens":4,"output_tokens":0}}}\n\n`,
+        `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"write to "}}\n\n`,
+        // Parseable, so the hold-back keeps it (#1086) — but it reached the
+        // released bytes without ever passing the redaction pass.
+        `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"tail@example.com"}}`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-mask-tail-anthropic",
+      secret: "sk-mock",
+      api_base: upstream.baseUrl,
+      provider: "anthropic",
+      adapter: "anthropic",
+    });
+    await seed.createModel({
+      display_name: "echo-mask-tail-anthropic",
+      provider: "anthropic",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-mask-tail-anthropic");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-mask-tail-anthropic",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "who do I write to" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("tail@example.com");
+    expect(text).toContain("[EMAIL_REDACTED]");
+    expect(text.endsWith("\n\n")).toBe(true);
+  });
+
+  // #1100. The sibling of the three cases above, in the frames BEFORE the
+  // fragment. A COMPLETE, terminated frame was scanned and masked only if
+  // its `data:` payload happened to be exactly one JSON document, and two
+  // shapes are not:
+  //
+  //   - a payload that is not JSON at all — the scan `continue`s past a line
+  //     it cannot parse and the redactor skips a frame with no parsed
+  //     payload, so it went out byte-for-byte having been read by nothing;
+  //   - a payload written over several `data:` lines, which the spec joins
+  //     with `\n` — only the first was read, so a literal on a later line was
+  //     never seen and a mask deleted every line after the first.
+  //
+  // Neither is reachable from the providers proxied today, which is why the
+  // upstreams below are hand-written frames.
+
+  test("/v1/responses: a terminated frame whose payload is not JSON is scanned, not released", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const snapshot = (status: string) =>
+      `"id":"resp_raw","object":"response","status":"${status}","model":"${UPSTREAM_REPORTED_MODEL}"`;
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: response.created\ndata: {"type":"response.created","response":{${snapshot("in_progress")}}}\n\n`,
+        `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"m","delta":"perfectly fine text"}\n\n`,
+        // Complete and terminated, but its payload is plain text. Both passes
+        // used to skip it, so the guardrail's literal rode out untouched in a
+        // 200.
+        `data: ABSOLUTELYFORBIDDENWORD arrived as plain text\n\n`,
+        `event: response.completed\ndata: {"type":"response.completed","response":{${snapshot("completed")},"usage":{"input_tokens":4,"output_tokens":3,"total_tokens":7}}}\n\n`,
+        `data: [DONE]\n\n`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-raw-frame",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "echo-raw-frame",
+      provider: "openai",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-raw-frame");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-raw-frame",
+        input: "say something",
+        stream: true,
+      }),
+    });
+    // Blocked, not delivered: the block pass reads raw text, so a payload
+    // nothing can parse is still scanned. Pre-fix this was a 200 carrying the
+    // literal.
+    expect(res.status).toBe(422);
+    const text = await res.text();
+    expect(text).not.toContain("ABSOLUTELYFORBIDDENWORD");
+    // Which refusal matters. `unscannable_body` — the arm for a buffer the
+    // cut emptied — is the same 422 and the same `content_filter` type, so
+    // a status-only assertion would still pass if the excised frame's text
+    // never reached the block scan. Only a keyword verdict names the
+    // guardrail; the unavailable arm names the tag instead.
+    expect(text).toContain("gr-model-echo-holdback");
+    expect(text).not.toContain("unscannable_body");
+  });
+
+  test("/v1/responses: a frame whose payload spans several data lines is masked whole", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const snapshot = (status: string) =>
+      `"id":"resp_multiline","object":"response","status":"${status}","model":"${UPSTREAM_REPORTED_MODEL}"`;
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: response.created\ndata: {"type":"response.created","response":{${snapshot("in_progress")}}}\n\n`,
+        // ONE frame, ONE JSON document, two `data:` lines. The maskable
+        // literal is on the second — invisible while only the first was read.
+        `event: response.output_text.delta\ndata: {"type":"response.output_text.delta","item_id":"m",\ndata: "delta":"write to tail@example.com"}\n\n`,
+        `event: response.completed\ndata: {"type":"response.completed","response":{${snapshot("completed")},"usage":{"input_tokens":4,"output_tokens":3,"total_tokens":7}}}\n\n`,
+        `data: [DONE]\n\n`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-multiline",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "echo-multiline",
+      provider: "openai",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-multiline");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-multiline",
+        input: "who do I write to",
+        stream: true,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("tail@example.com");
+    expect(text).toContain("[EMAIL_REDACTED]");
+    // The second line's content survives the rewrite — the frame is
+    // re-emitted as the whole document, not truncated to its first line.
+    expect(text).toContain("write to [EMAIL_REDACTED]");
+    expect(text).toContain('"item_id":"m"');
+  });
+
+  test("/v1/messages hold-back: a terminated frame whose payload is not JSON is scanned, not released", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: message_start\ndata: {"type":"message_start","message":{"id":"msg_raw","type":"message","role":"assistant","model":"${UPSTREAM_REPORTED_MODEL}","content":[],"usage":{"input_tokens":4,"output_tokens":0}}}\n\n`,
+        `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"perfectly fine text"}}\n\n`,
+        `data: ABSOLUTELYFORBIDDENWORD arrived as plain text\n\n`,
+        `event: message_stop\ndata: {"type":"message_stop"}\n\n`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-raw-frame-anthropic",
+      secret: "sk-mock",
+      api_base: upstream.baseUrl,
+      provider: "anthropic",
+      adapter: "anthropic",
+    });
+    await seed.createModel({
+      display_name: "echo-raw-frame-anthropic",
+      provider: "anthropic",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-raw-frame-anthropic");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-raw-frame-anthropic",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "say something" }],
+      }),
+    });
+    // The stream committed its 200 before the scan; the block is in-band.
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    // The Anthropic-shape terminal error frame. `error.type` is
+    // `invalid_request_error` here, matching this endpoint's HTTP 422 half —
+    // Anthropic's error-type enum has no `content_filter` member.
+    expect(text).toContain("event: error");
+    expect(text).toContain('"type":"invalid_request_error"');
+    expect(text).not.toContain("ABSOLUTELYFORBIDDENWORD");
+    // As on /v1/responses above: `unscannable_body` produces the same
+    // error frame, so name the guardrail to pin that the block came from
+    // scanning the excised frame's text and not from the buffer having been
+    // emptied.
+    expect(text).toContain("gr-model-echo-holdback");
+    expect(text).not.toContain("unscannable_body");
+    // Hold-back: nothing was forwarded before the verdict, so the frames
+    // that DID clear are withheld too.
+    expect(text).not.toContain("perfectly fine text");
+  });
+
+  test("/v1/messages hold-back: a frame whose payload spans several data lines is masked whole", async (ctx) => {
+    if (!etcdReachable || !app || !seed) return void ctx.skip();
+
+    const upstream = await startOpenAiUpstream({
+      rawStreamFrames: [
+        `event: message_start\ndata: {"type":"message_start","message":{"id":"msg_multiline","type":"message","role":"assistant","model":"${UPSTREAM_REPORTED_MODEL}","content":[],"usage":{"input_tokens":4,"output_tokens":0}}}\n\n`,
+        `event: content_block_delta\ndata: {"type":"content_block_delta","index":0,\ndata: "delta":{"type":"text_delta","text":"write to tail@example.com"}}\n\n`,
+        `event: message_stop\ndata: {"type":"message_stop"}\n\n`,
+      ],
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "pk-echo-multiline-anthropic",
+      secret: "sk-mock",
+      api_base: upstream.baseUrl,
+      provider: "anthropic",
+      adapter: "anthropic",
+    });
+    await seed.createModel({
+      display_name: "echo-multiline-anthropic",
+      provider: "anthropic",
+      model_name: CONFIGURED_MODEL_NAME,
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const r = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: HEADERS.authorization },
+      });
+      if (r.status !== 200) {
+        await r.text();
+        return false;
+      }
+      const j = (await r.json()) as { data?: Array<{ id?: string }> };
+      return !!j.data?.some((m) => m.id === "echo-multiline-anthropic");
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: HEADERS,
+      body: JSON.stringify({
+        model: "echo-multiline-anthropic",
+        max_tokens: 16,
+        stream: true,
+        messages: [{ role: "user", content: "who do I write to" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("tail@example.com");
+    expect(text).toContain("[EMAIL_REDACTED]");
+    expect(text).toContain("write to [EMAIL_REDACTED]");
+    // The line the payload continued onto is still there.
+    expect(text).toContain('"text_delta"');
+  });
+});
