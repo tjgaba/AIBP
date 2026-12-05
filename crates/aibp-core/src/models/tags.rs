@@ -35,3 +35,120 @@ pub fn effective_tags<'a>(key: &'a Tags, team: Option<&'a Tags>, user: Option<&'
     for layer in [user, team, Some(key)].into_iter().flatten() {
         for (k, v) in layer {
             out.insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
+/// The schema `schemars` renders for a `tags` field: an object of strings,
+/// or `null` read as no tags ([`null_as_empty`]). This is the read shape;
+/// [`constrain_tags_property`] narrows it to the write-path contract — an
+/// object within the limits — on the strict schema only.
+pub(crate) fn tags_schema(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+    serde_json::from_value(json!({
+        "type": ["object", "null"],
+        "additionalProperties": { "type": "string" },
+    }))
+    .expect("tags schema is a valid schema")
+}
+
+/// Deserialize a `tags` field, reading `null` as no tags: a stored row
+/// carrying it must not be skipped, which for an `api_key` would stop the
+/// key authenticating.
+pub(crate) fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Tags, D::Error> {
+    use serde::Deserialize;
+    Ok(Option::<Tags>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Add the key grammar, value length and entry cap to a strict root
+/// schema's `tags` property.
+///
+/// Write path only, like the other limits a stored `api_key` row could
+/// otherwise be lost to: the loader skips a row it rejects whole, so a tag
+/// limit a later release relaxes must not stop an older gateway from
+/// authenticating the key that carries it.
+pub(crate) fn constrain_tags_property(schema: &mut Value) {
+    let Some(tags) = schema
+        .pointer_mut("/properties/tags")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    tags.insert("type".into(), json!("object"));
+    tags.insert("maxProperties".into(), json!(MAX_TAGS));
+    tags.insert(
+        "propertyNames".into(),
+        json!({ "pattern": TAG_KEY_PATTERN }),
+    );
+    tags.insert(
+        "additionalProperties".into(),
+        json!({ "type": "string", "minLength": 1, "maxLength": MAX_TAG_VALUE_CHARS }),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(pairs: &[(&str, &str)]) -> Tags {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn nearest_document_wins_per_key_and_keys_combine() {
+        let key = tags(&[("department", "key-dept")]);
+        let team = tags(&[("department", "team-dept"), ("bg", "team-bg")]);
+        let user = tags(&[
+            ("department", "user-dept"),
+            ("bg", "user-bg"),
+            ("subsidiary", "s1"),
+        ]);
+        assert_eq!(
+            effective_tags(&key, Some(&team), Some(&user)),
+            tags(&[
+                ("bg", "team-bg"),
+                ("department", "key-dept"),
+                ("subsidiary", "s1")
+            ]),
+        );
+        assert_eq!(effective_tags(&Tags::new(), None, Some(&user)), user,);
+        assert!(effective_tags(&Tags::new(), None, None).is_empty());
+    }
+
+    #[test]
+    fn null_tags_read_as_none_on_every_tagged_document() {
+        let key: crate::models::ApiKey =
+            serde_json::from_value(json!({"key_hash": "h", "tags": null})).unwrap();
+        assert!(key.tags.is_empty());
+        let team: crate::models::Team =
+            serde_json::from_value(json!({"name": "t", "tags": null})).unwrap();
+        assert!(team.tags.is_empty());
+        let user: crate::models::User =
+            serde_json::from_value(json!({"name": "u", "tags": null})).unwrap();
+        assert!(user.tags.is_empty());
+        let null = json!({"key_hash": "h", "tags": null});
+        assert!(crate::models::validate_apikey_lenient(&null).is_ok());
+        assert!(crate::models::validate_apikey(&null).is_err());
+    }
+
+    #[test]
+    fn tag_key_grammar() {
+        for ok in ["a", "department", "cost_center_2", &"a".repeat(63)] {
+            assert!(is_valid_tag_key(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "Department",
+            "1dept",
+            "_x",
+            "dept-x",
+            "dépt",
+            &"a".repeat(64),
+        ] {
+            assert!(!is_valid_tag_key(bad), "{bad}");
+        }
+    }
+}
