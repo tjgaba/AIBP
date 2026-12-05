@@ -82,3 +82,233 @@ describe("responses endpoint e2e: /v1/responses dispatch + provider mismatch", (
     // top-level `output` array of content-block messages, not
     // `choices[].message`. Per OpenAI Responses API spec.
     const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "resp_e2e_01",
+        object: "response",
+        created_at: Math.floor(Date.now() / 1000),
+        status: "completed",
+        model: "gpt-4o-mini",
+        output: [
+          {
+            id: "msg_e2e_01",
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: UPSTREAM_REPLY_TEXT }],
+          },
+        ],
+        usage: {
+          input_tokens: 5,
+          output_tokens: 6,
+          total_tokens: 11,
+        },
+      },
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "resp-openai-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "resp-openai",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+
+    const headers = {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+    };
+
+    // Readiness gate: /v1/responses propagation. A 200 response
+    // body shape-checked for `object: "response"` so a half-
+    // propagated 200-with-malformed-body doesn't falsely report
+    // ready.
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await fetch(`${app!.proxyUrl}/v1/responses`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model: "resp-openai",
+            input: "ready-probe",
+          }),
+        });
+        if (r.status !== 200) {
+          await r.text();
+          return false;
+        }
+        const j = (await r.json()) as { object?: unknown };
+        return j.object === "response";
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: "resp-openai",
+        input: "Say hello",
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      id?: unknown;
+      object?: unknown;
+      status?: unknown;
+      output?: Array<{
+        type?: unknown;
+        role?: unknown;
+        content?: Array<{ type?: unknown; text?: unknown }>;
+      }>;
+      usage?: { input_tokens?: unknown; output_tokens?: unknown; total_tokens?: unknown };
+    };
+
+    // OpenAI Responses response envelope shape: distinct from chat
+    // completions. A regression that mis-routed via the chat path
+    // would return `object: "chat.completion"` here.
+    expect(body.object).toBe("response");
+    expect(body.status).toBe("completed");
+    // `id` round-trips byte-for-byte. A regression that re-issued
+    // ids during gateway-side normalization would silently break
+    // SDK paginators and webhook callbacks that key off response id.
+    expect(body.id).toBe("resp_e2e_01");
+    expect(body.output).toHaveLength(1);
+    expect(body.output?.[0]?.type).toBe("message");
+    expect(body.output?.[0]?.role).toBe("assistant");
+    expect(body.output?.[0]?.content?.[0]?.type).toBe("output_text");
+    // Reply text round-trips byte-for-byte.
+    expect(body.output?.[0]?.content?.[0]?.text).toBe(UPSTREAM_REPLY_TEXT);
+    // Usage counters: Responses uses `input_tokens` /
+    // `output_tokens` / `total_tokens` (different field names from
+    // chat completions, which uses `prompt_tokens` /
+    // `completion_tokens`). A regression that translated through
+    // chat-completions field names would mismatch here.
+    expect(body.usage?.input_tokens).toBe(5);
+    expect(body.usage?.output_tokens).toBe(6);
+    expect(body.usage?.total_tokens).toBe(11);
+
+    // Dispatch contract: gateway hit `/v1/responses` exactly once
+    // (NOT `/v1/chat/completions`). Mis-routing through the chat
+    // path is the regression mode this assertion catches.
+    const testCalls = upstream.receivedRequests
+      .slice(baseline)
+      .filter((r) => r.path === "/v1/responses");
+    expect(testCalls).toHaveLength(1);
+    expect(testCalls[0]?.method).toBe("POST");
+    expect(testCalls[0]?.headers["authorization"]).toBe("Bearer sk-mock");
+
+    // Wire-shape contract per gateway docs §4.6 ("Native OpenAI
+    // Responses API"): body is OpenAI-Responses-shape with display
+    // name → upstream model_name translation, and caller's input
+    // reaches upstream verbatim.
+    const sentBody = JSON.parse(testCalls[0]!.body) as {
+      model?: string;
+      input?: unknown;
+    };
+    expect(sentBody.model).toBe("gpt-4o-mini");
+    expect(sentBody.input).toBe("Say hello");
+  });
+
+  // #825: a non-OpenAI provider on /v1/responses is now bridged, not
+  // rejected. deepseek is the representative case — its bridge speaks the
+  // OpenAI chat wire shape upstream, so the default mock body (a
+  // chat.completion) round-trips cleanly. The gateway must translate the
+  // Responses request into a chat completion, hit the provider's native
+  // /chat/completions endpoint (NOT /v1/responses), and re-encode the
+  // reply back into the Responses shape. (Richer Anthropic streaming/tool
+  // coverage lives in responses-cross-provider-e2e.)
+  test("non-OpenAI provider (deepseek): /v1/responses is bridged to a Responses-shape 200", async (ctx) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return;
+    }
+
+    const upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "chatcmpl-ds-01",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "deepseek-chat",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "bridged reply" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 8, completion_tokens: 4, total_tokens: 12 },
+      },
+    });
+    upstreams.push(upstream);
+
+    const pk = await seed.createProviderKey({
+      display_name: "resp-deepseek-pk",
+      provider: "deepseek",
+      adapter: "openai",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "resp-deepseek",
+      provider: "deepseek",
+      model_name: "deepseek-chat",
+      provider_key_id: pk.id,
+    });
+
+    const headers = {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+    };
+
+    // Readiness gate: poll until the bridged path returns a Responses-shape
+    // 200 (no longer the pre-#825 400).
+    await waitConfigPropagation(async () => {
+      try {
+        const r = await fetch(`${app!.proxyUrl}/v1/responses`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ model: "resp-deepseek", input: "ready-probe" }),
+        });
+        if (r.status !== 200) {
+          await r.text();
+          return false;
+        }
+        const j = (await r.json()) as { object?: unknown };
+        return j.object === "response";
+      } catch {
+        return false;
+      }
+    });
+
+    const baseline = upstream.receivedRequests.length;
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model: "resp-deepseek", input: "Say hello" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      object?: unknown;
+      status?: unknown;
+      output?: Array<{ type?: unknown; content?: Array<{ text?: unknown }> }>;
+    };
+    expect(body.object).toBe("response");
+    expect(body.status).toBe("completed");
+    expect(body.output?.[0]?.type).toBe("message");
+    expect(body.output?.[0]?.content?.[0]?.text).toBe("bridged reply");
+
+    // The bridge dispatched to the provider's chat endpoint, not
+    // /v1/responses (the verbatim path is OpenAI-only).
+    const calls = upstream.receivedRequests.slice(baseline);
+    expect(calls.some((r) => r.path.endsWith("/chat/completions"))).toBe(true);
+    expect(calls.some((r) => r.path === "/v1/responses")).toBe(false);
+  });
+});
