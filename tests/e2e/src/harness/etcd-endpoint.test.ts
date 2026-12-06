@@ -53,3 +53,66 @@ describe("etcdEndpoint", () => {
   });
 
   // Restore the individual keys rather than reassigning process.env:
+  // replacing the object detaches it from the live environment, which
+  // spawnApp reads to build a child's env.
+  const withEnv = (vars: Record<string, string | undefined>, fn: () => void) => {
+    const keys = Object.keys(vars);
+    const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    for (const [k, v] of Object.entries(vars)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    try {
+      fn();
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete process.env[k];
+        else process.env[k] = prev[k];
+      }
+    }
+  };
+
+  it("spreads forks across the configured endpoints", () => {
+    withEnv(
+      { AIBP_E2E_ETCD_ENDPOINTS: "http://a:2379, http://b:2379,http://c:2379", VITEST_POOL_ID: "1" },
+      () => {
+        const seen = new Set<string>();
+        for (const poolId of ["1", "2", "3"]) {
+          process.env.VITEST_POOL_ID = poolId;
+          seen.add(etcdEndpoint());
+        }
+        expect(seen.size).toBe(3);
+      },
+    );
+  });
+
+  // VITEST_POOL_ID is ONE-based, so "the endpoints N forks use" is NOT
+  // the first N entries. The global setup probes exactly the clusters
+  // the run will reach, and it has to derive them the same way this
+  // does — deriving them independently is how it came to clear an
+  // unused endpoint while leaving a used one unchecked.
+  it("maps one-based pool ids, so N forks are not the first N entries", () => {
+    withEnv({ AIBP_E2E_ETCD_ENDPOINTS: "http://a:2379,http://b:2379,http://c:2379,http://d:2379" }, () => {
+      expect([1, 2].map(etcdEndpointForPool)).toEqual(["http://b:2379", "http://c:2379"]);
+      expect([1, 2, 3, 4].map(etcdEndpointForPool)).toEqual([
+        "http://b:2379",
+        "http://c:2379",
+        "http://d:2379",
+        "http://a:2379",
+      ]);
+    });
+  });
+
+  it("falls back to the single-endpoint form when no list is set", () => {
+    withEnv(
+      {
+        AIBP_E2E_ETCD_ENDPOINTS: undefined,
+        AIBP_E2E_ETCD: "http://only:2379",
+        VITEST_POOL_ID: "7",
+      },
+      () => {
+        expect(etcdEndpoint()).toBe("http://only:2379");
+      },
+    );
+  });
+});
