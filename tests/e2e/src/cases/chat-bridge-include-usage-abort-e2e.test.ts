@@ -92,3 +92,143 @@ function startUpstream(): Server {
       }
     });
   });
+}
+
+const CASES = [
+  { label: "anthropic", adapter: "anthropic", model: "claude-sonnet-4-5", usage: { prompt: "21", completion: "5" } },
+  { label: "vertexClaude", adapter: "vertex", model: "claude-sonnet-4-5", usage: { prompt: "21", completion: "5" } },
+  { label: "vertexGemini", adapter: "vertex", model: "gemini-2.5-flash", usage: { prompt: "21", completion: "2" } },
+] as const;
+const MODES = ["cut-error", "cut-hang"] as const;
+const modelName = (label: string, mode: string) => `include-usage-${label}-${mode}`;
+
+describe("include_usage streams that stop early still account the reported usage", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: Server | undefined;
+  let sls: MockSls | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = startUpstream();
+    await new Promise<void>((resolve) => upstream!.listen(0, "127.0.0.1", resolve));
+    const addr = upstream.address();
+    if (addr === null || typeof addr === "string") throw new Error("no port");
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    sls = await startMockSls();
+    app = await spawnApp({
+      extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: "mock-ak-id",
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: "mock-ak-secret",
+      },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "include-usage-abort-sls",
+      enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: SLS_PROJECT,
+      logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,
+    });
+    const anthropicPk = await seed.createProviderKey({
+      display_name: "include-usage-abort-anthropic-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-anth-mock",
+      api_base: baseUrl,
+    });
+    const vertexPk = await seed.createProviderKey({
+      display_name: "include-usage-abort-vertex-pk",
+      provider: "google",
+      adapter: "vertex",
+      secret: JSON.stringify({ access_token: "ya29.include-usage", project: "p", region: "us-east5" }),
+      api_base: baseUrl,
+    });
+    const names: string[] = [];
+    for (const c of CASES) {
+      for (const mode of MODES) {
+        const name = modelName(c.label, mode);
+        names.push(name);
+        // The mock reads the mode from the upstream model name.
+        await seed.createModel({
+          display_name: name,
+          provider: c.adapter === "anthropic" ? "anthropic" : "google",
+          model_name: `${c.model}-${mode}`,
+          provider_key_id: c.adapter === "anthropic" ? anthropicPk.id : vertexPk.id,
+        });
+      }
+    }
+    await seed.createApiKey({ key_hash: CALLER_HASH, allowed_models: names });
+    const probe = new ProxyClient(app.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await probe.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    for (const res of stalled) res.destroy();
+    await app?.exit();
+    await sls?.close();
+    await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
+  });
+
+  // Reads the stream until `until` matches (then disconnects) or it ends.
+  async function streamChat(model: string, until?: RegExp) {
+    const abort = new AbortController();
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      signal: abort.signal,
+      headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model,
+        stream: true,
+        stream_options: { include_usage: true },
+        messages: [{ role: "user", content: "What is the capital of France?" }],
+      }),
+    });
+    const requestId = res.headers.get("x-aibp-request-id") ?? "";
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let raw = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      raw += decoder.decode(value, { stream: true });
+      if (until?.test(raw)) {
+        abort.abort();
+        break;
+      }
+    }
+    return { status: res.status, requestId, raw };
+  }
+
+  for (const c of CASES) {
+    for (const mode of MODES) {
+      test(`${c.label}: ${mode === "cut-error" ? "an in-stream upstream error" : "a client disconnect"} keeps the usage`, async (ctx) => {
+        if (!etcdReachable || !app) return ctx.skip();
+        // Disconnect once the last content the upstream sent has arrived.
+        const until = mode === "cut-hang" ? (c.label === "vertexGemini" ? /"Par"/ : /"finish_reason"/) : undefined;
+        const out = await streamChat(modelName(c.label, mode), until);
+        expect(out.status, out.raw).toBe(200);
+        expect(out.requestId).not.toBe("");
+        if (mode === "cut-error") expect(out.raw).toContain("event: error");
+        // Nothing before the end carries usage to the client.
+        expect(out.raw, out.raw).not.toContain('"usage"');
+
+        const row = await waitForSlsLog(
+          sls!,
+          LOGSTORE,
+          (l) => l.get("request_id") === out.requestId,
+          `usage row for ${out.requestId}`,
+          15_000,
+        );
+        expect(row.get("prompt_tokens"), JSON.stringify([...row])).toBe(c.usage.prompt);
+        expect(row.get("completion_tokens"), JSON.stringify([...row])).toBe(c.usage.completion);
+      });
+    }
+  }
+});

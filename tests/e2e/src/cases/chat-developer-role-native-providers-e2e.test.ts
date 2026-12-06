@@ -81,3 +81,155 @@ describe("chat developer role → native provider instruction slots", () => {
       model: "claude-3-5-haiku-20241022",
       content: [{ type: "text", text: "ok" }],
       stop_reason: "end_turn",
+      usage: { input_tokens: 7, output_tokens: 1 },
+    });
+    gemini = await startJsonUpstream({
+      candidates: [
+        { content: { role: "model", parts: [{ text: "ok" }] }, finishReason: "STOP" },
+      ],
+      usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 1, totalTokenCount: 8 },
+    });
+    bedrock = await startJsonUpstream({
+      output: { message: { role: "assistant", content: [{ text: "ok" }] } },
+      stopReason: "end_turn",
+      usage: { inputTokens: 7, outputTokens: 1, totalTokens: 8 },
+      metrics: { latencyMs: 1 },
+    });
+
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    // The Anthropic adapter appends `/v1/messages` to the bare host.
+    const anthropicPk = await seed.createProviderKey({
+      display_name: "dev-anthropic-pk",
+      provider: "anthropic",
+      adapter: "anthropic",
+      secret: "sk-ant-mock",
+      api_base: anthropic.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "dev-claude",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: anthropicPk.id,
+    });
+
+    const vertexPk = await seed.createProviderKey({
+      display_name: "dev-vertex-pk",
+      provider: "google",
+      adapter: "vertex",
+      secret: JSON.stringify({
+        access_token: "ya29.developer-e2e",
+        project: "proj-e2e",
+        region: "us-central1",
+      }),
+      api_base: gemini.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "dev-gemini",
+      provider: "google",
+      model_name: "gemini-2.5-flash",
+      provider_key_id: vertexPk.id,
+    });
+
+    const bedrockPk = await seed.createProviderKey({
+      display_name: "dev-bedrock-pk",
+      provider: "bedrock",
+      adapter: "bedrock",
+      secret: JSON.stringify({
+        access_key_id: "AKIA-developer-e2e",
+        secret_access_key: "sk-developer-e2e",
+        region: "us-west-2",
+      }),
+      api_base: bedrock.baseUrl,
+    });
+    await seed.createModel({
+      display_name: "dev-nova",
+      provider: "bedrock",
+      model_name: "amazon.nova-pro-v1:0",
+      provider_key_id: bedrockPk.id,
+    });
+
+    // Seeded last, so this key authenticating implies the whole seed set
+    // has reached the gateway's snapshot.
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["dev-claude", "dev-gemini", "dev-nova"],
+    });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });
+      await res.text();
+      return res.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await anthropic?.close();
+    await gemini?.close();
+    await bedrock?.close();
+  });
+
+  /** Sends a developer instruction ahead of a user turn and returns the
+   * body the upstream received. */
+  async function send(
+    model: string,
+    upstream: RecordingUpstream,
+  ): Promise<Record<string, any>> {
+    const before = upstream.received.length;
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "developer", content: INSTRUCTION },
+          { role: "user", content: "hello" },
+        ],
+      }),
+    });
+    expect(res.status, await res.text()).toBe(200);
+    expect(upstream.received.length - before).toBe(1);
+    return JSON.parse(upstream.received.at(-1)!.body);
+  }
+
+  test("anthropic: developer becomes the top-level system prompt", async (ctx) => {
+    if (!etcdReachable || !app || !anthropic) {
+      ctx.skip();
+      return;
+    }
+    const body = await send("dev-claude", anthropic);
+    expect(body.system).toBe(INSTRUCTION);
+    expect(body.messages).toEqual([
+      { role: "user", content: [{ type: "text", text: "hello" }] },
+    ]);
+  });
+
+  test("gemini: developer becomes systemInstruction", async (ctx) => {
+    if (!etcdReachable || !app || !gemini) {
+      ctx.skip();
+      return;
+    }
+    const body = await send("dev-gemini", gemini);
+    expect(body.systemInstruction?.parts?.[0]?.text).toBe(INSTRUCTION);
+    expect(body.contents).toEqual([
+      { role: "user", parts: [{ text: "hello" }] },
+    ]);
+  });
+
+  test("bedrock converse: developer becomes a system block", async (ctx) => {
+    if (!etcdReachable || !app || !bedrock) {
+      ctx.skip();
+      return;
+    }
+    const body = await send("dev-nova", bedrock);
+    expect(body.system).toEqual([{ text: INSTRUCTION }]);
+    expect(body.messages).toHaveLength(1);
+    expect(body.messages[0].role).toBe("user");
+  });
+});
