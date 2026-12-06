@@ -362,3 +362,839 @@ impl McpUpstream {
     /// Set Bearer auth (raw token, no `Bearer ` prefix).
     pub fn with_bearer(mut self, token: impl Into<String>) -> Self {
         self.auth = McpAuth::Bearer(token.into());
+        self
+    }
+
+    /// Set API-key auth (sent as `x-api-key: <key>`).
+    pub fn with_api_key(mut self, key: impl Into<String>) -> Self {
+        self.auth = McpAuth::ApiKey(key.into());
+        self
+    }
+
+    /// Set OAuth 2.0 client-credentials auth.
+    pub fn with_oauth2(mut self, config: OAuthClientConfig) -> Self {
+        self.auth = McpAuth::OAuth2(config);
+        self
+    }
+
+    /// Fill the caller-held halves of [`McpAuth::Delegate`] and
+    /// [`McpAuth::TokenExchange`] from this request's caller. Other auth
+    /// types are gateway-held and unaffected.
+    pub fn with_caller_credentials(mut self, caller: &CallerCredentials) -> Self {
+        match &mut self.auth {
+            McpAuth::Delegate(value) => *value = caller.delegated_authorization.clone(),
+            McpAuth::TokenExchange(auth) => {
+                auth.subject = caller.subject_token.clone().map(SubjectToken);
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// Override the per-operation deadline.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+}
+
+/// One tool advertised by an upstream server, normalised off the wire shape.
+///
+/// Minimal for this step: tool annotations (`readOnlyHint` / `destructiveHint`)
+/// and `output_schema` are dropped here and will be carried when the per-tool
+/// ACL / guardrail layer (DP-4) needs them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpTool {
+    /// The tool's name, as the upstream advertises it (no gateway prefix yet).
+    pub name: String,
+    /// Human-readable description, if the server provides one.
+    pub description: Option<String>,
+    /// JSON Schema for the tool's arguments, as a JSON object.
+    pub input_schema: serde_json::Value,
+}
+
+/// The outcome of a `tools/call`, normalised off the wire shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpToolResult {
+    /// The content blocks the tool returned, as a JSON array (text, images,
+    /// resource links, …). Left as raw JSON here; the downstream endpoint
+    /// shapes it for the agent.
+    pub content: serde_json::Value,
+    /// The tool's structured result, when it returns one (MCP `structuredContent`).
+    /// A tool may return only structured content with an empty `content` array.
+    pub structured_content: Option<serde_json::Value>,
+    /// Whether the upstream flagged this result as a tool-level error.
+    pub is_error: bool,
+}
+
+/// The gateway's view of one upstream MCP server. Implemented by
+/// [`RmcpBridge`]; kept as a trait so the rest of the data plane depends on
+/// this surface rather than on `rmcp`, and so the upstream can be stubbed in
+/// higher-layer tests.
+#[async_trait]
+pub trait McpBridge: Send + Sync {
+    /// List the tools the upstream currently exposes.
+    async fn list_tools(&self) -> Result<Vec<McpTool>, McpError>;
+
+    /// Invoke a tool by name with the given JSON arguments. `arguments` must
+    /// be a JSON object or `null` (no arguments); anything else is rejected.
+    async fn call_tool(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<McpToolResult, McpError>;
+
+    /// Obtain, without running any MCP operation, the upstream credential an
+    /// `oauth2_token_exchange` server needs for the current caller (see
+    /// `McpGateway::preflight_upstream_auth`). Every other bridge has nothing
+    /// to check.
+    async fn preflight_auth(&self) -> Result<(), McpError> {
+        Ok(())
+    }
+}
+
+/// `rmcp`-backed [`McpBridge`]: holds one running client session to the
+/// upstream. Dropping it tears the session down.
+pub struct RmcpBridge {
+    running: RunningService<RoleClient, ClientInfo>,
+    timeout: Duration,
+}
+
+/// Base transport configuration for one upstream connection. Two rmcp
+/// defaults are deliberately overridden, both to keep "one inbound call =
+/// one upstream execution" true and the 1.8-era transport behavior stable:
+///
+/// - `reinit_on_expired_session = false`. On a session-expired 404 the SDK
+///   default transparently re-runs `initialize` and RE-SENDS the in-flight
+///   request — for `tools/call` that is a silent second execution of a
+///   possibly side-effectful tool, outside quota and budget accounting
+///   (the session-layer sibling of the MRTR auto-retry disabled in
+///   [`McpBridge::call_tool`]). The gateway surfaces the failure instead;
+///   [`EphemeralBridge`] opens a fresh session on the next operation anyway.
+/// - `max_sse_event_size = usize::MAX`. 3.x introduced a 16 MiB per-event
+///   cap on upstream SSE frames that 1.8 never had — a large image/audio
+///   tool result delivered over SSE would fail while the identical JSON
+///   response succeeds. Unbounded preserves the shipped behavior; the
+///   per-operation deadline still bounds the read.
+fn transport_config(url: &str) -> StreamableHttpClientTransportConfig {
+    let mut config = StreamableHttpClientTransportConfig::with_uri(url.to_string());
+    config.reinit_on_expired_session = false;
+    config.max_sse_event_size = usize::MAX;
+    config
+}
+
+impl RmcpBridge {
+    /// Open a session to `upstream`: build the Streamable HTTP transport
+    /// (injecting gateway-held auth — for `oauth2` this mints or reuses a
+    /// cached access token first) and run the startup lifecycle selected by
+    /// [`McpUpstream::protocol`] — the `initialize` handshake by default,
+    /// or handshake-free `server/discover` for `2026-07-28` upstreams. The
+    /// whole sequence, token minting included, is bounded by the upstream's
+    /// timeout.
+    ///
+    /// An upstream `401` drops a cached minted or exchanged token; an
+    /// exchanged one is then exchanged afresh and the connect retried once.
+    pub async fn connect(upstream: &McpUpstream) -> Result<Self, McpError> {
+        match Self::connect_once(upstream).await {
+            Err(ConnectFailure::Unauthorized(error)) => match &upstream.auth {
+                McpAuth::OAuth2(cfg) => {
+                    crate::oauth::invalidate(cfg);
+                    Err(error)
+                }
+                McpAuth::TokenExchange(auth) => {
+                    auth.invalidate();
+                    Self::connect_once(upstream).await.map_err(|failure| {
+                        // A fresh token rejected too is not kept either.
+                        if matches!(failure, ConnectFailure::Unauthorized(_)) {
+                            auth.invalidate();
+                        }
+                        failure.into_error().after_upstream_contact()
+                    })
+                }
+                _ => Err(error),
+            },
+            other => other.map_err(ConnectFailure::into_error),
+        }
+    }
+
+    async fn connect_once(upstream: &McpUpstream) -> Result<Self, ConnectFailure> {
+        // One deadline for the whole sequence. The upstream credential is
+        // obtained outside `establish` so that a token exchange running out
+        // of it is reported as the identity provider being unavailable, not
+        // as the upstream failing to connect.
+        let deadline = tokio::time::Instant::now() + upstream.timeout;
+        // Gateway credential and forwarded client headers are
+        // resolved into one header set rather than one arm each,
+        // because they can name the same slot: an operator who lists
+        // `authorization` in `forward_client_headers` is choosing the
+        // caller's own credential over the gateway's, and the upstream
+        // must receive exactly one of them.
+        //
+        // The claimed set is read before anything fills a slot, so
+        // suppressing the gateway credential and delivering the
+        // forwarded value cannot disagree.
+        let forwarded = &upstream.forwarded_client_headers;
+        let claims = |name: &str| forwarded.iter().any(|(n, _)| n.as_str() == name);
+        let mut custom: HashMap<HeaderName, HeaderValue> = HashMap::new();
+        let mut auth_header: Option<String> = None;
+        match &upstream.auth {
+            McpAuth::None => {}
+            McpAuth::Bearer(token) => {
+                if !claims("authorization") {
+                    auth_header = Some(token.clone());
+                }
+            }
+            McpAuth::ApiKey(key) => {
+                if !claims(API_KEY_HEADER) {
+                    // A key with non-header-safe bytes is a clean config error,
+                    // not a panic — and the key itself never enters the message.
+                    let mut value = HeaderValue::from_str(key).map_err(|_| {
+                        McpError::Connect(
+                            "upstream API key is not a valid HTTP header value".to_string(),
+                        )
+                    })?;
+                    // Marks the value opaque to `Debug` formatting of the
+                    // header map, mirroring this module's redaction posture.
+                    value.set_sensitive(true);
+                    custom.insert(HeaderName::from_static(API_KEY_HEADER), value);
+                }
+            }
+            McpAuth::OAuth2(cfg) => {
+                // Minted only when it will actually be sent: a token a
+                // forwarded header is about to displace is a round trip
+                // to the identity provider whose only possible effect is
+                // failing a request that did not need it.
+                if !claims("authorization") {
+                    auth_header = Some(
+                        tokio::time::timeout_at(deadline, crate::oauth::get_or_fetch(cfg))
+                            .await
+                            .map_err(|_| connect_timed_out())??,
+                    );
+                }
+            }
+            McpAuth::Delegate(value) => {
+                // Relayed as the caller sent it, scheme included.
+                if let (false, Some(value)) = (claims("authorization"), value) {
+                    let mut value = value.clone();
+                    value.set_sensitive(true);
+                    custom.insert(http::header::AUTHORIZATION, value);
+                }
+            }
+            McpAuth::TokenExchange(auth) => {
+                if !claims("authorization") {
+                    auth_header = Some(auth.token(deadline).await?);
+                }
+            }
+        }
+        for (name, value) in forwarded {
+            custom.insert(name.clone(), value.clone());
+        }
+        let establish = async {
+            // Through `with_client(shared_http_client(), ..)` so the
+            // transport inherits the deployment's `upstream.*` connection
+            // settings — `from_uri`/`from_config` would build rmcp's own
+            // default client with none of them — and through
+            // `transport_config` for the pinned transport defaults.
+            let mut config = transport_config(&upstream.url);
+            if let Some(token) = auth_header {
+                config = config.auth_header(token);
+            }
+            if !custom.is_empty() {
+                config = config.custom_headers(custom);
+            }
+            let transport =
+                StreamableHttpClientTransport::with_client(shared_http_client(), config);
+            // Lifecycle follows the configured protocol revision. The
+            // handler is `ClientInfo::default()` on BOTH paths — identical
+            // handshake bytes to the previous unit handler (whose default
+            // `get_info()` returns exactly `ClientInfo::default()`), plus
+            // the per-request metadata the Discover lifecycle needs.
+            let lifecycle = match upstream.protocol {
+                McpProtocol::LegacyHandshake => ClientLifecycleMode::Initialize,
+                // Discover, NOT Auto: a server that answers `server/discover`
+                // with an error must fail the connect visibly. `Auto` would
+                // silently retry the legacy handshake, hiding real
+                // misconfiguration and version drift.
+                McpProtocol::V20260728 => ClientLifecycleMode::Discover {
+                    preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                },
+            };
+            ClientInfo::default()
+                .serve_with_lifecycle(transport, lifecycle)
+                .await
+                .map_err(|e| {
+                    // Bound + sanitize: a bare-401 shape embeds the upstream's
+                    // response body in the error text, which lands in gateway
+                    // logs. An upstream that reflects request headers into its
+                    // error body (or emits control characters for log injection)
+                    // must not get either past this point verbatim.
+                    let error = McpError::Connect(sanitize_error_message(&e.to_string()));
+                    // An upstream 401 is handed to `connect`, which decides
+                    // per auth type (drop a minted token, re-exchange, or
+                    // surface it to the caller).
+                    if init_error_is_unauthorized(&e) {
+                        ConnectFailure::Unauthorized(error)
+                    } else {
+                        ConnectFailure::Other(error)
+                    }
+                })
+        };
+        let running = tokio::time::timeout_at(deadline, establish)
+            .await
+            .map_err(|_| connect_timed_out())??;
+        // rmcp 3.x ships a client response cache that is ENABLED by default
+        // (`ClientCacheConfig::default()`), keyed per peer and honoring the
+        // server's `ttlMs`/`cacheScope` hints. A pooled or persistent bridge
+        // is shared across every AIBP caller that reaches the same
+        // upstream, so a cached upstream response would be served across
+        // principals — a cross-tenant leak the SDK's own migration guide
+        // warns about (`private_partition`). Today's production path
+        // (`EphemeralBridge`) reconnects per operation, so this pins the
+        // posture BEFORE the "connection pooling is a later optimization"
+        // note above ever lands. The gateway's caching story is a wire-level
+        // hint only (no cache engine), so the cache is disabled outright
+        // rather than partitioned. Do not re-enable without keying the
+        // partition to the calling principal.
+        running
+            .peer()
+            .set_response_cache_config(ClientCacheConfig::disabled())
+            .await;
+        Ok(Self {
+            running,
+            timeout: upstream.timeout,
+        })
+    }
+}
+
+fn connect_timed_out() -> McpError {
+    McpError::Connect("upstream MCP connect timed out".to_string())
+}
+
+/// A failed connect attempt, with an upstream `401` kept apart so
+/// [`RmcpBridge::connect`] can act on it.
+enum ConnectFailure {
+    Unauthorized(McpError),
+    Other(McpError),
+}
+
+impl ConnectFailure {
+    fn into_error(self) -> McpError {
+        match self {
+            ConnectFailure::Unauthorized(error) | ConnectFailure::Other(error) => error,
+        }
+    }
+}
+
+impl From<McpError> for ConnectFailure {
+    fn from(error: McpError) -> Self {
+        ConnectFailure::Other(error)
+    }
+}
+
+/// Bound an upstream-derived error message for logging: control characters
+/// (log-injection vectors) are stripped and the text is truncated, since a
+/// bare non-success response embeds the upstream's body verbatim.
+pub(crate) fn sanitize_error_message(message: &str) -> String {
+    const MAX_LEN: usize = 256;
+    let cleaned: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if cleaned.chars().count() <= MAX_LEN {
+        cleaned
+    } else {
+        let truncated: String = cleaned.chars().take(MAX_LEN).collect();
+        format!("{truncated}…")
+    }
+}
+
+/// Whether a failed `initialize` handshake was an upstream `401 Unauthorized`.
+///
+/// The reqwest transport surfaces a 401 in one of two stable shapes (rmcp is
+/// pinned exactly, so these cannot drift silently): a 401 carrying a
+/// `WWW-Authenticate` header becomes `StreamableHttpError::AuthRequired`, and
+/// any other non-success status becomes
+/// `UnexpectedServerResponse("HTTP <status>: …")`. Both arrive here inside
+/// `ClientInitializeError::TransportError` as the type-erased transport error;
+/// the downcast names rmcp's own reqwest (`rmcp_reqwest`, the 0.13 line — not
+/// the workspace 0.12) so the types match. Post-handshake operations don't
+/// need this: [`EphemeralBridge`] reconnects per operation, so every request
+/// replays the handshake and a rejected token always surfaces on this path.
+///
+/// Known gap (availability-only): a bare 401 whose body parses as a JSON-RPC
+/// error arrives as `ClientInitializeError::JsonRpcError` — not a transport
+/// error — and is not recognized here, so a revoked token is replayed until
+/// the cache's expiry skew retires it (at most ~59 minutes at the default
+/// lifetime). Spec-conforming servers answer 401 with `WWW-Authenticate`,
+/// which IS recognized.
+fn init_error_is_unauthorized(error: &ClientInitializeError) -> bool {
+    let ClientInitializeError::TransportError { error, .. } = error else {
+        return false;
+    };
+    match error
+        .error
+        .downcast_ref::<StreamableHttpError<rmcp_reqwest::Error>>()
+    {
+        Some(StreamableHttpError::AuthRequired(_)) => true,
+        Some(StreamableHttpError::UnexpectedServerResponse(message)) => {
+            // Anchored to the prefix: the format is `HTTP <status>: <body>`,
+            // so an upstream body can never fake a 401 here.
+            message.starts_with("HTTP 401")
+        }
+        _ => false,
+    }
+}
+
+#[async_trait]
+impl McpBridge for RmcpBridge {
+    async fn list_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        let result = tokio::time::timeout(self.timeout, self.running.list_tools(None))
+            .await
+            .map_err(|_| McpError::Request("upstream tools/list timed out".to_string()))?
+            .map_err(|e| McpError::Request(e.to_string()))?;
+        Ok(result.tools.into_iter().map(into_mcp_tool).collect())
+    }
+
+    async fn call_tool(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<McpToolResult, McpError> {
+        let mut params = CallToolRequestParams::new(name.to_string());
+        params = match arguments {
+            serde_json::Value::Null => params,
+            serde_json::Value::Object(map) => params.with_arguments(map),
+            _ => {
+                return Err(McpError::Request(
+                    "tool arguments must be a JSON object or null".to_string(),
+                ))
+            }
+        };
+        // `call_tool_once`, NOT `call_tool`: the 3.x high-level helper drives
+        // MRTR (SEP-2322) automatically — on an `input_required` result it
+        // re-sends the request with client-fulfilled inputs, up to
+        // `DEFAULT_MRTR_MAX_ROUNDS` (10) upstream round trips for ONE inbound
+        // call. That would silently multiply upstream cost and defeat every
+        // per-call quota, budget, and timeout assumption in the gateway. The
+        // `_once` variant sends exactly one request; a non-final response is
+        // surfaced as a clean tool failure instead of a hidden retry loop.
+        let response = tokio::time::timeout(self.timeout, self.running.call_tool_once(params))
+            .await
+            .map_err(|_| McpError::Request("upstream tools/call timed out".to_string()))?
+            .map_err(|e| McpError::Request(e.to_string()))?;
+        let result = match response {
+            CallToolResponse::Complete(result) => result,
+            CallToolResponse::InputRequired(_) => {
+                return Err(McpError::Request(
+                    "upstream tool requires additional interactive input (MRTR), which the \
+                     gateway does not relay"
+                        .to_string(),
+                ))
+            }
+            CallToolResponse::Task(_) => {
+                return Err(McpError::Request(
+                    "upstream tool deferred to an asynchronous task, which the gateway does \
+                     not support"
+                        .to_string(),
+                ))
+            }
+            // `CallToolResponse` is #[non_exhaustive]; treat future variants
+            // as unsupported rather than mis-mapping them to a result. Kept
+            // payload-free: the message lands in gateway logs verbatim.
+            _ => {
+                return Err(McpError::Request(
+                    "upstream returned an unsupported tools/call response kind".to_string(),
+                ))
+            }
+        };
+        let content = serde_json::to_value(&result.content)
+            .map_err(|e| McpError::Request(format!("failed to encode tool result: {e}")))?;
+        Ok(McpToolResult {
+            content,
+            structured_content: result.structured_content,
+            is_error: result.is_error.unwrap_or(false),
+        })
+    }
+}
+
+/// Normalise an `rmcp` `Tool` into our [`McpTool`] DTO.
+fn into_mcp_tool(tool: rmcp::model::Tool) -> McpTool {
+    McpTool {
+        name: tool.name.into_owned(),
+        description: tool.description.map(|d| d.into_owned()),
+        input_schema: serde_json::Value::Object((*tool.input_schema).clone()),
+    }
+}
+
+/// Build the connection parameters for an upstream from its registered
+/// [`McpServer`] resource: maps `auth_type` and its credential fields to
+/// [`McpAuth`] and `timeout_ms` to the per-operation deadline.
+///
+/// Stays permissive on purpose: fields a mis-configured resource left unset
+/// map to empty strings rather than erroring here. The credential exchange
+/// then fails cleanly at connect time and that server degrades like any
+/// unreachable upstream (its tools drop out of `tools/list`, the failure is
+/// logged), instead of one bad row poisoning snapshot loading.
+/// Whether a URL sends its traffic over cleartext HTTP. Matches how the
+/// HTTP stack will actually treat it (the URL parser lowercases the scheme
+/// and strips leading whitespace), so `HTTP://` and `" http://"` are
+/// flagged too; `https://` never is.
+fn is_cleartext(url: &str) -> bool {
+    let trimmed = url.trim_start();
+    trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+}
+
+/// The cleartext-credential findings for a registered server: which
+/// gateway-held secret travels over plain HTTP, and to which URL. Applies
+/// to every credentialed auth type against an `http://` server URL —
+/// `type: mcp` and `type: openapi` rows share these fields — plus, for
+/// `oauth2`, a cleartext `token_url` (it carries the client secret; a
+/// distinct finding even when `token_url` equals `url`). Pure, so tests
+/// pin the selection.
+pub(crate) fn cleartext_findings(server: &McpServer) -> Vec<(&'static str, String)> {
+    let mut findings = Vec::new();
+    match server.auth_type {
+        McpAuthType::None => {}
+        McpAuthType::OauthDelegate => {
+            if is_cleartext(&server.url) {
+                findings.push(("the caller's relayed upstream token", server.url.clone()));
+            }
+        }
+        _ => {
+            if is_cleartext(&server.url) {
+                findings.push(("the gateway-held upstream credential", server.url.clone()));
+            }
+        }
+    }
+    let token_url = server.token_url.as_deref().unwrap_or_default();
+    match server.auth_type {
+        McpAuthType::OAuth2 if is_cleartext(token_url) => {
+            findings.push(("the OAuth client secret", token_url.to_string()));
+        }
+        McpAuthType::OAuth2TokenExchange if is_cleartext(token_url) => {
+            findings.push((
+                "the OAuth client secret and the caller's token",
+                token_url.to_string(),
+            ));
+        }
+        _ => {}
+    }
+    findings
+}
+
+/// Warn — once per distinct finding per process — that a credential travels
+/// unencrypted. Deliberately a warning, not a rejection: plain-HTTP
+/// upstreams inside a private network are a lawful, common deployment, and
+/// request behavior (including redirect handling) stays aligned with the
+/// reference SDK baseline (#879). Deduped on the (server, finding, url)
+/// tuple because the gateway is rebuilt from the snapshot on every request
+/// — an undeduped warn would log per call.
+pub(crate) fn warn_cleartext_credential(server: &McpServer) {
+    use std::sync::{Mutex, OnceLock};
+    type Warned = std::collections::HashSet<(String, &'static str, String)>;
+    static WARNED: OnceLock<Mutex<Warned>> = OnceLock::new();
+    for (what, url) in cleartext_findings(server) {
+        let mut warned = WARNED
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if warned.insert((server.name.clone(), what, url.clone())) {
+            tracing::warn!(
+                server = %server.name,
+                url = %url,
+                "{what} is sent over cleartext http; anyone on the network path can read \
+                 it — serve this upstream over https"
+            );
+        }
+    }
+}
+
+/// Header slots the MCP transport itself owns on this hop.
+///
+/// `mcp-session-id`, `mcp-protocol-version` and `last-event-id` name the
+/// session the CALLER holds with this gateway, not the one the gateway
+/// opens upstream, so a relayed copy identifies a session the upstream
+/// never issued. rmcp refuses a custom `mcp-session-id` / `last-event-id`
+/// outright — the connection then fails rather than degrades — and while
+/// it does let `mcp-protocol-version` through, that one selects the
+/// revision the session is opened at, which is the transport's decision
+/// and not the caller's.
+pub const MCP_PROTOCOL_HEADERS: &[&str] =
+    &["last-event-id", "mcp-protocol-version", "mcp-session-id"];
+
+/// The inbound client headers `server` forwards out of `client_headers`.
+///
+/// `None` — a gateway built from the snapshot alone, with no request
+/// behind it — forwards nothing.
+pub fn forwarded_client_headers(
+    server: &McpServer,
+    client_headers: Option<&http::HeaderMap>,
+) -> Vec<(HeaderName, HeaderValue)> {
+    let Some(client) = client_headers else {
+        return Vec::new();
+    };
+    aibp_core::resolve_forwarded_client_headers(
+        &server.forward_client_headers,
+        client,
+        MCP_PROTOCOL_HEADERS,
+    )
+}
+
+pub fn upstream_from_mcp_server(server: &McpServer) -> McpUpstream {
+    let auth = match server.auth_type {
+        McpAuthType::None => McpAuth::None,
+        McpAuthType::Bearer => McpAuth::Bearer(server.secret.clone().unwrap_or_default()),
+        McpAuthType::ApiKey => McpAuth::ApiKey(server.secret.clone().unwrap_or_default()),
+        McpAuthType::OAuth2 => McpAuth::OAuth2(OAuthClientConfig {
+            client_id: server.client_id.clone().unwrap_or_default(),
+            client_secret: server.secret.clone().unwrap_or_default(),
+            token_url: server.token_url.clone().unwrap_or_default(),
+            scopes: server.scopes.clone().unwrap_or_default(),
+        }),
+        // The caller-held halves are filled per request
+        // (`McpUpstream::with_caller_credentials`).
+        McpAuthType::OauthDelegate => McpAuth::Delegate(None),
+        McpAuthType::OAuth2TokenExchange => McpAuth::TokenExchange(TokenExchangeAuth {
+            config: token_exchange_config(server),
+            subject: None,
+        }),
+    };
+    let timeout = server
+        .timeout_ms
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_UPSTREAM_TIMEOUT);
+    // Dated spec revisions map one-to-one onto session lifecycles; absent
+    // means the legacy handshake (which negotiates among the pre-2026
+    // revisions on its own).
+    let protocol = match server.protocol_version {
+        None => McpProtocol::LegacyHandshake,
+        Some(aibp_core::McpProtocolVersion::V20260728) => McpProtocol::V20260728,
+    };
+    McpUpstream {
+        url: server.url.clone(),
+        auth,
+        timeout,
+        protocol,
+        // Per-request, so it is attached by the gateway that holds the
+        // inbound headers (`McpGateway::from_snapshot_for_request`), not
+        // derived from the stored server row here.
+        forwarded_client_headers: Vec::new(),
+    }
+}
+
+/// The exchange parameters of an `oauth2_token_exchange` server. A row
+/// missing any of them fails at exchange time, like every other incomplete
+/// credential set.
+pub(crate) fn token_exchange_config(server: &McpServer) -> TokenExchangeConfig {
+    TokenExchangeConfig {
+        profile: server.token_exchange_profile,
+        token_url: server.token_url.clone().unwrap_or_default(),
+        client_id: server.client_id.clone().unwrap_or_default(),
+        client_secret: server.secret.clone().unwrap_or_default(),
+        scopes: server.scopes.clone().unwrap_or_default(),
+        server: format!("{}\x1f{}", server.name, server.url),
+    }
+}
+
+/// An [`McpBridge`] that opens a fresh upstream session for each operation and
+/// drops it when done.
+///
+/// The downstream `/mcp` endpoint is stateless, so the gateway holds no
+/// long-lived upstream connections: every `tools/list` / `tools/call` connects,
+/// runs, and disconnects. Connection pooling is a later optimization; this keeps
+/// the snapshot-sourced gateway free of connection-lifecycle state, so a
+/// configuration change is picked up on the next request with nothing to
+/// reconcile.
+pub struct EphemeralBridge {
+    upstream: McpUpstream,
+}
+
+impl EphemeralBridge {
+    pub fn new(upstream: McpUpstream) -> Self {
+        Self { upstream }
+    }
+}
+
+#[async_trait]
+impl McpBridge for EphemeralBridge {
+    async fn list_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        RmcpBridge::connect(&self.upstream)
+            .await?
+            .list_tools()
+            .await
+    }
+
+    async fn call_tool(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<McpToolResult, McpError> {
+        RmcpBridge::connect(&self.upstream)
+            .await?
+            .call_tool(name, arguments)
+            .await
+    }
+
+    async fn preflight_auth(&self) -> Result<(), McpError> {
+        let claimed = self
+            .upstream
+            .forwarded_client_headers
+            .iter()
+            .any(|(name, _)| name == http::header::AUTHORIZATION);
+        match &self.upstream.auth {
+            McpAuth::TokenExchange(auth) if !claimed => auth
+                .token(tokio::time::Instant::now() + self.upstream.timeout)
+                .await
+                .map(drop),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleartext_credential_detection() {
+        let server = |auth_type: &str, url: &str, token_url: Option<&str>| -> McpServer {
+            serde_json::from_value(serde_json::json!({
+                "display_name": "s",
+                "url": url,
+                "auth_type": auth_type,
+                "secret": "k",
+                "client_id": "c",
+                "token_url": token_url,
+            }))
+            .expect("valid server")
+        };
+
+        // A credentialed http:// URL is flagged; https and credential-less
+        // http are not (https also starts with "http", so the scheme match
+        // must include the separator). The URL parser lowercases the scheme
+        // and strips leading whitespace, so those shapes flag too.
+        for auth in ["bearer", "api_key"] {
+            assert_eq!(
+                cleartext_findings(&server(auth, "http://mcp.internal/mcp", None)).len(),
+                1,
+                "{auth} over http must be flagged"
+            );
+        }
+        assert!(cleartext_findings(&server("bearer", "https://mcp.internal/mcp", None)).is_empty());
+        assert!(cleartext_findings(&server("none", "http://mcp.internal/mcp", None)).is_empty());
+        assert!(cleartext_findings(&server("bearer", "", None)).is_empty());
+        assert_eq!(
+            cleartext_findings(&server("bearer", "HTTP://mcp.internal/mcp", None)).len(),
+            1
+        );
+        assert_eq!(
+            cleartext_findings(&server("bearer", " http://mcp.internal/mcp", None)).len(),
+            1
+        );
+
+        // oauth2: the server URL carries the minted token, the token URL the
+        // client secret — two distinct findings, even at the same URL.
+        let both = cleartext_findings(&server("oauth2", "http://x/mcp", Some("http://x/mcp")));
+        assert_eq!(both.len(), 2, "token_url == url must still flag twice");
+        let token_only = cleartext_findings(&server(
+            "oauth2",
+            "https://x/mcp",
+            Some("http://idp.internal/token"),
+        ));
+        assert_eq!(token_only.len(), 1);
+        assert_eq!(token_only[0].0, "the OAuth client secret");
+    }
+
+    /// The dial to an upstream that swallows SYNs must be cut by the
+    /// shared client's `upstream.connect_timeout_ms` (default 5 s) —
+    /// before the transport ran on rmcp's default reqwest, which has no
+    /// connect timeout, so the dial hung until the OUTER
+    /// `upstream.timeout` (12 s here; kernel SYN retries run ≈127 s).
+    /// 203.0.113.1 (TEST-NET-3) is reserved and unrouted, the standard
+    /// black-hole address; on networks that answer with an immediate
+    /// "unreachable" the call fails fast either way — the assertion is
+    /// the upper bound, which only the connect timeout guarantees.
+    #[tokio::test]
+    async fn connect_timeout_bounds_an_unreachable_upstream() {
+        let mut upstream = McpUpstream::new("http://203.0.113.1:81/mcp");
+        upstream.timeout = Duration::from_secs(12);
+        let started = std::time::Instant::now();
+        let err = RmcpBridge::connect(&upstream)
+            .await
+            .err()
+            .expect("dial to a black-holed upstream must fail");
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "dial was not bounded by connect_timeout: took {:?} ({err})",
+            started.elapsed()
+        );
+    }
+
+    /// The hand-written Debug impls are the only guard between a credential
+    /// and the logs; pin them so a `#[derive(Debug)]` regression fails loudly
+    /// for every secret-bearing variant.
+    #[test]
+    fn debug_redacts_every_credential_variant() {
+        let oauth = McpAuth::OAuth2(OAuthClientConfig {
+            client_id: "cid".into(),
+            client_secret: "cs-LEAK".into(),
+            token_url: "https://cid:basic@idp.example.com/token".into(),
+            scopes: vec!["read".into()],
+        });
+        let upstream = McpUpstream {
+            url: "https://svc:pw@mcp.example.com/mcp".into(),
+            auth: McpAuth::None,
+            timeout: Duration::from_secs(1),
+            protocol: McpProtocol::default(),
+            forwarded_client_headers: Vec::new(),
+        };
+        let exchange = McpAuth::TokenExchange(TokenExchangeAuth {
+            config: TokenExchangeConfig {
+                profile: Some(aibp_core::McpTokenExchangeProfile::EntraObo),
+                token_url: "https://login.example.com/token".into(),
+                client_id: "cid".into(),
+                client_secret: "obo-secret-LEAK".into(),
+                scopes: vec!["api://x/.default".into()],
+                server: "s".into(),
+            },
+            subject: Some(SubjectToken("subject-LEAK".into())),
+        });
+        let caller = CallerCredentials {
+            delegated_authorization: Some(HeaderValue::from_static("Bearer user-LEAK")),
+            subject_token: Some("jwt-LEAK".into()),
+        };
+        let rendered = format!(
+            "{oauth:?} {:?} {:?} {upstream:?} {exchange:?} {caller:?} {:?}",
+            McpAuth::ApiKey("key-LEAK".into()),
+            McpAuth::Bearer("tok-LEAK".into()),
+            McpAuth::Delegate(Some(HeaderValue::from_static("Bearer user-LEAK"))),
+        );
+        assert!(
+            !rendered.contains("LEAK"),
+            "credential leaked into Debug output: {rendered}"
+        );
+        // The non-secret fields stay visible for operability.
+        // A configured URL renders as configured, userinfo included.
+        assert!(rendered.contains("https://cid:basic@idp.example.com/token"));
+        assert!(rendered.contains("https://svc:pw@mcp.example.com/mcp"));
+        assert!(rendered.contains("cid"));
+    }
+
+    #[test]
+    fn sanitize_error_message_strips_controls_and_truncates() {
+        let injected = "HTTP 401: bad\r\n[FAKE LOG LINE] evil";
+        let cleaned = sanitize_error_message(injected);
+        assert!(
+            !cleaned.contains('\n') && !cleaned.contains('\r'),
+            "{cleaned}"
+        );
+        assert!(cleaned.starts_with("HTTP 401"));
+
+        let long = format!("HTTP 502: {}", "x".repeat(1000));
+        let truncated = sanitize_error_message(&long);
+        assert!(truncated.chars().count() <= 257, "bounded output");
+        assert!(truncated.ends_with('…'));
+    }
+}
