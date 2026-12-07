@@ -62,3 +62,6 @@ describe("guardrail block log lines name the guardrail", () => {
     });
     const keyword = async (name: string, hook: string) => {
       const g = await seed.createGuardrail(
+        {
+          name,
+          enabled: true,
