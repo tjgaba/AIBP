@@ -114,3 +114,7 @@ const CASES: Case[] = [
             output_tokens: 3,
             total_tokens: 906,
           },
+          request_id: "ds-emb-2",
+        },
+      }),
+  },

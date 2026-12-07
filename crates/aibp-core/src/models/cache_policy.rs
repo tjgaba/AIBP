@@ -148,3 +148,6 @@ pub struct CachePolicy {
     /// Scopes the policy to one model, named by resource id. Present, it
     /// is authoritative and `applies_to` is ignored entirely — the policy
     /// applies to the model this id resolves to and to nothing else. The
+    /// id is resolved against the models in the current configuration, so
+    /// renaming that model keeps the policy scoped to it with no edit to
+    /// this document. An id resolving to no model makes the policy match
