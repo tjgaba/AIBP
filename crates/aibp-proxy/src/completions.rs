@@ -543,3 +543,1574 @@ async fn dispatch(
                     Ok(v) => Ok(v),
                     Err(
                         e @ BridgeError::UnsupportedCapability(BridgeCapability::TextCompletions),
+                    ) => Err(e),
+                    Err(e) => {
+                        return Err(ProxyError::Bridge(crate::cooldown::note_failure(
+                            &state.runtime_status,
+                            &target.id,
+                            target.model.cooldown.as_ref(),
+                            e,
+                        )))
+                    }
+                };
+                Ok((answered, provider, pk_entry.id.to_string()))
+            }
+        },
+    )
+    .await;
+    // Serialized once the upstream has answered, not before: a copy made
+    // up front would be alive for the whole upstream wait.
+    let captured_prompt = content_cap.map(|_| serde_json::to_string(&body).unwrap_or_default());
+    let crate::routing::Dispatched {
+        value: (answered, provider_label, pk_id),
+        target,
+        member_reservation,
+        ..
+    } = match dispatched {
+        Ok(d) => d,
+        Err(e) => {
+            reservation.commit_tokens(0).await;
+            return Err(e);
+        }
+    };
+    // Fold the target's model-layer reservation in (AIBP-Cloud#1087) so
+    // one commit bills the member's TPM/TPD too.
+    let mut reservation = reservation;
+    if let Some(member) = member_reservation {
+        reservation.merge(member);
+    }
+    let model = &target.model;
+
+    match answered {
+        Ok(resp_json) => {
+            // #701: clear any cooldown/unhealthy mark now the upstream
+            // answered — same recovery signal as rerank/audio/chat.
+            state.health.record_success(&model.display_name);
+            state.runtime_status.mark_healthy(&target.id);
+            // Extract usage BEFORE moving resp_json into the Response
+            // so the success struct carries typed counters rather
+            // than re-parsing JSON downstream.
+            //
+            // Token-estimation fallback (AIBP-Cloud#1074): a missing or
+            // zero usage block fills locally — legacy completions is plain
+            // text on both sides, so the plain-text counting rule applies
+            // to each. The 200-without-usage edge previously skipped the
+            // event entirely; it now emits an estimated record instead.
+            // Telemetry only — the response body forwards untouched.
+            // AIBP-Cloud#1289: read the response object id BEFORE the
+            // redaction pass below rewrites the body.
+            let provider_request_id = crate::usage_attr::provider_response_id(&resp_json);
+            let usage = {
+                let mut u = extract_completion_usage(&resp_json).unwrap_or(CompletionUsage {
+                    prompt_tokens: 0,
+                    completion_tokens: 0,
+                    cached_prompt_tokens: 0,
+                    cache_write_tokens: None,
+                    modality: Default::default(),
+                    reasoning_tokens: 0,
+                    upstream_total_tokens: 0,
+                    usage_estimated: false,
+                });
+                let est_model = model.upstream_model().unwrap_or("unknown");
+                if u.prompt_tokens == 0 {
+                    let n = count_completion_prompt(est_model, body.get("prompt"));
+                    if n > 0 {
+                        u.prompt_tokens = n;
+                        u.usage_estimated = true;
+                    }
+                }
+                if u.completion_tokens == 0 {
+                    let n = crate::token_estimate::count_text(
+                        est_model,
+                        &completion_output_text(&resp_json),
+                    );
+                    if n > 0 {
+                        u.completion_tokens = n;
+                        u.usage_estimated = true;
+                    }
+                }
+                Some(u)
+            };
+            // #911 [21]: commit the actual token cost so TPM/TPD is enforced
+            // for /v1/completions the same way chat + embeddings enforce it.
+            // Pre-fix the reservation dropped uncommitted, so the token
+            // counter never moved and a caller could bypass token limits by
+            // routing traffic through this endpoint.
+            let total_tokens = usage
+                .as_ref()
+                .map(|u| u64::from(u.prompt_tokens) + u64::from(u.completion_tokens))
+                .unwrap_or(0);
+            reservation.commit_tokens(total_tokens).await;
+
+            // #911 [23]: /v1/completions must run OUTPUT guardrails too. The
+            // input hook above scans the prompt, but pre-fix the model's reply
+            // was returned unscanned — a content/DLP block enforced on
+            // /v1/chat/completions was bypassable by switching to this surface
+            // for the response leg. Mirror chat's output check: buffer the reply
+            // text into a synthetic ChatResponse and run the chain. The upstream
+            // already billed (tokens committed above), so a block surfaces a
+            // redacted 422 rather than the response.
+            let mut resp_json = resp_json;
+            if !resolved_chain.is_empty() {
+                let synth = ChatResponse {
+                    logprobs: None,
+                    more_choices: Vec::new(),
+                    id: String::new(),
+                    model: model_name.to_string(),
+                    message: ChatMessage::assistant(completion_output_text(&resp_json)),
+                    finish_reason: FinishReason::Stop,
+                    usage: UsageStats::default(),
+                    service_tier: None,
+                };
+                let (verdict, hits) =
+                    aibp_guardrails::Guardrail::check_output_non_segment_observed(
+                        &resolved_chain,
+                        &synth,
+                    )
+                    .await;
+                monitor_hits.extend(hits);
+                let verdict = crate::redact::moderate_body(
+                    &resolved_chain,
+                    crate::redact::Direction::Output,
+                    None,
+                    verdict,
+                    &mut redactions,
+                    &mut monitor_hits,
+                    |g| crate::redact::redact_completions_response(g, &mut resp_json),
+                )
+                .await;
+                if let aibp_guardrails::GuardrailVerdict::Block {
+                    reason,
+                    guardrail_name,
+                    unavailable,
+                } = verdict
+                {
+                    // Per #153 the matched-pattern detail stays in ops logs only.
+                    tracing::warn!(
+                        guardrail_name = crate::guardrail_stream::guardrail_name_field(guardrail_name.as_deref()),
+                        guardrail_hook = "output",
+                        model = %model_name,
+                        reason = %reason,
+                        "guardrail blocked /v1/completions response",
+                    );
+                    // The upstream already billed for this response (tokens
+                    // committed above), so return the redacted 422 body BUT
+                    // carry the billed `usage` marked `guardrail_blocked` —
+                    // recording zero tokens here would let cp-api's ledger
+                    // under-report spend the customer was charged for. Same
+                    // output analog as responses.rs #543 / chat.rs UpstreamCharge.
+                    let block = crate::error::guardrail_block_error(
+                        "response",
+                        guardrail_name.as_deref(),
+                        unavailable.as_deref(),
+                    );
+                    let guardrail_block_message = crate::attempt::gateway_error_message(&block);
+                    return Ok(CompletionDispatchSuccess {
+                        response: block.into_response(),
+                        provider: provider_label,
+                        model_id: target.id.clone(),
+                        provider_key_id: pk_id.clone(),
+                        upstream_model: model.upstream_model().unwrap_or("unknown").to_string(),
+                        applied_guardrails: applied_guardrails.clone(),
+                        usage,
+                        upstream_called: true,
+                        provider_request_id,
+                        redactions,
+                        monitor_hits,
+                        guardrail_blocked: true,
+                        guardrail_block_message,
+                        // Blocked responses never reached the client — no
+                        // content capture, matching the chat surface.
+                        captured_content: None,
+                    });
+                }
+            }
+
+            // Echo the model name the caller addressed. The request half
+            // already translates the alias to the upstream id
+            // (`aibp-provider-openai::bridge::completions`), so without this
+            // the response half handed the upstream's own id straight back.
+            crate::model_echo::restamp_body(&mut resp_json, model_name);
+
+            // #932: mask-action PII rules rewrite the reply text AFTER the
+            // block check passes.
+            crate::redact::merge_counts(
+                &mut redactions,
+                crate::redact::redact_completions_response(&resolved_chain, &mut resp_json),
+            );
+
+            // Content capture (AIBP-Cloud#947): the completion text from the
+            // POST-redaction body, so the exported content matches what the
+            // caller received.
+            let captured_content = match (&captured_prompt, content_cap) {
+                (Some(prompt), Some(cap)) => Some(CapturedContent::new(
+                    prompt,
+                    &completion_output_text(&resp_json),
+                    cap as usize,
+                )),
+                _ => None,
+            };
+
+            Ok(CompletionDispatchSuccess {
+                response: Json(resp_json).into_response(),
+                provider: provider_label,
+                model_id: target.id.clone(),
+                provider_key_id: pk_id.clone(),
+                upstream_model: model.upstream_model().unwrap_or("unknown").to_string(),
+                applied_guardrails: applied_guardrails.clone(),
+                usage,
+                upstream_called: true,
+                provider_request_id,
+                redactions,
+                monitor_hits,
+                guardrail_blocked: false,
+                guardrail_block_message: String::new(),
+                captured_content,
+            })
+        }
+        // The provider does not implement completions (`Err` carries only
+        // that refusal — every other failure left through the dispatch).
+        Err(e) => {
+            // No upstream call → no tokens to count; release the reservation.
+            reservation.commit_tokens(0).await;
+            let env = ErrorEnvelope::new(e.to_string(), "not_implemented");
+            Ok(CompletionDispatchSuccess {
+                response: (StatusCode::NOT_IMPLEMENTED, Json(env)).into_response(),
+                provider: provider_label,
+                model_id: target.id.clone(),
+                provider_key_id: pk_id.clone(),
+                upstream_model: model.upstream_model().unwrap_or("unknown").to_string(),
+                applied_guardrails,
+                // No upstream call → no token usage; the event records zero.
+                usage: None,
+                upstream_called: false,
+                provider_request_id: String::new(),
+                redactions,
+                monitor_hits,
+                guardrail_blocked: false,
+                guardrail_block_message: String::new(),
+                captured_content: None,
+            })
+        }
+    }
+}
+
+/// Pull the usage counters out of a legacy /v1/completions response
+/// body. Returns `None` only when:
+///   - The `usage` block is missing entirely (non-conformant edge), or
+///   - `usage.prompt_tokens` is missing / non-numeric (malformed)
+///
+/// The caller then estimates the counts locally (AIBP-Cloud#1074).
+///
+/// `completion_tokens`, by contrast, defaults to 0 when absent: a 200
+/// that reports a prompt side but omits the completion side is still a
+/// real billable call (the prompt was processed) and must be recorded.
+/// A missing completion side coerces to 0 and the event is still
+/// logged/billed (the usage block's `completion_tokens` defaults to 0
+/// when absent) — see
+/// #429 follow-up. Dropping the whole event would under-record more than
+/// the zeroed-completion it was meant to avoid. Wire shape:
+/// <https://platform.openai.com/docs/api-reference/completions/object>
+fn extract_completion_usage(body: &Value) -> Option<CompletionUsage> {
+    let usage = body.get("usage")?;
+    let prompt_tokens = usage.get("prompt_tokens").and_then(|v| v.as_u64())? as u32;
+    let completion_tokens = usage
+        .get("completion_tokens")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+    let cached_prompt_tokens = usage
+        .get("prompt_tokens_details")
+        .and_then(|d| d.get("cached_tokens"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+    let cache_write_tokens = usage
+        .pointer("/prompt_tokens_details/cache_write_tokens")
+        .and_then(Value::as_u64)
+        .map(|n| n.min(u32::MAX as u64) as u32);
+    let counter = |pointer: &str| {
+        usage
+            .pointer(pointer)
+            .and_then(Value::as_u64)
+            .map_or(0, |n| n.min(u32::MAX as u64) as u32)
+    };
+    Some(CompletionUsage {
+        prompt_tokens,
+        completion_tokens,
+        cached_prompt_tokens,
+        cache_write_tokens,
+        modality: aibp_gateway::ModalityTokens::from_openai_details(
+            usage.get("prompt_tokens_details"),
+            usage.get("completion_tokens_details"),
+        ),
+        reasoning_tokens: counter("/completion_tokens_details/reasoning_tokens"),
+        upstream_total_tokens: counter("/total_tokens"),
+        usage_estimated: false,
+    })
+}
+
+/// [`extract_completion_usage`] as `UsageStats`: this endpoint's own reading
+/// of a completions body, shared with passthrough routes relaying the same
+/// envelope so the two cannot record one upstream reply differently.
+pub(crate) fn completion_usage_stats(body: &Value) -> Option<UsageStats> {
+    let u = extract_completion_usage(body)?;
+    Some(UsageStats {
+        cached_prompt_tokens: u.cached_prompt_tokens,
+        cache_write_tokens: u.cache_write_tokens,
+        modality: u.modality,
+        reasoning_tokens: u.reasoning_tokens,
+        upstream_total_tokens: u.upstream_total_tokens,
+        ..UsageStats::new(u.prompt_tokens, u.completion_tokens)
+    })
+}
+
+/// Count the legacy /v1/completions `prompt` for the token-estimation
+/// fallback (AIBP-Cloud#1074): a plain string, an array of strings, an
+/// array of token ids (exact count), or an array of token-id arrays.
+/// Plain-text counting — the legacy surface has no message overhead.
+fn count_completion_prompt(model: &str, prompt: Option<&Value>) -> u32 {
+    match prompt {
+        Some(Value::String(s)) => crate::token_estimate::count_text(model, s),
+        Some(Value::Array(items)) => items.iter().fold(0u32, |acc, item| {
+            acc.saturating_add(match item {
+                Value::String(s) => crate::token_estimate::count_text(model, s),
+                Value::Number(_) => 1,
+                Value::Array(tokens) => tokens.len().min(u32::MAX as usize) as u32,
+                _ => 0,
+            })
+        }),
+        _ => 0,
+    }
+}
+
+/// Concatenate the `text` of every choice in a /v1/completions response for
+/// output-guardrail scanning (#911 [23]). Missing/non-string `text` fields are
+/// skipped; the result is the client-visible completion text the content/DLP
+/// output hook must inspect.
+fn completion_output_text(body: &Value) -> String {
+    body.get("choices")
+        .and_then(|c| c.as_array())
+        .map(|choices| {
+            choices
+                .iter()
+                .filter_map(|c| c.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+/// Issue #403: push one `UsageEvent` onto cp-api's telemetry sink
+/// and fan it out to per-env OTLP exporters. Mirrors the shape of
+/// `embeddings::emit_usage_event` (#402) and `responses::emit_usage_event`
+/// (#404); the legacy /v1/completions endpoint has both prompt and
+/// completion sides but no streaming / reasoning tokens.
+///
+/// `inbound_protocol = "openai"` per chat.rs convention. The per-PK
+/// attribution tags (`provider_kind` / `provider_featured` /
+/// `branded_provider` / `pk_label` / `byo_label`) ARE populated — same
+/// lookup as chat / messages / responses / embeddings (AIBP-Cloud#867
+/// parity) via `usage_attr::apply_pk_telemetry` below.
+#[allow(clippy::too_many_arguments)]
+fn emit_usage_event(
+    state: &ProxyState,
+    // The request's snapshot + its one ProviderKey observation, resolved
+    // by the handler (#941).
+    snap: &aibp_core::AibpSnapshot,
+    pk: &crate::usage_attr::ResolvedPk<'_>,
+    request_id: &str,
+    model_id: &str,
+    requested_model: &str,
+    api_key_id: &str,
+    // Metric labels the UsageEvent has no field for (AIBP-Cloud#1234
+    // follow-up): the wire struct is the CP contract, so they ride
+    // alongside rather than in it.
+    provider: &str,
+    upstream_model: &str,
+    applied_guardrails: &[AppliedGuardrail],
+    status_code: u16,
+    elapsed: Duration,
+    usage: &CompletionUsage,
+    provider_request_id: &str,
+    client: &ClientContext,
+    guardrail_blocked: bool,
+    // The output refusal's text; see `CompletionDispatchSuccess`.
+    guardrail_block_message: &str,
+    // Per-detector PII mask counts (#932). Empty = no redaction.
+    redacted_entity_counts: crate::redact::RedactionCounts,
+    // Monitor-mode guardrail observations (AIBP-Cloud#562).
+    guardrail_monitor_hits: Vec<aibp_core::GuardrailMonitorHit>,
+    // Captured request/response content for content-capturing exporters
+    // (AIBP-Cloud#947). Forwarded only to `fan_out`, never to the CP sink.
+    content: Option<&CapturedContent>,
+    // The request's enforced-guardrail audit handle (AIBP-Cloud#1330).
+    audit: &crate::usage_attr::GuardrailAudit,
+    dispatched: bool,
+    // The attempt that answered (#655); `None` when none was dispatched.
+    winner: Option<&crate::attempt::AttemptRecord>,
+) {
+    let mut event = UsageEvent {
+        request_id: request_id.to_string(),
+        occurred_at: aibp_obs::UsageEvent::occurred_at_now(),
+        model_id: model_id.to_string(),
+        api_key_id: api_key_id.to_string(),
+        requested_model: requested_model.to_string(),
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        cached_prompt_tokens: usage.cached_prompt_tokens,
+        cache_write_tokens: usage.cache_write_tokens,
+        modality_tokens: usage.modality,
+        reasoning_tokens: usage.reasoning_tokens,
+        total_tokens: usage.upstream_total_tokens,
+        usage_estimated: usage.usage_estimated,
+        // Narrowed to the winning attempt's own latency below
+        // (`apply_winning_attempt`) once a failover put earlier attempts
+        // in front of it; they emitted their own events.
+        upstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        downstream_latency_ms: crate::attempt::measured_ms(elapsed),
+        status_code,
+        provider_request_id: provider_request_id.to_string(),
+        inbound_protocol: "openai".to_string(),
+        applied_guardrails: applied_guardrails.to_vec(),
+        client_source_ip: client.source_ip.clone(),
+        client_user_agent: client.user_agent.clone(),
+        request_headers: client.request_headers.clone(),
+        // #911 [23]: a billed-then-output-blocked completion surfaces on the
+        // dashboard's Blocked tab while still carrying its billed token counts.
+        guardrail_blocked,
+        redacted_entity_counts,
+        guardrail_monitor_hits,
+        guardrail_enforced_hits: crate::usage_attr::enforced_hits(audit),
+        guardrail_scores: crate::usage_attr::guardrail_scores(audit),
+        guardrail_bypassed_reason: crate::usage_attr::bypass_reason(audit),
+        ..Default::default()
+    };
+    crate::usage_attr::apply_pk_telemetry(&mut event, pk);
+    crate::usage_attr::apply_winning_attempt(&mut event, winner);
+    // An output guardrail's refusal names itself like an input refusal does.
+    if guardrail_blocked {
+        event.error_class = crate::attempt::GUARDRAIL_BLOCK_CLASS.to_string();
+        event.error_message = guardrail_block_message.to_string();
+    }
+    crate::usage_attr::apply_caller_identity(&mut event, client.jwt.as_ref(), &client.caller);
+    let usage_model =
+        crate::usage_attr::usage_event_model_label(snap, &event.requested_model).into_owned();
+    crate::usage_attr::emit_usage(
+        state,
+        snap,
+        crate::operation::COMPLETIONS,
+        event,
+        crate::usage_attr::usage_event_labels(&usage_model, pk),
+        content,
+        client.trace.as_ref(),
+        /* terminal */ true,
+        dispatched,
+    );
+    let owned_caller = crate::request_metrics::Caller::from_api_key_id(snap, api_key_id);
+    crate::request_metrics::record_usage(
+        state,
+        "/v1/completions",
+        owned_caller.as_caller(),
+        crate::request_metrics::Upstream {
+            provider,
+            model: requested_model,
+            upstream_model,
+            pk: pk.labels(),
+            ..Default::default()
+        },
+        crate::request_metrics::Tokens {
+            input: usage.prompt_tokens,
+            output: usage.completion_tokens,
+            total: usage.prompt_tokens.saturating_add(usage.completion_tokens),
+            cached: usage.cached_prompt_tokens,
+            // The legacy completions surface is OpenAI-shape only: its
+            // cache hits are the subset above, never a counter beside
+            // the prompt tokens.
+            cache_read: 0,
+            cache_creation: 0,
+            client_type: state.client_classifier.classify(&client.user_agent),
+        },
+    );
+}
+#[allow(clippy::too_many_arguments)]
+fn emit_access_log(
+    model: &str,
+    provider: &str,
+    api_key_id: &str,
+    status: u16,
+    latency: Duration,
+    request_id: &str,
+    // Provider response id; `None`/empty when the call produced none.
+    provider_request_id: Option<&str>,
+    routing: &crate::attempt::RoutingTelemetry,
+    error: Option<&ProxyError>,
+) {
+    let (error_kind, error) = match error {
+        Some(e) => {
+            let (kind, msg) = crate::attempt::access_log_error(e);
+            (Some(kind), Some(msg))
+        }
+        None => (None, None),
+    };
+    let _now_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let target = crate::attribution::AccessLogTarget::current();
+    let summary = routing.access_log_summary();
+    crate::attribution::emit_access_log(AccessLog {
+        method: "POST",
+        path: "/v1/completions",
+        status,
+        latency,
+        duration: latency,
+        provider: Some(provider),
+        model: Some(model),
+        upstream_model: target.upstream_model(),
+        provider_key_id: target.provider_key_id(),
+        api_key_id: Some(api_key_id),
+        prompt_tokens: None,
+        completion_tokens: None,
+        total_tokens: None,
+        request_id,
+        provider_request_id: provider_request_id.filter(|s| !s.is_empty()),
+        served_by_model: summary.served_by_model,
+        routing_attempt_count: summary.attempt_count,
+        routing_fallback_count: summary.fallback_count,
+        error_kind,
+        error: error.as_deref(),
+        mcp: None,
+        cache: None,
+        request_body_bytes: None,
+        response_body_bytes: None,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+
+    use aibp_core::resource::ResourceEntry;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AibpSnapshot, ApiKey, Model, ProxyConfig};
+    use aibp_gateway::Hub;
+    use aibp_provider_openai::OpenAiBridge;
+    use axum::body::to_bytes;
+    use axum::http::{Request, StatusCode};
+    use std::sync::Arc;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn cfg() -> ProxyConfig {
+        ProxyConfig {
+            addr: "127.0.0.1:0".into(),
+            request_body_limit_bytes: 1_048_576,
+            real_ip: Default::default(),
+            request_id: Default::default(),
+            url_rewrites: Vec::new(),
+            expose_debug_headers: false,
+            tls: None,
+            listeners: Vec::new(),
+            thread_per_core: None,
+            workers: None,
+        }
+    }
+
+    const PK_ID: &str = "11111111-1111-1111-1111-111111111111";
+
+    fn model_entry(name: &str) -> ResourceEntry<Model> {
+        let json = format!(
+            r#"{{
+                "display_name": "{name}",
+                "provider": "openai",
+                "model_name": "gpt-3.5-turbo-instruct",
+                "provider_key_id": "{PK_ID}"
+            }}"#
+        );
+        let m: Model = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("m-1", m, 1)
+    }
+
+    fn provider_key_entry(api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"openai-up","secret":"sk-up","api_base":"{api_base}","provider":"openai","adapter":"openai"}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(PK_ID, pk, 1)
+    }
+
+    /// Same PK as `provider_key_entry` (reuses `PK_ID` so existing model
+    /// fixtures resolve to it) but carries `telemetry_tags` so the emitted
+    /// UsageEvent picks up the per-PK attribution fields (AIBP-Cloud#867).
+    fn provider_key_entry_tagged(api_base: &str) -> ResourceEntry<aibp_core::ProviderKey> {
+        let json = format!(
+            r#"{{"display_name":"openai-up","secret":"sk-up","api_base":"{api_base}","provider":"openai","adapter":"openai","telemetry_tags":{{"kind":"catalog","featured":true,"branded_provider":"openai","pk_label":"prod-completions-key"}}}}"#
+        );
+        let pk: aibp_core::ProviderKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new(PK_ID, pk, 1)
+    }
+
+    fn new_snap(api_base: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(provider_key_entry(api_base));
+        snap
+    }
+
+    fn apikey_entry(allowed: &[&str]) -> ResourceEntry<ApiKey> {
+        let json = format!(
+            r#"{{"key_hash": "8b6712790a2089c67aa97a2d80022df18cc65c7814350e33baebe79aab508891", "allowed_models": {}}}"#,
+            serde_json::to_string(&allowed).unwrap()
+        );
+        let k: ApiKey = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("k-1", k, 1)
+    }
+
+    fn build_app(snap: AibpSnapshot) -> axum::Router {
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        crate::build_router(crate::ProxyState::new(handle, hub, &cfg()).without_cache())
+    }
+
+    fn make_req(body: serde_json::Value) -> Request<axum::body::Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/v1/completions")
+            .header("authorization", "Bearer sk-caller")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    fn keyword_input_guardrail(literal: &str) -> ResourceEntry<aibp_core::Guardrail> {
+        let json = format!(
+            r#"{{"name":"t","enabled":true,"hook_point":"input","fail_open":false,"kind":"keyword","patterns":[{{"kind":"literal","value":"{literal}"}}]}}"#
+        );
+        let g: aibp_core::Guardrail = serde_json::from_str(&json).unwrap();
+        ResourceEntry::new("g-1", g, 1)
+    }
+
+    /// #545: a configured input guardrail must fire on /v1/completions — a
+    /// blocked `prompt` returns 422 content_filter and the upstream is never
+    /// contacted (`expect(0)`).
+    #[tokio::test]
+    async fn input_guardrail_blocks_prompt_returns_422() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"object":"text_completion"})),
+            )
+            .expect(0)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "instruct", "prompt": "please BLOCKME now"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["type"], "content_filter");
+        assert!(!v["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("BLOCKME"));
+    }
+
+    /// #545 companion: a benign prompt with a guardrail configured still
+    /// forwards (`expect(1)`) and returns 200.
+    #[tokio::test]
+    async fn input_guardrail_allows_benign_prompt_forwards_200() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "text_completion",
+                "choices": [{"text": "ok", "index": 0, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            })))
+            .expect(1)
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "instruct", "prompt": "a fine prompt"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["object"], "text_completion");
+    }
+
+    #[tokio::test]
+    async fn happy_path_forwards_to_completions_endpoint() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "cmpl-abc",
+                "object": "text_completion",
+                "created": 1_700_000_000i64,
+                "model": "gpt-3.5-turbo-instruct",
+                "choices": [{
+                    "text": " is a test",
+                    "index": 0,
+                    "logprobs": null,
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "instruct", "prompt": "Say this"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["object"], "text_completion");
+        assert_eq!(v["choices"][0]["text"], " is a test");
+    }
+
+    #[tokio::test]
+    async fn unauthenticated_request_returns_401() {
+        let snap = new_snap("http://unused");
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/completions")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(
+                r#"{"model":"instruct","prompt":"hi"}"#,
+            ))
+            .unwrap();
+        let resp = tower::ServiceExt::oneshot(app, req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn forbidden_model_returns_403() {
+        let snap = new_snap("http://unused");
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["other-model"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "instruct", "prompt": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn unknown_model_returns_404() {
+        let snap = new_snap("http://unused");
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "nonexistent", "prompt": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn upstream_error_propagates_as_502() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("error"))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let app = build_app(snap);
+        let body = serde_json::json!({"model": "instruct", "prompt": "hi"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    }
+
+    /// Issue #403: a successful /v1/completions call must emit a
+    /// `UsageEvent` with the upstream-reported prompt + completion
+    /// tokens, status_code, model_id, api_key_id, and
+    /// `inbound_protocol = "openai"`. Pre-#403 the legacy
+    /// completions handler dropped the event entirely.
+    #[tokio::test]
+    async fn emits_usage_event_on_200_with_tokens_issue_403() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // Legacy OpenAI completions wire shape. Pin specific token
+        // counts so a regression that swapped prompt/completion
+        // semantics would fail here.
+        let upstream_body = serde_json::json!({
+            "id": "cmpl-up-1",
+            "object": "text_completion",
+            "model": "gpt-3.5-turbo-instruct",
+            "choices": [{
+                "text": "hi",
+                "index": 0,
+                "finish_reason": "stop"
+            }],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+        });
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "instruct", "prompt": "hello"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for /v1/completions 200")
+            .expect("usage_sink sender dropped");
+
+        assert_eq!(event.prompt_tokens, 11);
+        assert_eq!(event.completion_tokens, 7);
+        assert_eq!(event.status_code, 200);
+        assert_eq!(event.api_key_id, "k-1");
+        assert_eq!(event.model_id, "m-1");
+        assert_eq!(event.inbound_protocol, "openai");
+        assert!(!event.request_id.is_empty());
+        assert!(!event.occurred_at.is_empty());
+    }
+
+    /// AIBP-Cloud#1289: the legacy completions response object carries a
+    /// `cmpl-…` id, and it must reach the UsageEvent — the handler recorded
+    /// none before, so this endpoint's calls had nothing an operator could
+    /// look up in the provider's console. Fails before the fix (empty),
+    /// passes after.
+    #[tokio::test]
+    async fn records_the_provider_response_id_1289() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "cmpl_1289",
+                "object": "text_completion",
+                "model": "gpt-3.5-turbo-instruct",
+                "choices": [{"index": 0, "text": "hi", "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let state = crate::ProxyState::new(SnapshotHandle::new(snap), hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+
+        let resp = tower::ServiceExt::oneshot(
+            crate::build_router(state),
+            make_req(serde_json::json!({"model": "instruct", "prompt": "hello"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(event.provider_request_id, "cmpl_1289");
+        assert_ne!(event.request_id, event.provider_request_id);
+    }
+
+    /// Companion: an upstream 200 with `usage: {}` (malformed —
+    /// `prompt_tokens` is a required field on every legitimate
+    /// completion response) now emits an ESTIMATED usage event
+    /// (AIBP-Cloud#1074) instead of dropping the record: the tokens
+    /// are counted locally and the event is marked `usage_estimated`.
+    /// (Pre-#1074 this dropped the event entirely — per audit MEDIUM-1
+    /// on PR #425 — which left the request invisible to billing.)
+    #[tokio::test]
+    async fn estimates_usage_event_when_upstream_usage_block_is_empty() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let upstream_body = serde_json::json!({
+            "id": "cmpl-up-1",
+            "object": "text_completion",
+            "choices": [],
+            "usage": {}  // malformed — prompt_tokens required by spec
+        });
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "instruct", "prompt": "x"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("estimated UsageEvent must be emitted when usage block is malformed")
+            .expect("usage_sink sender dropped");
+        // prompt "x" = 1 token; the upstream body has no choices text, so
+        // the completion side stays 0 (nothing to count).
+        assert_eq!(event.prompt_tokens, 1);
+        assert_eq!(event.completion_tokens, 0);
+        assert!(
+            event.usage_estimated,
+            "locally-counted tokens must be flagged"
+        );
+    }
+
+    /// #429 follow-up: a 200 whose `usage` carries
+    /// `prompt_tokens` but omits `completion_tokens` is still a real
+    /// billable call — the prompt was processed. It MUST emit a
+    /// UsageEvent with `completion_tokens = 0` (coercing the missing
+    /// side to 0), NOT be dropped. Only a fully
+    /// absent / prompt-less usage block skips (see the two tests below).
+    #[tokio::test]
+    async fn emits_with_zero_completion_when_completion_tokens_missing() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let upstream_body = serde_json::json!({
+            "id": "cmpl-up-1",
+            "object": "text_completion",
+            "choices": [],
+            "usage": { "prompt_tokens": 50 }  // missing completion_tokens
+        });
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "instruct", "prompt": "x"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must still be emitted when only completion_tokens is missing")
+            .expect("usage_sink sender dropped");
+        assert_eq!(event.prompt_tokens, 50, "prompt side must be recorded");
+        assert_eq!(
+            event.completion_tokens, 0,
+            "missing completion_tokens must default to 0, not drop the event"
+        );
+    }
+
+    /// Per #655 parity (was #403 negative pinning): an upstream 5xx now emits
+    /// ONE zero-token UsageEvent so the failed request is visible in Logs
+    /// (status + error class) and attributed to the api_key — instead of being
+    /// dropped, as the non-chat handlers used to do. The 501 NotImplemented
+    /// path emits a zero-token event too; see the test below.
+    #[tokio::test]
+    async fn upstream_5xx_emits_zero_token_error_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("Internal"))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "instruct", "prompt": "x"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("a failed /v1/completions must emit a zero-token UsageEvent")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.status_code, 502, "upstream 5xx maps to 502");
+        assert_eq!(ev.prompt_tokens, 0);
+        assert_eq!(ev.completion_tokens, 0);
+        assert_eq!(ev.api_key_id, "k-1");
+        assert_eq!(ev.requested_model, "instruct");
+        assert!(
+            !ev.error_class.is_empty(),
+            "error_class must classify the failure"
+        );
+        // One event per upstream attempt (#655): each of the direct
+        // model's own retries fails the same way and leaves its own row,
+        // none of them billed.
+        let mut events = vec![ev];
+        while let Ok(more) = rx.try_recv() {
+            events.push(more);
+        }
+        let hits = upstream.received_requests().await.unwrap_or_default().len();
+        assert!(
+            hits > 1,
+            "the direct model's retry budget should replay a 5xx"
+        );
+        assert_eq!(events.len(), hits, "exactly one event per upstream attempt");
+        for (i, ev) in events.iter().enumerate() {
+            assert_eq!(ev.attempt_index, i as u32);
+            assert_eq!(ev.attempt_kind, if i == 0 { "initial" } else { "retry" });
+            assert_eq!(ev.status_code, events[0].status_code);
+            assert_eq!((ev.prompt_tokens, ev.completion_tokens), (0, 0));
+            assert_eq!(ev.cost_usd, 0.0);
+        }
+    }
+
+    /// A 501 emits a zero-token event, and one reached after a mask carries
+    /// that attribution (#1083). Triggers the path
+    /// by routing /v1/completions at an Anthropic-backed model;
+    /// `AnthropicBridge` doesn't override `Bridge::complete()`, so the trait
+    /// default returns `UnsupportedCapability(TextCompletions)`, which maps to
+    /// 501.
+    #[tokio::test]
+    async fn provider_lacking_complete_emits_a_zero_token_event() {
+        use aibp_obs::UsageSink;
+        use aibp_provider_anthropic::AnthropicBridge;
+
+        const ANTHROPIC_PK_ID: &str = "22222222-2222-2222-2222-222222222222";
+
+        let anthropic_pk_json = r#"{"display_name":"anthropic-up","secret":"sk-ant-test","provider":"anthropic","adapter":"anthropic"}"#;
+        let anthropic_pk: aibp_core::ProviderKey =
+            serde_json::from_str(anthropic_pk_json).unwrap();
+        let anthropic_pk_entry = ResourceEntry::new(ANTHROPIC_PK_ID, anthropic_pk, 1);
+
+        let anthropic_model_json = format!(
+            r#"{{"display_name":"claude-instruct","provider":"anthropic","model_name":"claude-3-haiku-20240307","provider_key_id":"{ANTHROPIC_PK_ID}"}}"#
+        );
+        let anthropic_model: Model = serde_json::from_str(&anthropic_model_json).unwrap();
+        let anthropic_model_entry = ResourceEntry::new("m-anthropic", anthropic_model, 1);
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys.insert(anthropic_pk_entry);
+        snap.models.insert(anthropic_model_entry);
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, masking_input_guardrail());
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("anthropic", Arc::new(AnthropicBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "claude-instruct", "prompt": "hi"});
+        let resp = tower::ServiceExt::oneshot(app.clone(), make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_IMPLEMENTED,
+            "Anthropic-backed /v1/completions must surface as 501 \
+             (default Bridge::complete returns BridgeError::Config)",
+        );
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("the 501 must emit its zero-token UsageEvent")
+            .expect("usage sink remains open");
+        assert_eq!(ev.status_code, 501);
+        assert_eq!((ev.prompt_tokens, ev.completion_tokens), (0, 0));
+        assert!(ev.guardrail_enforced_hits.is_empty(), "{ev:?}");
+
+        let body = serde_json::json!({
+            "model": "claude-instruct",
+            "prompt": "build version: 9.9.9"
+        });
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("the masked 501 must emit its guardrail attribution")
+            .expect("usage sink remains open");
+        assert_eq!(ev.status_code, 501);
+        assert_eq!((ev.prompt_tokens, ev.completion_tokens), (0, 0));
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "masked");
+        assert_eq!(ev.applied_guardrails.len(), 1);
+    }
+
+    /// The same 501 path, but the guardrail FAILS OPEN instead of masking:
+    /// the bypass reason, which leaves no enforced hit and no score, still
+    /// lands on the unbilled event.
+    #[tokio::test]
+    async fn a_fail_open_bypass_alone_keeps_the_unbilled_event_alive() {
+        use aibp_obs::UsageSink;
+        use aibp_provider_anthropic::AnthropicBridge;
+
+        const ANTHROPIC_PK_ID: &str = "22222222-2222-2222-2222-222222222222";
+
+        let anthropic_pk: aibp_core::ProviderKey = serde_json::from_str(
+            r#"{"display_name":"anthropic-up","secret":"sk-ant-test","provider":"anthropic","adapter":"anthropic"}"#,
+        )
+        .unwrap();
+        let anthropic_model: Model = serde_json::from_str(&format!(
+            r#"{{"display_name":"claude-instruct","provider":"anthropic","model_name":"claude-3-haiku-20240307","provider_key_id":"{ANTHROPIC_PK_ID}"}}"#
+        ))
+        .unwrap();
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(ResourceEntry::new(ANTHROPIC_PK_ID, anthropic_pk, 1));
+        snap.models
+            .insert(ResourceEntry::new("m-anthropic", anthropic_model, 1));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        // Faults instead of deciding, input hook only.
+        let row: aibp_core::Guardrail = serde_json::from_value(serde_json::json!({
+            "name": "completions-fail-open",
+            "enabled": true,
+            "kind": "custom",
+            "hook_point": "input",
+            "fail_open": true,
+            "script": "export function checkInput() { throw new Error('x'); }",
+            "timeout_ms": 5000,
+        }))
+        .unwrap();
+        crate::seed_env_scoped_guardrail(&snap, ResourceEntry::new("g-open", row, 1));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("anthropic", Arc::new(AnthropicBridge::new()));
+        let state = crate::ProxyState::new(SnapshotHandle::new(snap), hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+
+        let resp = tower::ServiceExt::oneshot(
+            crate::build_router(state),
+            make_req(serde_json::json!({"model": "claude-instruct", "prompt": "hi"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_IMPLEMENTED);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("a bypassed request must not have its event suppressed")
+            .expect("usage sink remains open");
+        assert_eq!(
+            ev.guardrail_bypassed_reason, "custom_script_error",
+            "{ev:?}"
+        );
+        // The premise: nothing else on this event could have kept it alive.
+        assert!(ev.guardrail_enforced_hits.is_empty(), "{ev:?}");
+        assert!(ev.guardrail_scores.is_empty(), "{ev:?}");
+        assert!(ev.guardrail_monitor_hits.is_empty(), "{ev:?}");
+        assert_eq!((ev.prompt_tokens, ev.completion_tokens), (0, 0));
+    }
+
+    /// A 200 response with NO `usage` block at all (vs `usage: {}`
+    /// which is empty-but-present) emits an ESTIMATED usage event
+    /// (AIBP-Cloud#1074) — the request must not stay invisible to
+    /// billing. (Pre-#1074, per issue #403 audit LOW-1, this dropped
+    /// the event entirely.)
+    #[tokio::test]
+    async fn estimates_usage_event_when_upstream_omits_usage_block_entirely() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        // No `usage` key at all — distinct from `usage: {}`.
+        let upstream_body = serde_json::json!({
+            "id": "cmpl-no-usage",
+            "object": "text_completion",
+            "choices": []
+        });
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "instruct", "prompt": "x"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("estimated UsageEvent must be emitted when `usage` is absent")
+            .expect("usage_sink sender dropped");
+        // prompt "x" = 1 token; no choices text → completion stays 0.
+        assert_eq!(event.prompt_tokens, 1);
+        assert_eq!(event.completion_tokens, 0);
+        assert!(
+            event.usage_estimated,
+            "locally-counted tokens must be flagged"
+        );
+    }
+
+    /// AIBP-Cloud#867 parity: a successful /v1/completions 200 must stamp
+    /// the five per-PK telemetry attribution fields (provider_kind /
+    /// provider_featured / branded_provider / pk_label / byo_label) onto the
+    /// emitted UsageEvent, sourced from the resolved ProviderKey's
+    /// `telemetry_tags` — exactly like `/v1/responses` and `/v1/embeddings`.
+    /// Pre-fix the completions emitter left these at Default (wire NULL).
+    #[tokio::test]
+    async fn emits_provider_telemetry_tags_issue_867() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let upstream_body = serde_json::json!({
+            "id": "cmpl-up-1",
+            "object": "text_completion",
+            "model": "gpt-3.5-turbo-instruct",
+            "choices": [{"text": "hi", "index": 0, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+        });
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(upstream_body))
+            .mount(&upstream)
+            .await;
+
+        let snap = AibpSnapshot::new();
+        snap.provider_keys
+            .insert(provider_key_entry_tagged(&upstream.uri()));
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg())
+            .without_cache()
+            .with_usage_sink(UsageSink::new(tx));
+        let app = crate::build_router(state);
+
+        let body = serde_json::json!({"model": "instruct", "prompt": "hello"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for /v1/completions 200")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.provider_kind, "catalog");
+        assert!(ev.provider_featured);
+        assert_eq!(ev.branded_provider, "openai");
+        assert_eq!(ev.pk_label, "prod-completions-key");
+    }
+
+    /// #701: an upstream 5xx must mark the model's runtime status (cooldown)
+    /// so a flapping upstream reached only via /v1/completions trips the
+    /// circuit breaker like rerank/audio/chat. Pre-#701 the status stayed
+    /// Healthy.
+    #[tokio::test]
+    async fn upstream_5xx_marks_cooldown_issue_701() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        // Cooldown is opt-in (AIBP-Cloud#1499). The subject here is that
+        // this handler routes its failures through the cooldown
+        // chokepoint at all, so the model has to ask for cooldown.
+        let mut entry = model_entry("instruct");
+        entry.value.cooldown = Some(aibp_core::CooldownConfig {
+            enabled: Some(true),
+            ..Default::default()
+        });
+        snap.models.insert(entry);
+        snap.apikeys.insert(apikey_entry(&["*"]));
+
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let state = crate::ProxyState::new(handle, hub, &cfg()).without_cache();
+        let app = crate::build_router(state.clone());
+
+        let body = serde_json::json!({"model": "instruct", "prompt": "x"});
+        let resp = tower::ServiceExt::oneshot(app, make_req(body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+
+        let status = state.runtime_status.status("m-1");
+        assert!(
+            status.cooldown_until.is_some(),
+            "a 500 must mark the model in cooldown, got {status:?}"
+        );
+    }
+
+    /// AIBP-Cloud#1330 / #1024: a guardrail BLOCK leaves this handler
+    /// through `Err`, so the terminal usage event is the shared
+    /// zero-token error event. That branch is the one an auditor reads —
+    /// "which policy refused this request" — and a drain wired only into
+    /// the success path misses it silently.
+    #[tokio::test]
+    async fn blocked_request_names_the_policy_on_the_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("my-completions"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, keyword_input_guardrail("BLOCKME"));
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let app = crate::build_router(
+            crate::ProxyState::new(handle, hub, &cfg())
+                .without_cache()
+                .with_usage_sink(UsageSink::new(tx)),
+        );
+
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({"model": "my-completions", "prompt": "please BLOCKME"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted for the refusal")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].guardrail_name, "t");
+        assert_eq!(ev.guardrail_enforced_hits[0].hook, "input");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "blocked");
+        let wire = serde_json::to_string(&ev).unwrap();
+        assert!(!wire.contains("BLOCKME"), "{wire}");
+    }
+    /// A `kind: "pii"` row whose one custom pattern masks a version string
+    /// on input — the in-process rewrite this handler actually performs,
+    /// as opposed to the keyword BLOCK the sibling test drives.
+    fn masking_input_guardrail() -> ResourceEntry<aibp_core::Guardrail> {
+        let g: aibp_core::Guardrail = serde_json::from_str(
+            r#"{"name":"eda-mask","enabled":true,"hook_point":"input","kind":"pii","detectors":[],"custom_patterns":[{"name":"eda_version","regex":"version\\s*:\\s*(\\d+(?:\\.\\d+)+)","action":"mask","replacement":"***"}]}"#,
+        )
+        .unwrap();
+        ResourceEntry::new("g-mask", g, 1)
+    }
+
+    /// AIBP-Cloud#1330 / #1024: the SUCCESS emitter drains too.
+    ///
+    /// The sibling test drives a refusal, which leaves through the shared
+    /// error event — so on its own it would stay green if the drain were
+    /// deleted from the success path. An enforcing MASK is the case that
+    /// only the success emitter can report, and the case a masking
+    /// deployment lives on: the request is served, nothing errors, and
+    /// without the drain the /logs row is indistinguishable from one no
+    /// guardrail touched.
+    #[tokio::test]
+    async fn masked_request_names_the_policy_on_the_usage_event() {
+        use aibp_obs::UsageSink;
+
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "text_completion",
+                "choices": [{"text": "ok", "index": 0, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        crate::seed_env_scoped_guardrail(&snap, masking_input_guardrail());
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let hub = Arc::new(Hub::new());
+        hub.register_specialized("openai", Arc::new(OpenAiBridge::new()));
+        let handle = SnapshotHandle::new(snap);
+        let app = crate::build_router(
+            crate::ProxyState::new(handle, hub, &cfg())
+                .without_cache()
+                .with_usage_sink(UsageSink::new(tx)),
+        );
+
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({"model": "instruct", "prompt": "build version: 9.9.9 ok"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ev = tokio::time::timeout(std::time::Duration::from_millis(500), rx.recv())
+            .await
+            .expect("UsageEvent must be emitted")
+            .expect("usage_sink sender dropped");
+        assert_eq!(ev.guardrail_enforced_hits.len(), 1, "{ev:?}");
+        assert_eq!(ev.guardrail_enforced_hits[0].guardrail_name, "eda-mask");
+        assert_eq!(ev.guardrail_enforced_hits[0].hook, "input");
+        assert_eq!(ev.guardrail_enforced_hits[0].action, "masked");
+        let wire = serde_json::to_string(&ev).unwrap();
+        assert!(!wire.contains("9.9.9"), "{wire}");
+    }
+
+    /// `/v1/completions` refuses `stream: true`, so it has no stream to
+    /// defer its line to and writes it where it always did — at the handler
+    /// tail. What AIBP-Cloud#1571 adds here is the second figure, and on a
+    /// buffered request the two are the same number: the caller waited for
+    /// the whole response, which is the whole request.
+    #[tokio::test]
+    async fn a_buffered_request_reports_one_line_whose_duration_is_its_latency() {
+        let upstream = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "cmpl-abc",
+                "object": "text_completion",
+                "created": 1_700_000_000i64,
+                "model": "gpt-3.5-turbo-instruct",
+                "choices": [{"text": " is a test", "index": 0, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9}
+            })))
+            .mount(&upstream)
+            .await;
+
+        let snap = new_snap(&upstream.uri());
+        snap.models.insert(model_entry("instruct"));
+        snap.apikeys.insert(apikey_entry(&["*"]));
+        let app = build_app(snap);
+
+        let capture = crate::test_log::Capture::install();
+        let resp = tower::ServiceExt::oneshot(
+            app,
+            make_req(serde_json::json!({"model": "instruct", "prompt": "Say this"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let _ = to_bytes(resp.into_body(), 65536).await.unwrap();
+
+        let line = capture.only("a buffered request");
+        assert_eq!(line.status(), 200);
+        assert_eq!(line.field("path").as_deref(), Some("/v1/completions"));
+        assert_eq!(
+            line.num("duration_ms"),
+            line.num("downstream_latency_ms"),
+            "nothing is streamed here, so the wait and the request are the same span",
+        );
+    }
+}
