@@ -160,3 +160,367 @@ describe("sls e2e: failed requests record the request body (#1013)", () => {
       cooldown: { enabled: false },
     });
     // A model the caller is NOT allowed to use (403 case).
+    await seed.createModel({
+      display_name: "failure-content-offlimits",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: okPk.id,
+    });
+    // Second hard-failing target so a routing group can fail on BOTH
+    // targets (content must ride the LAST attempt only).
+    await seed.createModel({
+      display_name: "failure-content-fail-b",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: failPk.id,
+      cooldown: { enabled: false },
+    });
+    await seed.createModel({
+      display_name: "failure-content-group",
+      routing: {
+        strategy: "failover",
+        targets: [
+          { model: "failure-content-fail" },
+          { model: "failure-content-fail-b" },
+        ],
+      },
+    });
+    // Fail-then-recover group: the failed attempt must stay content-less
+    // while the winner's success event carries the prompt.
+    await seed.createModel({
+      display_name: "failure-content-recover",
+      routing: {
+        strategy: "failover",
+        targets: [
+          { model: "failure-content-fail" },
+          { model: "failure-content-ok" },
+        ],
+      },
+    });
+
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: [
+        "failure-content-ok",
+        "failure-content-fail",
+        "failure-content-group",
+        "failure-content-recover",
+      ],
+    });
+
+    // Input-side keyword guardrail (block mode) for the 422 case.
+    await seed.createGuardrail({
+      name: "failure-content-guard",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: FORBIDDEN_WORD }],
+    });
+    // PII guardrail: email masks, china_id_card blocks. A blocked request
+    // carrying BOTH must capture the post-mask body (the email placeholder,
+    // never the raw address).
+    await seed.createGuardrail({
+      name: "failure-content-pii",
+      enabled: true,
+      hook_point: "input",
+      kind: "pii",
+      detectors: [
+        { type: "email", action: "mask" },
+        { type: "china_id_card", action: "block" },
+      ],
+    });
+
+    // Gate: benign chat succeeds, both guardrails are live (each blocks),
+    // and the routing groups resolved.
+    await waitConfigPropagation(async () => {
+      const ok = await chat("failure-content-ok", "a plain benign question");
+      if (ok.status !== 200) return false;
+      const blocked = await chat("failure-content-ok", `probe ${FORBIDDEN_WORD}`);
+      if (blocked.status !== 422) return false;
+      const pii = await chat("failure-content-ok", `probe id ${CN_ID}`);
+      if (pii.status !== 422) return false;
+      const grp = await chat("failure-content-group", "group probe");
+      if (grp.status === 404) return false;
+      const rec = await chat("failure-content-recover", "recover probe");
+      return rec.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await okUpstream?.close();
+    await failUpstream?.close();
+    await sls?.close();
+  });
+
+  async function chat(model: string, content: string): Promise<Response> {
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ model, messages: [{ role: "user", content }] }),
+    });
+    await res.text();
+    return res;
+  }
+
+  test("upstream failure: the failed chat request's record carries the prompt", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await chat("failure-content-fail", UPSTREAM_FAIL_SENTINEL);
+    expect(res.status).toBeGreaterThanOrEqual(500);
+
+    const log = await waitForLog(
+      sls,
+      (l) => (l.get("input_messages") ?? "").includes(UPSTREAM_FAIL_SENTINEL),
+      "failed-upstream chat record with prompt",
+    );
+    // It is the FAILED request's record: non-2xx status, no response text.
+    expect(Number(log.get("status_code"))).toBeGreaterThanOrEqual(400);
+    // The empty response stays the flat field it always was.
+    expect(log.get("response")).toBe("");
+    expect(log.has("output_messages")).toBe(false);
+    // The request's messages, in the GenAI conventions' shape.
+    const input = JSON.parse(log.get("input_messages")!) as Array<{
+      role: string;
+      parts: Array<{ type: string; content: string }>;
+    }>;
+    expect(input[0]!.role).toBe("user");
+    expect(input[0]!.parts[0]!.content).toContain(UPSTREAM_FAIL_SENTINEL);
+  });
+
+  test("guardrail input block (422): the record carries the prompt", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await chat("failure-content-ok", GUARDRAIL_SENTINEL);
+    expect(res.status).toBe(422);
+
+    const log = await waitForLog(
+      sls,
+      (l) => (l.get("input_messages") ?? "").includes(GUARDRAIL_SENTINEL),
+      "guardrail-blocked record with prompt",
+    );
+    expect(log.get("status_code")).toBe("422");
+    expect(log.get("guardrail_blocked")).toBe("true");
+  });
+
+  test("403 model-forbidden: the record exists but stays body-less", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await chat("failure-content-offlimits", FORBIDDEN_MODEL_SENTINEL);
+    expect(res.status).toBe(403);
+
+    // The 403 event lands in SLS…
+    const log = await waitForLog(
+      sls,
+      (l) =>
+        l.get("status_code") === "403" &&
+        (l.get("requested_model") ?? "") === "failure-content-offlimits",
+      "403 record",
+    );
+    // …but carries no content, and the sentinel never reaches the logstore.
+    expect(log.get("prompt")).toBeUndefined();
+    expect(log.get("input_messages")).toBeUndefined();
+    for (const l of logsFor(sls, FULL_LOGSTORE)) {
+      for (const v of l.values()) {
+        expect(v).not.toContain(FORBIDDEN_MODEL_SENTINEL);
+      }
+    }
+  });
+
+  test("/v1/messages upstream failure: the record carries the prompt", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await fetch(`${app!.proxyUrl}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "x-api-key": CALLER_PLAINTEXT,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "failure-content-fail",
+        max_tokens: 32,
+        messages: [{ role: "user", content: MESSAGES_SENTINEL }],
+      }),
+    });
+    await res.text();
+    expect(res.status).toBeGreaterThanOrEqual(400);
+
+    const log = await waitForLog(
+      sls,
+      (l) => (l.get("input_messages") ?? "").includes(MESSAGES_SENTINEL),
+      "failed /v1/messages record with prompt",
+    );
+    expect(Number(log.get("status_code"))).toBeGreaterThanOrEqual(400);
+  });
+
+  test("/v1/responses upstream failure: the record carries the prompt", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await fetch(`${app!.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "failure-content-fail",
+        input: RESPONSES_SENTINEL,
+      }),
+    });
+    await res.text();
+    expect(res.status).toBeGreaterThanOrEqual(400);
+
+    const log = await waitForLog(
+      sls,
+      (l) => (l.get("input_messages") ?? "").includes(RESPONSES_SENTINEL),
+      "failed /v1/responses record with prompt",
+    );
+    expect(Number(log.get("status_code"))).toBeGreaterThanOrEqual(400);
+  });
+
+  test("blocked request carrying maskable PII captures the POST-mask body", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    // The china_id_card detector blocks; the email detector masks. The
+    // captured prompt must show what the success path would have sent —
+    // the masked email — never the raw address.
+    const res = await chat(
+      "failure-content-ok",
+      `${MASKED_BLOCK_SENTINEL} write to ${EMAIL} about id ${CN_ID}`,
+    );
+    expect(res.status).toBe(422);
+
+    const log = await waitForLog(
+      sls,
+      (l) => (l.get("input_messages") ?? "").includes(MASKED_BLOCK_SENTINEL),
+      "pii-blocked record with prompt",
+    );
+    expect(log.get("guardrail_blocked")).toBe("true");
+    const prompt = log.get("input_messages")!;
+    expect(prompt).toContain("[EMAIL_REDACTED]");
+    expect(prompt).not.toContain(EMAIL);
+    // And the raw address never reaches the logstore in any record.
+    for (const l of logsFor(sls, FULL_LOGSTORE)) {
+      for (const v of l.values()) {
+        expect(v).not.toContain(EMAIL);
+      }
+    }
+  });
+
+  test("all targets failed: exactly one record carries the prompt, on the last attempt", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await chat("failure-content-group", GROUP_SENTINEL);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+
+    const withPrompt = await waitForLog(
+      sls,
+      (l) => (l.get("input_messages") ?? "").includes(GROUP_SENTINEL),
+      "all-targets-failed record with prompt",
+    );
+    const requestId = withPrompt.get("request_id")!;
+    expect(requestId).toBeTruthy();
+
+    // Both attempts produced a record…
+    const requestLogs = logsFor(sls, FULL_LOGSTORE).filter(
+      (l) => l.get("request_id") === requestId,
+    );
+    expect(requestLogs.length).toBeGreaterThanOrEqual(2);
+    // …but exactly ONE carries the prompt, and it is the LAST attempt
+    // (the failure the caller actually saw), not the first.
+    const promptBearers = requestLogs.filter((l) =>
+      (l.get("input_messages") ?? "").includes(GROUP_SENTINEL),
+    );
+    expect(promptBearers.length).toBe(1);
+    const maxAttempt = Math.max(
+      ...requestLogs.map((l) => Number(l.get("attempt_index") ?? "0")),
+    );
+    expect(Number(promptBearers[0]!.get("attempt_index"))).toBe(maxAttempt);
+    expect(maxAttempt).toBeGreaterThanOrEqual(1);
+  });
+
+  test("fallback recovers: failed attempt stays content-less, the success record carries the prompt", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    const res = await chat("failure-content-recover", RECOVER_SENTINEL);
+    expect(res.status).toBe(200);
+
+    const successLog = await waitForLog(
+      sls,
+      (l) =>
+        (l.get("input_messages") ?? "").includes(RECOVER_SENTINEL) &&
+        l.get("status_code") === "200",
+      "recovered request's success record with prompt",
+    );
+    const requestId = successLog.get("request_id")!;
+    // The failed first attempt is recorded — without the prompt.
+    const deadline = Date.now() + 10_000;
+    let failedAttempt: Map<string, string> | undefined;
+    while (Date.now() < deadline && !failedAttempt) {
+      failedAttempt = logsFor(sls, FULL_LOGSTORE).find(
+        (l) =>
+          l.get("request_id") === requestId &&
+          Number(l.get("status_code") ?? "0") >= 400,
+      );
+      if (!failedAttempt) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(failedAttempt, "failed attempt record").toBeDefined();
+    expect(failedAttempt!.get("prompt")).toBeUndefined();
+    expect(failedAttempt!.get("input_messages")).toBeUndefined();
+  });
+
+  test("metadata_only exporter never receives any failed-request prompt", async (ctx) => {
+    if (!etcdReachable || !app || !sls) {
+      ctx.skip();
+      return;
+    }
+    // Runs last: every sentinel above has already been sent and captured
+    // into the FULL logstore. None may appear in the metadata logstore.
+    // Vacuous-pass guard: the meta pipeline must have delivered the failed
+    // requests before we assert what its records lack.
+    const failedMeta = () =>
+      logsFor(sls!, META_LOGSTORE).filter(
+        (l) => Number(l.get("status_code") ?? "0") >= 400,
+      );
+    const deadline = Date.now() + 10_000;
+    while (failedMeta().length < 4 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(failedMeta().length).toBeGreaterThanOrEqual(4);
+    const metaText = logsFor(sls, META_LOGSTORE)
+      .flatMap((l) => [...l.values()])
+      .join(" ");
+    for (const sentinel of [
+      UPSTREAM_FAIL_SENTINEL,
+      GUARDRAIL_SENTINEL,
+      MESSAGES_SENTINEL,
+      RESPONSES_SENTINEL,
+    ]) {
+      expect(metaText).not.toContain(sentinel);
+    }
+    for (const l of logsFor(sls, META_LOGSTORE)) {
+      expect(l.get("prompt")).toBeUndefined();
+      expect(l.get("input_messages")).toBeUndefined();
+    }
+  });
+});
