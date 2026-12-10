@@ -23,3 +23,12 @@ pub async fn list_passthrough_routes(
 pub async fn get_passthrough_route(
     _auth: AdminAuth,
     Path(id): Path<String>,
+    State(state): State<AdminState>,
+) -> Result<Json<ResourceEntry<PassthroughRoute>>, AdminError> {
+    let entry = state
+        .store
+        .get_passthrough_route(&id)
+        .await?
+        .ok_or(AdminError::NotFound)?;
+    Ok(Json(entry))
+}
