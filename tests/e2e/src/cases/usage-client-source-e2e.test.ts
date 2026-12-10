@@ -84,3 +84,165 @@ async function startOtlpReceiver(): Promise<OtlpReceiver> {
   };
 }
 
+async function seedRouting(seed: SeedClient, upstream: OpenAiUpstream) {
+  const pk = await seed.createProviderKey({
+    display_name: "client-source-pk",
+    secret: PROVIDER_SECRET,
+    api_base: `${upstream.baseUrl}/v1`,
+  });
+  await seed.createModel({
+    display_name: "client-source-model",
+    provider: "openai",
+    model_name: "gpt-4o-mini",
+    provider_key_id: pk.id,
+  });
+  await seed.createApiKey({
+    key_hash: CALLER_KEY_HASH,
+    allowed_models: ["client-source-model"],
+  });
+}
+
+async function chat(app: SpawnedApp, headers: Record<string, string>) {
+  return fetch(`${app.proxyUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${CALLER_PLAINTEXT}`,
+      "content-type": "application/json",
+      ...headers,
+    },
+    body: JSON.stringify({
+      model: "client-source-model",
+      messages: [{ role: "user", content: "hello" }],
+    }),
+  });
+}
+
+async function waitForSpan(
+  recv: OtlpReceiver,
+  predicate: (attrs: Record<string, string>) => boolean,
+  timeoutMs = 10_000,
+): Promise<Record<string, string>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const hit = recv.spanAttrs.find(predicate);
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("no matching OTLP span recorded within timeout");
+}
+
+describe("usage client source e2e (#492): source IP + User-Agent on usage events", () => {
+  let etcdReachable = false;
+  let upstream: OpenAiUpstream | undefined;
+  let otlp: OtlpReceiver | undefined;
+  const apps: SpawnedApp[] = [];
+
+  beforeAll(async () => {
+    etcdReachable = await new EtcdClient().ping();
+    if (!etcdReachable) return;
+    upstream = await startOpenAiUpstream();
+    otlp = await startOtlpReceiver();
+  });
+
+  afterAll(async () => {
+    await Promise.all(apps.map((a) => a.exit()));
+    await upstream?.close();
+    await otlp?.close();
+  });
+
+  test(
+    "trusted-proxy XFF resolves the real client IP and records the User-Agent",
+    async (ctx) => {
+      if (!etcdReachable || !upstream || !otlp) {
+        ctx.skip();
+        return;
+      }
+      const app = await spawnApp({
+        realIp: { trusted_proxies: ["127.0.0.1/32", "10.0.0.0/8"], recursive: true },
+      });
+      apps.push(app);
+      const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+      await seed.createObservabilityExporter({
+        name: "mock-otlp",
+        enabled: true,
+        kind: "otlp_http",
+        endpoint: otlp.url,
+      });
+      await seedRouting(seed, upstream);
+
+      await waitConfigPropagation(async () => {
+        try {
+          const r = await chat(app, {});
+          await r.text();
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      });
+
+      const res = await chat(app, {
+        "x-forwarded-for": "203.0.113.7, 10.0.0.1",
+        "user-agent": PROBE_UA,
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+
+      const span = await waitForSpan(otlp, (a) => {
+        return (
+          a["user_agent.original"] === PROBE_UA &&
+          a["client.address"] === "203.0.113.7"
+        );
+      });
+      expect(span["client.address"]).toBe("203.0.113.7");
+      expect(span["user_agent.original"]).toBe(PROBE_UA);
+    },
+    60_000,
+  );
+
+  test(
+    "without trusted proxies, XFF is ignored and the TCP peer is logged",
+    async (ctx) => {
+      if (!etcdReachable || !upstream || !otlp) {
+        ctx.skip();
+        return;
+      }
+      const app = await spawnApp(); // no real_ip → trust nothing
+      apps.push(app);
+      const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+      await seed.createObservabilityExporter({
+        name: "mock-otlp-2",
+        enabled: true,
+        kind: "otlp_http",
+        endpoint: otlp.url,
+      });
+      await seedRouting(seed, upstream);
+
+      const marker = "aibp-e2e-peer-probe/9.9";
+      await waitConfigPropagation(async () => {
+        try {
+          const r = await chat(app, {});
+          await r.text();
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      });
+
+      const res = await chat(app, {
+        "x-forwarded-for": "203.0.113.7",
+        "user-agent": marker,
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+
+      const span = await waitForSpan(
+        otlp,
+        (a) => a["user_agent.original"] === marker,
+      );
+      // Peer is loopback; XFF must be ignored because 127.0.0.1 is not
+      // a configured trusted proxy.
+      expect(span["client.address"]).toBe("127.0.0.1");
+    },
+    60_000,
+  );
+});
