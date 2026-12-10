@@ -36,3 +36,14 @@ DIGESTS=$(printf '%s' "$MANIFEST" | python -c 'import sys,json;[print(l["digest"
 for D in $DIGESTS; do
   curl -fsSL -H "Authorization: Bearer $TOKEN" "https://ghcr.io/v2/api7/aibp/blobs/$D" -o /tmp/layer.tgz
   ENTRY=$(tar -tzf /tmp/layer.tgz 2>/dev/null | grep -E '(^|/)usr/local/bin/aibp$' | head -1 || true)
+  if [ -n "$ENTRY" ]; then
+    mkdir -p /tmp/x && tar -xzf /tmp/layer.tgz -C /tmp/x "$ENTRY"
+    mv "/tmp/x/$ENTRY" /app/glama/aibp && chmod +x /app/glama/aibp
+    rm -rf /tmp/layer.tgz /tmp/x
+    /app/glama/aibp --version
+    exit 0
+  fi
+  rm -f /tmp/layer.tgz
+done
+echo "aibp binary not found in any layer of ${VERSION}" >&2
+exit 1

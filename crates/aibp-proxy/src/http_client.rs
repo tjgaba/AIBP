@@ -50,3 +50,44 @@ mod tests {
     /// `/v1/responses`, `count_tokens`, rerank, audio, videos, the jobs
     /// surface, the raw tunnel — and a new one added on [`client`]
     /// instead of [`client_for`] fails in exactly one way: the Provider
+    /// Key's private CA and resolution address are ignored on that
+    /// endpoint only, while every other endpoint for the same key keeps
+    /// working.
+    ///
+    /// (#471 and #715 are the same lesson twice: a per-request mechanism
+    /// wired into one member of this family and silently missing from the
+    /// rest.)
+    #[test]
+    fn no_dispatch_site_uses_the_shared_client_directly() {
+        let src_dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
+        let mut offenders = Vec::new();
+        for entry in std::fs::read_dir(src_dir).expect("read src") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            // This module defines both, and `client_for` is built on top
+            // of `client`.
+            if path.file_name().is_some_and(|n| n == "http_client.rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).expect("read source");
+            let production = match src.find("\n#[cfg(test)]\nmod ") {
+                Some(i) => &src[..i],
+                None => &src[..],
+            };
+            for (n, line) in production.lines().enumerate() {
+                if line.contains("http_client::client()") {
+                    offenders.push(format!("{}:{}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "these dispatch on the shared client, so the Provider Key's \
+             connection overrides are ignored on that endpoint; use \
+             `http_client::client_for(pk.upstream_connection().as_ref())`:\n{}",
+            offenders.join("\n"),
+        );
+    }
+}
