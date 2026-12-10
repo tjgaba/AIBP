@@ -11,3 +11,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd)"
 SHA7="$(git -C "$ROOT" rev-parse --short=7 HEAD)"
+TAG="${1:-aibp:local-$SHA7}"
+
+AIBP_BUILD_SHA="$SHA7" AIBP_BUILD_VERSION="" "$ROOT/scripts/build-image-binary.sh" thin
+docker build -t "$TAG" "$ROOT"
+docker run --rm --entrypoint /usr/local/bin/aibp "$TAG" --version
+echo "built $TAG"
