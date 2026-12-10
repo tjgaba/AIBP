@@ -40,3 +40,17 @@ pub struct Team {
     #[serde(skip)]
     pub(crate) runtime_id: String,
 }
+
+impl Resource for Team {
+    fn id(&self) -> &str {
+        &self.runtime_id
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn kind() -> &'static str {
+        "teams"
+    }
+}

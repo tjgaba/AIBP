@@ -580,3 +580,2241 @@ fn parse_azure_error_code(body: &[u8]) -> Option<String> {
 }
 
 /// Wrap a future in the optional deadline. `None` → no timeout.
+async fn with_deadline<T, F>(
+    deadline: Option<Duration>,
+    started: Instant,
+    fut: F,
+) -> Result<T, BridgeError>
+where
+    F: std::future::Future<Output = Result<T, BridgeError>>,
+{
+    match deadline {
+        None => fut.await,
+        Some(d) => match tokio::time::timeout(d, fut).await {
+            Ok(r) => r,
+            Err(_) => Err(BridgeError::Timeout {
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                cause: String::new(),
+            }),
+        },
+    }
+}
+
+/// Apply RequestOverrides + ResponseOverrides flag-driven body
+/// transforms before sending. Mirrors `OpenAiBridge::prepare_outbound_body`.
+fn prepare_outbound_body<T: serde::Serialize>(
+    typed: &T,
+    gateway_strict_schema: bool,
+    reasoning_model: bool,
+    request: Option<&RequestOverrides>,
+    response: Option<&ResponseOverrides>,
+) -> Result<Value, BridgeError> {
+    let mut body = serde_json::to_value(typed)
+        .map_err(|e| BridgeError::Config(format!("serialize request body: {e}")))?;
+    // Azure serves the OpenAI wire, so it owes the same strict-mode
+    // schema closing the OpenAI edge applies — one function, not a
+    // second copy, because these two bodies have to stay identical.
+    close_strict_response_format_schema(&mut body, gateway_strict_schema);
+    // Before `param_renames`, so an operator's explicit rename wins.
+    if reasoning_model {
+        aibp_provider_openai::reasoning::apply_reasoning_token_cap(&mut body);
+    }
+    if let Some(r) = request {
+        apply_param_renames(&mut body, &r.param_renames);
+        if let Some(constraints) = &r.param_constraints {
+            apply_param_constraints(&mut body, constraints);
+        }
+        // A default `max_tokens` fills a cap the caller did not send, so a
+        // reasoning model needs it converted as well; a `max_tokens` already
+        // present here was put back by the operator's own rename and stays.
+        let had_max_tokens = body.get("max_tokens").is_some();
+        apply_default_body_fields(&mut body, &r.default_body_fields);
+        if reasoning_model && !had_max_tokens {
+            aibp_provider_openai::reasoning::apply_reasoning_token_cap(&mut body);
+        }
+    }
+    if response.is_some_and(|r| r.content_list_to_string) {
+        apply_content_list_to_string(&mut body);
+    }
+    Ok(body)
+}
+
+/// Build the base outbound `HeaderMap` for Azure. The auth header
+/// depends on the resolved auth scheme:
+///
+///   - api-key scheme → `api-key: <secret>` (Azure docs:
+///     <https://learn.microsoft.com/en-us/azure/ai-services/openai/reference>;
+///     the literal lowercase-hyphenated `api-key`, NOT
+///     `Authorization: Bearer`).
+///   - AAD scheme → `Authorization: Bearer <access_token>` (the
+///     industry-standard Bearer header; matches how Azure's own
+///     Python SDK sets the header on Entra ID auth).
+///
+/// In both branches the bridge also sets `Content-Type: application/json`,
+/// `x-aibp-request-id: <ctx.request_id>`, and (for streaming)
+/// `Accept: text/event-stream`. Bridge-owned headers are inserted before
+/// `apply_request_headers`, which is what stops a `default_headers` entry
+/// displacing them — that merge is skip-if-present. Note this bridge fills
+/// exactly ONE credential slot per auth mode, so the OTHER slot is not
+/// bridge-owned and operator config reaches it: on `api-key` auth an
+/// `authorization` entry is honoured, which is how an Azure-shaped
+/// upstream behind its own bearer-authenticated hop is reached. A
+/// forwarded client header displaces even the filled slot, deliberately —
+/// see `apply_request_headers`.
+fn build_request_headers(
+    auth: &AzureAuth,
+    request_id: &str,
+    sse: bool,
+    hdr: &UpstreamHeaderContext<'_>,
+) -> Result<HeaderMap, BridgeError> {
+    let mut headers = HeaderMap::new();
+    match (&auth.api_key, &auth.bearer_token) {
+        (Some(key), None) => {
+            let value = HeaderValue::from_str(key).map_err(|e| {
+                BridgeError::InvalidUpstreamCredentials(format!(
+                    "api key contains invalid header chars: {e}"
+                ))
+            })?;
+            headers.insert(HeaderName::from_static("api-key"), value);
+        }
+        (None, Some(token)) => {
+            // Bearer token from AAD. Same byte-validation pattern as
+            // api-key. Note: the validation error MUST NOT echo the
+            // token bytes — `http::InvalidHeaderValue`'s Display is
+            // opaque, but a future change could include byte
+            // position; rebind to a fixed message to be safe.
+            let value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| {
+                BridgeError::Config(
+                    "azure aad access_token contains invalid header characters".into(),
+                )
+            })?;
+            headers.insert(header::AUTHORIZATION, value);
+        }
+        // parse() / resolve_auth() ensure exactly one is Some — keep
+        // explicit guard for defense in depth.
+        _ => {
+            return Err(BridgeError::Config(
+                "internal: AzureAuth must set exactly one of api_key / bearer_token".into(),
+            ))
+        }
+    }
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let rid = HeaderValue::from_str(request_id).map_err(|e| {
+        BridgeError::Config(format!("request_id contains invalid header chars: {e}"))
+    })?;
+    headers.insert(HeaderName::from_static("x-aibp-request-id"), rid);
+    if sse {
+        headers.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("text/event-stream"),
+        );
+    }
+    apply_request_headers(&mut headers, hdr);
+    Ok(headers)
+}
+
+#[async_trait]
+impl Bridge for AzureOpenAiBridge {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn wire_protocol(&self) -> &'static str {
+        aibp_core::Adapter::AzureOpenai.wire_protocol()
+    }
+
+    async fn chat(
+        &self,
+        req: &ChatFormat,
+        ctx: &BridgeContext,
+    ) -> Result<ChatResponse, BridgeError> {
+        self.chat_cow(std::borrow::Cow::Borrowed(req), ctx).await
+    }
+
+    async fn chat_cow(
+        &self,
+        req: std::borrow::Cow<'_, ChatFormat>,
+        ctx: &BridgeContext,
+    ) -> Result<ChatResponse, BridgeError> {
+        let req = aibp_gateway::tool_calls::chat_without_thought_signatures(req);
+        let deployment = upstream_model(ctx)?;
+        let upstream = AzureUpstreamRef::resolve(deployment, ctx.provider_key.api_base.as_deref())?;
+        // Keep reserved-config helpers reachable from the public surface
+        // so a future override-validation PR can wire them in without
+        // re-exposing private state.
+        let _ = wire::reserved_query_params();
+        let _ = wire::reserved_auth_headers();
+
+        // Resolve auth BEFORE entering the request future so AAD
+        // mint failures surface as a direct Err return rather than
+        // a transport timeout. api-key path is a no-op string copy.
+        let auth = self.resolve_auth(ctx).await?;
+        // Azure expects the deployment name in the URL path; the JSON
+        // body's `model` field is ignored by Azure (or echoed back).
+        // We still set it to the deployment name for log-trace clarity
+        // and to mirror the upstream OpenAI SDK convention.
+        let body = {
+            let messages = messages_from(&req, AZURE_DEVELOPER_ROLE_MODE);
+            let typed = build_request(&req, deployment, &messages, false);
+            aibp_gateway::json_body(&prepare_outbound_body(
+                &typed,
+                req.gateway_strict_schema,
+                is_reasoning_model(ReasoningFamily::AzureOpenai, deployment),
+                ctx.provider_key.request.as_ref(),
+                ctx.provider_key.response.as_ref(),
+            )?)
+            .map_err(|e| BridgeError::Config(format!("serialize request body: {e}")))?
+        };
+        // The owned request is not needed past its wire bytes.
+        drop(req);
+        let headers = build_request_headers(&auth, &ctx.request_id, false, &ctx.header_ctx())?;
+        let url = self.resolve_url(ctx, &upstream);
+        let client = self.client_for(ctx);
+        let started = Instant::now();
+
+        with_deadline(ctx.deadline, started, async move {
+            let resp = url
+                .post_on(&client)
+                .headers(headers)
+                .body(body)
+                .send()
+                .await
+                .map_err(aibp_gateway::send_error)?;
+
+            aibp_gateway::note_upstream_response(resp.headers());
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(map_http_error(status, resp).await);
+            }
+
+            // Azure injects `prompt_filter_results` /
+            // `content_filter_results` blocks. OpenAiResponse uses
+            // `#[serde(default)]` on optional fields and does NOT set
+            // `deny_unknown_fields`, so the extension fields pass
+            // through transparently without breaking deserialization.
+            let parsed: OpenAiResponse =
+                aibp_gateway::decode_success_body(resp, aibp_gateway::UpstreamWire::AzureOpenAI)
+                    .await?;
+            Ok(response_into_chat_response(parsed))
+        })
+        .await
+    }
+
+    async fn chat_stream(
+        &self,
+        req: &ChatFormat,
+        ctx: &BridgeContext,
+    ) -> Result<ChatChunkStream, BridgeError> {
+        self.chat_stream_cow(std::borrow::Cow::Borrowed(req), ctx)
+            .await
+    }
+
+    async fn chat_stream_cow(
+        &self,
+        req: std::borrow::Cow<'_, ChatFormat>,
+        ctx: &BridgeContext,
+    ) -> Result<ChatChunkStream, BridgeError> {
+        let req = aibp_gateway::tool_calls::chat_without_thought_signatures(req);
+        let deployment = upstream_model(ctx)?;
+        let upstream = AzureUpstreamRef::resolve(deployment, ctx.provider_key.api_base.as_deref())?;
+        let _ = wire::reserved_query_params();
+        let _ = wire::reserved_auth_headers();
+
+        // See chat() — resolve auth before the request future.
+        let auth = self.resolve_auth(ctx).await?;
+        let body = {
+            let messages = messages_from(&req, AZURE_DEVELOPER_ROLE_MODE);
+            let typed = build_request(&req, deployment, &messages, true);
+            aibp_gateway::json_body(&prepare_outbound_body(
+                &typed,
+                req.gateway_strict_schema,
+                is_reasoning_model(ReasoningFamily::AzureOpenai, deployment),
+                ctx.provider_key.request.as_ref(),
+                ctx.provider_key.response.as_ref(),
+            )?)
+            .map_err(|e| BridgeError::Config(format!("serialize request body: {e}")))?
+        };
+        // The owned request is not needed past its wire bytes.
+        drop(req);
+        let headers = build_request_headers(&auth, &ctx.request_id, true, &ctx.header_ctx())?;
+        let url = self.resolve_url(ctx, &upstream);
+        let client = self.client_for(ctx);
+        let started = Instant::now();
+
+        let resp = with_deadline(ctx.deadline, started, async move {
+            url.post_on(&client)
+                .headers(headers)
+                .body(body)
+                .send()
+                .await
+                .map_err(aibp_gateway::send_error)
+        })
+        .await?;
+
+        aibp_gateway::note_upstream_response(resp.headers());
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(map_http_error(status, resp).await);
+        }
+
+        // Snapshot the response-side override knobs onto the stream
+        // closure so it can run after `ctx` drops.
+        let reasoning_path = ctx
+            .provider_key
+            .response
+            .as_ref()
+            .and_then(|r| r.reasoning_field.clone());
+        let done_marker_policy = ctx
+            .provider_key
+            .response
+            .as_ref()
+            .and_then(|r| r.stream_done_marker);
+        let bridge_name = self.name;
+        let request_id_for_log = ctx.request_id.clone();
+
+        // Audit H2: thread the budget into the streaming loop so a slow /
+        // hanging upstream body can't wedge the connection after headers
+        // arrive. It bounds the wait for EACH chunk and resets after every
+        // successful read — `stream_timeout` is defined as the maximum gap
+        // *between* chunks, so a long-but-healthy response must not be cut
+        // off just because its total duration exceeds one gap's budget.
+        let per_chunk_timeout = ctx.deadline;
+
+        let byte_stream = resp.bytes_stream();
+        let stream = build_chunk_stream(
+            byte_stream,
+            reasoning_path,
+            done_marker_policy,
+            bridge_name,
+            request_id_for_log,
+            per_chunk_timeout,
+        );
+        Ok(Box::pin(stream))
+    }
+}
+
+fn build_chunk_stream<S>(
+    byte_stream: S,
+    reasoning_path: Option<String>,
+    done_marker_policy: Option<StreamDoneMarker>,
+    bridge_name: &'static str,
+    request_id: String,
+    per_chunk_timeout: Option<Duration>,
+) -> impl futures::Stream<Item = Result<ChatChunk, BridgeError>> + Send
+where
+    S: futures::Stream<Item = reqwest::Result<bytes::Bytes>> + Send + 'static,
+{
+    async_stream::try_stream! {
+        let mut decoder = SseDecoder::new();
+        let mut tool_call_indexer = ToolCallIndexer::default();
+        let mut stream = Box::pin(byte_stream);
+        let mut done_marker_seen = false;
+        'outer: loop {
+            // Audit H2: bound each individual chunk wait. `tokio::time::timeout`
+            // (not `timeout_at`) so the budget restarts on every chunk — the
+            // configured value is the maximum inter-chunk gap, not a ceiling on
+            // the response as a whole. `None` disables the timeout.
+            let next = match per_chunk_timeout {
+                Some(d) => match tokio::time::timeout(d, stream.next()).await {
+                    Ok(item) => item,
+                    Err(_) => {
+                        Err(BridgeError::Timeout {
+                            elapsed_ms: d.as_millis() as u64,
+                            cause: String::new(),
+                        })?;
+                        unreachable!()
+                    }
+                },
+                None => stream.next().await,
+            };
+            let Some(next) = next else { break 'outer; };
+            let chunk = next.map_err(|e| BridgeError::Transport(aibp_gateway::transport_error_message(&e)))?;
+            for event in decoder.feed(chunk.as_ref()).map_err(|e| BridgeError::UpstreamDecode(e.to_string()))? {
+                match event {
+                    SseEvent::Done => {
+                        done_marker_seen = true;
+                        break 'outer;
+                    }
+                    SseEvent::Data(payload) => {
+                        let parsed = parse_stream_chunk(&payload, reasoning_path.as_deref())?;
+                        for chunk in stream_chunk_into_chat_chunks(parsed, &mut tool_call_indexer) {
+                            yield chunk;
+                        }
+                    }
+                }
+            }
+        }
+        match decoder.finish().map_err(|e| BridgeError::UpstreamDecode(e.to_string()))? {
+            Some(SseEvent::Done) => {
+                done_marker_seen = true;
+            }
+            Some(SseEvent::Data(payload)) => {
+                let parsed = parse_stream_chunk(&payload, reasoning_path.as_deref())?;
+                for chunk in stream_chunk_into_chat_chunks(parsed, &mut tool_call_indexer) {
+                    yield chunk;
+                }
+            }
+            None => {}
+        }
+        // Issue #302 §5 `response.stream_done_marker` — violations
+        // are logged (operator diagnostic) but never error the
+        // request: customer chunks have already been delivered.
+        if let Some(policy) = done_marker_policy {
+            match apply_stream_done_marker_policy(policy, done_marker_seen) {
+                StreamDoneOutcome::Ok => {}
+                StreamDoneOutcome::MissingDoneMarker => {
+                    tracing::warn!(
+                        bridge = bridge_name,
+                        request_id = %request_id,
+                        "upstream stream ended without [DONE] marker (policy=Required)"
+                    );
+                }
+                StreamDoneOutcome::UnexpectedDoneMarker => {
+                    tracing::warn!(
+                        bridge = bridge_name,
+                        request_id = %request_id,
+                        "upstream emitted [DONE] marker (policy=None)"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn parse_stream_chunk(
+    payload: &str,
+    reasoning_path: Option<&str>,
+) -> Result<OpenAiStreamChunk, BridgeError> {
+    let parsed = match reasoning_path {
+        Some(path) => serde_json::from_str::<Value>(payload)
+            .map_err(|e| e.to_string())
+            .and_then(|mut value| {
+                extract_reasoning_field(&mut value, path);
+                serde_json::from_value(value).map_err(|e| e.to_string())
+            }),
+        None => serde_json::from_str(payload).map_err(|e| e.to_string()),
+    };
+    parsed.map_err(|serde_err| {
+        // A frame that isn't a chunk may be Azure reporting an error
+        // inside the 200 stream (`{"error":{...}}`) — surface the
+        // provider's own error instead of the serde failure.
+        aibp_gateway::capture_in_band_error(payload, aibp_gateway::UpstreamWire::AzureOpenAI)
+            .unwrap_or(BridgeError::UpstreamDecode(serde_err))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Azure serves the OpenAI wire, so an Anthropic-shaped
+    /// `/v1/messages` request translated onto an Azure deployment must
+    /// arrive with exactly the schema the OpenAI edge would send. Azure
+    /// keeps its own copy of the outbound-body pipeline, which is
+    /// precisely how it came to be missing the strict-mode closing.
+    #[test]
+    fn a_translated_messages_request_reaches_azure_byte_for_byte_as_before() {
+        use aibp_gateway::{ChatFormat, ChatMessage};
+        use aibp_provider_anthropic::wire::translate_extras_to_openai_shape;
+
+        let mut extra = serde_json::json!({
+            "output_config": {
+                "format": {
+                    "type": "json_schema",
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "city": {"type": "string"},
+                            "days": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {"high": {"type": "number"}},
+                                },
+                            },
+                        },
+                    },
+                }
+            }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let gateway_strict =
+            translate_extras_to_openai_shape(&mut extra, aibp_core::MappedEffort::AsWritten);
+        assert!(gateway_strict);
+
+        let mut req = ChatFormat::new("m", vec![ChatMessage::user("weather?")]);
+        req.extra = extra;
+        let messages = messages_from(&req, AZURE_DEVELOPER_ROLE_MODE);
+        let typed = build_request(&req, "ci-chat", &messages, false);
+        let body = prepare_outbound_body(&typed, gateway_strict, false, None, None).unwrap();
+
+        assert_eq!(
+            body["response_format"],
+            serde_json::json!({
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "structured_output",
+                    "strict": true,
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["city", "days"],
+                        "properties": {
+                            "city": {"type": "string"},
+                            "days": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": ["high"],
+                                    "properties": {"high": {"type": "number"}},
+                                },
+                            },
+                        },
+                    },
+                },
+            })
+        );
+    }
+
+    /// AIBP-Cloud#1222 scenario 3: an in-band `data: {"error":{...}}`
+    /// frame inside the committed 200 stream surfaces as the typed
+    /// in-band error, not a serde decode failure.
+    #[test]
+    fn parse_stream_chunk_captures_in_band_error_frame() {
+        let err = parse_stream_chunk(
+            r#"{"error":{"message":"stream failed","type":"server_error","code":"InternalServerError"}}"#,
+            None,
+        )
+        .unwrap_err();
+        match err {
+            BridgeError::UpstreamInBand {
+                status,
+                message,
+                parsed,
+                wire,
+            } => {
+                assert_eq!(status, None);
+                assert_eq!(message, "stream failed");
+                assert_eq!(
+                    parsed.expect("view").code.as_deref(),
+                    Some("InternalServerError")
+                );
+                assert!(matches!(wire, aibp_gateway::UpstreamWire::AzureOpenAI));
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        // Garbage keeps the historical decode classification.
+        assert!(matches!(
+            parse_stream_chunk("{not-json", None).unwrap_err(),
+            BridgeError::UpstreamDecode(_)
+        ));
+    }
+
+    #[test]
+    fn resolve_accepts_canonical_https_resource() {
+        let r = AzureUpstreamRef::resolve("gpt4o-prod", Some("https://acme-west.openai.azure.com"))
+            .unwrap();
+        assert_eq!(r.resource, "acme-west");
+        assert_eq!(r.deployment, "gpt4o-prod");
+        assert_eq!(r.api_version, AzureUpstreamRef::DEFAULT_API_VERSION);
+    }
+
+    #[test]
+    fn resolve_accepts_bare_resource_name() {
+        let r = AzureUpstreamRef::resolve("dep", Some("acme-east")).unwrap();
+        assert_eq!(r.resource, "acme-east");
+    }
+
+    #[test]
+    fn resolve_rejects_empty_deployment() {
+        let err = AzureUpstreamRef::resolve("", Some("https://acme.openai.azure.com")).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(
+                    msg.contains("deployment name is empty"),
+                    "must call out empty deployment; got {msg}"
+                );
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_rejects_missing_api_base() {
+        let err = AzureUpstreamRef::resolve("dep", None).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(
+                    msg.contains("no api_base"),
+                    "must call out missing api_base; got {msg}"
+                );
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_rejects_empty_api_base() {
+        let err = AzureUpstreamRef::resolve("dep", Some("   ")).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(msg.contains("no api_base"));
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chat_completions_url_matches_azure_api_path() {
+        let r = AzureUpstreamRef {
+            resource: "acme-west".into(),
+            deployment: "gpt4o-prod".into(),
+            api_version: "2024-10-21".into(),
+            upstream_override: None,
+        };
+        assert_eq!(
+            r.chat_completions_url(),
+            "https://acme-west.openai.azure.com/openai/deployments/gpt4o-prod/chat/completions?api-version=2024-10-21",
+        );
+    }
+
+    #[test]
+    fn resolve_rejects_deployment_with_query_injection() {
+        let err = AzureUpstreamRef::resolve("foo?api-version=evil", Some("acme-east")).unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(msg.contains("URL-control characters"), "got {msg}");
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_rejects_deployment_with_slash_injection() {
+        let err = AzureUpstreamRef::resolve("foo/bar/chat", Some("acme")).unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidUpstreamConfig(_)));
+    }
+
+    #[test]
+    fn resolve_rejects_deployment_with_hash_fragment() {
+        let err = AzureUpstreamRef::resolve("foo#bar", Some("acme")).unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidUpstreamConfig(_)));
+    }
+
+    #[test]
+    fn resolve_rejects_resource_with_query_injection() {
+        let err = AzureUpstreamRef::resolve("dep", Some("acme?evil=1")).unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidUpstreamConfig(_)));
+    }
+
+    #[test]
+    fn resolve_accepts_verbatim_override_for_non_canonical_host() {
+        // Fixes api7/ai-gateway#391: a BYO operator pasting a
+        // corporate-proxy / private-VPC / mock URL whose host does
+        // NOT end in `.openai.azure.com` is now treated as a verbatim
+        // override (resource is empty, `upstream_override` holds the
+        // base). Pre-fix builds rejected this as a Config error,
+        // blocking any non-canonical Azure deployment.
+        //
+        // Compatible with Bedrock's `endpoint_url` precedence — both
+        // bridges now honor `ProviderKey.api_base` as a production
+        // override path.
+        let r = AzureUpstreamRef::resolve("gpt4o-prod", Some("https://acme.evil.com")).unwrap();
+        assert_eq!(r.resource, "");
+        assert_eq!(r.deployment, "gpt4o-prod");
+        assert_eq!(
+            r.upstream_override.as_deref(),
+            Some("https://acme.evil.com")
+        );
+        assert_eq!(
+            r.chat_completions_url(),
+            "https://acme.evil.com/openai/deployments/gpt4o-prod/chat/completions?api-version=2024-10-21",
+        );
+    }
+
+    #[test]
+    fn resolve_accepts_http_override_for_mock_endpoint() {
+        // The canonical e2e use case: mock-llm at http://mock-llm:8000
+        // in the compose bridge network. Same shape as the corporate-
+        // proxy override, just over plain HTTP.
+        let r = AzureUpstreamRef::resolve("gpt4o", Some("http://mock-llm:8000")).unwrap();
+        assert_eq!(r.upstream_override.as_deref(), Some("http://mock-llm:8000"));
+        assert_eq!(
+            r.chat_completions_url(),
+            "http://mock-llm:8000/openai/deployments/gpt4o/chat/completions?api-version=2024-10-21",
+        );
+    }
+
+    #[test]
+    fn resolve_strips_trailing_slash_on_verbatim_override() {
+        let r = AzureUpstreamRef::resolve("dep", Some("https://proxy.acme.internal/")).unwrap();
+        assert_eq!(
+            r.upstream_override.as_deref(),
+            Some("https://proxy.acme.internal")
+        );
+        // Single-slash separator before /openai/... — no `//`.
+        assert!(!r.chat_completions_url().contains("internal//openai"));
+    }
+
+    #[test]
+    fn resolve_rejects_override_with_query_injection() {
+        // Defence-in-depth: an operator-supplied query string would
+        // either merge with or override the bridge's pinned
+        // `api-version=…` append. Reject up-front rather than risk
+        // a downstream api-version downgrade attack.
+        let err =
+            AzureUpstreamRef::resolve("dep", Some("https://proxy.acme.internal?api-version=evil"))
+                .unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(
+                    msg.contains("query string"),
+                    "must call out the query rejection; got {msg}"
+                );
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_rejects_override_with_fragment() {
+        let err = AzureUpstreamRef::resolve("dep", Some("https://proxy.acme.internal#fragment"))
+            .unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidUpstreamConfig(_)));
+    }
+
+    #[test]
+    fn resolve_passes_userinfo_through_verbatim() {
+        for (base, expected) in [
+            (
+                "https://user:pw@proxy.acme.internal/",
+                "https://user:pw@proxy.acme.internal",
+            ),
+            (
+                "https://user:pw@acme.openai.azure.com",
+                "https://user:pw@acme.openai.azure.com",
+            ),
+        ] {
+            let r = AzureUpstreamRef::resolve("dep", Some(base)).unwrap();
+            assert_eq!(r.upstream_override.as_deref(), Some(expected), "{base}");
+        }
+    }
+
+    #[test]
+    fn resolve_preserves_path_prefix_on_verbatim_override() {
+        // PR #392 audit MEDIUM-1: an operator pasting a proxy URL
+        // with an internal path prefix (e.g. corporate gateway that
+        // routes `/azure-passthrough/*` to upstream Azure) gets the
+        // prefix preserved verbatim, with the bridge's deployment
+        // path appended after.
+        let r =
+            AzureUpstreamRef::resolve("dep", Some("http://corp-proxy/azure-passthrough/")).unwrap();
+        assert_eq!(
+            r.upstream_override.as_deref(),
+            Some("http://corp-proxy/azure-passthrough"),
+        );
+        assert_eq!(
+            r.chat_completions_url(),
+            "http://corp-proxy/azure-passthrough/openai/deployments/dep/chat/completions?api-version=2024-10-21",
+        );
+    }
+
+    #[test]
+    fn resolve_accepts_canonical_https_with_trailing_slash() {
+        let r =
+            AzureUpstreamRef::resolve("gpt4o-prod", Some("https://acme-west.openai.azure.com/"))
+                .unwrap();
+        assert_eq!(r.resource, "acme-west");
+    }
+
+    #[test]
+    fn resolve_accepts_canonical_https_with_pasted_endpoint_path() {
+        let r = AzureUpstreamRef::resolve(
+            "gpt4o-prod",
+            Some("https://acme-west.openai.azure.com/openai/deployments/x/chat/completions"),
+        )
+        .unwrap();
+        assert_eq!(r.resource, "acme-west");
+    }
+
+    #[test]
+    fn default_api_version_is_ga_shape() {
+        let v = AzureUpstreamRef::DEFAULT_API_VERSION;
+        assert!(
+            !v.contains("preview"),
+            "default API version must be GA, not preview; got {v:?}"
+        );
+        assert_eq!(v.len(), 10, "must match YYYY-MM-DD; got {v:?}");
+        assert_eq!(v.chars().nth(4), Some('-'), "{v:?}");
+        assert_eq!(v.chars().nth(7), Some('-'), "{v:?}");
+    }
+
+    #[test]
+    fn bridge_name_is_stable() {
+        assert_eq!(AzureOpenAiBridge::new().name(), "azure-openai");
+    }
+
+    // ─── Dispatch tests (wiremock) ────────────────────────────────────
+
+    use aibp_core::{Model, ProviderKey};
+    use aibp_gateway::ChatMessage;
+    use std::sync::Arc;
+    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::{Mock, MockServer, Request as MockRequest, Respond, ResponseTemplate};
+
+    /// Build a `BridgeContext` that points at a wiremock server. The
+    /// server pretends to be `acme-west.openai.azure.com` — to make the
+    /// reqwest client send there instead of the real Azure host we
+    /// patch `chat_completions_url()` by routing through the mock host
+    /// directly (see [`bridge_pointed_at_mock`]).
+    fn sample_model() -> Arc<Model> {
+        Arc::new(
+            serde_json::from_str(
+                r#"{
+                    "display_name": "my-azure-gpt4",
+                    "provider": "openai",
+                    "model_name": "gpt4o-prod",
+                    "provider_key_id": "11111111-1111-1111-1111-111111111111"
+                }"#,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn sample_pk(api_base: Option<&str>) -> Arc<ProviderKey> {
+        let api_base_json = match api_base {
+            Some(b) => format!(r#", "api_base": "{b}""#),
+            None => String::new(),
+        };
+        Arc::new(
+            serde_json::from_str(&format!(
+                r#"{{"display_name": "azure-prod", "secret": "az-key"{api_base_json}}}"#
+            ))
+            .unwrap(),
+        )
+    }
+
+    /// Build a `ProviderKey` whose `secret` is the JSON-encoded AAD
+    /// credentials shape. Used by the D6.6 (Entra ID) tests; sidesteps
+    /// the string-escaping awkwardness of embedding JSON inside JSON.
+    fn sample_pk_with_aad_secret(api_base: &str) -> Arc<ProviderKey> {
+        let aad_json = r#"{"tenant_id":"tenant-uuid-aaa","client_id":"client-uuid-bbb","client_secret":"aad-secret-rotation-managed"}"#;
+        let pk = serde_json::from_value::<ProviderKey>(serde_json::json!({
+            "display_name": "azure-aad-prod",
+            "secret": aad_json,
+            "api_base": api_base,
+        }))
+        .unwrap();
+        Arc::new(pk)
+    }
+
+    fn sample_pk_with_overrides(api_base: &str, overrides_json: &str) -> Arc<ProviderKey> {
+        Arc::new(
+            serde_json::from_str(&format!(
+                r#"{{"display_name": "azure-prod", "secret": "az-key", "api_base": "{api_base}", {overrides_json}}}"#
+            ))
+            .unwrap(),
+        )
+    }
+
+    /// Build a `BridgeContext` configured for dispatch tests:
+    /// `Model.model_name = "gpt4o-prod"` and `ProviderKey.api_base`
+    /// pinned to the canonical `https://acme-west.openai.azure.com`
+    /// (so `AzureUpstreamRef::resolve` succeeds against the strict
+    /// host-suffix check). The actual POST URL is rewritten by
+    /// [`AzureOpenAiBridge::with_url_override`] to point at the
+    /// wiremock server, so the test exercises the full `chat()` /
+    /// `chat_stream()` entry point.
+    fn canonical_test_ctx() -> BridgeContext {
+        BridgeContext::new(
+            "req-azure-1",
+            sample_model(),
+            sample_pk(Some("https://acme-west.openai.azure.com")),
+        )
+    }
+
+    /// Compute the URL the wiremock server should receive — mirrors
+    /// what `AzureUpstreamRef::chat_completions_url()` would produce
+    /// but rooted at the mock's URI. Pass to
+    /// [`AzureOpenAiBridge::with_url_override`].
+    /// Test helper: build an [`AzureAuth`] for the api-key branch.
+    /// Mirrors the inbound shape the production parser produces for
+    /// a verbatim-string secret.
+    fn api_key_auth(key: &str) -> AzureAuth {
+        AzureAuth {
+            api_key: Some(key.to_string()),
+            bearer_token: None,
+        }
+    }
+
+    /// Test helper: build an [`AzureAuth`] for the AAD-bearer branch.
+    fn bearer_auth(token: &str) -> AzureAuth {
+        AzureAuth {
+            api_key: None,
+            bearer_token: Some(token.to_string()),
+        }
+    }
+
+    fn mock_chat_url(mock_uri: &str, deployment: &str) -> String {
+        format!(
+            "{}/openai/deployments/{}/chat/completions?api-version=2024-10-21",
+            mock_uri, deployment,
+        )
+    }
+
+    fn model_for_deployment(deployment: &str) -> Arc<Model> {
+        Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "display_name": "my-azure-gpt4",
+                "provider": "openai",
+                "model_name": deployment,
+                "provider_key_id": "11111111-1111-1111-1111-111111111111",
+            }))
+            .unwrap(),
+        )
+    }
+
+    /// One Provider Key fronting two deployments. The URL embeds the
+    /// deployment name, so the endpoint URL cache has to hold a row per
+    /// deployment: keying it by Provider Key alone makes each deployment
+    /// invalidate the previous one's row — every request a miss, plus a
+    /// window in which a stale row answers with the *other* deployment's
+    /// URL.
+    ///
+    /// Deliberately built without `with_url_override`: that seam bypasses
+    /// the cache, so a test using it proves nothing about this. The
+    /// wiremock URI reaches the same code through
+    /// `AzureUpstreamRef::resolve`'s verbatim-override branch.
+    #[tokio::test]
+    async fn url_cache_holds_a_row_per_deployment() {
+        let server = MockServer::builder().start().await;
+        for deployment in ["gpt4o-prod", "gpt4o-mini"] {
+            Mock::given(method("POST"))
+                .and(path(format!(
+                    "/openai/deployments/{deployment}/chat/completions"
+                )))
+                .and(query_param("api-version", "2024-10-21"))
+                .respond_with(CapturingResponder::default())
+                .expect(3)
+                .mount(&server)
+                .await;
+        }
+
+        let bridge = AzureOpenAiBridge::new();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        for _ in 0..3 {
+            for deployment in ["gpt4o-prod", "gpt4o-mini"] {
+                let ctx = BridgeContext::new(
+                    "req-azure-1",
+                    model_for_deployment(deployment),
+                    sample_pk(Some(&server.uri())),
+                )
+                .with_resource_ids("m-1", "pk-azure-rows");
+                bridge.chat(&req, &ctx).await.unwrap();
+            }
+        }
+        // Each `.expect(3)` is verified when the server drops; a row
+        // keyed without the deployment cross-serves and fails both.
+    }
+
+    /// An edited `api_base` has to reach the deployment-keyed rows: a
+    /// cached URL that outlives the edit keeps sending the key's
+    /// credential to the host the operator just re-pointed away from.
+    #[tokio::test]
+    async fn url_cache_follows_an_api_base_edit_for_the_same_key_id() {
+        async fn mount(server: &MockServer) {
+            Mock::given(method("POST"))
+                .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+                .respond_with(CapturingResponder::default())
+                .expect(1)
+                .mount(server)
+                .await;
+        }
+        let first = MockServer::builder().start().await;
+        let second = MockServer::builder().start().await;
+        mount(&first).await;
+        mount(&second).await;
+
+        let bridge = AzureOpenAiBridge::new();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        for host in [&first, &second] {
+            let ctx = BridgeContext::new(
+                "req-azure-1",
+                model_for_deployment("gpt4o-prod"),
+                sample_pk(Some(&host.uri())),
+            )
+            .with_resource_ids("m-1", "pk-azure-repoint");
+            bridge.chat(&req, &ctx).await.unwrap();
+        }
+    }
+
+    #[test]
+    fn build_request_headers_uses_api_key_not_bearer() {
+        // Critical Azure-vs-OpenAI distinction: the auth header is
+        // literally `api-key`, NOT `Authorization: Bearer`.
+        let headers = build_request_headers(
+            &api_key_auth("az-secret-key"),
+            "req-1",
+            false,
+            &UpstreamHeaderContext::default(),
+        )
+        .unwrap();
+        assert_eq!(headers.get("api-key").unwrap(), "az-secret-key");
+        assert!(
+            !headers.contains_key("authorization"),
+            "must NOT set Authorization header for Azure api-key scheme"
+        );
+        assert_eq!(headers.get("content-type").unwrap(), "application/json");
+        assert_eq!(headers.get("x-aibp-request-id").unwrap(), "req-1");
+        assert!(
+            !headers.contains_key("accept"),
+            "Accept header must not be set for non-streaming requests"
+        );
+    }
+
+    #[test]
+    fn build_request_headers_sets_sse_accept_when_streaming() {
+        let headers = build_request_headers(
+            &api_key_auth("az-key"),
+            "req-1",
+            true,
+            &UpstreamHeaderContext::default(),
+        )
+        .unwrap();
+        assert_eq!(headers.get("accept").unwrap(), "text/event-stream");
+    }
+
+    #[test]
+    fn default_headers_cannot_displace_the_slot_this_bridge_filled() {
+        // `default_headers` is a fallback, never an override: the bridge
+        // fills its credential slot first, so an entry of the same name is
+        // declined. The OTHER slot is a different question — this bridge
+        // does not fill `authorization` under `api-key` auth, so an
+        // operator entry reaches it, which is how an Azure-shaped upstream
+        // behind its own bearer-authenticated hop is reached.
+        use std::collections::HashMap;
+        let mut default_headers = HashMap::new();
+        default_headers.insert("api-key".to_string(), "OVERRIDE-KEY".to_string());
+        default_headers.insert("authorization".to_string(), "Bearer hop-token".to_string());
+        let request_overrides = RequestOverrides {
+            default_headers,
+            ..Default::default()
+        };
+        let headers = build_request_headers(
+            &api_key_auth("legit-key"),
+            "req-1",
+            false,
+            &UpstreamHeaderContext::from_overrides(Some(&request_overrides)),
+        )
+        .unwrap();
+        assert_eq!(
+            headers.get("api-key").unwrap(),
+            "legit-key",
+            "the bridge filled this slot first, so the entry is declined"
+        );
+        assert_eq!(
+            headers.get("authorization").unwrap(),
+            "Bearer hop-token",
+            "a slot no auth mode fills is the operator's to set"
+        );
+
+        // AAD auth fills `authorization` instead, and then it is the
+        // declined one — the rule is which slot the bridge filled, not
+        // which name it is.
+        let headers = build_request_headers(
+            &bearer_auth("aad-token"),
+            "req-1",
+            false,
+            &UpstreamHeaderContext::from_overrides(Some(&request_overrides)),
+        )
+        .unwrap();
+        assert_eq!(headers.get("authorization").unwrap(), "Bearer aad-token");
+        assert_eq!(headers.get("api-key").unwrap(), "OVERRIDE-KEY");
+    }
+
+    #[test]
+    fn build_request_headers_default_headers_allow_custom_non_reserved() {
+        use std::collections::HashMap;
+        let mut default_headers = HashMap::new();
+        default_headers.insert("x-custom-trace".to_string(), "trace-123".to_string());
+        let request_overrides = RequestOverrides {
+            default_headers,
+            ..Default::default()
+        };
+        let headers = build_request_headers(
+            &api_key_auth("k"),
+            "req-1",
+            false,
+            &UpstreamHeaderContext::from_overrides(Some(&request_overrides)),
+        )
+        .unwrap();
+        assert_eq!(headers.get("x-custom-trace").unwrap(), "trace-123");
+    }
+
+    #[test]
+    fn build_request_headers_rejects_invalid_api_key_chars() {
+        // A secret with a newline would let an operator inject extra
+        // headers via the api-key value.
+        let err = build_request_headers(
+            &api_key_auth("legit\nx-evil: 1"),
+            "req-1",
+            false,
+            &UpstreamHeaderContext::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidUpstreamCredentials(_)));
+        assert_eq!(err.http_status(), 401);
+    }
+
+    #[test]
+    fn build_request_headers_rejects_invalid_request_id_chars() {
+        let err = build_request_headers(
+            &api_key_auth("legit"),
+            "req\nbad",
+            false,
+            &UpstreamHeaderContext::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, BridgeError::Config(_)));
+    }
+
+    #[tokio::test]
+    async fn chat_with_missing_api_base_errors_before_dispatch() {
+        let bridge = AzureOpenAiBridge::new();
+        let ctx = BridgeContext::new("req-1", sample_model(), sample_pk(None));
+        let req = ChatFormat::new("customer-facing-name", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::InvalidUpstreamConfig(msg) => {
+                assert!(msg.contains("no api_base"), "got {msg}");
+            }
+            other => panic!("expected InvalidUpstreamConfig error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_with_empty_secret_errors_before_dispatch() {
+        let bridge = AzureOpenAiBridge::new();
+        // Build a PK whose api_key is empty.
+        let pk: Arc<ProviderKey> = Arc::new(
+            serde_json::from_str(
+                r#"{"display_name": "azure-prod", "secret": "", "api_base": "https://acme-west.openai.azure.com"}"#,
+            )
+            .unwrap(),
+        );
+        let ctx = BridgeContext::new("req-1", sample_model(), pk);
+        let req = ChatFormat::new("customer-facing-name", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        assert_eq!(err.http_status(), 401);
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                assert!(msg.contains("api_key is empty"), "got {msg}");
+            }
+            other => panic!("expected InvalidUpstreamCredentials error, got {other:?}"),
+        }
+    }
+
+    /// Per-test responder that records both the inbound request body
+    /// AND headers so tests can assert (a) the renamed key carries the
+    /// original value (Audit M2), (b) `Authorization` is absent at the
+    /// wire (Audit M3 — defense in depth atop the unit-tested
+    /// `build_request_headers`), and (c) the full body shape (Audit M4).
+    #[derive(Clone, Default)]
+    struct CapturingResponder {
+        captured_body: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+        captured_headers: std::sync::Arc<std::sync::Mutex<Option<http::HeaderMap>>>,
+        response_template: std::sync::Arc<std::sync::Mutex<Option<ResponseTemplate>>>,
+    }
+
+    impl CapturingResponder {
+        fn with_response(self, template: ResponseTemplate) -> Self {
+            *self.response_template.lock().unwrap() = Some(template);
+            self
+        }
+    }
+
+    impl Respond for CapturingResponder {
+        fn respond(&self, req: &MockRequest) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            *self.captured_body.lock().unwrap() = Some(body);
+            *self.captured_headers.lock().unwrap() = Some(req.headers.clone());
+            self.response_template
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| {
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                        "id": "x", "model": "gpt4o-prod", "choices": [{
+                            "index": 0,
+                            "message": {"role": "assistant", "content": "ok"},
+                            "finish_reason": "stop"
+                        }], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                    }))
+                })
+        }
+    }
+
+    // ─── bridge.chat() end-to-end against wiremock via url_override ────
+    //
+    // These tests drive the **real** `AzureOpenAiBridge::chat()` /
+    // `chat_stream()` entry point. The canonical api_base
+    // `https://acme-west.openai.azure.com` lets `AzureUpstreamRef::resolve`
+    // succeed (strict host-suffix check passes), and
+    // [`AzureOpenAiBridge::with_url_override`] rewrites the POST URL
+    // to the wiremock server. So everything the bridge does at runtime
+    // (header building, body building, override apply, error mapping,
+    // SSE decoding, deadline handling) is exercised; only the final
+    // hostname is different from production.
+
+    #[tokio::test]
+    async fn chat_dispatch_sends_api_key_header_and_deployment_url() {
+        let server = MockServer::builder().start().await;
+        // Mock asserts: POST + path with deployment + api-version
+        // query + api-key header carrying the literal secret.
+        let responder = CapturingResponder::default().with_response(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "cmpl-azure-1",
+                "model": "gpt4o-prod",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "hi from azure"},
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+            })),
+        );
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .and(query_param("api-version", "2024-10-21"))
+            .and(header("api-key", "az-key"))
+            .and(header("content-type", "application/json"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(chat.message.content_str(), "hi from azure");
+
+        // Audit M3: assert `Authorization` is absent on the wire (not
+        // just absent from the helper's output).
+        let captured = responder.captured_headers.lock().unwrap().clone().unwrap();
+        assert!(
+            !captured.contains_key("authorization"),
+            "Authorization must not be on the wire; headers={captured:?}"
+        );
+        assert_eq!(
+            captured.get("api-key").and_then(|v| v.to_str().ok()),
+            Some("az-key"),
+            "api-key must reach the wire with the literal secret"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_body_full_shape_on_the_wire() {
+        // Audit M4: assert the full body shape, not just the `model`
+        // field — `messages` array present, `stream: false` for
+        // non-streaming, content matches the request.
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new(
+            "my-azure-gpt4",
+            vec![
+                ChatMessage::developer("follow application instructions"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder.captured_body.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            body.get("model").and_then(|v| v.as_str()),
+            Some("gpt4o-prod"),
+            "body.model must = deployment name; got body={body}"
+        );
+        let messages = body.get("messages").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(messages.len(), 2, "exactly two messages; got body={body}");
+        assert_eq!(
+            messages[0].get("role").and_then(|v| v.as_str()),
+            Some("system"),
+            "Azure API version 2024-10-21 receives developer instructions as system"
+        );
+        assert_eq!(
+            messages[0].get("content").and_then(|v| v.as_str()),
+            Some("follow application instructions")
+        );
+        assert_eq!(
+            messages[1].get("role").and_then(|v| v.as_str()),
+            Some("user")
+        );
+        assert_eq!(
+            messages[1].get("content").and_then(|v| v.as_str()),
+            Some("hi")
+        );
+        assert_eq!(
+            body.get("stream").and_then(|v| v.as_bool()),
+            Some(false),
+            "stream: false for chat (non-streaming); got body={body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_tolerates_content_filter_results_in_response() {
+        // Azure-specific: responses include `prompt_filter_results`
+        // and `content_filter_results` blocks. The reused OpenAi
+        // wire parsers must not blow up on these extension fields —
+        // they don't set `deny_unknown_fields`, so serde discards.
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "cmpl-azure-cf",
+                "model": "gpt4o-prod",
+                "prompt_filter_results": [{
+                    "prompt_index": 0,
+                    "content_filter_results": {
+                        "hate": {"filtered": false, "severity": "safe"},
+                        "self_harm": {"filtered": false, "severity": "safe"},
+                        "sexual": {"filtered": false, "severity": "safe"},
+                        "violence": {"filtered": false, "severity": "safe"}
+                    }
+                }],
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "filtered ok"},
+                    "finish_reason": "stop",
+                    "content_filter_results": {
+                        "hate": {"filtered": false, "severity": "safe"}
+                    }
+                }],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let chat = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(chat.message.content_str(), "filtered ok");
+        assert_eq!(chat.usage.total_tokens, 7);
+    }
+
+    #[tokio::test]
+    async fn chat_applies_param_renames_to_outbound_body() {
+        // Audit M2: assert the renamed key carries the original VALUE,
+        // not just that the key swap happened.
+        let server = MockServer::builder().start().await;
+        let responder = CapturingResponder::default();
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let overrides_json = r#""request": {"param_renames": {"max_tokens": "max_completion_tokens"}, "param_constraints": null, "default_body_fields": {}, "default_headers": {}}"#;
+        let pk = sample_pk_with_overrides("https://acme-west.openai.azure.com", overrides_json);
+        let ctx = BridgeContext::new("r", sample_model(), pk);
+        let req: ChatFormat = serde_json::from_str(
+            r#"{"model": "my-azure-gpt4", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 100}"#,
+        )
+        .unwrap();
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        bridge.chat(&req, &ctx).await.unwrap();
+
+        let body = responder.captured_body.lock().unwrap().clone().unwrap();
+        assert!(
+            body.get("max_tokens").is_none(),
+            "original max_tokens key must be gone; body={body}"
+        );
+        assert_eq!(
+            body.get("max_completion_tokens").and_then(|v| v.as_u64()),
+            Some(100),
+            "renamed key must carry the original value of 100; body={body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_maps_upstream_400_to_the_upstream_message() {
+        // The caller receives Azure's own error text.
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_string(
+                "The API deployment for 'gpt4o-prod' does not exist on resource 'acme-west'",
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status, message, ..
+            } => {
+                assert_eq!(status, 400);
+                assert_eq!(
+                    message,
+                    "The API deployment for 'gpt4o-prod' does not exist on resource 'acme-west'"
+                );
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_maps_404_to_the_upstream_message() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(404).set_body_string("operator-internal: foo-bar"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status, message, ..
+            } => {
+                assert_eq!(status, 404);
+                assert_eq!(message, "operator-internal: foo-bar");
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_maps_429_with_retry_after_and_the_upstream_message() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("retry-after", "30")
+                    .set_body_string("rate limited — quota for deployment gpt4o-prod exceeded"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status,
+                retry_after,
+                message,
+                ..
+            } => {
+                assert_eq!(status, 429);
+                assert_eq!(retry_after, Some(std::time::Duration::from_secs(30)));
+                assert_eq!(
+                    message,
+                    "rate limited — quota for deployment gpt4o-prod exceeded"
+                );
+            }
+            other => panic!("expected UpstreamStatus with retry_after, got {other:?}"),
+        }
+    }
+
+    /// Copilot review (PR #323): Azure's envelope only has `error.code`
+    /// (no separate `type`). For OpenAI-compatible tokens that Azure
+    /// inherits unchanged (e.g. `rate_limit_exceeded`), the bridge
+    /// must populate BOTH `parsed.kind` AND `parsed.code` from the
+    /// upstream — otherwise the downstream OpenAI client receives
+    /// `error.type=rate_limit_exceeded` but `error.code=null`, which
+    /// is exactly the SDK-retry-logic break that issue #322 calls out.
+    #[tokio::test]
+    async fn chat_429_preserves_openai_compatible_code_for_sdk_retry() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(429).set_body_raw(
+                br#"{"error":{"code":"rate_limit_exceeded","message":"slow down"}}"#.as_slice(),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus { parsed, .. } => {
+                let parsed = parsed.expect("envelope parsed");
+                assert_eq!(parsed.kind.as_deref(), Some("rate_limit_exceeded"));
+                assert_eq!(
+                    parsed.code.as_deref(),
+                    Some("rate_limit_exceeded"),
+                    "OpenAI-compat code must flow through view.code for SDK retry"
+                );
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    /// Copilot review (PR #323): when upstream returns a non-JSON
+    /// body (HTML error page from Azure Front Door, etc.), the parser
+    /// must skip the serde attempt rather than try to deserialize
+    /// `<html>...</html>` as JSON. Same content-type guard as
+    /// `capture_upstream_error_http`.
+    #[tokio::test]
+    async fn chat_400_non_json_body_skips_envelope_parse() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                b"<html><body>403 Forbidden by Front Door</body></html>".as_slice(),
+                "text/html",
+            ))
+            .mount(&server)
+            .await;
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus { parsed, .. } => {
+                assert!(
+                    parsed.is_none(),
+                    "non-JSON body must not produce a parsed view; got {parsed:?}"
+                );
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    /// Audit fix (PR #323 follow-up): the `inner_error` casing
+    /// variant is what most Azure docs show, but Azure ALSO emits
+    /// `innererror` (smushed) on some endpoints. Both must be
+    /// recognised by the parser.
+    #[tokio::test]
+    async fn chat_400_with_innererror_smushed_casing_also_lifts_kind() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                br#"{"error":{"code":"invalid_request_error","message":"blocked","innererror":{"code":"ResponsibleAIPolicyViolation"}}}"#.as_slice(),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus { parsed, .. } => {
+                let parsed = parsed.expect("innererror parsed");
+                assert_eq!(parsed.kind.as_deref(), Some("ResponsibleAIPolicyViolation"));
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    /// Audit fix (PR #323 MEDIUM-2): structured-parse path —
+    /// Azure-specific `inner_error.code = ResponsibleAIPolicyViolation`
+    /// must surface as `parsed.kind`, not be flattened under the outer
+    /// `error.code`. `wire: AzureOpenAI` must be set so the
+    /// translation layer picks the Azure-aware code map.
+    /// `parsed.message` stays `None` (deployment id leak).
+    #[tokio::test]
+    async fn chat_400_with_inner_error_responsible_ai_lifts_kind() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_raw(
+                br#"{"error":{"code":"invalid_request_error","message":"blocked","inner_error":{"code":"ResponsibleAIPolicyViolation"}}}"#.as_slice(),
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::UpstreamStatus {
+                status,
+                wire,
+                parsed,
+                ..
+            } => {
+                assert_eq!(status, 400);
+                assert_eq!(wire, aibp_gateway::UpstreamWire::AzureOpenAI);
+                let parsed = parsed.expect("inner_error parsed");
+                assert_eq!(parsed.kind.as_deref(), Some("ResponsibleAIPolicyViolation"));
+                assert_eq!(parsed.message.as_deref(), Some("blocked"));
+            }
+            other => panic!("expected UpstreamStatus, got {other:?}"),
+        }
+    }
+
+    /// Audit L3: `chat_against_full_bridge_dispatch` calls the real
+    /// Azure DNS (`acme-west.openai.azure.com`). Marked `#[ignore]`
+    /// because (a) CI runners with corporate proxies may resolve it
+    /// to unexpected hosts, (b) it takes wall-clock time to fail. Run
+    /// manually with `cargo test -- --ignored` to sanity-check that
+    /// the bridge reaches the network layer end-to-end.
+    #[tokio::test]
+    #[ignore = "calls real Azure DNS; run with `cargo test -- --ignored`"]
+    async fn chat_against_real_azure_reaches_network() {
+        let bridge = AzureOpenAiBridge::new();
+        let ctx = BridgeContext::new(
+            "req-1",
+            sample_model(),
+            sample_pk(Some("https://acme-west.openai.azure.com")),
+        );
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::Transport(_) | BridgeError::UpstreamStatus { .. } => {
+                // expected — we reached the network
+            }
+            other => panic!(
+                "expected Transport or UpstreamStatus (proving we reached network); got {other:?}"
+            ),
+        }
+    }
+
+    /// D6 audit HIGH-1 regression (from #313 skeleton): dispatch must
+    /// read the upstream deployment from `ctx.model.model_name`, NOT
+    /// from `req.model`. `req.model` is the customer-typed display
+    /// name; resolving off it would produce
+    /// `/openai/deployments/customer-facing-name/...` — 404 from
+    /// Azure every time.
+    #[tokio::test]
+    async fn chat_ignores_req_model_and_uses_ctx_model_name() {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "x", "model": "gpt4o-prod", "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop"
+                }], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        // req.model is the customer-facing display name. The URL the
+        // bridge dispatches to must use ctx.model.model_name
+        // ("gpt4o-prod") not req.model ("customer-facing-name").
+        let req = ChatFormat::new("customer-facing-name", vec![ChatMessage::user("hi")]);
+        bridge.chat(&req, &ctx).await.unwrap();
+        // Path matcher on `gpt4o-prod` proves dispatch used model_name.
+    }
+
+    #[tokio::test]
+    async fn chat_stream_yields_chunks_until_done_marker_with_inline_content_filters() {
+        // Audit H3: SSE stream chunks can carry `prompt_filter_results`
+        // (top-level) and `content_filter_results` (per-choice) — the
+        // reused OpenAiStreamChunk parsers must tolerate both without
+        // breaking deserialization.
+        let server = MockServer::builder().start().await;
+        let sse_body = concat!(
+            // chunk 1 — top-level prompt_filter_results + empty choices (Azure prelude)
+            "data: {\"id\":\"x\",\"model\":\"gpt4o-prod\",\"prompt_filter_results\":[{\"prompt_index\":0,\"content_filter_results\":{\"hate\":{\"filtered\":false,\"severity\":\"safe\"}}}],\"choices\":[]}\n\n",
+            // chunk 2 — content delta with per-choice content_filter_results
+            "data: {\"id\":\"x\",\"model\":\"gpt4o-prod\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"hello\"},\"content_filter_results\":{\"hate\":{\"filtered\":false,\"severity\":\"safe\"}},\"finish_reason\":null}]}\n\n",
+            // chunk 3 — content delta with finish_reason
+            "data: {\"id\":\"x\",\"model\":\"gpt4o-prod\",\"choices\":[{\"delta\":{\"content\":\" world\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let responder = CapturingResponder::default().with_response(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse_body),
+        );
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .and(header("accept", "text/event-stream"))
+            .respond_with(responder.clone())
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let ctx = canonical_test_ctx();
+        let req = ChatFormat::new(
+            "my-azure-gpt4",
+            vec![
+                ChatMessage::developer("follow application instructions"),
+                ChatMessage::user("hi"),
+            ],
+        );
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        let mut chunks = Vec::new();
+        while let Some(item) = stream.next().await {
+            chunks.push(item.unwrap());
+        }
+        // Audit H3 specifically: chunk 1 has empty choices — yielded
+        // chunk's delta is the default. Chunk 2 carries "hello".
+        // Chunk 3 carries " world" + finish_reason=stop.
+        assert!(
+            chunks.len() >= 3,
+            "expected at least 3 chunks (incl. Azure prelude); got {chunks:?}"
+        );
+        let content_chunk = chunks
+            .iter()
+            .find(|c| c.delta.content.as_deref() == Some("hello"))
+            .expect("must find a chunk with content=hello");
+        assert_eq!(
+            content_chunk.delta.role,
+            Some(aibp_gateway::Role::Assistant)
+        );
+        let last = chunks.last().unwrap();
+        assert!(
+            last.finish_reason.is_some(),
+            "last chunk must carry finish_reason"
+        );
+        let body = responder.captured_body.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            body.get("messages"),
+            Some(&serde_json::json!([
+                {"role": "system", "content": "follow application instructions"},
+                {"role": "user", "content": "hi"}
+            ])),
+            "streaming Azure requests map developer instructions to system: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_stream_enforces_per_chunk_deadline() {
+        // Audit H2: a slow / hanging stream body must not wedge after
+        // headers arrive. The bridge enforces the deadline on each
+        // per-chunk wait, not just on the initial POST.
+        let server = MockServer::builder().start().await;
+        // 1s delay before the SSE body is emitted. With a 200ms
+        // deadline, the bridge should surface a Timeout from the
+        // per-chunk wait — the headers arrive instantly (mock
+        // responds with 200), but the body delivery sits idle.
+        Mock::given(method("POST"))
+            .and(path("/openai/deployments/gpt4o-prod/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_delay(std::time::Duration::from_secs(2))
+                    .set_body_string("data: [DONE]\n\n"),
+            )
+            .mount(&server)
+            .await;
+
+        let bridge =
+            AzureOpenAiBridge::new().with_url_override(mock_chat_url(&server.uri(), "gpt4o-prod"));
+        let mut ctx = canonical_test_ctx();
+        ctx.deadline = Some(std::time::Duration::from_millis(200));
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        // The initial POST happens within deadline (mock 200 OK), but
+        // wiremock's set_delay applies to the response *body*, so
+        // either the initial with_deadline or the per-chunk timeout
+        // fires. Either way the bridge must emit a Timeout.
+        let result = bridge.chat_stream(&req, &ctx).await;
+        match result {
+            Ok(mut stream) => {
+                let next = stream.next().await;
+                match next {
+                    Some(Err(BridgeError::Timeout { .. })) => {}
+                    other => panic!("expected per-chunk Timeout, got {other:?}"),
+                }
+            }
+            Err(BridgeError::Timeout { .. }) => {
+                // Acceptable: initial POST already timed out.
+            }
+            Err(other) => panic!("expected Timeout, got {other:?}"),
+        }
+    }
+
+    /// AIBP-Cloud#1122: `stream_timeout` is defined as the maximum gap
+    /// *between* chunks (see `Model::stream_timeout`), but the budget was
+    /// applied as `timeout_at(started + d)` — one absolute instant reused
+    /// for every chunk, i.e. a ceiling on the whole response. A long but
+    /// perfectly healthy stream was cut off with a Timeout once its total
+    /// duration passed a single gap's budget.
+    ///
+    /// Here every gap (80ms) is comfortably inside the budget (250ms)
+    /// while the total (~320ms) is past it. Per-chunk semantics deliver
+    /// the whole stream; the absolute deadline truncated it.
+    #[tokio::test]
+    async fn stream_budget_bounds_each_chunk_gap_not_the_whole_response() {
+        use futures::stream::StreamExt as _;
+
+        let gap = Duration::from_millis(80);
+        let budget = Duration::from_millis(250);
+        let frames: Vec<bytes::Bytes> = vec![
+            bytes::Bytes::from(
+                "data: {\"id\":\"x\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n",
+            ),
+            bytes::Bytes::from(
+                "data: {\"id\":\"x\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"b\"},\"finish_reason\":null}]}\n\n",
+            ),
+            bytes::Bytes::from(
+                "data: {\"id\":\"x\",\"model\":\"m\",\"choices\":[{\"delta\":{\"content\":\"c\"},\"finish_reason\":\"stop\"}]}\n\n",
+            ),
+            bytes::Bytes::from("data: [DONE]\n\n"),
+        ];
+        let byte_stream = futures::stream::iter(frames).then(move |b| async move {
+            tokio::time::sleep(gap).await;
+            Ok::<bytes::Bytes, reqwest::Error>(b)
+        });
+
+        let started = Instant::now();
+        let mut stream = Box::pin(build_chunk_stream(
+            byte_stream,
+            None,
+            None,
+            "azure-openai",
+            "req-per-chunk".to_string(),
+            Some(budget),
+        ));
+
+        let mut content = String::new();
+        while let Some(item) = stream.next().await {
+            let chunk = item.expect("no chunk may time out — every gap is within budget");
+            if let Some(text) = chunk.delta.content.as_deref() {
+                content.push_str(text);
+            }
+        }
+
+        assert_eq!(content, "abc", "the whole stream must be delivered");
+        assert!(
+            started.elapsed() > budget,
+            "the test is only meaningful if the total run outlasts one gap's \
+             budget (elapsed {:?}, budget {budget:?})",
+            started.elapsed()
+        );
+    }
+
+    /// The same contract as the test above, but driven through the public
+    /// `chat_stream` entry point instead of `build_chunk_stream`, so it
+    /// also covers `chat_stream` actually forwarding `ctx.deadline` — the
+    /// helper-level test alone would still pass if that wiring were
+    /// dropped.
+    ///
+    /// Needs an upstream that emits frames on a schedule, which wiremock
+    /// cannot do (`set_delay` delays the response as a whole, which is
+    /// exactly the distinction under test), so this hand-rolls a one-shot
+    /// SSE server: no `content-length`, `connection: close`, body framed
+    /// by EOF.
+    #[tokio::test]
+    async fn chat_stream_delivers_a_long_stream_whose_gaps_stay_within_budget() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let gap = Duration::from_millis(80);
+        let budget = Duration::from_millis(250);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            // Drain the request headers so the client's write completes.
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            sock.flush().await.unwrap();
+            for text in ["a", "b", "c"] {
+                tokio::time::sleep(gap).await;
+                let frame = format!(
+                    "data: {{\"id\":\"x\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":null}}]}}\n\n"
+                );
+                sock.write_all(frame.as_bytes()).await.unwrap();
+                sock.flush().await.unwrap();
+            }
+            tokio::time::sleep(gap).await;
+            sock.write_all(b"data: [DONE]\n\n").await.unwrap();
+            sock.flush().await.unwrap();
+            sock.shutdown().await.unwrap();
+        });
+
+        let bridge = AzureOpenAiBridge::new()
+            .with_url_override(mock_chat_url(&format!("http://{addr}"), "gpt4o-prod"));
+        let mut ctx = canonical_test_ctx();
+        ctx.deadline = Some(budget);
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+
+        let started = Instant::now();
+        let mut stream = bridge.chat_stream(&req, &ctx).await.expect("stream opens");
+        let mut content = String::new();
+        while let Some(item) = stream.next().await {
+            let chunk = item.expect("no chunk may time out — every gap is within budget");
+            if let Some(text) = chunk.delta.content.as_deref() {
+                content.push_str(text);
+            }
+        }
+
+        assert_eq!(content, "abc", "the whole stream must be delivered");
+        assert!(
+            started.elapsed() > budget,
+            "the test is only meaningful if the total run outlasts one gap's \
+             budget (elapsed {:?}, budget {budget:?})",
+            started.elapsed()
+        );
+    }
+
+    /// The counterpart that actually pins the wiring: response headers
+    /// arrive immediately, so the connect-phase `with_deadline` is already
+    /// satisfied, and only then does a single gap exceed the budget. The
+    /// per-chunk timeout is therefore the only thing that can fire — so
+    /// this test fails if `chat_stream` ever stops forwarding
+    /// `ctx.deadline` into the stream, which the delivery test above
+    /// (and a helper-level test) would not catch.
+    #[tokio::test]
+    async fn chat_stream_times_out_when_one_gap_exceeds_the_budget() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let budget = Duration::from_millis(150);
+        let stall = Duration::from_millis(700);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            // Headers first and flushed, so the bridge commits the stream.
+            sock.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+            sock.flush().await.unwrap();
+            // ...then stall well past the budget before the first frame.
+            tokio::time::sleep(stall).await;
+            let _ = sock.write_all(b"data: [DONE]\n\n").await;
+        });
+
+        let bridge = AzureOpenAiBridge::new()
+            .with_url_override(mock_chat_url(&format!("http://{addr}"), "gpt4o-prod"));
+        let mut ctx = canonical_test_ctx();
+        ctx.deadline = Some(budget);
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+
+        let mut stream = bridge
+            .chat_stream(&req, &ctx)
+            .await
+            .expect("headers arrive within the budget, so the stream opens");
+        match stream.next().await {
+            Some(Err(BridgeError::Timeout { .. })) => {}
+            other => panic!("expected a per-chunk Timeout, got {other:?}"),
+        }
+    }
+
+    // ─── AAD (Entra ID) auth scheme (D6.6) ─────────────────────────
+
+    /// JSON-shaped Azure secret triggering the AAD branch.
+    fn aad_secret_json() -> String {
+        r#"{
+            "tenant_id": "tenant-uuid-aaa",
+            "client_id": "client-uuid-bbb",
+            "client_secret": "aad-secret-rotation-managed"
+        }"#
+        .to_string()
+    }
+
+    #[test]
+    fn azure_secret_parses_verbatim_string_as_api_key() {
+        // Backward compat: existing pre-D6.6 deployments encode the
+        // resource api-key as a bare string.
+        let parsed = AzureSecret::parse("legacy-api-key-string").unwrap();
+        match parsed {
+            AzureSecret::ApiKey(k) => assert_eq!(k, "legacy-api-key-string"),
+            AzureSecret::Aad(_) => panic!("verbatim string must parse as api-key, not AAD"),
+        }
+    }
+
+    #[test]
+    fn azure_secret_parses_json_object_as_aad_credentials() {
+        let parsed = AzureSecret::parse(&aad_secret_json()).unwrap();
+        match parsed {
+            AzureSecret::Aad(creds) => {
+                assert_eq!(creds.tenant_id, "tenant-uuid-aaa");
+                assert_eq!(creds.client_id, "client-uuid-bbb");
+                assert_eq!(creds.client_secret, "aad-secret-rotation-managed");
+            }
+            AzureSecret::ApiKey(_) => panic!("JSON-shaped secret must parse as AAD, not api-key"),
+        }
+    }
+
+    #[test]
+    fn azure_secret_rejects_empty_secret() {
+        let err = AzureSecret::parse("   ").unwrap_err();
+        assert!(matches!(err, BridgeError::InvalidUpstreamCredentials(_)));
+        assert_eq!(err.http_status(), 401);
+    }
+
+    #[test]
+    fn azure_secret_rejects_json_missing_required_aad_fields() {
+        let err = AzureSecret::parse(r#"{"tenant_id":"t"}"#).unwrap_err();
+        assert_eq!(err.http_status(), 401);
+        match err {
+            BridgeError::InvalidUpstreamCredentials(msg) => {
+                // Message must NOT echo raw secret bytes (audit-aware).
+                assert!(msg.contains("looks JSON-shaped"));
+                assert!(!msg.contains("tenant-uuid-aaa"));
+            }
+            other => panic!("expected InvalidUpstreamCredentials, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_with_aad_secret_mints_token_and_sets_authorization_bearer_header() {
+        // End-to-end pin: AAD JSON secret → token mint via wiremock
+        // AAD endpoint → chat POST to Azure OpenAI endpoint carrying
+        // Authorization: Bearer <minted-token> (NOT api-key:).
+        let aad_server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/v2.0/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "aad.bearer.test-token",
+                "expires_in": 3600,
+                "token_type": "Bearer"
+            })))
+            .expect(1)
+            .mount(&aad_server)
+            .await;
+
+        let azure_server = MockServer::builder().start().await;
+        let captured_headers: std::sync::Arc<std::sync::Mutex<Option<http::HeaderMap>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let captured_for_responder = captured_headers.clone();
+        Mock::given(method("POST"))
+            .respond_with(move |req: &wiremock::Request| {
+                *captured_for_responder.lock().unwrap() = Some(req.headers.clone());
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": "chatcmpl-aad-test",
+                    "object": "chat.completion",
+                    "created": 1700000000_i64,
+                    "model": "gpt-4o",
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hello via aad"},
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10}
+                }))
+            })
+            .mount(&azure_server)
+            .await;
+
+        let bridge = AzureOpenAiBridge::new()
+            .with_url_override(mock_chat_url(&azure_server.uri(), "gpt4o-prod"))
+            .with_aad_token_endpoint_override(format!("{}/oauth2/v2.0/token", aad_server.uri()));
+        let ctx = BridgeContext::new(
+            "req-azure-1",
+            sample_model(),
+            sample_pk_with_aad_secret("https://acme-west.openai.azure.com"),
+        );
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let resp = bridge.chat(&req, &ctx).await.unwrap();
+        assert_eq!(resp.message.content_str(), "hello via aad");
+
+        let headers = captured_headers
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("headers captured");
+        assert_eq!(
+            headers.get("authorization").unwrap(),
+            "Bearer aad.bearer.test-token",
+            "AAD path must send Authorization: Bearer <minted-token>"
+        );
+        assert!(
+            !headers.contains_key("api-key"),
+            "AAD path must NOT send api-key: header (mutually exclusive auth schemes)"
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_with_aad_secret_caches_minted_token_across_calls() {
+        // Three back-to-back chats with the same AAD secret must
+        // share the cache slot — only one token-mint trip.
+        let aad_server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/v2.0/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "aad.cached-token",
+                "expires_in": 3600,
+                "token_type": "Bearer"
+            })))
+            .expect(1) // critical: must be called EXACTLY ONCE across 3 chats
+            .mount(&aad_server)
+            .await;
+
+        let azure_server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "x", "object": "chat.completion", "created": 1700000000_i64,
+                "model": "gpt-4o",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            })))
+            .mount(&azure_server)
+            .await;
+
+        let bridge = AzureOpenAiBridge::new()
+            .with_url_override(mock_chat_url(&azure_server.uri(), "gpt4o-prod"))
+            .with_aad_token_endpoint_override(format!("{}/oauth2/v2.0/token", aad_server.uri()));
+        let ctx = BridgeContext::new(
+            "req-azure-1",
+            sample_model(),
+            sample_pk_with_aad_secret("https://acme-west.openai.azure.com"),
+        );
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        for _ in 0..3 {
+            bridge.chat(&req, &ctx).await.unwrap();
+        }
+        // wiremock's `expect(1)` on the AAD mock asserts on server
+        // drop that only one mint trip happened across three chats.
+    }
+
+    #[tokio::test]
+    async fn chat_with_aad_secret_aad_4xx_surfaces_before_azure_call() {
+        // AAD 401 bubbles out as Config (operator-actionable) without
+        // ever calling the Azure OpenAI endpoint.
+        let aad_server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(401).set_body_string(
+                r#"{"error":"invalid_client","error_description":"AADSTS7000215"}"#,
+            ))
+            .mount(&aad_server)
+            .await;
+
+        let azure_server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0) // must NOT be called
+            .mount(&azure_server)
+            .await;
+
+        let bridge = AzureOpenAiBridge::new()
+            .with_url_override(mock_chat_url(&azure_server.uri(), "gpt4o-prod"))
+            .with_aad_token_endpoint_override(format!("{}/oauth2/v2.0/token", aad_server.uri()));
+        let ctx = BridgeContext::new(
+            "req-azure-1",
+            sample_model(),
+            sample_pk_with_aad_secret("https://acme-west.openai.azure.com"),
+        );
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let err = bridge.chat(&req, &ctx).await.unwrap_err();
+        match err {
+            BridgeError::Config(msg) => {
+                assert!(msg.contains("invalid_client"));
+            }
+            other => panic!("expected Config error, got {other:?}"),
+        }
+    }
+
+    /// Audit LOW (audit-aigw-388-azure-aad): chat_stream must also
+    /// resolve auth via the AAD path. The streaming code calls the
+    /// same `resolve_auth` helper as chat(), so this regression-
+    /// guards a future refactor that accidentally skipped it.
+    /// Mirrors the same gap noted (and addressed in follow-up) by
+    /// audit-aigw-387 on the Vertex SA OAuth side.
+    #[tokio::test]
+    async fn chat_stream_with_aad_secret_sets_authorization_bearer_header() {
+        let aad_server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/v2.0/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "aad.stream-bearer",
+                "expires_in": 3600,
+                "token_type": "Bearer"
+            })))
+            .expect(1)
+            .mount(&aad_server)
+            .await;
+
+        let azure_server = MockServer::builder().start().await;
+        let captured_headers: std::sync::Arc<std::sync::Mutex<Option<http::HeaderMap>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let captured_for_responder = captured_headers.clone();
+        Mock::given(method("POST"))
+            .respond_with(move |req: &wiremock::Request| {
+                *captured_for_responder.lock().unwrap() = Some(req.headers.clone());
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string("data: [DONE]\n\n")
+            })
+            .mount(&azure_server)
+            .await;
+
+        let bridge = AzureOpenAiBridge::new()
+            .with_url_override(mock_chat_url(&azure_server.uri(), "gpt4o-prod"))
+            .with_aad_token_endpoint_override(format!("{}/oauth2/v2.0/token", aad_server.uri()));
+        let ctx = BridgeContext::new(
+            "req-azure-1",
+            sample_model(),
+            sample_pk_with_aad_secret("https://acme-west.openai.azure.com"),
+        );
+        let req = ChatFormat::new("my-azure-gpt4", vec![ChatMessage::user("hi")]);
+        let mut stream = bridge.chat_stream(&req, &ctx).await.unwrap();
+        while stream.next().await.is_some() {}
+
+        let headers = captured_headers
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("headers captured");
+        assert_eq!(
+            headers.get("authorization").unwrap(),
+            "Bearer aad.stream-bearer",
+            "chat_stream AAD path must send Authorization: Bearer <minted-token>"
+        );
+        assert!(
+            !headers.contains_key("api-key"),
+            "chat_stream AAD path must NOT send api-key: header"
+        );
+        assert_eq!(
+            headers.get("accept").unwrap(),
+            "text/event-stream",
+            "chat_stream must request SSE via Accept header"
+        );
+    }
+}
