@@ -26,3 +26,39 @@
       "type": [
         "string",
         "null"
+      ]
+    },
+    "guardrail_id": {
+      "description": "UUID of the guardrail definition this attachment points to.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "priority": {
+      "description": "Higher number = higher precedence. When the same guardrail appears via multiple matching scopes, the highest-priority attachment wins and duplicates are dropped.",
+      "format": "int32",
+      "type": "integer"
+    },
+    "scope_id": {
+      "description": "The UUID of the specific resource (model / mcp_server / api_key / team / passthrough_route). `None` when `scope_type` is `Env` (applies to all requests).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scope_type": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/GuardrailScopeType"
+        }
+      ],
+      "description": "What dimension of the request this attachment is scoped to."
+    }
+  },
+  "required": [
+    "guardrail_id",
+    "priority",
+    "scope_type"
+  ],
+  "title": "GuardrailAttachment",
+  "type": "object"
+}
