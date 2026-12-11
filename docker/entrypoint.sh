@@ -19,3 +19,20 @@
 #         ghcr.io/api7/aibp:dev
 # The volume preserves the materialized mTLS bundle and gateway identity across
 # container restarts.
+#
+# The Rust binary's `Config::load_from_path` already layers
+# `AIBP_<UPPER>__<UPPER>` env vars on top of the YAML, so any field
+# is reachable without re-templating the file.
+
+set -eu
+
+CONFIG_PATH="${AIBP_CONFIG_PATH:-/etc/aibp/config.yaml}"
+
+if [ ! -f "$CONFIG_PATH" ]; then
+    echo "aibp-entrypoint: config file not found at $CONFIG_PATH" >&2
+    echo "aibp-entrypoint: mount one at /etc/aibp/config.yaml or set" >&2
+    echo "aibp-entrypoint: AIBP_CONFIG_PATH=/etc/aibp/config.managed.yaml" >&2
+    exit 64
+fi
+
+exec /usr/local/bin/aibp --config "$CONFIG_PATH"

@@ -98,3 +98,137 @@ pub struct ClaimMapping {
     #[serde(default = "default_enabled")]
     pub enabled: bool,
 
+    /// etcd-key uuid. Filled by the loader and never included in the
+    /// JSON payload.
+    #[serde(skip)]
+    pub(crate) runtime_id: String,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+impl Resource for ClaimMapping {
+    fn id(&self) -> &str {
+        &self.runtime_id
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn kind() -> &'static str {
+        "claim_mappings"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserialises_minimal_mapping_with_defaults() {
+        let m: ClaimMapping = serde_json::from_str(
+            r#"{
+              "name": "finance-dept",
+              "jwt_provider": "corp-keycloak",
+              "match": [
+                {"claim": "department", "op": "exact", "values": ["finance"]}
+              ],
+              "resolve": {"api_key_id": "11111111-1111-1111-1111-111111111111"}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(m.name, "finance-dept");
+        assert_eq!(m.jwt_provider, "corp-keycloak");
+        assert_eq!(m.priority, 0);
+        assert_eq!(m.match_.len(), 1);
+        assert_eq!(m.match_[0].claim, "department");
+        assert_eq!(m.match_[0].op, ClaimMatchOp::Exact);
+        assert_eq!(m.match_[0].values, vec!["finance"]);
+        assert_eq!(m.resolve.api_key_id, "11111111-1111-1111-1111-111111111111");
+        assert!(m.enabled);
+    }
+
+    #[test]
+    fn deserialises_full_mapping() {
+        let m: ClaimMapping = serde_json::from_str(
+            r#"{
+              "name": "mcp-admins",
+              "jwt_provider": "corp-keycloak",
+              "priority": 200,
+              "match": [
+                {"claim": "groups", "op": "contains", "values": ["mcp-admin", "platform"]},
+                {"claim": "realm_access.department", "op": "exact", "values": ["ai-lab"]}
+              ],
+              "resolve": {"api_key_id": "k-admin"},
+              "enabled": false
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(m.priority, 200);
+        assert_eq!(m.match_.len(), 2);
+        assert_eq!(m.match_[0].op, ClaimMatchOp::Contains);
+        assert_eq!(m.match_[1].claim, "realm_access.department");
+        assert!(!m.enabled);
+    }
+
+    #[test]
+    fn tolerates_unknown_fields_for_forward_compat() {
+        // A newer control plane may ship fields ahead of this DP; serde
+        // must accept them. The write path still rejects them via the
+        // strict schema validator (validate_claim_mapping in models/schema.rs).
+        let m: ClaimMapping = serde_json::from_str(
+            r#"{
+              "name": "x",
+              "jwt_provider": "p",
+              "match": [{"claim": "c", "op": "exact", "values": ["v"]}],
+              "resolve": {"api_key_id": "k"},
+              "extra": 1
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(m.name, "x");
+    }
+
+    #[test]
+    fn defaults_stay_off_the_wire() {
+        let m: ClaimMapping = serde_json::from_str(
+            r#"{
+              "name": "x",
+              "jwt_provider": "p",
+              "match": [{"claim": "c", "op": "exact", "values": ["v"]}],
+              "resolve": {"api_key_id": "k"}
+            }"#,
+        )
+        .unwrap();
+        let v = serde_json::to_value(&m).unwrap();
+        assert!(v.get("priority").is_none());
+        // enabled serialises with its default value — meaningful to echo
+        // back through exports, matching OidcProvider.
+        assert_eq!(v["enabled"], true);
+        // The matcher list round-trips under the wire name `match`.
+        assert_eq!(v["match"][0]["op"], "exact");
+    }
+
+    #[test]
+    fn resource_trait_points_at_name_and_kind() {
+        assert_eq!(ClaimMapping::kind(), "claim_mappings");
+        let mut m: ClaimMapping = serde_json::from_str(
+            r#"{
+              "name": "finance-dept",
+              "jwt_provider": "p",
+              "match": [{"claim": "c", "op": "exact", "values": ["v"]}],
+              "resolve": {"api_key_id": "k"}
+            }"#,
+        )
+        .unwrap();
+        m.runtime_id = "cm-1".into();
+        assert_eq!(m.id(), "cm-1");
+        assert_eq!(m.name(), "finance-dept");
+    }
+}

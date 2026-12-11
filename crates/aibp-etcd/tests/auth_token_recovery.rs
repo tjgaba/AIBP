@@ -113,3 +113,164 @@ impl AuthEtcd {
         )
         .await
         .expect("the cluster is up and the credentials are good")
+    }
+}
+
+const SEEDED_MODEL: &str = r#"{"display_name":"token-it-model","provider":"openai","model_name":"gpt-4o-mini","provider_key_id":"11111111-1111-1111-1111-111111111111"}"#;
+
+/// Long enough past the TTL that etcd's own expiry sweep has run.
+fn idle_past_expiry(ttl: Duration) -> Duration {
+    ttl + Duration::from_secs(4)
+}
+
+#[tokio::test]
+async fn a_token_that_expired_while_idle_is_replaced_without_a_restart() {
+    let Some(etcd) = auth_ttl_etcd() else {
+        eprintln!("skipping: ETCD_AUTH_TTL_TEST_URL not set");
+        return;
+    };
+    let _serialised = ETCD.lock().await;
+    let prefix = unique_prefix();
+    let mut writer = etcd.writer().await;
+    writer
+        .put(format!("{prefix}/models/m-token-1"), SEEDED_MODEL, None)
+        .await
+        .expect("seed put");
+
+    let provider = etcd.provider(&prefix).await;
+    let (entries, _) = provider.load_all().await.expect("the first read works");
+    assert_eq!(entries.len(), 1, "the seeded model must be readable");
+
+    // A gateway whose configuration is not changing makes no etcd calls,
+    // which is exactly the state in which etcd forgets its token — the
+    // TTL is refreshed by use, so only an idle connection ever reaches
+    // it. This is the shape of the reported failure: a gateway that was
+    // fine all day stops being able to read the moment anything changes.
+    tokio::time::sleep(idle_past_expiry(etcd.token_ttl)).await;
+
+    let (entries, _) = provider
+        .load_all()
+        .await
+        .expect("an expired token must be replaced, not fail the read");
+    assert_eq!(
+        entries.len(),
+        1,
+        "the read after re-authenticating must return the same configuration",
+    );
+
+    // A fresh writer: this one's own token expired during the sleep too,
+    // and nothing re-authenticates a bare `etcd_client::Client` — which
+    // is the whole bug, seen from the other side.
+    let mut writer = etcd.writer().await;
+    writer
+        .delete(format!("{prefix}/models/m-token-1"), None)
+        .await
+        .expect("cleanup");
+}
+
+#[tokio::test]
+async fn a_token_an_auth_store_change_staled_is_replaced_without_a_restart() {
+    let Some(etcd) = auth_ttl_etcd() else {
+        eprintln!("skipping: ETCD_AUTH_TTL_TEST_URL not set");
+        return;
+    };
+    let _serialised = ETCD.lock().await;
+    let prefix = unique_prefix();
+    let mut writer = etcd.writer().await;
+    writer
+        .put(format!("{prefix}/models/m-token-2"), SEEDED_MODEL, None)
+        .await
+        .expect("seed put");
+
+    let provider = etcd.provider(&prefix).await;
+    let (entries, _) = provider.load_all().await.expect("the first read works");
+    assert_eq!(entries.len(), 1);
+
+    // The half no schedule could have covered: adding a user bumps the
+    // auth store's revision, and from that instant every token issued
+    // before it is refused — nothing about it is predictable from the
+    // client, and it does not come back on its own. It is also refused
+    // with `InvalidArgument`, the same status code as a wrong password,
+    // so this is the test that keeps those two apart end to end: if the
+    // gateway treated it as a wrong password it would stop reading its
+    // configuration for good, over an operator adding a user.
+    let stale_user = format!("stale-{}", unique_suffix());
+    let mut admin = etcd.writer().await;
+    admin
+        .user_add(stale_user.clone(), "stale-pw", None)
+        .await
+        .expect("bump the auth store revision");
+
+    let (entries, _) = provider
+        .load_all()
+        .await
+        .expect("a staled token must be replaced, not fail the read");
+    assert_eq!(
+        entries.len(),
+        1,
+        "the read after re-authenticating must return the same configuration",
+    );
+
+    // Key first, user second: deleting the user bumps the revision
+    // again and stales this writer's own token, so nothing may follow it.
+    let mut writer = etcd.writer().await;
+    writer
+        .delete(format!("{prefix}/models/m-token-2"), None)
+        .await
+        .expect("cleanup");
+    writer.user_delete(stale_user).await.expect("cleanup user");
+}
+
+#[tokio::test]
+async fn a_user_etcd_refuses_is_answered_once_and_not_re_authenticated() {
+    let Some(etcd) = auth_ttl_etcd() else {
+        eprintln!("skipping: ETCD_AUTH_TTL_TEST_URL not set");
+        return;
+    };
+    let _serialised = ETCD.lock().await;
+
+    // A user that authenticates and is then refused by the read itself —
+    // the only way a real etcd refuses a *call* rather than a dial, and
+    // so the case the new retry path could have turned into a spin. It
+    // must fail on the first answer, the way a wrong password does at the
+    // dial.
+    let user = format!("norole-{}", unique_suffix());
+    let password = "norole-pw";
+    let mut root = etcd.writer().await;
+    root.user_add(user.clone(), password, None)
+        .await
+        .expect("add a user with no roles");
+
+    let prefix = unique_prefix();
+    let provider = EtcdConfigProvider::connect(
+        std::slice::from_ref(&etcd.url),
+        &prefix,
+        Some(ConnectOptions::new().with_user(user.clone(), password)),
+        Some(Duration::from_secs(10)),
+        Some(Duration::from_secs(10)),
+    )
+    .await
+    .expect("the credentials themselves are good — the dial succeeds");
+
+    let started = Instant::now();
+    let err = provider
+        .load_all()
+        .await
+        .expect_err("a user with no roles cannot read");
+    assert!(
+        matches!(err, ProviderError::Rejected(_)),
+        "a refusal must stay a refusal, got {err:?}",
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "a refusal must be answered, not retried until something times out: {:?}",
+        started.elapsed(),
+    );
+
+    // A writer of its own. This cluster's token TTL is seconds, and the
+    // connect and read above can outlast it on a loaded runner — a
+    // cleanup on the original `root` would then fail for a reason that
+    // has nothing to do with what this test asserts.
+    let mut root = etcd.writer().await;
+    root.user_delete(user).await.expect("cleanup");
+}
