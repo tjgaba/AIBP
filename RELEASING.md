@@ -65,3 +65,65 @@ follow, and both belong to the release flow:
   image or a local `scripts/build-image-binary.sh pgo` build, never from
   `:dev` or an rc.
 - **The release tag is the first build to run the PGO pipeline on that
+  commit**, so a training-shape regression surfaces *after* QA has passed —
+  the most expensive moment to find it, since the fix moves the commit and
+  costs a fresh rc plus a re-run of QA. Pre-flight it instead, and do it
+  **concurrently, not as a gate before tagging**: the check needs only the
+  candidate's commit, which `vX.Y.Z-rc.N` already fixes, so fire it as soon
+  as the candidate is cut and read the verdict when you come to tag. It
+  builds the exact three-phase path and asserts the proof marker, publishing
+  only a scratch `:ci-test-<short>` tag that moves no pointer — and it finishes well
+  inside the QA window, so it costs no extra wall clock. Blocking on it at
+  tag time would put ~30 minutes on the critical path of every release for a
+  result that was already knowable hours earlier.
+
+`--ref` takes a **branch or tag name, never a raw commit SHA**, so dispatch on
+the release line's branch — at this point its HEAD *is* the candidate commit.
+Do NOT dispatch on the `vX.Y.Z-rc.N` tag: a tag ref makes metadata-action
+re-emit the candidate's own image tags, republishing the very artifact QA is
+testing as a PGO'd build QA never saw. A branch ref publishes one GHCR
+`:ci-test-<short>` and nothing else (never `:sha-*`, which the resident
+environments' image updaters follow).
+
+```bash
+# when the candidate is cut — fire and carry on
+gh workflow run docker-image.yml --ref release/<X.Y> -f pgo=true
+# confirm it caught the candidate commit and not a later push to the branch
+gh run list --workflow=docker-image.yml --limit 1 --json databaseId,headSha --jq '.[0]'
+# when you come to tag — a lookup, not a wait
+gh run view <run-id> --json conclusion --jq .conclusion
+```
+
+Local note: each retrained profile is content-addressed, so repeated local
+PGO builds accumulate artifacts in `target-pgo-gen/` and `target-pgo/`;
+delete them to reclaim.
+
+## 2. Polish the release notes
+
+Edit the draft before publishing. The Get-started/Download header and the
+full-changelog link are already in place, and a commented **curated-notes
+scaffold** sits between the header's `---` divider and the What's Changed list —
+fill it in, then delete the comment. House style (see the
+[published releases](https://github.com/api7/aibp/releases) for examples):
+
+- Lead with a short narrative line when the release has one (e.g. "AIBP
+  becomes a gateway for AI agents"), then 3–6 **highlights** in plain
+  language. Group the remainder under themed sections (routing, guardrails,
+  API surface, security, observability).
+- **Breaking changes get their own ⚠️ section**, with the old → new config
+  spelling and what to update.
+- Reference only public artifacts: this repo's PR numbers are fine; never
+  cite internal issue trackers.
+- Describe each feature by its own function — no comparisons against other
+  products.
+- Keep the download/install details in the header block; don't hand-add a
+  second install snippet at the bottom.
+
+If the header text itself needs to change (new docs URL, extra image
+registry), edit `.github/release-notes-header.md` — not each release by hand.
+
+## 3. Publish
+
+Publish the draft and mark it **Latest**. Give it a descriptive title when the
+release has a headline feature (e.g. `v0.2.0 — Semantic routing`), or just the
+version for patch releases.

@@ -109,3 +109,321 @@ impl EtcdConfigStore {
     /// recovers on its own, and this is where that happens for the admin
     /// side.
     ///
+    /// Everything the admin GET surface reads goes through here, for two
+    /// reasons that are easy to lose if a call site is written by hand.
+    /// `request_timeout` bounds the read *and* the dial it may have to
+    /// make first — with etcd credentials configured that dial includes
+    /// an `Authenticate` round trip, and an endpoint that accepts TCP and
+    /// answers nothing would otherwise hang the admin request and every
+    /// other read queued behind the same connect. And a token etcd has
+    /// stopped holding — `--auth-token-ttl` elapses while the admin
+    /// listener is idle, which is what an admin listener mostly is — is
+    /// re-authenticated and retried instead of failing every admin read
+    /// until the gateway is restarted.
+    async fn read<T, F, Fut>(&self, op: F) -> Result<T, StoreError>
+    where
+        F: FnMut(etcd_client::Client) -> Fut,
+        Fut: std::future::Future<Output = Result<T, etcd_client::Error>>,
+    {
+        self.client
+            .call(self.request_timeout, op)
+            .await
+            .map_err(|err| match err {
+                CallError::ConnectTimeout(d) | CallError::CallTimeout(d) => {
+                    StoreError::Backend(format!(
+                        "etcd read exceeded etcd.request_timeout_ms ({} ms)",
+                        d.as_millis()
+                    ))
+                }
+                CallError::Connect(err) => StoreError::Backend(err.to_string()),
+                CallError::Call(err) => StoreError::Backend(err.to_string()),
+            })
+    }
+
+    async fn get_one<T: DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<(T, i64)>, StoreError> {
+        let resp = self
+            .read(move |client| {
+                let key = key.as_bytes().to_vec();
+                async move { kv_client(&client).get(key, None).await }
+            })
+            .await?;
+        let kv = match resp.kvs().first() {
+            Some(kv) => kv,
+            None => return Ok(None),
+        };
+        let value: T = serde_json::from_slice(kv.value())
+            .map_err(|e| StoreError::Backend(format!("decode {key}: {e}")))?;
+        Ok(Some((value, kv.mod_revision())))
+    }
+
+    async fn list_range<T: DeserializeOwned>(
+        &self,
+        kind: &str,
+    ) -> Result<Vec<(String, T, i64)>, StoreError> {
+        let prefix = self.range_prefix(kind);
+        // The bound covers the call and not the decode loop below,
+        // which is where it sat before the bound was introduced.
+        let resp = self
+            .read(move |client| {
+                let prefix = prefix.as_bytes().to_vec();
+                async move {
+                    kv_client(&client)
+                        .get(prefix, Some(GetOptions::new().with_prefix()))
+                        .await
+                }
+            })
+            .await?;
+
+        let mut out = Vec::with_capacity(resp.kvs().len());
+        for kv in resp.kvs() {
+            let key_str = String::from_utf8_lossy(kv.key()).into_owned();
+            let id = match self.id_from_key(&key_str, kind) {
+                Some(id) if !id.is_empty() => id.to_string(),
+                _ => continue, // stray key — skip rather than abort the list
+            };
+            let value: T = match serde_json::from_slice(kv.value()) {
+                Ok(v) => v,
+                Err(err) => {
+                    tracing::warn!(key = %key_str, error = %err, "skipping malformed etcd value");
+                    continue;
+                }
+            };
+            out.push((id, value, kv.mod_revision()));
+        }
+        Ok(out)
+    }
+}
+
+#[async_trait::async_trait]
+impl ConfigStore for EtcdConfigStore {
+    async fn get_model(&self, id: &str) -> Result<Option<ResourceEntry<Model>>, StoreError> {
+        let key = self.key_for(MODELS_SUBKEY, id);
+        Ok(self
+            .get_one::<Model>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_models(&self) -> Result<Vec<ResourceEntry<Model>>, StoreError> {
+        Ok(self
+            .list_range::<Model>(MODELS_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_apikey(&self, id: &str) -> Result<Option<ResourceEntry<ApiKey>>, StoreError> {
+        let key = self.key_for(APIKEYS_SUBKEY, id);
+        Ok(self
+            .get_one::<ApiKey>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_apikeys(&self) -> Result<Vec<ResourceEntry<ApiKey>>, StoreError> {
+        Ok(self
+            .list_range::<ApiKey>(APIKEYS_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_provider_key(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceEntry<ProviderKey>>, StoreError> {
+        let key = self.key_for(PROVIDER_KEYS_SUBKEY, id);
+        Ok(self
+            .get_one::<ProviderKey>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_provider_keys(&self) -> Result<Vec<ResourceEntry<ProviderKey>>, StoreError> {
+        Ok(self
+            .list_range::<ProviderKey>(PROVIDER_KEYS_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_guardrail(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceEntry<Guardrail>>, StoreError> {
+        let key = self.key_for(GUARDRAILS_SUBKEY, id);
+        Ok(self
+            .get_one::<Guardrail>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_guardrails(&self) -> Result<Vec<ResourceEntry<Guardrail>>, StoreError> {
+        Ok(self
+            .list_range::<Guardrail>(GUARDRAILS_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_cache_policy(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceEntry<CachePolicy>>, StoreError> {
+        let key = self.key_for(CACHE_POLICIES_SUBKEY, id);
+        Ok(self
+            .get_one::<CachePolicy>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_cache_policies(&self) -> Result<Vec<ResourceEntry<CachePolicy>>, StoreError> {
+        Ok(self
+            .list_range::<CachePolicy>(CACHE_POLICIES_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_observability_exporter(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceEntry<ObservabilityExporter>>, StoreError> {
+        let key = self.key_for(OBSERVABILITY_EXPORTERS_SUBKEY, id);
+        Ok(self
+            .get_one::<ObservabilityExporter>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_observability_exporters(
+        &self,
+    ) -> Result<Vec<ResourceEntry<ObservabilityExporter>>, StoreError> {
+        Ok(self
+            .list_range::<ObservabilityExporter>(OBSERVABILITY_EXPORTERS_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_mcp_server(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceEntry<McpServer>>, StoreError> {
+        let key = self.key_for(MCP_SERVERS_SUBKEY, id);
+        Ok(self
+            .get_one::<McpServer>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_mcp_servers(&self) -> Result<Vec<ResourceEntry<McpServer>>, StoreError> {
+        Ok(self
+            .list_range::<McpServer>(MCP_SERVERS_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_a2a_agent(&self, id: &str) -> Result<Option<ResourceEntry<A2aAgent>>, StoreError> {
+        let key = self.key_for(A2A_AGENTS_SUBKEY, id);
+        Ok(self
+            .get_one::<A2aAgent>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_a2a_agents(&self) -> Result<Vec<ResourceEntry<A2aAgent>>, StoreError> {
+        Ok(self
+            .list_range::<A2aAgent>(A2A_AGENTS_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+
+    async fn get_passthrough_route(
+        &self,
+        id: &str,
+    ) -> Result<Option<ResourceEntry<PassthroughRoute>>, StoreError> {
+        let key = self.key_for(PASSTHROUGH_ROUTES_SUBKEY, id);
+        Ok(self
+            .get_one::<PassthroughRoute>(&key)
+            .await?
+            .map(|(v, rev)| ResourceEntry::new(id, v, rev)))
+    }
+
+    async fn list_passthrough_routes(
+        &self,
+    ) -> Result<Vec<ResourceEntry<PassthroughRoute>>, StoreError> {
+        Ok(self
+            .list_range::<PassthroughRoute>(PASSTHROUGH_ROUTES_SUBKEY)
+            .await?
+            .into_iter()
+            .map(|(id, v, rev)| ResourceEntry::new(id, v, rev))
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The endpoint is never dialled: nothing connects until a read needs
+    // it, and these helper tests never issue one.
+    fn store_for(prefix: &str) -> EtcdConfigStore {
+        let client = Arc::new(LazyEtcdClient::new(
+            vec!["http://127.0.0.1:59999".to_string()],
+            None,
+            None,
+        ));
+        EtcdConfigStore::new(client, prefix, None)
+    }
+
+    fn dummy_store() -> EtcdConfigStore {
+        store_for("/aibp")
+    }
+
+    #[test]
+    fn key_for_matches_spec_layout() {
+        let store = dummy_store();
+        assert_eq!(store.key_for("models", "abc-1"), "/aibp/models/abc-1");
+        assert_eq!(store.key_for("api_keys", "xyz"), "/aibp/api_keys/xyz");
+    }
+
+    #[test]
+    fn range_prefix_includes_trailing_slash() {
+        let store = dummy_store();
+        assert_eq!(store.range_prefix("models"), "/aibp/models/");
+    }
+
+    #[test]
+    fn id_from_key_extracts_id_segment() {
+        let store = dummy_store();
+        assert_eq!(
+            store.id_from_key("/aibp/models/abc-1", "models"),
+            Some("abc-1"),
+        );
+        // Wrong kind prefix → None.
+        assert!(store.id_from_key("/aibp/api_keys/x", "models").is_none());
+        // Outside the configured prefix → None.
+        assert!(store.id_from_key("/other/models/x", "models").is_none());
+    }
+
+    #[test]
+    fn prefix_trailing_slash_is_trimmed_at_construction() {
+        let store = store_for("/aibp/");
+        assert_eq!(store.prefix(), "/aibp");
+        assert_eq!(store.key_for("models", "a"), "/aibp/models/a");
+    }
+}

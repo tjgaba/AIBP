@@ -54,3 +54,30 @@ test("a half-delivered line is not matched until the rest of it arrives", async 
   await expect(
     waitForLogLine(app, (l) => l.includes('request_id="r1"'), "the completion line", 150),
   ).rejects.toThrow(/timed out/);
+
+  tail = ' upstream_model="gpt-4o-mini"\n';
+  const hit = await waitForLogLine(
+    app,
+    (l) => l.includes('request_id="r1"'),
+    "the completion line",
+  );
+  expect(hit).toContain('upstream_model="gpt-4o-mini"');
+});
+
+test("the timeout message carries the output, which is the only diagnostic", async () => {
+  const app = lateOutput("boot line", "never", 60_000);
+  await expect(
+    waitForLogLine(app, (l) => l.includes("status=200"), "the completion line", 150),
+  ).rejects.toThrow(/timed out waiting for the completion line[\s\S]*boot line/);
+});
+
+test("waiting for several lines does not settle for the first one", async () => {
+  const app = lateOutput("hit one", "hit two", 300);
+  await expect(
+    waitForLogLines(app, (l) => l.startsWith("hit"), 2, "a hit", 100),
+  ).rejects.toThrow(/timed out waiting for 2/);
+  expect(await waitForLogLines(app, (l) => l.startsWith("hit"), 2, "a hit")).toEqual([
+    "hit one",
+    "hit two",
+  ]);
+});
