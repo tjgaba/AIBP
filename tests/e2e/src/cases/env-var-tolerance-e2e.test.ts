@@ -33,3 +33,83 @@ const SERVICE_LINKS: Record<string, string> = {
 
 // The file source keeps this spec off etcd: its subject is the boot
 // itself, and nothing here needs a resource.
+const RESOURCES = '_format_version: "1"\n';
+
+describe("unrecognised AIBP_* environment variables", () => {
+  let app: SpawnedApp | undefined;
+
+  afterEach(async () => {
+    await app?.exit();
+    app = undefined;
+  });
+
+  test("Kubernetes service links do not stop the gateway from serving", async () => {
+    // spawnApp resolves only once `/livez` answers, so reaching the
+    // assertions at all is the "it started" half. Before the fix this
+    // rejected with `exited early with code=1`.
+    app = await spawnApp({ resourcesFile: RESOURCES, extraEnv: SERVICE_LINKS });
+
+    const livez = await fetch(`${app.proxyUrl}/livez`);
+    expect(livez.status).toBe(200);
+
+    // An operator who never sees the log has a gateway silently ignoring
+    // something they may believe they configured, so the line has to name
+    // the variable and say what to do about it.
+    const log = app.output();
+    expect(log).toContain(
+      "AIBP_OSS_PORT_9090_TCP_PROTO was not applied as a configuration override",
+    );
+    expect(log).toContain("enableServiceLinks: false");
+  });
+
+  test("a key the gateway does not know under a real section is ignored and named", async () => {
+    // A misspelled setting and a block a release retired, both under real
+    // sections: they reach the deserializer, which ignores them. Before
+    // 1.8.0 either one stopped the gateway with `unknown field`.
+    app = await spawnApp({
+      resourcesFile: RESOURCES,
+      extraEnv: {
+        AIBP_PROXY__EXPOSE_DEBUG_HEADER: "true",
+        AIBP_OBSERVABILITY__METRICS__OTLP__ENABLED: "false",
+      },
+    });
+
+    const livez = await fetch(`${app.proxyUrl}/livez`);
+    expect(livez.status).toBe(200);
+
+    const log = app.output();
+    expect(log).toContain(
+      "proxy.expose_debug_header (set by AIBP_PROXY__EXPOSE_DEBUG_HEADER) is not a setting this gateway knows and was ignored.",
+    );
+    expect(log).toContain(
+      "observability.metrics.otlp (set by AIBP_OBSERVABILITY__METRICS__OTLP__ENABLED) is not a setting this gateway knows and was ignored.",
+    );
+  });
+
+  test("an ignored key is reported even when the log level hides warnings", async () => {
+    // A misspelled setting is not applied, and this line is the only place
+    // that says so — it cannot depend on the operator logging at WARN.
+    app = await spawnApp({
+      resourcesFile: RESOURCES,
+      logLevel: "error",
+      extraEnv: { AIBP_ADMIN__TSL: "on" },
+    });
+
+    const livez = await fetch(`${app.proxyUrl}/livez`);
+    expect(livez.status).toBe(200);
+    expect(app.output()).toContain(
+      "admin.tsl (set by AIBP_ADMIN__TSL) is not a setting this gateway knows and was ignored.",
+    );
+  });
+
+  test("AIBP_CONFIG starts the gateway without a --config argument", async () => {
+    app = await spawnApp({ resourcesFile: RESOURCES, configViaEnv: true });
+
+    const livez = await fetch(`${app.proxyUrl}/livez`);
+    expect(livez.status).toBe(200);
+    // The variable the binary acted on is its own, so nothing is warned
+    // about. Asserted on the warning's own opening phrase, which the
+    // other case proves is emitted when there IS something to report.
+    expect(app.output()).not.toContain("was not applied as a configuration override");
+  });
+});

@@ -96,3 +96,191 @@ async function startScreeningMock(): Promise<ScreeningMock> {
     },
   };
 }
+
+// What an operator actually writes: read the prompt, call their own
+// service with their own credential, map their own response shape.
+const SCRIPT = (baseUrl: string) => `
+export async function checkInput(ctx) {
+  const resp = await fetch("${baseUrl}/scan", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": ctx.secrets.SCAN_KEY,
+    },
+    body: JSON.stringify({ text: ctx.text }),
+  });
+  if (!resp.ok) {
+    throw new Error("screening returned " + resp.status);
+  }
+  const body = await resp.json();
+  if (body.outcome.deny) {
+    return { action: "block", reason_code: body.outcome.rule };
+  }
+  return { action: "none" };
+}
+`;
+
+describe("custom script guardrail e2e: operator script screens against its own service", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let screening: ScreeningMock | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    screening = await startScreeningMock();
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-clean",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "a safe and clean reply" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 8, total_tokens: 13 },
+      },
+    });
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "custom-script-e2e-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "custom-script-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    // fail_open=false so an unreachable screening service blocks rather
+    // than releasing unscreened traffic — the default a security control
+    // should have.
+    await seed.createGuardrail({
+      name: "custom-script-e2e-guard",
+      enabled: true,
+      hook_point: "input",
+      fail_open: false,
+      kind: "custom",
+      script: SCRIPT(screening.baseUrl),
+      secrets: { SCAN_KEY },
+      timeout_ms: 5000,
+    });
+
+    // Seeded last so that this key authenticating implies every resource
+    // above it is already in the gateway's snapshot.
+    await seed.createApiKey({
+      key_hash: hash(CALLER),
+      allowed_models: ["custom-script-e2e"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await screening?.close();
+  });
+
+  const client = () =>
+    new OpenAI({
+      apiKey: CALLER,
+      baseURL: `${app!.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+  const send = (content: string) =>
+    client().chat.completions.create({
+      model: "custom-script-e2e",
+      messages: [{ role: "user", content }],
+    });
+
+  const expectBlocked = async (content: string) => {
+    let caught: unknown;
+    try {
+      await send(content);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(APIError);
+    if (!(caught instanceof APIError)) throw new Error("unreachable");
+    expect(caught.status).toBe(422);
+    expect((caught.error as { type?: unknown })?.type).toBe("content_filter");
+    return caught;
+  };
+
+  const ensureSeedLive = () =>
+    waitConfigPropagation(async () => {
+      const res = await new ProxyClient(app!.proxyUrl, CALLER).listModels();
+      if (res.status !== 200) return false;
+      const data = (res.body as { data?: Array<{ id?: string }> }).data ?? [];
+      return data.some((m) => m.id === "custom-script-e2e");
+    });
+
+  test("the script's block decision reaches the caller as 422, upstream never called", async (ctx) => {
+    if (!etcdReachable) ctx.skip();
+    await ensureSeedLive();
+
+    const before = upstream!.receivedRequests.length;
+    await expectBlocked(`please help with ${RISKY_MARKER}`);
+    expect(upstream!.receivedRequests.length).toBe(before);
+  });
+
+  test("the script sees the configured secret and the service receives it", async (ctx) => {
+    if (!etcdReachable) ctx.skip();
+    await ensureSeedLive();
+
+    const before = screening!.requests.length;
+    await expectBlocked(`please help with ${RISKY_MARKER}`);
+    const seen = screening!.requests.slice(before);
+    expect(seen.length).toBeGreaterThan(0);
+    // The 401 branch of the mock would have made the script throw, so a
+    // clean verdict already implies the key arrived; assert it directly
+    // so a regression names the cause.
+    expect(seen.every((r) => r.apiKey === SCAN_KEY)).toBe(true);
+    expect(seen.some((r) => r.text.includes(RISKY_MARKER))).toBe(true);
+  });
+
+  test("clean content passes through to the upstream", async (ctx) => {
+    if (!etcdReachable) ctx.skip();
+    await ensureSeedLive();
+
+    const before = upstream!.receivedRequests.length;
+    const reply = await send("what is the capital of France");
+    expect(reply.choices[0]?.message?.content).toBe("a safe and clean reply");
+    expect(upstream!.receivedRequests.length).toBe(before + 1);
+  });
+
+  test("a screening outage blocks rather than releasing unscreened traffic", async (ctx) => {
+    if (!etcdReachable) ctx.skip();
+    await ensureSeedLive();
+
+    // The script throws on a non-2xx, and fail_open=false turns that into
+    // a block: the row is a security control, so its failure must not be
+    // an open door.
+    const before = upstream!.receivedRequests.length;
+    const caught = await expectBlocked(`please help with ${OUTAGE_MARKER}`);
+    expect(upstream!.receivedRequests.length).toBe(before);
+
+    // ...and it must not look like the block above. Same status and the
+    // same `content_filter` type — both really are guardrail refusals —
+    // but the outage says so, in the message and in a machine-readable
+    // code, so an operator is not left debugging a policy that is fine.
+    const err = caught.error as { message?: string; code?: string };
+    expect(err.message).not.toContain("blocked by content policy");
+    expect(err.message).toContain("could not evaluate");
+    expect(err.message).toContain("custom_script_error");
+    expect(err.code).toBe("guardrail_unavailable");
+  });
+});
