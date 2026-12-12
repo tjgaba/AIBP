@@ -35,3 +35,73 @@
 #
 # Least privilege — scope the identity to the test bucket only:
 #   AWS:    s3:PutObject, s3:GetObject, s3:DeleteObject on arn:aws:s3:::<bucket>/*
+#           + s3:ListBucket on arn:aws:s3:::<bucket>
+#   GCS:    roles/storage.objectAdmin on the bucket
+#   Azure:  an account key is account-wide, so use a DEDICATED test storage
+#           account (object_store's azure backend authenticates with account+key)
+#
+# See crates/aibp-obs/tests/real-cloud.env.example for a local-run template.
+name: objstore-real-cloud
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 00:30 UTC (08:30 Asia/Shanghai) on days 3, 6, ..., 30 of each month.
+    # Month boundaries can lengthen the interval to four or five days.
+    - cron: "30 0 3-30/3 * *"
+  pull_request:
+    types: [labeled, synchronize, reopened]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: objstore-real-cloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: objstore real-cloud smoke (S3 + GCS + Azure)
+    # Same-repo + label gate on PRs; always run on manual dispatch / schedule.
+    # The explicit same-repo check is defense-in-depth: plain `pull_request`
+    # withholds secrets from fork PRs by GitHub default today, but this gate
+    # keeps the credentials off fork-controlled code even if that default is
+    # ever flipped.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.labels.*.name, 'objstore real cloud'))
+    runs-on: ubuntu-latest
+    env:
+      AIBP_E2E_OBJSTORE_S3_BUCKET: ${{ secrets.AIBP_E2E_OBJSTORE_S3_BUCKET }}
+      AIBP_E2E_OBJSTORE_S3_REGION: ${{ secrets.AIBP_E2E_OBJSTORE_S3_REGION }}
+      AIBP_E2E_OBJSTORE_S3_ENDPOINT: ${{ secrets.AIBP_E2E_OBJSTORE_S3_ENDPOINT }}
+      AIBP_E2E_OBJSTORE_S3_ACCESS_KEY_ID: ${{ secrets.AIBP_E2E_OBJSTORE_S3_ACCESS_KEY_ID }}
+      AIBP_E2E_OBJSTORE_S3_SECRET_ACCESS_KEY: ${{ secrets.AIBP_E2E_OBJSTORE_S3_SECRET_ACCESS_KEY }}
+      AIBP_E2E_OBJSTORE_GCS_BUCKET: ${{ secrets.AIBP_E2E_OBJSTORE_GCS_BUCKET }}
+      AIBP_E2E_OBJSTORE_GCS_SERVICE_ACCOUNT: ${{ secrets.AIBP_E2E_OBJSTORE_GCS_SERVICE_ACCOUNT }}
+      AIBP_E2E_OBJSTORE_AZURE_ACCOUNT: ${{ secrets.AIBP_E2E_OBJSTORE_AZURE_ACCOUNT }}
+      AIBP_E2E_OBJSTORE_AZURE_ACCESS_KEY: ${{ secrets.AIBP_E2E_OBJSTORE_AZURE_ACCESS_KEY }}
+      AIBP_E2E_OBJSTORE_AZURE_CONTAINER: ${{ secrets.AIBP_E2E_OBJSTORE_AZURE_CONTAINER }}
+      AIBP_E2E_OBJSTORE_AZURE_ENDPOINT: ${{ secrets.AIBP_E2E_OBJSTORE_AZURE_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-protoc
+      - uses: Swatinem/rust-cache@v2
+      - name: Report which providers are configured
+        run: |
+          s3=0; gcs=0; azure=0
+          if [ -n "$AIBP_E2E_OBJSTORE_S3_BUCKET" ]; then echo "S3: configured"; s3=1; else echo "::warning::S3 secrets absent — objstore_smoke_s3 will self-skip"; fi
+          if [ -n "$AIBP_E2E_OBJSTORE_GCS_BUCKET" ]; then echo "GCS: configured"; gcs=1; else echo "::warning::GCS secrets absent — objstore_smoke_gcs will self-skip"; fi
+          if [ -n "$AIBP_E2E_OBJSTORE_AZURE_ACCOUNT" ]; then echo "Azure: configured"; azure=1; else echo "::warning::Azure secrets absent — objstore_smoke_azure will self-skip"; fi
+          # A manual dispatch or scheduled run is deliberate — secrets are
+          # expected. Fail rather than pass green while testing nothing. PR
+          # runs may legitimately have no secrets, so they still self-skip.
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "$s3" = 0 ] && [ "$gcs" = 0 ] && [ "$azure" = 0 ]; then
+            echo "::error::No object_store real-cloud secrets configured; this ${{ github.event_name }} run would test nothing."
+            exit 1
+          fi
+      - name: objstore real-cloud round-trips (S3 + GCS + Azure)
+        run: cargo test -p aibp-obs -- --ignored --nocapture objstore_smoke_s3 objstore_smoke_gcs objstore_smoke_azure
