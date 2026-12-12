@@ -73,3 +73,139 @@ describe("completions TPM boundary: usage exactly on the cap (#950)", () => {
     });
     await seed.createModel({
       display_name: "tpm-exact",
+      provider: "openai",
+      model_name: "gpt-3.5-turbo-instruct",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({
+      key_hash: createHash("sha256").update(caller).digest("hex"),
+      allowed_models: ["tpm-exact"],
+      rate_limit: { tpm: EXACT_TPM },
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  test("a call that commits exactly the cap leaves no budget for the next one", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    const probe = new ProxyClient(app.proxyUrl, caller);
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      if (res.status !== 200) return false;
+      const data = (res.body as { data?: Array<{ id?: string }> }).data ?? [];
+      return data.some((m) => m.id === "tpm-exact");
+    });
+
+    const post = () =>
+      fetch(`${app!.proxyUrl}/v1/completions`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${caller}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ model: "tpm-exact", prompt: "hi" }),
+      });
+
+    await awaitWindowHeadroom();
+    const first = await post();
+    expect(first.status).toBe(200);
+    await first.body?.cancel();
+
+    // 10 committed against a cap of 10 — the whole budget, exactly.
+    const second = await post();
+    expect(second.status).toBe(429);
+    // And the refusal names the window that fired, so this cannot pass on
+    // some other limit having tripped.
+    expect(second.headers.get("x-ratelimit-scope")).toBe("tpm");
+    expect(second.headers.get("x-ratelimit-limit")).toBe(String(EXACT_TPM));
+    expect(second.headers.get("x-ratelimit-remaining")).toBe("0");
+    await second.body?.cancel();
+  });
+});
+
+describe("completions TPM commit (#911 [21])", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let seed: SeedClient | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({ nonStreamBody: COMPLETION_BODY });
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "tpm-commit-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "tpm-commit",
+      provider: "openai",
+      model_name: "gpt-3.5-turbo-instruct",
+      provider_key_id: pk.id,
+    });
+    // TPM=10 on the caller's key. The first /v1/completions call commits 16
+    // tokens (> 10), so the second must be rejected on the token counter.
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["tpm-commit"],
+      rate_limit: { tpm: TPM },
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  async function postCompletion(): Promise<Response> {
+    return fetch(`${app!.proxyUrl}/v1/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ model: "tpm-commit", prompt: "hi" }),
+    });
+  }
+
+  test("second /v1/completions call is 429 once TPM is committed", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+
+    // listModels doesn't consume the token budget, so it's a safe readiness
+    // probe that leaves the TPM quota intact for the test.
+    const probe = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      if (res.status !== 200) return false;
+      const data = (res.body as { data?: Array<{ id?: string }> }).data ?? [];
+      return data.some((m) => m.id === "tpm-commit");
+    });
+
+    // First call succeeds and commits 16 tokens against the TPM=10 counter.
+    await awaitWindowHeadroom();
+    const first = await postCompletion();
+    expect(first.status).toBe(200);
+
+    // Second call within the same minute window must be rejected: the token
+    // counter is now 16 >= 10. Pre-fix (no commit) it stayed 0 and this
+    // returned 200.
+    const second = await postCompletion();
+    expect(second.status).toBe(429);
+  });
+});
