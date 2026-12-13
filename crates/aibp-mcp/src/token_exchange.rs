@@ -114,3 +114,269 @@ fn cache_key(cfg: &TokenExchangeConfig, subject: &str) -> String {
     let mut hasher = Sha256::new();
     for part in [
         subject,
+        profile,
+        cfg.token_url.as_str(),
+        cfg.client_id.as_str(),
+        cfg.client_secret.as_str(),
+        scopes.as_str(),
+        cfg.server.as_str(),
+    ] {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// The upstream access token for `subject` under `cfg`, from the cache or
+/// a fresh exchange. `None` subject — the caller was not authenticated
+/// through a JWT trust provider — fails without contacting anyone.
+pub(crate) async fn get_or_exchange(
+    cfg: &TokenExchangeConfig,
+    subject: Option<&str>,
+) -> Result<String, McpError> {
+    let Some(subject) = subject else {
+        return Err(TokenExchangeFailure::NoSubject.into());
+    };
+    if cfg.profile.is_none()
+        || cfg.token_url.is_empty()
+        || cfg.client_id.is_empty()
+        || cfg.client_secret.is_empty()
+        || cfg.scopes.is_empty()
+    {
+        return Err(TokenExchangeFailure::Misconfigured.into());
+    }
+    let key = cache_key(cfg, subject);
+    if let Some(token) = cache().get(&key) {
+        return Ok(token);
+    }
+    let flight = inflight()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry(key.clone())
+        .or_insert_with(|| start_flight(key, cfg.clone(), subject.to_owned()))
+        .clone();
+    flight.await.map_err(McpError::from)
+}
+
+/// The exchange behind one [`Flight`], spawned so that it finishes and
+/// leaves the in-flight map even when every waiter goes away (a client
+/// disconnect, an upstream connect timeout) — otherwise the abandoned
+/// flight would stay in the map and be resumed, stale, by a later request.
+fn start_flight(key: String, cfg: TokenExchangeConfig, subject: String) -> Flight {
+    let task = tokio::spawn(async move {
+        // A flight that finished between this caller's cache miss and its
+        // lookup in the in-flight map has already cached the token.
+        let outcome = match cache().get(&key) {
+            Some(token) => Ok(token),
+            None => exchange(&cfg, &subject).await.map(|(token, lifetime)| {
+                cache().insert(key.clone(), &token, lifetime);
+                token
+            }),
+        };
+        inflight()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&key);
+        outcome
+    });
+    async move { task.await.unwrap_or(Err(TokenExchangeFailure::Unavailable)) }
+        .boxed()
+        .shared()
+}
+
+/// Drop the cached token for `(cfg, subject)` so the next call exchanges
+/// again — called when the upstream rejects the token.
+pub(crate) fn invalidate(cfg: &TokenExchangeConfig, subject: Option<&str>) {
+    let Some(subject) = subject else { return };
+    cache().remove(&cache_key(cfg, subject));
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    #[serde(default)]
+    access_token: Option<String>,
+    #[serde(default)]
+    token_type: Option<String>,
+    #[serde(default)]
+    issued_token_type: Option<String>,
+    #[serde(default)]
+    expires_in: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct ErrorResponse {
+    #[serde(default)]
+    error: Option<String>,
+    /// Microsoft Entra's claims challenge (Conditional Access step-up,
+    /// continuous access evaluation): what the caller must satisfy at the
+    /// identity provider before its token is accepted.
+    #[serde(default)]
+    claims: Option<serde_json::Value>,
+}
+
+/// POST the exchange and classify the outcome.
+///
+/// The form carries the client secret and the caller's token, so neither
+/// the form nor the endpoint's error body is ever logged or echoed; only
+/// the status and the RFC 6749 `error` code are.
+async fn exchange(
+    cfg: &TokenExchangeConfig,
+    subject: &str,
+) -> Result<(String, Duration), TokenExchangeFailure> {
+    let scope = cfg.scopes.join(" ");
+    let form: Vec<(&str, &str)> = match cfg.profile {
+        None => return Err(TokenExchangeFailure::Misconfigured),
+        Some(McpTokenExchangeProfile::EntraObo) => vec![
+            ("grant_type", JWT_BEARER_GRANT),
+            ("assertion", subject),
+            ("scope", scope.as_str()),
+            ("requested_token_use", "on_behalf_of"),
+            ("client_id", cfg.client_id.as_str()),
+            ("client_secret", cfg.client_secret.as_str()),
+        ],
+    };
+    let response = match crate::oauth::http_client()
+        .post(&cfg.token_url)
+        .header(http::header::ACCEPT, "application/json")
+        .form(&form)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(e) => {
+            tracing::warn!(
+                server = %cfg.server,
+                error = %crate::bridge::sanitize_error_message(&e.to_string()),
+                "upstream token exchange request failed"
+            );
+            return Err(TokenExchangeFailure::Unavailable);
+        }
+    };
+    let status = response.status();
+    // Throttling and a request timeout say nothing about the caller's
+    // token: the same token can succeed on a retry.
+    let transient = matches!(
+        status,
+        http::StatusCode::TOO_MANY_REQUESTS | http::StatusCode::REQUEST_TIMEOUT
+    );
+    if status.is_client_error() && !transient {
+        let body = response.json::<ErrorResponse>().await.ok();
+        let (code, claims) = match body {
+            Some(body) => (
+                body.error,
+                body.claims.and_then(|claims| match claims {
+                    serde_json::Value::String(claims) if !claims.is_empty() => Some(claims),
+                    _ => None,
+                }),
+            ),
+            None => (None, None),
+        };
+        let gateway_fault = code
+            .as_deref()
+            .is_some_and(|code| GATEWAY_FAULT_ERRORS.contains(&code));
+        // Only a code from the fixed list above is logged verbatim; any
+        // other value is caller-influenced IdP text.
+        tracing::warn!(
+            server = %cfg.server,
+            status = status.as_u16(),
+            error = code.as_deref().filter(|_| gateway_fault).unwrap_or("-"),
+            step_up = claims.is_some(),
+            "upstream token exchange rejected"
+        );
+        return Err(if gateway_fault {
+            TokenExchangeFailure::Misconfigured
+        } else {
+            TokenExchangeFailure::SubjectRejected { claims }
+        });
+    }
+    if !status.is_success() {
+        tracing::warn!(
+            server = %cfg.server,
+            status = status.as_u16(),
+            "upstream token exchange failed"
+        );
+        return Err(TokenExchangeFailure::Unavailable);
+    }
+    let unusable = |reason: &str| {
+        tracing::warn!(server = %cfg.server, "upstream token exchange returned {reason}");
+        TokenExchangeFailure::Unavailable
+    };
+    let Ok(token) = response.json::<TokenResponse>().await else {
+        return Err(unusable("a malformed token response"));
+    };
+    let Some(access_token) = token.access_token.filter(|t| !t.is_empty()) else {
+        return Err(unusable("no access_token"));
+    };
+    // Presented upstream as a bearer token, so a declared non-bearer type
+    // or a non-access issued type must not be forwarded as one.
+    if token
+        .token_type
+        .as_deref()
+        .is_some_and(|t| !t.trim().eq_ignore_ascii_case("bearer"))
+    {
+        return Err(unusable("a non-bearer token_type"));
+    }
+    if token
+        .issued_token_type
+        .as_deref()
+        .is_some_and(|t| NON_ACCESS_TOKEN_TYPES.contains(&t))
+    {
+        return Err(unusable("a token that is not an access token"));
+    }
+    let lifetime = token_lifetime(token.expires_in.as_ref().and_then(expires_in_secs));
+    Ok((access_token, lifetime))
+}
+
+/// `expires_in` as seconds. Entra ID returns it as a number; some
+/// endpoints send a numeric string.
+fn expires_in_secs(value: &serde_json::Value) -> Option<u64> {
+    match value {
+        serde_json::Value::Number(n) => n.as_u64(),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Shared handle used by the bridges: the config plus the caller's subject.
+#[derive(Clone, Debug)]
+pub struct TokenExchangeAuth {
+    pub config: TokenExchangeConfig,
+    pub subject: Option<SubjectToken>,
+}
+
+/// The caller's verified bearer token. Never printed.
+#[derive(Clone)]
+pub struct SubjectToken(pub Arc<str>);
+
+impl std::fmt::Debug for SubjectToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SubjectToken(***redacted***)")
+    }
+}
+
+impl TokenExchangeAuth {
+    fn subject(&self) -> Option<&str> {
+        self.subject.as_ref().map(|s| &*s.0)
+    }
+
+    /// The upstream token, or [`TokenExchangeFailure::Unavailable`] once
+    /// `deadline` — the server's per-operation deadline — passes. A waiter
+    /// that gives up leaves a shared exchange running for the others.
+    pub(crate) async fn token(&self, deadline: tokio::time::Instant) -> Result<String, McpError> {
+        match tokio::time::timeout_at(deadline, get_or_exchange(&self.config, self.subject())).await
+        {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                tracing::warn!(
+                    server = %self.config.server,
+                    "upstream token exchange timed out"
+                );
+                Err(TokenExchangeFailure::Unavailable.into())
+            }
+        }
+    }
+
+    pub(crate) fn invalidate(&self) {
+        invalidate(&self.config, self.subject());
+    }
+}
