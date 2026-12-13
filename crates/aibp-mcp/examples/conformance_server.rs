@@ -79,3 +79,127 @@ fn conformance_result(name: &str) -> Option<(serde_json::Value, bool)> {
             false,
         )),
         "test_embedded_resource" => Some((
+            serde_json::json!([{
+                "type": "resource",
+                "resource": {
+                    "uri": "test://embedded-resource",
+                    "mimeType": "text/plain",
+                    "text": "This is an embedded resource content.",
+                }
+            }]),
+            false,
+        )),
+        "test_multiple_content_types" => Some((
+            serde_json::json!([
+                { "type": "text", "text": "Multiple content types test:" },
+                { "type": "image", "data": TEST_PNG_BASE64, "mimeType": "image/png" },
+                {
+                    "type": "resource",
+                    "resource": {
+                        "uri": "test://mixed-content-resource",
+                        "mimeType": "application/json",
+                        "text": "{\"test\":\"data\",\"value\":123}",
+                    }
+                }
+            ]),
+            false,
+        )),
+        "test_error_handling" => Some((
+            serde_json::json!([
+                { "type": "text", "text": "This tool intentionally returns an error for testing" }
+            ]),
+            true,
+        )),
+        _ => None,
+    }
+}
+
+impl ServerHandler for ConformanceUpstream {
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(vec![
+            tool("test_simple_text", "Returns simple text content"),
+            tool("test_image_content", "Returns image content"),
+            tool("test_audio_content", "Returns audio content"),
+            tool("test_embedded_resource", "Returns an embedded resource"),
+            tool("test_multiple_content_types", "Returns mixed content"),
+            tool("test_error_handling", "Always returns a tool error"),
+        ]))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let (content, is_error) = conformance_result(request.name.as_ref()).ok_or_else(|| {
+            ErrorData::invalid_params(format!("unknown tool: {}", request.name), None)
+        })?;
+        let blocks: Vec<ContentBlock> = serde_json::from_value(content)
+            .map_err(|e| ErrorData::internal_error(format!("bad fixture: {e}"), None))?;
+        let result = if is_error {
+            CallToolResult::error(blocks)
+        } else {
+            CallToolResult::success(blocks)
+        };
+        Ok(result.into())
+    }
+
+    fn get_info(&self) -> ServerInfo {
+        let mut info = ServerInfo::default();
+        info.capabilities = ServerCapabilities::builder().enable_tools().build();
+        info
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    // The in-process upstream the gateway bridges to, on an ephemeral port.
+    let upstream_service = StreamableHttpService::new(
+        move || Ok(ConformanceUpstream),
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default(),
+    );
+    let upstream_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream port");
+    let upstream_addr = upstream_listener.local_addr().expect("upstream addr");
+    tokio::spawn(async move {
+        axum::serve(
+            upstream_listener,
+            axum::Router::new().nest_service("/mcp", upstream_service),
+        )
+        .await
+        .expect("serve upstream");
+    });
+
+    // Register it as a snapshot `mcp_servers` row and serve the SCOPED
+    // gateway — the same construction `/mcp/{server}` uses in production,
+    // so the suite exercises the shipped bridge + gateway chain.
+    let server: aibp_core::McpServer = serde_json::from_value(serde_json::json!({
+        "display_name": "conformance",
+        "url": format!("http://{upstream_addr}/mcp"),
+        "auth_type": "none",
+    }))
+    .expect("valid mcp_servers row");
+    let snapshot = aibp_core::AibpSnapshot::new();
+    snapshot
+        .mcp_servers
+        .insert(aibp_core::ResourceEntry::new("mcp-conf", server, 1));
+    let gateway = McpGateway::from_snapshot_scoped(&snapshot, "conformance")
+        .expect("scoped gateway over the registered upstream");
+
+    let addr = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "127.0.0.1:3111".to_string());
+    let app = axum::Router::new().nest_service("/mcp", streamable_http_service(gateway, 0));
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .unwrap_or_else(|e| panic!("bind {addr}: {e}"));
+    println!("upstream:           http://{upstream_addr}/mcp");
+    println!("conformance target: http://{addr}/mcp");
+    axum::serve(listener, app).await.expect("serve");
+}

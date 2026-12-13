@@ -28,3 +28,19 @@ pub mod loader;
 pub mod provider;
 pub mod snapshot_cache;
 pub mod supervisor;
+
+pub use backoff::{ExpBackoff, BASE_MS, MAX_MS};
+pub use client::{
+    kv_client, watch_client, CallError, ConnectError, LazyEtcdClient, MAX_DECODING_MESSAGE_SIZE,
+};
+pub use etcd_provider::{
+    ConnectPolicy, EtcdConfigProvider, EtcdWatchStream, CONNECT_MAX_ATTEMPTS,
+    CONNECT_RETRY_INTERVAL,
+};
+pub use key::{
+    parse as parse_key, KeyError, PrefixScope, PrefixSet, ResourceKey, ScopedKey, WatchedPrefix,
+};
+pub use loader::{build_snapshot, BuildStats};
+pub use provider::{ConfigProvider, ProviderError, RawEntry, WatchEvent};
+pub use snapshot_cache::SnapshotCache;
+pub use supervisor::{Supervisor, WatchStatus, WatchStatusSnapshot};

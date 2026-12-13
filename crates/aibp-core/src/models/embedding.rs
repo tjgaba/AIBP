@@ -25,3 +25,40 @@ pub struct EmbeddingConfig {
     /// example-vector cache, and (for endpoints that support it) request a
     /// reduced output size.
     #[schemars(range(min = 1))]
+    pub dimensions: u32,
+    /// Whether the endpoint already returns L2-normalized vectors. When
+    /// `false`, the gateway normalizes before computing cosine similarity.
+    /// Defaults to `true`.
+    #[serde(default = "default_normalize")]
+    pub normalize: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deserialises_full_embedding_block() {
+        let e: EmbeddingConfig =
+            serde_json::from_str(r#"{"dimensions": 1024, "normalize": false}"#).unwrap();
+        assert_eq!(e.dimensions, 1024);
+        assert!(!e.normalize);
+    }
+
+    #[test]
+    fn normalize_defaults_to_true() {
+        let e: EmbeddingConfig = serde_json::from_str(r#"{"dimensions": 1536}"#).unwrap();
+        assert_eq!(e.dimensions, 1536);
+        assert!(e.normalize);
+    }
+
+    #[test]
+    fn tolerates_unknown_field_for_forward_compat() {
+        // cp-api may ship new fields ahead of the DP rolling out; serde must
+        // accept them. The write path still rejects them via the strict
+        // schema validators (validate_model in models/schema.rs).
+        let e: EmbeddingConfig =
+            serde_json::from_str(r#"{"dimensions": 1024, "bogus": true}"#).unwrap();
+        assert_eq!(e.dimensions, 1024);
+    }
+}
