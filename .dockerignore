@@ -4,3 +4,4 @@
 !bin/aibp-*
 !bin/pgo-verified-*.json
 !config.managed.yaml
+!docker/entrypoint.sh

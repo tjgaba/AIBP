@@ -41,3 +41,16 @@ export interface HarnessRequestOptions {
   body?: string | Buffer;
   signal?: AbortSignal;
 }
+
+export async function harnessRequest(
+  url: string,
+  opts: HarnessRequestOptions = {},
+): Promise<Dispatcher.ResponseData> {
+  return undiciRequest(url, {
+    method: asMethod(opts.method ?? "GET"),
+    headers: opts.headers,
+    body: opts.body,
+    signal: opts.signal,
+    dispatcher: freshAgent(),
+  });
+}
