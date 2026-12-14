@@ -19,3 +19,7 @@
   },
   "required": [
     "name"
+  ],
+  "title": "Team",
+  "type": "object"
+}
