@@ -50,3 +50,139 @@ describe("audio + images UsageEvent emission (#406/#407)", () => {
       nonStreamBody: {
         created: 1_700_000_000,
         data: [{ b64_json: "aGVsbG8=" }],
+        usage: { input_tokens: 50, output_tokens: 1568, total_tokens: 1618 },
+      },
+    });
+    const app: SpawnedApp = await spawnApp();
+    try {
+      const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+      const pk = await seed.createProviderKey({
+        display_name: "img-usage-pk",
+        secret: "sk-mock",
+        api_base: `${upstream.baseUrl}/v1`,
+      });
+      await seed.createModel({
+        display_name: "img-usage",
+        provider: "openai",
+        model_name: "gpt-image-1",
+        provider_key_id: pk.id,
+      });
+      await seed.createApiKey({
+        key_hash: CALLER_KEY_HASH,
+        allowed_models: ["img-usage"],
+      });
+
+      const call = () =>
+        fetch(`${app.proxyUrl}/v1/images/generations`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${CALLER_PLAINTEXT}`,
+          },
+          body: JSON.stringify({ model: "img-usage", prompt: "a cat", n: 1 }),
+        });
+      await waitConfigPropagation(async () => {
+        // The DP may drop the connection mid-write (EPIPE) while the
+        // route is still propagating — treat transport failures as
+        // "not ready yet", like every other spec's predicate does.
+        try {
+          return (await call()).ok;
+        } catch {
+          return false;
+        }
+      });
+      expect((await call()).status).toBe(200);
+
+      const emitted = await pollUsageEmitted(app.metricsUrl, "images");
+      expect(emitted, "handler=images emit counter must be > 0 (#407)").toBeGreaterThan(0);
+    } finally {
+      await app.exit();
+      await upstream.close();
+    }
+  });
+
+  test("audio transcription emits a usage event (handler=audio, #406)", async (ctx) => {
+    if (!etcdReachable) {
+      ctx.skip();
+      return;
+    }
+    const upstream: OpenAiUpstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        text: "hello world",
+        usage: { type: "tokens", input_tokens: 14, output_tokens: 4, total_tokens: 18 },
+      },
+    });
+    const app: SpawnedApp = await spawnApp();
+    try {
+      const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+      const pk = await seed.createProviderKey({
+        display_name: "audio-usage-pk",
+        secret: "sk-mock",
+        api_base: `${upstream.baseUrl}/v1`,
+      });
+      await seed.createModel({
+        display_name: "audio-usage",
+        provider: "openai",
+        model_name: "gpt-4o-transcribe",
+        provider_key_id: pk.id,
+      });
+      await seed.createApiKey({
+        key_hash: CALLER_KEY_HASH,
+        allowed_models: ["audio-usage"],
+      });
+
+      const call = () => {
+        const form = new FormData();
+        form.set("model", "audio-usage");
+        form.set("file", new Blob([new Uint8Array([0x49, 0x44, 0x33])], { type: "audio/mpeg" }), "a.mp3");
+        return fetch(`${app.proxyUrl}/v1/audio/transcriptions`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+          body: form,
+        });
+      };
+      await waitConfigPropagation(async () => {
+        // The DP may drop the connection mid-write (EPIPE) while the
+        // route is still propagating — treat transport failures as
+        // "not ready yet", like every other spec's predicate does.
+        try {
+          return (await call()).ok;
+        } catch {
+          return false;
+        }
+      });
+      expect((await call()).status).toBe(200);
+
+      const emitted = await pollUsageEmitted(app.metricsUrl, "audio");
+      expect(emitted, "handler=audio emit counter must be > 0 (#406)").toBeGreaterThan(0);
+    } finally {
+      await app.exit();
+      await upstream.close();
+    }
+  });
+});
+
+/**
+ * Poll /metrics until the `aibp_usage_events_emitted_total` counter
+ * for the given handler appears non-zero (the DP emits the event
+ * synchronously on the request path, but the scrape is eventually
+ * consistent). Bounded so a regression (no emit) fails rather than
+ * hangs. Sums all label-sets for the handler.
+ */
+async function pollUsageEmitted(metricsUrl: string, handler: string): Promise<number> {
+  const deadline = Date.now() + 5_000;
+  let total = 0;
+  while (Date.now() < deadline) {
+    const text = await fetch(`${metricsUrl}/metrics`).then((r) => r.text());
+    total = 0;
+    for (const line of text.split("\n")) {
+      if (!line.startsWith("aibp_usage_events_emitted_total{")) continue;
+      if (!line.includes(`handler="${handler}"`)) continue;
+      const v = Number.parseFloat(line.split("}").at(-1)?.trim() ?? "");
+      if (!Number.isNaN(v)) total += v;
+    }
+    if (total > 0) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return total;
+}

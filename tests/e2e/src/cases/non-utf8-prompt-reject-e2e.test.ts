@@ -32,3 +32,109 @@ const CALLER_KEY_HASH = createHash("sha256")
   .digest("hex");
 
 /** Raw multipart body with an invalid-UTF-8 `prompt` part (0xFF prefix
+ * ahead of otherwise-normal text) plus the file part each route needs. */
+function invalidPromptBody(model: string, fileField: string): Blob {
+  const enc = new TextEncoder();
+  const head = enc.encode(
+    `--b\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n` +
+      `--b\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n`,
+  );
+  const invalid = new Uint8Array([0xff]);
+  const tail = enc.encode(
+    `SMUGGLED\r\n--b\r\nContent-Disposition: form-data; name="${fileField}"; filename="a.bin"\r\n` +
+      `Content-Type: application/octet-stream\r\n\r\nFAKEBYTES\r\n--b--\r\n`,
+  );
+  const body = new Uint8Array(head.length + invalid.length + tail.length);
+  body.set(head, 0);
+  body.set(invalid, head.length);
+  body.set(tail, head.length + invalid.length);
+  // Blob, not the bare Uint8Array: fetch's BodyInit typing wants it,
+  // and the byte payload passes through unchanged.
+  return new Blob([body]);
+}
+
+describe("non-UTF-8 prompt rejected on every multipart surface (#1016)", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: { text: "should never be reached" },
+    });
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "non-utf8-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "non-utf8-audio",
+      provider: "openai",
+      model_name: "gpt-4o-transcribe",
+      provider_key_id: pk.id,
+    });
+    await seed.createModel({
+      display_name: "non-utf8-edit",
+      provider: "openai",
+      model_name: "gpt-image-2",
+      provider_key_id: pk.id,
+    });
+    // Caller key last, so the readiness gate on it implies the whole
+    // seed set (harness AGENTS.md).
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["non-utf8-audio", "non-utf8-edit"],
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  const cases: Array<[route: string, model: string, fileField: string]> = [
+    ["/v1/audio/transcriptions", "non-utf8-audio", "file"],
+    ["/v1/audio/translations", "non-utf8-audio", "file"],
+    ["/v1/images/edits", "non-utf8-edit", "image"],
+  ];
+
+  for (const [route, model, fileField] of cases) {
+    test(`${route}: invalid prompt bytes answer 400, upstream untouched`, async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+
+      const probe = new ProxyClient(app.proxyUrl, CALLER_PLAINTEXT);
+      await waitConfigPropagation(
+        async () => (await probe.listModels()).status === 200,
+      );
+
+      const baseline = upstream.receivedRequests.length;
+      const res = await fetch(`${app.proxyUrl}${route}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${CALLER_PLAINTEXT}`,
+          "content-type": "multipart/form-data; boundary=b",
+        },
+        body: invalidPromptBody(model, fileField),
+      });
+
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as {
+        error?: { type?: string; message?: string };
+      };
+      expect(body.error?.type).toBe("invalid_request_error");
+      expect(body.error?.message).toContain("UTF-8");
+      // Hard contract: the smuggled bytes never reach the provider.
+      expect(upstream.receivedRequests.length).toBe(baseline);
+    });
+  }
+});
