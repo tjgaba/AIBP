@@ -26,3 +26,50 @@
             "type": "string"
           },
           "type": [
+            "array",
+            "null"
+          ]
+        },
+        "servers": {
+          "description": "Registered MCP server names anonymous callers may reach.\n\nThis is the anonymous principal's CEILING, not merely the list of scoped entries to open: the listed servers' tools are intersected with the key's own grant on BOTH entries. Without that, a key whose grant is wider than the list would let an anonymous caller reach an unlisted server's tools through the aggregated endpoint by naming `<server>__<tool>` directly — `/mcp/{server}` closed, aggregated `/mcp` open.\n\nRequired and non-empty, because an empty ceiling admits no tool on either entry: an anonymous block listing no server could never serve a useful request, including through `aggregate_entry`. It is also why a newly registered server is never anonymous by default — reaching anonymous callers is always a name added here.\n\nRead only when `server_ids` is absent; ignored entirely when it is present. It stays required either way — it is the only spelling a gateway one release behind the control plane can read.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "source_cidrs": {
+          "description": "Client source CIDRs allowed to enter anonymously. Required and non-empty: with no credential to check, network reachability is the only gate in front of the principal. Matched against the source IP the proxy's real-ip chain resolves, never against a caller-supplied header value.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "api_key_id",
+        "servers",
+        "source_cidrs"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "anonymous": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/McpAnonymousAccess"
+        }
+      ],
+      "description": "Anonymous access to named `/mcp` entries. Unset (the default) means every `/mcp` request needs a valid gateway credential."
+    },
+    "resource_url": {
+      "description": "Canonical URI of this environment's `/mcp` endpoint, e.g. `https://gw.example.com/mcp`. Published verbatim as the PRM document's `resource` (never derived from the request Host header) and the value the trust providers' `audiences` must include for OAuth-for-MCP tokens to validate. The URL path must be exactly `/mcp` — the gateway's fixed MCP route. Unset leaves the OAuth discovery surface dormant.",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "title": "McpAuthSettings",
+  "type": "object"
+}
