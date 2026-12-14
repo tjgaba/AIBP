@@ -24,3 +24,11 @@ pub mod telemetry;
 
 pub use bridge::{
     forwarded_client_headers, upstream_from_a2a_agent, A2aAuth, A2aBridge, A2aEvent,
+    A2aEventStream, A2aUpstream, AgentCard, HttpBridge, A2A_PROTOCOL_HEADERS,
+    DEFAULT_UPSTREAM_TIMEOUT,
+};
+pub use error::A2aError;
+pub use telemetry::{
+    canonical_operation, is_stream_end, is_streaming_operation, request_text, A2aCallFacts,
+    ResultText,
+};

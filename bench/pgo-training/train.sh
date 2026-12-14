@@ -74,3 +74,122 @@ observability:
       addr: "127.0.0.1:$METRICS_PORT"
 EOF
 cat > "$PGO_DIR/resources.yaml" <<EOF
+_format_version: "1"
+provider_keys:
+  - display_name: pgo-openai
+    provider: openai
+    adapter: openai
+    api_base: "http://127.0.0.1:$MOCK_PORT/v1"
+    api_key: "sk-pgo-mock"
+  - display_name: pgo-anthropic
+    provider: anthropic
+    api_base: "http://127.0.0.1:$MOCK_PORT"
+    api_key: "sk-pgo-mock"
+models:
+  - display_name: gpt-4o-mini
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: pgo-openai
+  - display_name: gpt-4o-mini-b
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: pgo-openai
+  - display_name: gpt-4o-mini-rl
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: pgo-openai
+    rate_limit:
+      rpm: 1000000
+      tpm: 1000000000
+  - display_name: gpt-router
+    routing:
+      targets:
+        - model: gpt-4o-mini
+        - model: gpt-4o-mini-b
+  - display_name: claude-pgo
+    provider: anthropic
+    model_name: claude-pgo
+    provider_key: pgo-anthropic
+  - display_name: text-embedding-mock
+    provider: openai
+    model_name: text-embedding-mock
+    provider_key: pgo-openai
+api_keys:
+  - display_name: pgo-trainer
+    key_env: PGO_TRAIN_KEY
+    allowed_models: ["*"]
+EOF
+
+# AIBP_* env vars are config overrides; nothing from the calling environment
+# may leak into the trained process (same discipline as the bench harness).
+while read -r v; do unset "$v"; done < <(compgen -v | grep '^AIBP_' || true)
+
+# ---- one gateway lifetime per shape -------------------------------------------
+for shape in "${SHAPES[@]}"; do
+    echo "== shape: $shape ==" >&2
+    PGO_TRAIN_KEY=pgo-token \
+    LLVM_PROFILE_FILE="$PGO_DIR/aibp-$shape-%p.profraw" \
+        "$BIN" --config "$PGO_DIR/config.yaml" > "$PGO_DIR/gateway-$shape.log" 2>&1 &
+    GW_PID=$!
+
+    if ! "$TRAINER" --mock-port "$MOCK_PORT" --gateway "127.0.0.1:$GW_PORT" \
+        --api-key pgo-token --shape "$shape" --requests "$REQS" --concurrency "$CONC"; then
+        echo "FATAL: training shape '$shape' failed; gateway log tail:" >&2
+        tail -n 40 "$PGO_DIR/gateway-$shape.log" >&2 || true
+        kill -KILL "$GW_PID" 2>/dev/null || true
+        exit 1
+    fi
+
+    # Graceful shutdown is what flushes the profile counters to disk; a
+    # non-zero exit means the flush cannot be trusted. The watchdog bounds a
+    # hung shutdown at 120s instead of burning the whole CI job timeout —
+    # SIGKILL forces rc=137 and the FATAL path below.
+    kill -TERM "$GW_PID"
+    ( sleep 120; kill -KILL "$GW_PID" 2>/dev/null ) & WATCHDOG=$!
+    rc=0; wait "$GW_PID" || rc=$?
+    kill "$WATCHDOG" 2>/dev/null || true
+    if [ "$rc" -ne 0 ]; then
+        echo "FATAL: gateway exited rc=$rc after shape '$shape'; log tail:" >&2
+        tail -n 40 "$PGO_DIR/gateway-$shape.log" >&2 || true
+        exit 1
+    fi
+
+    raw_count=$(find "$PGO_DIR" -maxdepth 1 -name "aibp-$shape-*.profraw" | wc -l)
+    [ "$raw_count" -ge 1 ] || { echo "FATAL: shape '$shape' left no .profraw" >&2; exit 1; }
+    while read -r raw; do
+        sz=$(stat -c%s "$raw")
+        [ "$sz" -ge "$PROFRAW_FLOOR_BYTES" ] ||
+            { echo "FATAL: $raw is ${sz}B (< ${PROFRAW_FLOOR_BYTES}B floor) - counters did not flush" >&2; exit 1; }
+    done < <(find "$PGO_DIR" -maxdepth 1 -name "aibp-$shape-*.profraw")
+done
+
+TOTAL_RAW=$(find "$PGO_DIR" -maxdepth 1 -name '*.profraw' | wc -l)
+[ "$TOTAL_RAW" -ge "${#SHAPES[@]}" ] ||
+    { echo "FATAL: $TOTAL_RAW profraw files for ${#SHAPES[@]} shapes" >&2; exit 1; }
+
+# ---- merge with the toolchain's own llvm-profdata ------------------------------
+HOST_TUPLE=$(rustc -vV | sed -n 's/^host: //p')
+LLVM_PROFDATA="${PGO_LLVM_PROFDATA:-$(rustc --print sysroot)/lib/rustlib/$HOST_TUPLE/bin/llvm-profdata}"
+[ -x "$LLVM_PROFDATA" ] ||
+    { echo "FATAL: llvm-profdata not found at $LLVM_PROFDATA (llvm-tools-preview component missing?)" >&2; exit 1; }
+
+"$LLVM_PROFDATA" merge -o "$PGO_DIR/merged.profdata" "$PGO_DIR"/*.profraw
+
+PROFDATA_SHA=$(sha256sum "$PGO_DIR/merged.profdata" | cut -d' ' -f1)
+PROFDATA_BYTES=$(stat -c%s "$PGO_DIR/merged.profdata")
+[ "$PROFDATA_BYTES" -ge "$PROFDATA_FLOOR_BYTES" ] ||
+    { echo "FATAL: merged profile is ${PROFDATA_BYTES}B (< ${PROFDATA_FLOOR_BYTES}B floor)" >&2; exit 1; }
+mv "$PGO_DIR/merged.profdata" "$PGO_DIR/merged-${PROFDATA_SHA:0:16}.profdata"
+
+SHAPES_JSON=$(printf '"%s",' "${SHAPES[@]}")
+cat > "$PGO_DIR/train-manifest.json" <<EOF
+{
+  "shapes": [${SHAPES_JSON%,}],
+  "profraw_count": $TOTAL_RAW,
+  "requests_per_shape": $REQS,
+  "profdata_bytes": $PROFDATA_BYTES,
+  "profdata_sha256": "$PROFDATA_SHA"
+}
+EOF
+
+echo "== training done: $TOTAL_RAW profraws -> merged-${PROFDATA_SHA:0:16}.profdata (${PROFDATA_BYTES}B) ==" >&2

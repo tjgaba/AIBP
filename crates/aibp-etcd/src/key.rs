@@ -123,3 +123,255 @@ impl WatchedPrefix {
 pub struct PrefixSet {
     prefixes: Vec<WatchedPrefix>,
 }
+
+impl PrefixSet {
+    pub fn new(mut prefixes: Vec<WatchedPrefix>) -> Self {
+        prefixes.sort_by_key(|p| std::cmp::Reverse(p.prefix.trim_end_matches('/').len()));
+        Self { prefixes }
+    }
+
+    /// A set holding one environment prefix — the shape every caller that
+    /// does not read the shared catalog uses.
+    pub fn single(prefix: impl Into<String>) -> Self {
+        Self::new(vec![WatchedPrefix::environment(prefix)])
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &WatchedPrefix> {
+        self.prefixes.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.prefixes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.prefixes.is_empty()
+    }
+
+    /// Split `key` into scope, kind and id. Reports the mismatch against
+    /// the first (longest) prefix, which is the one an operator is most
+    /// likely to have meant.
+    pub fn resolve<'a>(&self, key: &'a str) -> Result<ScopedKey<'a>, KeyError> {
+        let mut first_err = None;
+        for watched in &self.prefixes {
+            match parse(&watched.prefix, key) {
+                Ok(parsed) => {
+                    return Ok(ScopedKey {
+                        scope: watched.scope,
+                        kind: parsed.kind,
+                        id: parsed.id,
+                    })
+                }
+                // A key under this prefix with a malformed suffix is a bad
+                // key, not a reason to try the next prefix: no other
+                // prefix contains it either.
+                Err(err @ (KeyError::MissingSuffix(_) | KeyError::EmptySegment(_))) => {
+                    return Err(err)
+                }
+                Err(err) => first_err.get_or_insert(err),
+            };
+        }
+        Err(first_err.unwrap_or_else(|| KeyError::PrefixMismatch {
+            key: key.to_string(),
+            prefix: String::new(),
+        }))
+    }
+}
+
+/// A parsed key plus the prefix scope it came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScopedKey<'a> {
+    pub scope: PrefixScope,
+    /// The `kind` segment exactly as written in the key. This is what
+    /// rejection and compatibility reports quote, so the control plane
+    /// sees the name it wrote.
+    pub kind: &'a str,
+    pub id: &'a str,
+}
+
+impl<'a> ScopedKey<'a> {
+    /// The snapshot table this row belongs in.
+    ///
+    /// Differs from [`ScopedKey::kind`] for exactly one pair: a `pricing`
+    /// document under the global prefix belongs in `global_pricing`, so
+    /// an environment document carrying the same `key` can win over it.
+    /// Every snapshot-shaped operation — insert, remove, presence probe,
+    /// per-kind counts — keys on this, never on the raw kind.
+    pub fn table_kind(&self) -> &'a str {
+        match (self.scope, self.kind) {
+            (PrefixScope::Global, "pricing") => "global_pricing",
+            _ => self.kind,
+        }
+    }
+}
+
+impl fmt::Display for ScopedKey<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.kind, self.id)
+    }
+}
+
+impl fmt::Display for ResourceKey<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.kind, self.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn happy_path_parses_kind_and_id() {
+        let k = parse("/aibp", "/aibp/models/abc-123").unwrap();
+        assert_eq!(k.kind, "models");
+        assert_eq!(k.id, "abc-123");
+    }
+
+    #[test]
+    fn trailing_slash_in_prefix_is_tolerated() {
+        let k = parse("/aibp/", "/aibp/api_keys/uuid-1").unwrap();
+        assert_eq!(k.kind, "api_keys");
+        assert_eq!(k.id, "uuid-1");
+    }
+
+    #[test]
+    fn prefix_mismatch_is_detected() {
+        let err = parse("/aibp", "/other/models/a").unwrap_err();
+        assert!(matches!(err, KeyError::PrefixMismatch { .. }));
+    }
+
+    #[test]
+    fn adjacent_prefix_without_delimiter_is_rejected() {
+        // `/aibpmodels/...` byte-starts with `/aibp` but is NOT a child of
+        // the `/aibp/` namespace — it must not be parsed as config.
+        for key in [
+            "/aibpmodels/models/m-1",
+            "/aibpapikeys/api_keys/k-1",
+            "/aibp-extra/models/m-1",
+            "/aibpfoo/bar/baz",
+        ] {
+            let err = parse("/aibp", key).unwrap_err();
+            assert!(
+                matches!(err, KeyError::PrefixMismatch { .. }),
+                "expected PrefixMismatch for {key:?}, got {err:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn child_of_namespace_is_accepted() {
+        let k = parse("/aibp", "/aibp/models/m-1").unwrap();
+        assert_eq!(k.kind, "models");
+        assert_eq!(k.id, "m-1");
+    }
+
+    #[test]
+    fn missing_suffix_is_rejected() {
+        // Prefix-only key, no kind/id.
+        let err = parse("/aibp", "/aibp/models").unwrap_err();
+        assert!(matches!(err, KeyError::MissingSuffix(_)));
+    }
+
+    #[test]
+    fn empty_segments_are_rejected() {
+        let err = parse("/aibp", "/aibp/models/").unwrap_err();
+        assert!(matches!(err, KeyError::EmptySegment(_)));
+    }
+
+    fn set(env: &str, global: &str) -> PrefixSet {
+        PrefixSet::new(vec![
+            WatchedPrefix::environment(env),
+            WatchedPrefix::global(global),
+        ])
+    }
+
+    #[test]
+    fn a_key_resolves_to_the_prefix_that_holds_it() {
+        let s = set("/aibp/env-1/", "/aibp/global/");
+        let env = s.resolve("/aibp/env-1/models/m-1").unwrap();
+        assert_eq!(env.scope, PrefixScope::Environment);
+        assert_eq!((env.kind, env.id), ("models", "m-1"));
+
+        let global = s.resolve("/aibp/global/pricing/p-1").unwrap();
+        assert_eq!(global.scope, PrefixScope::Global);
+        assert_eq!((global.kind, global.id), ("pricing", "p-1"));
+    }
+
+    #[test]
+    fn the_global_prefix_wins_when_it_nests_inside_a_bare_environment_prefix() {
+        // The pre-`env_id` shape a self-managed deployment still uses:
+        // the environment prefix is the bare base, so `<base>/global/`
+        // sits INSIDE it. Resolved against the outer prefix the key would
+        // parse as kind `global` and be rejected, silently costing every
+        // model its catalog price.
+        let s = set("/aibp", "/aibp/global/");
+        let k = s.resolve("/aibp/global/pricing/p-1").unwrap();
+        assert_eq!(k.scope, PrefixScope::Global);
+        assert_eq!((k.kind, k.id), ("pricing", "p-1"));
+
+        // A sibling of `global` under the same base is still the
+        // environment's.
+        let m = s.resolve("/aibp/models/m-1").unwrap();
+        assert_eq!(m.scope, PrefixScope::Environment);
+        assert_eq!(m.kind, "models");
+    }
+
+    #[test]
+    fn a_key_under_no_watched_prefix_is_a_mismatch() {
+        let s = set("/aibp/env-1/", "/aibp/global/");
+        let err = s.resolve("/aibp/env-2/models/m-1").unwrap_err();
+        assert!(matches!(err, KeyError::PrefixMismatch { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn a_malformed_suffix_under_a_watched_prefix_is_not_retried_elsewhere() {
+        let s = set("/aibp/env-1/", "/aibp/global/");
+        assert!(matches!(
+            s.resolve("/aibp/env-1/models").unwrap_err(),
+            KeyError::MissingSuffix(_)
+        ));
+        assert!(matches!(
+            s.resolve("/aibp/global/pricing/").unwrap_err(),
+            KeyError::EmptySegment(_)
+        ));
+    }
+
+    #[test]
+    fn only_global_pricing_takes_a_different_table_than_its_kind() {
+        let s = set("/aibp/env-1/", "/aibp/global/");
+        assert_eq!(
+            s.resolve("/aibp/global/pricing/p-1").unwrap().table_kind(),
+            "global_pricing"
+        );
+        // The same kind under the environment keeps its own table, which
+        // is what lets an environment document override a catalog one.
+        assert_eq!(
+            s.resolve("/aibp/env-1/pricing/p-1").unwrap().table_kind(),
+            "pricing"
+        );
+        assert_eq!(
+            s.resolve("/aibp/env-1/models/m-1").unwrap().table_kind(),
+            "models"
+        );
+    }
+
+    #[test]
+    fn a_single_prefix_set_is_environment_scoped() {
+        let s = PrefixSet::single("/aibp");
+        assert_eq!(s.len(), 1);
+        assert_eq!(
+            s.resolve("/aibp/models/m-1").unwrap().scope,
+            PrefixScope::Environment
+        );
+    }
+
+    #[test]
+    fn display_is_kind_slash_id() {
+        let k = ResourceKey {
+            kind: "models",
+            id: "abc",
+        };
+        assert_eq!(k.to_string(), "models/abc");
+    }
+}
