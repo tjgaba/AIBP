@@ -15,3 +15,11 @@
         "object",
         "null"
       ]
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "User",
+  "type": "object"
+}
