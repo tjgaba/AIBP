@@ -40,3 +40,6 @@
 //! 2. **URL pattern differs** — Azure embeds the deployment name in
 //!    the path AND requires `?api-version=YYYY-MM-DD` as a query
 //!    parameter. OpenAiBridge's `{base}/chat/completions` won't shape
+//!    correctly even with a custom `api_base`.
+//! 3. **Model field semantics differ** — the customer's
+//!    `upstream_id` is a deployment name, not an OpenAI model id.
