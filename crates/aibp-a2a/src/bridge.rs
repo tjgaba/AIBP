@@ -239,3 +239,643 @@ pub fn forwarded_client_headers(
         A2A_PROTOCOL_HEADERS,
     )
 }
+
+/// Build an [`A2aUpstream`] from a registered [`A2aAgent`] resource.
+pub fn upstream_from_a2a_agent(agent: &A2aAgent) -> A2aUpstream {
+    warn_cleartext_credential(agent);
+    let secret = agent.secret.clone().unwrap_or_default();
+    let auth = match agent.auth_type {
+        A2aAuthType::None => A2aAuth::None,
+        A2aAuthType::Bearer => A2aAuth::Bearer(secret),
+        A2aAuthType::ApiKey => A2aAuth::ApiKey(secret),
+    };
+    let timeout = agent
+        .timeout_ms
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_UPSTREAM_TIMEOUT);
+    A2aUpstream {
+        url: agent.url.clone(),
+        auth,
+        protocol_version: agent.protocol_version,
+        timeout,
+    }
+}
+
+/// An upstream agent's card, as fetched from its well-known URI.
+///
+/// Only the fields the gateway acts on are named; every other field (skills,
+/// capabilities, version, security schemes, …) is preserved in [`Self::rest`]
+/// so the card can be re-serialized losslessly when the `/a2a` endpoint rewrites
+/// the `url` to point at the gateway.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentCard {
+    /// The agent's advertised name.
+    pub name: String,
+    /// The A2A service endpoint the agent advertises for itself.
+    pub url: String,
+    /// Every other agent-card field, preserved verbatim for lossless round-trip.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One event read off an upstream A2A stream: the JSON-RPC envelope carried in
+/// a single SSE `data:` field, verbatim.
+pub type A2aEvent = Result<serde_json::Value, A2aError>;
+
+/// A stream of upstream A2A events.
+pub type A2aEventStream = futures::stream::BoxStream<'static, A2aEvent>;
+
+/// A governed client tunnel to a single upstream A2A agent.
+#[async_trait]
+pub trait A2aBridge: Send + Sync {
+    /// Fetch and parse the upstream agent's card from its well-known URI.
+    async fn fetch_agent_card(&self) -> Result<AgentCard, A2aError>;
+
+    /// Forward a JSON-RPC 2.0 request (such as `message/send`) to the upstream
+    /// service endpoint and return its JSON-RPC response verbatim.
+    async fn send(&self, request: &serde_json::Value) -> Result<serde_json::Value, A2aError>;
+
+    /// Open a streaming JSON-RPC call (`message/stream`, `tasks/resubscribe`)
+    /// and yield each event the upstream pushes, as it arrives.
+    ///
+    /// The returned stream resolves only once the upstream has accepted the
+    /// call, so a refusal surfaces as an error here rather than as a stream
+    /// that opens and immediately dies.
+    async fn send_stream(&self, request: &serde_json::Value) -> Result<A2aEventStream, A2aError>;
+}
+
+/// The default [`A2aBridge`], built on the workspace HTTP client.
+pub struct HttpBridge {
+    upstream: A2aUpstream,
+    /// The agent's JSON-RPC endpoint, parsed once process-wide instead of
+    /// by reqwest on every call. A bridge is built per request, so this
+    /// is one cache lookup per request in place of one `Url` parse.
+    endpoint: aibp_gateway::url_cache::EndpointUrl,
+    client: reqwest::Client,
+    /// Inbound client headers this agent's `forward_client_headers` admits,
+    /// resolved per request against the calling client's own request. Empty
+    /// when the agent configures none, or when nothing the caller sent
+    /// matched.
+    ///
+    /// Independent of the upstream's `auth`, which stays the gateway's own
+    /// credential — except when both name the same header, where the
+    /// forwarded value wins and the gateway's is not sent at all.
+    forwarded_client_headers: Vec<(HeaderName, HeaderValue)>,
+}
+
+// Manual so a forwarded value — which may be the caller's own credential —
+// cannot leak through `Debug`, and so the gateway-held credential keeps the
+// redaction `A2aUpstream`'s own impl gives it.
+impl std::fmt::Debug for HttpBridge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpBridge")
+            .field("upstream", &self.upstream)
+            .field(
+                // Names only: the slot stays diagnosable, the value never
+                // prints.
+                "forwarded_client_headers",
+                &self
+                    .forwarded_client_headers
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl HttpBridge {
+    /// Build a bridge for one upstream agent. Reuses the shared, redirect-free
+    /// HTTP client (see [`shared_client`]); the per-agent timeout is applied
+    /// per-request, so a shared client does not lose the per-agent deadline.
+    pub fn new(upstream: A2aUpstream) -> Self {
+        Self {
+            endpoint: aibp_gateway::url_cache::cached_url(&upstream.url),
+            upstream,
+            client: shared_client(),
+            forwarded_client_headers: Vec::new(),
+        }
+    }
+
+    /// Deliver the client headers this agent forwards, as already resolved
+    /// against the inbound request by [`forwarded_client_headers`].
+    pub fn with_forwarded_client_headers(
+        mut self,
+        forwarded: Vec<(HeaderName, HeaderValue)>,
+    ) -> Self {
+        self.forwarded_client_headers = forwarded;
+        self
+    }
+
+    /// Apply the gateway-held upstream credential, announce the wire version
+    /// this agent is pinned to, and deliver the forwarded client headers. All
+    /// three belong on every outgoing request: the credential because the
+    /// gateway is the one holding it, the version because an agent that
+    /// receives no `A2A-Version` must assume `0.3`, and the forward because it
+    /// is configured per agent rather than per operation.
+    ///
+    /// The gateway credential and the forward can name the same slot: an
+    /// operator who lists `authorization` in `forward_client_headers` is
+    /// choosing the caller's own credential over the gateway's, and the agent
+    /// must receive exactly one of them. `reqwest`'s `header` APPENDS, so
+    /// suppressing the gateway's is the only way to keep a single value on the
+    /// wire — the claimed set is read before anything fills a slot, so the
+    /// suppression and the delivery cannot disagree.
+    fn prepare(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let forwarded = &self.forwarded_client_headers;
+        let claims = |name: &str| forwarded.iter().any(|(n, _)| n.as_str() == name);
+        let req = req.header(VERSION_HEADER, self.upstream.protocol_version.as_wire_str());
+        let req = match &self.upstream.auth {
+            A2aAuth::None => req,
+            A2aAuth::Bearer(token) if !claims("authorization") => req.bearer_auth(token),
+            A2aAuth::ApiKey(key) if !claims(API_KEY_HEADER) => req.header(API_KEY_HEADER, key),
+            A2aAuth::Bearer(_) | A2aAuth::ApiKey(_) => req,
+        };
+        forwarded.iter().fold(req, |req, (name, value)| {
+            req.header(name.clone(), value.clone())
+        })
+    }
+
+    /// Candidate agent-card URIs, most specific first: each well-known path
+    /// resolved against the registered URL's own path, then against its origin.
+    ///
+    /// Both bases are real deployments. An agent that owns its domain publishes
+    /// at the RFC 8615 origin URI — the only shape this bridge used to try, and
+    /// what every agent registered before now still serves. A platform that
+    /// multiplexes tenants under a path prefix (or a self-hosted agent behind an
+    /// ingress path) publishes relative to its own path instead — the origin
+    /// there belongs to the platform, not to any one agent. Resolving only one
+    /// of the two locks out the other, so both are tried, specific first.
+    ///
+    /// A registered URL that is already at the origin yields the origin
+    /// candidates alone — the two bases coincide and probing twice is waste.
+    fn agent_card_urls(&self) -> Result<Vec<reqwest::Url>, A2aError> {
+        // The same parse the POST path uses, so card discovery and the
+        // JSON-RPC call can never disagree about the agent's endpoint.
+        let base = match &self.endpoint {
+            aibp_gateway::url_cache::EndpointUrl::Parsed(url) => url.clone(),
+            aibp_gateway::url_cache::EndpointUrl::Unparsed(raw) => {
+                // `Unparsed` means the parse already failed; re-run it
+                // only to render the same message this returned before.
+                let cause = reqwest::Url::parse(raw)
+                    .err()
+                    .map_or_else(|| "not a valid URL".to_string(), |e| e.to_string());
+                return Err(A2aError::Connect(format!("invalid upstream url: {cause}")));
+            }
+        };
+        let prefix = base.path().trim_end_matches('/').to_string();
+        let mut urls = Vec::with_capacity(AGENT_CARD_PATHS.len() * 2);
+        for path in AGENT_CARD_PATHS {
+            if !prefix.is_empty() {
+                let mut relative = base.clone();
+                relative.set_path(&format!("{prefix}{path}"));
+                relative.set_query(None);
+                urls.push(relative);
+            }
+            let mut origin = base.clone();
+            origin.set_path(path);
+            origin.set_query(None);
+            urls.push(origin);
+        }
+        Ok(urls)
+    }
+
+    /// Fetch and parse the card at exactly one candidate URI, within whatever
+    /// is left of the fetch's overall budget.
+    async fn fetch_card_at(
+        &self,
+        url: reqwest::Url,
+        budget: Duration,
+    ) -> Result<AgentCard, A2aError> {
+        let resp = self
+            .prepare(self.client.get(url).timeout(budget))
+            .send()
+            .await
+            .map_err(|e| A2aError::Connect(e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(A2aError::Connect(format!(
+                "agent card fetch returned HTTP {}",
+                resp.status().as_u16()
+            )));
+        }
+        let bytes = read_capped(resp).await?;
+        serde_json::from_slice::<AgentCard>(&bytes)
+            .map_err(|e| A2aError::Request(format!("malformed agent card: {e}")))
+    }
+}
+
+#[async_trait]
+impl A2aBridge for HttpBridge {
+    async fn fetch_agent_card(&self) -> Result<AgentCard, A2aError> {
+        // Any failure moves to the next candidate, not just a 404: an upstream
+        // that does not route the URI answers with whatever its catch-all
+        // returns (the 405 in #913), and a prefix that happens to resolve can
+        // still hand back something that is not a card.
+        //
+        // `timeout_ms` bounds the card fetch as ONE upstream operation, so the
+        // whole walk shares a single deadline instead of handing each candidate
+        // a fresh one. Otherwise a slow or hung upstream stretches the fetch to
+        // `candidates × timeout_ms` — four times what the operator configured —
+        // and pins a gateway request for the duration.
+        let deadline = Instant::now() + self.upstream.timeout;
+        let mut last_err = None;
+        for url in self.agent_card_urls()? {
+            let budget = deadline.saturating_duration_since(Instant::now());
+            if budget.is_zero() {
+                tracing::debug!(
+                    agent_url = %self.upstream.url,
+                    "A2A agent card fetch exhausted its deadline before trying every candidate"
+                );
+                break;
+            }
+            match self.fetch_card_at(url.clone(), budget).await {
+                Ok(card) => return Ok(card),
+                Err(err) => {
+                    tracing::debug!(
+                        url = %url,
+                        error = %err,
+                        "A2A agent card candidate did not answer"
+                    );
+                    last_err = Some(err);
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| {
+            A2aError::Connect("agent card fetch exceeded its timeout".to_string())
+        }))
+    }
+
+    async fn send(&self, request: &serde_json::Value) -> Result<serde_json::Value, A2aError> {
+        let resp = self
+            .prepare(
+                self.endpoint
+                    .clone()
+                    .post_on(&self.client)
+                    .timeout(self.upstream.timeout)
+                    .json(request),
+            )
+            .send()
+            .await
+            .map_err(|e| A2aError::Connect(e.to_string()))?;
+        aibp_gateway::note_upstream_response(resp.headers());
+        if !resp.status().is_success() {
+            // Surface the upstream STATUS only — never proxy the upstream error
+            // body verbatim to the caller, which could leak upstream internals.
+            return Err(A2aError::Request(format!(
+                "upstream returned HTTP {}",
+                resp.status().as_u16()
+            )));
+        }
+        let bytes = read_capped(resp).await?;
+        serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|e| A2aError::Request(format!("malformed JSON-RPC response: {e}")))
+    }
+
+    async fn send_stream(&self, request: &serde_json::Value) -> Result<A2aEventStream, A2aError> {
+        // `timeout_ms` bounds OPENING the stream, and nothing after that.
+        //
+        // The two halves need different treatment. Reading the stream must not
+        // be bounded: an A2A task legitimately runs for minutes or hours,
+        // pushing status updates the whole time, and the unary deadline would
+        // cut every such task off at 30s. But opening it must be, because until
+        // the response headers arrive there is no stream and no keep-alive —
+        // an upstream that accepts the connection and then says nothing would
+        // otherwise pin this request, and the quota slot it holds, forever.
+        // `reqwest`'s own `.timeout()` cannot express that: it covers reading
+        // the body too, so it would cap the stream's whole life.
+        let resp = tokio::time::timeout(
+            self.upstream.timeout,
+            self.prepare(
+                self.endpoint
+                    .clone()
+                    .post_on(&self.client)
+                    .header(reqwest::header::ACCEPT, SSE_CONTENT_TYPE)
+                    .json(request),
+            )
+            .send(),
+        )
+        .await
+        .map_err(|_| A2aError::Connect("timed out opening the upstream stream".to_string()))?
+        .map_err(|e| A2aError::Connect(e.to_string()))?;
+        aibp_gateway::note_upstream_response(resp.headers());
+
+        if !resp.status().is_success() {
+            // Status only — never proxy the upstream's error body, same as
+            // `send`.
+            return Err(A2aError::Request(format!(
+                "upstream returned HTTP {}",
+                resp.status().as_u16()
+            )));
+        }
+
+        // A JSON-RPC error is delivered at HTTP 200 with an `error` member, so
+        // an agent that refuses a streaming call answers 200 + JSON, not SSE.
+        // Handing that body to the SSE reader would find no `data:` line and
+        // yield nothing: the caller would see an empty, apparently successful
+        // stream and the refusal would vanish. Relay it as the single event it
+        // is instead — the envelope still carries `error`, so nothing reads as
+        // a completed task.
+        let is_sse = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                v.trim_start()
+                    .to_ascii_lowercase()
+                    .starts_with(SSE_CONTENT_TYPE)
+            });
+        if !is_sse {
+            let bytes = read_capped(resp).await?;
+            let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+                A2aError::Request(format!(
+                    "upstream answered a streaming call with neither SSE nor JSON: {e}"
+                ))
+            })?;
+            return Ok(Box::pin(futures::stream::once(async move { Ok(value) })));
+        }
+        Ok(Box::pin(sse_events(resp)))
+    }
+}
+
+/// Parse an upstream SSE body into one JSON-RPC envelope per event.
+///
+/// Join an event's `data:` fields with newlines before parsing, as specified by
+/// https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation.
+/// Metadata and comments are ignored. Malformed JSON fails the stream once the
+/// event ends, rather than silently reporting a truncated task as complete.
+fn sse_events(resp: reqwest::Response) -> impl futures::Stream<Item = A2aEvent> + Send {
+    async_stream::stream! {
+        let mut bytes = resp.bytes_stream();
+        // Bound the whole event, including multiple data lines, rather than a
+        // network chunk that may contain many small events.
+        let mut frames = aibp_gateway::sse::SseFrameSplitter::new(MAX_SSE_EVENT_BYTES);
+        loop {
+            let chunk = match bytes.next().await {
+                Some(Ok(chunk)) => chunk,
+                Some(Err(e)) => {
+                    yield Err(A2aError::Request(e.to_string()));
+                    return;
+                }
+                None => break,
+            };
+            frames.push(&chunk);
+            loop {
+                let frame = match frames.next_frame() {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => break,
+                    Err(_) => {
+                        yield Err(A2aError::Request(
+                            "upstream SSE event exceeded size cap".to_string(),
+                        ));
+                        return;
+                    }
+                };
+                match parse_sse_frame(&frame) {
+                    Ok(Some(event)) => yield Ok(event),
+                    Ok(None) => {}
+                    Err(e) => {
+                        yield Err(e);
+                        return;
+                    }
+                }
+            }
+        }
+        // A body that ends without its final newline still carries an event —
+        // preserve that compatibility, but parse all of its data fields together.
+        // A malformed trailing event must still fail rather than end quietly.
+        match parse_sse_frame(&frames.take_rest()) {
+            Ok(Some(event)) => yield Ok(event),
+            Ok(None) => {}
+            Err(e) => yield Err(e),
+        }
+    }
+}
+
+/// Extract the JSON-RPC envelope from an SSE event's joined data fields.
+fn parse_sse_frame(frame: &[u8]) -> Result<Option<serde_json::Value>, A2aError> {
+    // Strict: an event that is not valid UTF-8 fails the stream rather than
+    // being read around.
+    std::str::from_utf8(frame)
+        .map_err(|_| A2aError::Request("upstream SSE event was not valid UTF-8".to_string()))?;
+    let Some(data) = aibp_gateway::sse::parse_frame(frame).data else {
+        return Ok(None);
+    };
+    let payload = std::str::from_utf8(&data)
+        .map_err(|_| A2aError::Request("upstream SSE event was not valid UTF-8".to_string()))?
+        .trim();
+    if payload.is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(payload)
+        .map(Some)
+        .map_err(|e| A2aError::Request(format!("malformed JSON-RPC event: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(auth_type: &str) -> A2aAgent {
+        serde_json::from_str(&format!(
+            r#"{{"display_name":"a","url":"https://x/a2a","auth_type":"{auth_type}","secret":"s"}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn upstream_maps_none_bearer_api_key() {
+        let mut none = agent("none");
+        none.secret = None;
+        assert!(matches!(upstream_from_a2a_agent(&none).auth, A2aAuth::None));
+        assert!(matches!(
+            upstream_from_a2a_agent(&agent("bearer")).auth,
+            A2aAuth::Bearer(_)
+        ));
+        assert!(matches!(
+            upstream_from_a2a_agent(&agent("api_key")).auth,
+            A2aAuth::ApiKey(_)
+        ));
+    }
+
+    #[test]
+    fn upstream_honours_timeout_ms() {
+        let mut a = agent("none");
+        a.timeout_ms = Some(1234);
+        assert_eq!(
+            upstream_from_a2a_agent(&a).timeout,
+            Duration::from_millis(1234)
+        );
+        assert_eq!(
+            upstream_from_a2a_agent(&agent("none")).timeout,
+            DEFAULT_UPSTREAM_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn auth_debug_redacts_credentials() {
+        assert_eq!(
+            format!("{:?}", A2aAuth::Bearer("tok".into())),
+            "Bearer(***redacted***)"
+        );
+        assert_eq!(
+            format!("{:?}", A2aAuth::ApiKey("k".into())),
+            "ApiKey(***redacted***)"
+        );
+        // A bearer token must not leak through the upstream's Debug either.
+        let up = A2aUpstream {
+            url: "https://x/a2a".into(),
+            auth: A2aAuth::Bearer("super-secret".into()),
+            protocol_version: A2aProtocolVersion::V1_0,
+            timeout: DEFAULT_UPSTREAM_TIMEOUT,
+        };
+        assert!(!format!("{up:?}").contains("super-secret"));
+        // A configured URL renders as configured, userinfo included.
+        let up = A2aUpstream {
+            url: "https://agent:pw@x/a2a".into(),
+            auth: A2aAuth::None,
+            protocol_version: A2aProtocolVersion::V1_0,
+            timeout: DEFAULT_UPSTREAM_TIMEOUT,
+        };
+        assert!(format!("{up:?}").contains("https://agent:pw@x/a2a"));
+    }
+
+    fn bridge_at(url: &str) -> HttpBridge {
+        HttpBridge::new(A2aUpstream {
+            url: url.into(),
+            auth: A2aAuth::None,
+            protocol_version: A2aProtocolVersion::V1_0,
+            timeout: DEFAULT_UPSTREAM_TIMEOUT,
+        })
+    }
+
+    fn card_candidates(url: &str) -> Vec<String> {
+        bridge_at(url)
+            .agent_card_urls()
+            .unwrap()
+            .iter()
+            .map(|u| u.as_str().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn card_candidates_try_the_registered_path_before_the_origin() {
+        // #913: `set_path` used to replace the path outright, so a path-hosted
+        // agent was asked for a card URI it never publishes. The prefix now
+        // survives, and the origin URI stays as the fallback so agents
+        // registered under the old behaviour keep resolving.
+        assert_eq!(
+            card_candidates("https://agents.example.com/v3/a2a/serve/abc"),
+            vec![
+                "https://agents.example.com/v3/a2a/serve/abc/.well-known/agent-card.json",
+                "https://agents.example.com/.well-known/agent-card.json",
+                "https://agents.example.com/v3/a2a/serve/abc/.well-known/agent.json",
+                "https://agents.example.com/.well-known/agent.json",
+            ]
+        );
+    }
+
+    #[test]
+    fn card_candidates_collapse_when_the_agent_owns_the_origin() {
+        // The two bases coincide here, so the relative candidate would be a
+        // byte-identical second request. A trailing slash is the same case.
+        let expected = vec![
+            "https://agents.example.com/.well-known/agent-card.json",
+            "https://agents.example.com/.well-known/agent.json",
+        ];
+        assert_eq!(card_candidates("https://agents.example.com"), expected);
+        assert_eq!(card_candidates("https://agents.example.com/"), expected);
+    }
+
+    #[test]
+    fn card_candidates_drop_the_query_and_keep_the_port() {
+        assert_eq!(
+            card_candidates("http://127.0.0.1:8080/a2a?tenant=acme"),
+            vec![
+                "http://127.0.0.1:8080/a2a/.well-known/agent-card.json",
+                "http://127.0.0.1:8080/.well-known/agent-card.json",
+                "http://127.0.0.1:8080/a2a/.well-known/agent.json",
+                "http://127.0.0.1:8080/.well-known/agent.json",
+            ]
+        );
+    }
+
+    #[test]
+    fn sse_lines_yield_only_data_payloads() {
+        let event = |line: &str| parse_sse_frame(line.as_bytes()).unwrap();
+
+        assert_eq!(
+            event("data: {\"jsonrpc\":\"2.0\",\"id\":1}\n").unwrap()["id"],
+            1
+        );
+        // No space after the colon is equally valid SSE.
+        assert_eq!(event("data:{\"id\":2}\n").unwrap()["id"], 2);
+        assert_eq!(event("data: {\"id\":3}\r\n").unwrap()["id"], 3);
+
+        // Framing the gateway has no use for.
+        assert!(event("event: task-update\n").is_none());
+        assert!(event(": keep-alive comment\n").is_none());
+        assert!(event("id: 42\n").is_none());
+        assert!(event("retry: 1000\n").is_none());
+        assert!(event("\n").is_none());
+        assert!(event("data:\n").is_none());
+    }
+
+    #[test]
+    fn sse_frame_joins_data_fields_before_parsing() {
+        for newline in ["\n", "\r\n", "\r"] {
+            let frame = [
+                "data: {\"jsonrpc\":\"2.0\",",
+                ": keep-alive",
+                "event: status-update",
+                "data",
+                "data:\"result\":{\"final\":true}}",
+                "",
+                "",
+            ]
+            .join(newline);
+            assert_eq!(
+                parse_sse_frame(frame.as_bytes()).unwrap().unwrap(),
+                serde_json::json!({"jsonrpc": "2.0", "result": {"final": true}})
+            );
+        }
+        // Joining without the required newline would silently turn invalid
+        // JSON into a different, valid string.
+        assert!(parse_sse_frame(b"data: {\"text\":\"hel\ndata: lo\"}\n\n").is_err());
+    }
+
+    #[test]
+    fn a_data_line_that_is_not_json_is_an_error_not_a_skip() {
+        // Silently dropping it would let a truncated task read as a complete
+        // one, which is worse than failing the stream.
+        let err = parse_sse_frame(b"data: not-json\n").unwrap_err();
+        assert!(
+            matches!(err, A2aError::Request(ref m) if m.contains("malformed JSON-RPC event")),
+            "got {err:?}"
+        );
+        assert!(parse_sse_frame(b"data: \xff\xfe\n").is_err());
+    }
+
+    #[test]
+    fn upstream_carries_the_pinned_protocol_version() {
+        let mut pinned_03 = agent("none");
+        pinned_03.protocol_version = A2aProtocolVersion::V0_3;
+        assert_eq!(
+            upstream_from_a2a_agent(&pinned_03).protocol_version,
+            A2aProtocolVersion::V0_3
+        );
+        assert_eq!(A2aProtocolVersion::V1_0.as_wire_str(), "1.0");
+        assert_eq!(A2aProtocolVersion::V0_3.as_wire_str(), "0.3");
+    }
+
+    #[test]
+    fn agent_card_round_trips_unknown_fields() {
+        let card: AgentCard = serde_json::from_str(
+            r#"{"name":"Contract Reviewer","url":"https://x/a2a","version":"2.1.0","skills":[{"id":"s1"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(card.name, "Contract Reviewer");
+        let back = serde_json::to_value(&card).unwrap();
+        assert_eq!(back["version"], "2.1.0");
+        assert_eq!(back["skills"][0]["id"], "s1");
+    }
+}
