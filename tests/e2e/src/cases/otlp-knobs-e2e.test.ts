@@ -105,3 +105,210 @@ async function chat(app: SpawnedApp, content: string) {
       "content-type": "application/json",
     },
     body: JSON.stringify({
+      model: "otlp-knobs-model",
+      messages: [{ role: "user", content }],
+    }),
+  });
+}
+
+async function waitForSpan(
+  recv: OtlpReceiver,
+  predicate: (attrs: Record<string, string>) => boolean,
+  timeoutMs = 10_000,
+): Promise<Record<string, string>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const hit = recv.spanAttrs.find(predicate);
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(
+    `no matching OTLP span recorded within timeout; ${recv.spanAttrs.length} spans seen; ` +
+      `sample keys: ${JSON.stringify(recv.spanAttrs.slice(0, 2).map((a) => Object.keys(a)))}; ` +
+      `prompts: ${JSON.stringify(recv.spanAttrs.slice(0, 3).map((a) => a["gen_ai.input.messages"] ?? a["aibp.content.prompt"]))}`,
+  );
+}
+
+describe("otlp exporter knobs e2e (#519 B.2): sample_rate + content capture", () => {
+  let etcdReachable = false;
+  let upstream: OpenAiUpstream | undefined;
+  const apps: SpawnedApp[] = [];
+  const receivers: OtlpReceiver[] = [];
+
+  beforeAll(async () => {
+    etcdReachable = await new EtcdClient().ping();
+    if (!etcdReachable) return;
+    upstream = await startOpenAiUpstream();
+  });
+
+  afterAll(async () => {
+    await Promise.all(apps.map((a) => a.exit()));
+    await Promise.all(receivers.map((r) => r.close()));
+    await upstream?.close();
+  });
+
+  test(
+    "defaults unchanged: knobless exporter ships every span, no content",
+    async (ctx) => {
+      if (!etcdReachable || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const otlp = await startOtlpReceiver();
+      receivers.push(otlp);
+      const app = await spawnApp();
+      apps.push(app);
+      const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+      await seed.createObservabilityExporter({
+        name: "otlp-defaults",
+        enabled: true,
+        kind: "otlp_http",
+        endpoint: otlp.url,
+      });
+      await seedRouting(seed, upstream);
+      await waitConfigPropagation(async () => {
+        try {
+          const r = await chat(app, "default-probe");
+          await r.text();
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      });
+
+      const span = await waitForSpan(otlp, (a) => "gen_ai.operation.name" in a);
+      for (const key of [
+        "gen_ai.input.messages",
+        "gen_ai.output.messages",
+        "aibp.content.prompt",
+        "aibp.content.response",
+        "gen_ai.prompt",
+        "gen_ai.completion",
+      ]) {
+        expect(span[key], key).toBeUndefined();
+      }
+    },
+    60_000,
+  );
+
+  test(
+    "content_mode=full attaches prompt/completion, truncated to content_max_bytes",
+    async (ctx) => {
+      if (!etcdReachable || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const otlp = await startOtlpReceiver();
+      receivers.push(otlp);
+      const app = await spawnApp();
+      apps.push(app);
+      const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+      await seed.createObservabilityExporter({
+        name: "otlp-full",
+        enabled: true,
+        kind: "otlp_http",
+        endpoint: otlp.url,
+        content_mode: "full",
+        // The captured prompt is the serialized request JSON (model +
+        // messages wrapper ≈ 60 bytes before the user text), so the cap
+        // must leave room for the probe to stay visible untruncated.
+        content_max_bytes: 200,
+      });
+      await seedRouting(seed, upstream);
+      await waitConfigPropagation(async () => {
+        try {
+          const r = await chat(app, "content-probe");
+          await r.text();
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      });
+
+      // Short prompt: captured whole, so it is reported in the conventions'
+      // message schema — never the retired flat `gen_ai.prompt`.
+      const shortSpan = await waitForSpan(
+        otlp,
+        (a) => (a["gen_ai.input.messages"] ?? "").includes("content-probe"),
+      );
+      expect(JSON.parse(shortSpan["gen_ai.input.messages"])).toEqual([
+        { role: "user", parts: [{ type: "text", content: "content-probe" }] },
+      ]);
+      const output = JSON.parse(shortSpan["gen_ai.output.messages"]);
+      expect(output).toHaveLength(1);
+      expect(output[0].role).toBe("assistant");
+      expect(output[0].parts[0].type).toBe("text");
+      expect(typeof output[0].finish_reason).toBe("string");
+      expect(shortSpan["aibp.content_truncated"]).toBeUndefined();
+      expect(shortSpan["gen_ai.prompt"]).toBeUndefined();
+      expect(shortSpan["aibp.content.prompt"]).toBeUndefined();
+
+      // Oversized prompt: captured but cut at the 200-byte cap.
+      const long = "long-content-".repeat(40); // ~520 bytes
+      const res = await chat(app, long);
+      expect(res.status).toBe(200);
+      await res.text();
+      const longSpan = await waitForSpan(
+        otlp,
+        (a) =>
+          (a["aibp.content.prompt"] ?? "").includes("long-content-") &&
+          a["aibp.content_truncated"] === "true",
+      );
+      expect(longSpan["aibp.content.prompt"].length).toBeLessThanOrEqual(200);
+      expect(longSpan["gen_ai.input.messages"]).toBeUndefined();
+    },
+    60_000,
+  );
+
+  test(
+    "sample_rate=0 ships nothing while a rate-1.0 exporter ships the same traffic",
+    async (ctx) => {
+      if (!etcdReachable || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const otlpZero = await startOtlpReceiver();
+      const otlpAll = await startOtlpReceiver();
+      receivers.push(otlpZero, otlpAll);
+      const app = await spawnApp();
+      apps.push(app);
+      const seed = new SeedClient(new EtcdClient(), app.etcdPrefix);
+      await seed.createObservabilityExporter({
+        name: "otlp-sample-zero",
+        enabled: true,
+        kind: "otlp_http",
+        endpoint: otlpZero.url,
+        sample_rate: 0,
+      });
+      await seed.createObservabilityExporter({
+        name: "otlp-sample-all",
+        enabled: true,
+        kind: "otlp_http",
+        endpoint: otlpAll.url,
+        sample_rate: 1.0,
+      });
+      await seedRouting(seed, upstream);
+      await waitConfigPropagation(async () => {
+        try {
+          const r = await chat(app, "sampling-probe");
+          await r.text();
+          return r.status === 200;
+        } catch {
+          return false;
+        }
+      });
+
+      for (let i = 0; i < 5; i++) {
+        const r = await chat(app, `sampling-probe-${i}`);
+        expect(r.status).toBe(200);
+        await r.text();
+      }
+
+      // Positive control first: the rate-1.0 exporter saw the traffic …
+      await waitForSpan(otlpAll, (a) => "aibp.request_id" in a, 15_000);
+      // … so the rate-0 silence is the sampler, not a dead pipeline.
+      expect(otlpZero.spanAttrs).toHaveLength(0);
+    },
+    60_000,
+  );
+});
