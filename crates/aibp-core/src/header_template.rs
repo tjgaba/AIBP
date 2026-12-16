@@ -80,3 +80,154 @@ impl<'a> HeaderVars<'a> {
             "model.id" => self.model_id,
             "model.name" => self.model_name,
             "provider_key.id" => self.provider_key_id,
+            "provider_key.name" => self.provider_key_name,
+            _ => None,
+        }?;
+        // An empty string is the same "no value for this request" state as
+        // an absent field — see the module docs on why a blank header is
+        // worse than no header.
+        (!v.is_empty()).then_some(v)
+    }
+}
+
+/// True when `value` contains at least one `${...}` reference.
+///
+/// Lets the apply path skip rendering entirely for the overwhelmingly
+/// common static-header case.
+pub fn is_template(value: &str) -> bool {
+    value.contains("${")
+}
+
+/// Render a `default_headers` value, substituting every `${name}` for its
+/// per-request value.
+///
+/// Returns `None` when the template cannot be fully resolved — an unknown
+/// variable name, a variable with no value for this request, or an
+/// unterminated `${`. The caller drops that header rather than sending a
+/// partially-substituted value. A value with no `${` renders to itself.
+///
+/// A resolved value that would inject CR/LF/NUL is rejected the same way
+/// (`None`): the substituted-in data is a display name an operator typed
+/// into the dashboard, so it is not trusted to be header-safe even though
+/// cp-api validates the template's own literal text.
+pub fn render_header_template(value: &str, vars: &HeaderVars<'_>) -> Option<String> {
+    if !is_template(value) {
+        return Some(value.to_string());
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after.find('}')?;
+        let resolved = vars.resolve(after[..end].trim())?;
+        // `write!` into a String is infallible.
+        let _ = out.write_str(resolved);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    if out.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars() -> HeaderVars<'static> {
+        HeaderVars {
+            request_id: Some("req-1"),
+            api_key_id: Some("ak-uuid"),
+            api_key_name: Some("acme-prod"),
+            api_key_team_id: Some("team-7"),
+            api_key_user_id: Some("user-9"),
+            model_id: Some("m-uuid"),
+            model_name: Some("gpt-4o"),
+            provider_key_id: Some("pk-uuid"),
+            provider_key_name: Some("openai-main"),
+        }
+    }
+
+    #[test]
+    fn static_value_renders_to_itself() {
+        assert_eq!(
+            render_header_template("plain", &vars()).as_deref(),
+            Some("plain")
+        );
+        assert!(!is_template("plain"));
+    }
+
+    #[test]
+    fn every_documented_variable_resolves() {
+        for name in HEADER_TEMPLATE_VARS {
+            let rendered = render_header_template(&format!("${{{name}}}"), &vars());
+            assert!(
+                rendered.is_some_and(|v| !v.is_empty()),
+                "documented variable {name} must resolve"
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_literal_and_multiple_variables() {
+        assert_eq!(
+            render_header_template("k=${request.api_key.name}/${model.name}!", &vars()).as_deref(),
+            Some("k=acme-prod/gpt-4o!")
+        );
+    }
+
+    #[test]
+    fn unknown_variable_is_unresolvable() {
+        assert_eq!(render_header_template("${request.secret}", &vars()), None);
+        // cp-api rejects these at write time; belt-and-braces at runtime.
+        assert_eq!(render_header_template("${api_key.secret}", &vars()), None);
+    }
+
+    #[test]
+    fn absent_or_empty_variable_drops_the_header() {
+        let no_team = HeaderVars {
+            api_key_team_id: None,
+            ..vars()
+        };
+        assert_eq!(
+            render_header_template("${request.api_key.team_id}", &no_team),
+            None
+        );
+        let blank_team = HeaderVars {
+            api_key_team_id: Some(""),
+            ..vars()
+        };
+        assert_eq!(
+            render_header_template("t=${request.api_key.team_id}", &blank_team),
+            None,
+            "a blank value must drop the header, not send `t=`"
+        );
+    }
+
+    #[test]
+    fn unterminated_reference_is_unresolvable() {
+        assert_eq!(render_header_template("${request.id", &vars()), None);
+    }
+
+    #[test]
+    fn resolved_value_carrying_crlf_is_rejected() {
+        let injected = HeaderVars {
+            api_key_name: Some("evil\r\nx-admin: 1"),
+            ..vars()
+        };
+        assert_eq!(
+            render_header_template("${request.api_key.name}", &injected),
+            None
+        );
+    }
+
+    #[test]
+    fn whitespace_inside_the_reference_is_tolerated() {
+        assert_eq!(
+            render_header_template("${ request.id }", &vars()).as_deref(),
+            Some("req-1")
+        );
+    }
+}
