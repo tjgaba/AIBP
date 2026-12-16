@@ -137,3 +137,270 @@ describe("upstream header context e2e: ${...} variables + client-header allowlis
       request,
     });
     const anthropicModel = await seed.createModel({
+      display_name: "hdrctx-anthropic-model",
+      provider: "anthropic",
+      model_name: "claude-3-5-haiku-20241022",
+      provider_key_id: anthropicPk.id,
+    });
+    anthropicModelId = anthropicModel.id;
+
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      display_name: KEY_NAME,
+      team_id: TEAM_ID,
+      user_id: USER_ID,
+      allowed_models: ["hdrctx-openai-model", "hdrctx-anthropic-model"],
+    });
+    // Seeded last, so it authenticating implies every resource above is
+    // in the snapshot (tests/e2e/AGENTS.md). The spec asserts with BOTH
+    // keys, so the gate has to be the later of the two.
+    await seed.createApiKey({
+      key_hash: TEAMLESS_KEY_HASH,
+      display_name: "teamless-key",
+      allowed_models: ["hdrctx-openai-model"],
+    });
+    const teamless = new ProxyClient(app.proxyUrl, TEAMLESS_PLAINTEXT);
+    await waitConfigPropagation(async () => (await teamless.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await anthropicUpstream?.close();
+  });
+
+  /** POST a chat request as `plaintext`, returning the upstream's view of it. */
+  async function chat(
+    plaintext: string,
+    headers: Record<string, string>,
+    extraBody: Record<string, unknown> = {},
+  ) {
+    const baseline = upstream!.receivedRequests.length;
+    const res = await fetch(`${app!.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${plaintext}`,
+        "content-type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify({
+        model: "hdrctx-openai-model",
+        messages: [{ role: "user", content: "hello" }],
+        ...extraBody,
+      }),
+    });
+    await res.text();
+    const sent = upstream!.receivedRequests.slice(baseline);
+    return { status: res.status, sent };
+  }
+
+  test(
+    "default_headers render request-context variables; unresolved ones are dropped",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const { status, sent } = await chat(CALLER_PLAINTEXT, {});
+      expect(status).toBe(200);
+      expect(sent).toHaveLength(1);
+      const h = sent[0]!.headers;
+
+      expect(h["x-tenant-id"]).toBe(TEAM_ID);
+      expect(h["x-caller-key"]).toBe(KEY_NAME);
+      expect(h["x-provider-key"]).toBe("hdrctx-openai-pk");
+      expect(h["x-corp-static"]).toBe("static-value");
+      // `${model.name}` is the gateway-facing display name, not the
+      // upstream model id — the operator configured the former.
+      expect(h["x-corp-model"]).toBe("hdrctx-openai-model");
+
+      // A key with no team must not send `x-tenant-id: ""` — a blank
+      // header reads to the upstream as "the tenant is the empty
+      // string", which is a different and wrong claim.
+      const teamless = await chat(TEAMLESS_PLAINTEXT, {});
+      expect(teamless.status).toBe(200);
+      const th = teamless.sent[0]!.headers;
+      expect(th["x-tenant-id"]).toBeUndefined();
+      expect(th["x-caller-key"]).toBe("teamless-key");
+    },
+    30_000,
+  );
+
+  test(
+    "allowlisted client headers reach upstream; unlisted ones do not",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const { status, sent } = await chat(CALLER_PLAINTEXT, {
+        "anthropic-beta": "tools-2024-05-16",
+        "x-trace-id": "trace-abc",
+        "x-trace-parent": "parent-def",
+        // Not named by any allowlist entry.
+        "x-not-allowlisted": "nope",
+      });
+      expect(status).toBe(200);
+      const h = sent[0]!.headers;
+
+      expect(h["anthropic-beta"]).toBe("tools-2024-05-16");
+      expect(h["x-trace-id"]).toBe("trace-abc");
+      expect(h["x-trace-parent"]).toBe("parent-def");
+      expect(h["x-not-allowlisted"]).toBeUndefined();
+    },
+    30_000,
+  );
+
+  test(
+    "operator default_headers win over a forwarded client header of the same name",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const { status, sent } = await chat(CALLER_PLAINTEXT, {
+        "x-overlap": "from-client",
+      });
+      expect(status).toBe(200);
+      // Single-valued, and the operator's value — not a two-valued
+      // `from-operator, from-client` list.
+      expect(sent[0]!.headers["x-overlap"]).toBe("from-operator");
+    },
+    30_000,
+  );
+
+  test(
+    "auth, gateway-owned and transport headers are never forwarded",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const { status, sent } = await chat(CALLER_PLAINTEXT, {
+        "x-api-key": CALLER_PLAINTEXT,
+        cookie: "session=secret",
+        "x-aibp-routing-tags": "spoofed-by-caller",
+        "x-stainless-lang": "js",
+      });
+      expect(status).toBe(200);
+      const req = sent[0]!;
+
+      // The upstream sees the ProviderKey's credential, and the caller's
+      // plaintext appears nowhere in the request.
+      expect(req.headers.authorization).toBe(`Bearer ${PROVIDER_SECRET}`);
+      for (const [name, value] of Object.entries(req.headers)) {
+        expect(value, `caller plaintext leaked in "${name}"`).not.toContain(
+          CALLER_PLAINTEXT,
+        );
+      }
+      expect(req.body).not.toContain(CALLER_PLAINTEXT);
+      expect(req.headers.cookie).toBeUndefined();
+      expect(req.headers["x-stainless-lang"]).toBeUndefined();
+      // `x-aibp-*` is the gateway's own namespace: a caller's copy is
+      // never relayed as-is, so gateway-asserted context cannot be forged
+      // upstream. (`x-aibp-request-id` is the deliberate exception — the
+      // gateway ADOPTS the caller's id at the mint point and sends that
+      // one value itself; see client-request-id-e2e.test.ts.)
+      expect(req.headers["x-aibp-routing-tags"]).toBeUndefined();
+    },
+    30_000,
+  );
+
+  test(
+    "streaming dispatch sends the same headers as non-streaming",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const { status, sent } = await chat(
+        CALLER_PLAINTEXT,
+        { "x-trace-id": "trace-stream" },
+        { stream: true },
+      );
+      expect(status).toBe(200);
+      const h = sent[0]!.headers;
+      expect(h["x-tenant-id"]).toBe(TEAM_ID);
+      expect(h["x-caller-key"]).toBe(KEY_NAME);
+      expect(h["x-trace-id"]).toBe("trace-stream");
+      expect(h.authorization).toBe(`Bearer ${PROVIDER_SECRET}`);
+    },
+    30_000,
+  );
+
+  test(
+    "the Anthropic native passthrough applies the same pipeline",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      const baseline = anthropicUpstream!.receivedRequests.length;
+      const res = await fetch(`${app.proxyUrl}/v1/messages`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${CALLER_PLAINTEXT}`,
+          "content-type": "application/json",
+          "anthropic-beta": "prompt-caching-2024-07-31",
+          "x-not-allowlisted": "nope",
+        },
+        body: JSON.stringify({
+          model: "hdrctx-anthropic-model",
+          max_tokens: 16,
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      });
+      await res.text();
+      expect(res.status).toBe(200);
+
+      const sent = anthropicUpstream!.receivedRequests.slice(baseline);
+      expect(sent).toHaveLength(1);
+      const h = sent[0]!.headers;
+      expect(h["anthropic-beta"]).toBe("prompt-caching-2024-07-31");
+      expect(h["x-tenant-id"]).toBe(TEAM_ID);
+      expect(h["x-provider-key"]).toBe("hdrctx-anthropic-pk");
+      expect(h["x-model-id"]).toBe(anthropicModelId);
+      expect(h["x-not-allowlisted"]).toBeUndefined();
+      // Anthropic auth shape stays the gateway's own.
+      expect(h["x-api-key"]).toBe(PROVIDER_SECRET);
+    },
+    30_000,
+  );
+
+  test(
+    "id variables resolve to the resource ids, and request.id to this request",
+    async (ctx) => {
+      if (!etcdReachable || !app || !upstream) {
+        ctx.skip();
+        return;
+      }
+      // `${model.id}` / `${provider_key.id}` are the etcd resource ids;
+      // assert against the ids the seed returned, so a regression that
+      // resolved them off the wrong entry is caught rather than merely
+      // producing some non-empty string.
+      const baseline = upstream.receivedRequests.length;
+      const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${CALLER_PLAINTEXT}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "hdrctx-openai-model",
+          messages: [{ role: "user", content: "hello" }],
+        }),
+      });
+      await res.text();
+      expect(res.status).toBe(200);
+      const h = upstream.receivedRequests.slice(baseline)[0]!.headers;
+
+      expect(h["x-model-id"]).toBe(openaiModelId);
+      expect(h["x-pk-id"]).toBe(openaiPkId);
+      // `${request.id}` is this request's correlation id — the same one
+      // the gateway echoes to the caller and stamps upstream.
+      expect(h["x-corp-request-id"]).toBe(h["x-aibp-request-id"]);
+      expect(h["x-corp-request-id"]).toBeTruthy();
+    },
+    30_000,
+  );
+});

@@ -45,3 +45,128 @@ describe("upstream error with no message → caller sees the upstream status (#9
       errorBody: { error: { message: "", type: "invalid_request_error" } },
     });
     // No Location header: a redirect the HTTP client cannot follow comes
+    // back to the gateway as the upstream's answer.
+    await modelFailingWith("empty-err-chat-301", { status: 301, rawErrorBody: "" });
+    await modelFailingWith("empty-err-responses-403", { status: 403, rawErrorBody: "" });
+    await modelFailingWith("empty-err-messages-404", { status: 404, rawErrorBody: "" });
+
+    // Caller key last: the moment it authenticates, every model above is in
+    // the snapshot, so an asserted error cannot be a snapshot-lag "model not
+    // found".
+    await seed.createApiKey({
+      key_hash: CALLER_KEY_HASH,
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER_PLAINTEXT}` },
+      });
+      return res.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(closers.map((c) => c()));
+  });
+
+  // A model whose upstream answers every request with `failure`.
+  async function modelFailingWith(
+    name: string,
+    failure: { status: number; rawErrorBody?: string; errorBody?: unknown },
+  ): Promise<void> {
+    const upstream = await startOpenAiUpstream(failure);
+    closers.push(() => upstream.close());
+    const pk = await seed!.createProviderKey({
+      display_name: `${name}-pk`,
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed!.createModel({
+      display_name: name,
+      provider: "openai",
+      model_name: "gpt-4o",
+      provider_key_id: pk.id,
+    });
+  }
+
+  async function post(path: string, body: unknown): Promise<Response> {
+    return fetch(`${app!.proxyUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "x-api-key": CALLER_PLAINTEXT,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function errorMessage(res: Response): Promise<string> {
+    const body = (await res.json()) as { error?: { message?: unknown } };
+    expect(typeof body.error?.message).toBe("string");
+    return body.error!.message as string;
+  }
+
+  const skip = (ctx: { skip: () => void }) => {
+    if (!etcdReachable || !app || !seed) {
+      ctx.skip();
+      return true;
+    }
+    return false;
+  };
+
+  test("chat completions: bodyless 404 names the status", async (ctx) => {
+    if (skip(ctx)) return;
+    const res = await post("/v1/chat/completions", {
+      model: "empty-err-chat-404",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(res.status).toBe(404);
+    expect(await errorMessage(res)).toBe("upstream returned 404 Not Found");
+  });
+
+  test("chat completions: an error envelope with a blank message names the status", async (ctx) => {
+    if (skip(ctx)) return;
+    const res = await post("/v1/chat/completions", {
+      model: "empty-err-chat-blank",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(res.status).toBe(400);
+    expect(await errorMessage(res)).toBe("upstream returned 400 Bad Request");
+  });
+
+  test("chat completions: a bodyless redirect names the status and nothing else", async (ctx) => {
+    if (skip(ctx)) return;
+    const res = await post("/v1/chat/completions", {
+      model: "empty-err-chat-301",
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await errorMessage(res)).toBe(
+      "upstream returned 301 Moved Permanently",
+    );
+  });
+
+  test("responses (verbatim forward): bodyless 403 names the status", async (ctx) => {
+    if (skip(ctx)) return;
+    const res = await post("/v1/responses", {
+      model: "empty-err-responses-403",
+      input: "hi",
+    });
+    expect(res.status).toBe(403);
+    expect(await errorMessage(res)).toBe("upstream returned 403 Forbidden");
+  });
+
+  test("messages (cross-provider to an OpenAI upstream): bodyless 404 names the status", async (ctx) => {
+    if (skip(ctx)) return;
+    const res = await post("/v1/messages", {
+      model: "empty-err-messages-404",
+      max_tokens: 16,
+      messages: [{ role: "user", content: "hi" }],
+    });
+    expect(res.status).toBe(404);
+    expect(await errorMessage(res)).toBe("upstream returned 404 Not Found");
+  });
+});
