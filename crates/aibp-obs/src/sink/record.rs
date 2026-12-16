@@ -147,3 +147,403 @@ impl SinkContent {
                 if response_whole { &self.response } else { "" },
                 output,
                 &event.finish_reason,
+            );
+            let input_fits = structured.input_messages.as_deref().is_some_and(fits)
+                && structured.system_instructions.as_deref().is_none_or(fits)
+                && structured.tool_definitions.as_deref().is_none_or(fits);
+            if input_fits {
+                enc.structured.input_messages = structured.input_messages;
+                enc.structured.system_instructions = structured.system_instructions;
+                enc.structured.tool_definitions = structured.tool_definitions;
+                enc.raw_prompt = None;
+            }
+            if let Some(output) = structured.output_messages.filter(|v| fits(v)) {
+                enc.structured.output_messages = Some(output);
+                enc.raw_response = None;
+            }
+        }
+        enc
+    }
+}
+
+/// Raw captured request/response content, handed from a request handler to the
+/// exporter fan-out. The handler captures up to the largest `content_max_bytes`
+/// among the env's content-capturing exporters (bounding the hot-path buffer);
+/// each exporter then re-truncates to its own cap at delivery. `truncated`
+/// records whether the *source* already exceeded the handler's capture cap, so
+/// a per-exporter [`SinkContent`] reflects truncation from either stage.
+///
+/// This type exists ONLY on the exporter path — it never touches the
+/// `UsageEvent` that feeds CP telemetry, so prompt/response content cannot
+/// reach the control plane.
+#[derive(Debug, Clone)]
+pub struct CapturedContent {
+    pub prompt: String,
+    pub response: String,
+    pub truncated: bool,
+    /// Which side the capture cap cut; `truncated` is their OR.
+    pub prompt_truncated: bool,
+    pub response_truncated: bool,
+    /// The response as structured parts ([`crate::output`]), when the
+    /// surface captures it that way.
+    pub output: Option<crate::output::OutputCapture>,
+}
+
+impl CapturedContent {
+    /// Attach the response's structured parts.
+    pub fn with_output(mut self, output: Option<crate::output::OutputCapture>) -> Self {
+        self.output = output;
+        self
+    }
+
+    /// Capture `prompt` and `response`, truncating each to `max_bytes`
+    /// (structure-preserving for JSON, UTF-8-boundary cut otherwise) to
+    /// bound the held buffer at the largest cap any content-capturing
+    /// exporter requested. `truncated` is set if either was cut here; a
+    /// per-exporter `SinkContent` ORs in its own (smaller) cap.
+    pub fn new(prompt: &str, response: &str, max_bytes: usize) -> Self {
+        let (prompt, p_cut) = truncate_content(prompt, max_bytes);
+        let (response, r_cut) = truncate_content(response, max_bytes);
+        Self {
+            prompt: prompt.into_owned(),
+            response: response.into_owned(),
+            truncated: p_cut || r_cut,
+            prompt_truncated: p_cut,
+            response_truncated: r_cut,
+            output: None,
+        }
+    }
+}
+
+/// One canonical observability event handed to sinks.
+///
+/// Sink body-encoders read fields off `usage` (and optionally `content`) to
+/// build their wire payload.
+#[derive(Debug, Clone, Serialize)]
+pub struct SinkRecord {
+    /// Canonical schema version. See [`SCHEMA_VERSION`].
+    pub schema_version: &'static str,
+    /// The per-request metadata (flattened into the record on the wire).
+    #[serde(flatten)]
+    pub usage: UsageEvent,
+    /// Opt-in captured content; omitted entirely under `metadata_only`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<SinkContent>,
+    /// The event's span snapshot (AIBP-Cloud#1279): ids + boundaries
+    /// frozen at emission time, so the encoder — which runs inside the
+    /// delivery retry loop — reproduces byte-identical ids on every retry.
+    /// `serde(skip)`: this is OTLP structure, not record data; the
+    /// Datadog/SLS/object-store wire shapes are unchanged. (The public
+    /// `UsageEvent::trace_id` correlation key rides the flattened usage
+    /// fields instead.)
+    #[serde(skip)]
+    pub trace: Option<crate::trace::TraceEmission>,
+    /// Export-only facts the OTLP encoder reports beside the usage fields
+    /// (request parameters, the dispatched upstream, the inbound HTTP
+    /// request). `serde(skip)` for the same reason as `trace`: none of it
+    /// is part of the usage-event wire.
+    #[serde(skip)]
+    pub facts: Option<std::sync::Arc<crate::genai::SpanFacts>>,
+    /// The request headers THIS exporter lists, out of the request's
+    /// captured set (`UsageEvent::request_headers`). Never on the control
+    /// plane's wire, which carries the usage event alone.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub request_headers: BTreeMap<String, String>,
+    /// The upstream response headers THIS exporter lists, off this
+    /// attempt's upstream response (`UsageEvent::upstream_response_headers`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub upstream_response_headers: BTreeMap<String, String>,
+}
+
+impl SinkRecord {
+    /// Build a metadata-only record (no content captured).
+    pub fn metadata_only(usage: UsageEvent) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            usage,
+            content: None,
+            trace: None,
+            facts: None,
+            request_headers: BTreeMap::new(),
+            upstream_response_headers: BTreeMap::new(),
+        }
+    }
+
+    /// Keep the captured headers `request` / `response` name — one
+    /// exporter's own lists.
+    pub fn with_exporter_headers(mut self, request: &[String], response: &[String]) -> Self {
+        let pick = |captured: &BTreeMap<String, String>, names: &[String]| {
+            captured
+                .iter()
+                .filter(|(name, _)| names.contains(name))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        self.request_headers = pick(&self.usage.request_headers, request);
+        self.upstream_response_headers = pick(&self.usage.upstream_response_headers, response);
+        self
+    }
+
+    /// Attach captured content (`content_mode = full`).
+    pub fn with_content(mut self, content: SinkContent) -> Self {
+        self.content = Some(content);
+        self
+    }
+
+    /// Attach the event's export-only span facts.
+    pub fn with_facts(mut self, facts: Option<std::sync::Arc<crate::genai::SpanFacts>>) -> Self {
+        self.facts = facts;
+        self
+    }
+
+    /// Attach the request's span snapshot (AIBP-Cloud#1279).
+    pub fn with_trace(mut self, trace: Option<crate::trace::TraceEmission>) -> Self {
+        self.trace = trace;
+        self
+    }
+}
+
+/// A batch of records the pipeline hands to a sink in one delivery.
+///
+/// Records are `Arc`-shared so the same record can fan out to several sinks
+/// without copying the payload.
+#[derive(Debug, Clone, Default)]
+pub struct EventBatch {
+    pub records: Vec<Arc<SinkRecord>>,
+}
+
+impl EventBatch {
+    pub fn new(records: Vec<Arc<SinkRecord>>) -> Self {
+        Self { records }
+    }
+
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_only_record_omits_content() {
+        let rec = SinkRecord::metadata_only(UsageEvent {
+            request_id: "req-1".into(),
+            ..UsageEvent::default()
+        });
+        let json = serde_json::to_value(&rec).unwrap();
+        assert_eq!(json["schema_version"], "1.0");
+        // content key is absent, and metadata is flattened (no `usage` nesting)
+        assert!(json.get("content").is_none());
+        assert_eq!(json["request_id"], "req-1");
+    }
+
+    /// The public correlation key (AIBP-Cloud#1279): `trace_id` rides the
+    /// flattened usage fields on every sink wire when set — the exact key
+    /// the CP column and `{trace_id}` link template consume — and is
+    /// absent (→ SQL NULL) when the emitting path predates the bundle.
+    #[test]
+    fn trace_id_rides_the_flattened_wire_when_set_and_is_absent_when_empty() {
+        let rec = SinkRecord::metadata_only(UsageEvent {
+            trace_id: "4bf92f3577b34da6a3ce929d0e0e4736".into(),
+            ..UsageEvent::default()
+        });
+        let json = serde_json::to_value(&rec).unwrap();
+        assert_eq!(json["trace_id"], "4bf92f3577b34da6a3ce929d0e0e4736");
+
+        let bare = serde_json::to_value(SinkRecord::metadata_only(UsageEvent::default())).unwrap();
+        assert!(bare.get("trace_id").is_none());
+    }
+
+    /// AIBP-Cloud#1330: the enforced-hit audit array must reach the
+    /// SOC/SIEM exporters too, not just the control plane. `SinkRecord`
+    /// flattens `UsageEvent`, so this is a guard against a future
+    /// `#[serde(skip)]` — the attribute that already keeps `trace`
+    /// off the wire — being applied to it by mistake.
+    #[test]
+    fn enforced_hits_ride_the_flattened_exporter_wire() {
+        let rec = SinkRecord::metadata_only(UsageEvent {
+            guardrail_enforced_hits: vec![
+                aibp_core::GuardrailEnforcedHit {
+                    guardrail_name: "eda-mask".into(),
+                    hook: "output".into(),
+                    action: "masked".into(),
+                    counts: [("eda_version".to_owned(), 2u32)].into_iter().collect(),
+                    duration_us: 41,
+                    ..Default::default()
+                },
+                // AIBP-Cloud#1365: the fail-closed refusal is a distinct
+                // action carrying a bounded cause, and the SOC exporters must
+                // see the distinction the /logs badge sees — an auditor
+                // reading the NDJSON drop has no control plane to ask.
+                aibp_core::GuardrailEnforcedHit {
+                    guardrail_name: "lakera-prod".into(),
+                    hook: "input".into(),
+                    action: "blocked_unavailable".into(),
+                    error_type: "lakera_timeout".into(),
+                    ..Default::default()
+                },
+            ],
+            ..UsageEvent::default()
+        });
+        let json = serde_json::to_value(&rec).unwrap();
+        let hits = json["guardrail_enforced_hits"]
+            .as_array()
+            .expect("flattened onto the record, not nested under `usage`");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0]["guardrail_name"], "eda-mask");
+        assert_eq!(hits[0]["action"], "masked");
+        assert_eq!(hits[0]["counts"]["eda_version"], 2);
+        assert!(hits[0].get("error_type").is_none());
+        assert_eq!(hits[1]["action"], "blocked_unavailable");
+        assert_eq!(hits[1]["error_type"], "lakera_timeout");
+
+        let bare = serde_json::to_value(SinkRecord::metadata_only(UsageEvent::default())).unwrap();
+        assert!(bare.get("guardrail_enforced_hits").is_none());
+    }
+
+    /// AIBP-Cloud#1467: the similarity summaries ride the same flattened
+    /// wire. An operator tuning a threshold reads them wherever their logs
+    /// land — a self-hosted SIEM has no control plane to ask.
+    #[test]
+    fn guardrail_scores_ride_the_flattened_exporter_wire() {
+        let rec = SinkRecord::metadata_only(UsageEvent {
+            guardrail_scores: vec![aibp_core::GuardrailScore {
+                guardrail_name: "topic-guard".into(),
+                hook: "input".into(),
+                direction: "deny".into(),
+                score: 0.62,
+                threshold: 0.75,
+                matched: false,
+                top_example_index: 1,
+                embedding_model: "text-embedding-3-small".into(),
+            }],
+            ..UsageEvent::default()
+        });
+        let json = serde_json::to_value(&rec).unwrap();
+        let scores = json["guardrail_scores"]
+            .as_array()
+            .expect("flattened onto the record, not nested under `usage`");
+        assert_eq!(scores.len(), 1);
+        assert_eq!(scores[0]["guardrail_name"], "topic-guard");
+        assert_eq!(scores[0]["direction"], "deny");
+        assert_eq!(scores[0]["matched"], false);
+        assert_eq!(scores[0]["top_example_index"], 1);
+        assert_eq!(scores[0]["embedding_model"], "text-embedding-3-small");
+
+        let bare = serde_json::to_value(SinkRecord::metadata_only(UsageEvent::default())).unwrap();
+        assert!(bare.get("guardrail_scores").is_none());
+    }
+
+    /// AIBP-Cloud#1747: a gateway-initiated embedding remains child work
+    /// of the caller's request, but its token/count/latency audit must ride
+    /// the same metadata-only exporter wire as the parent event. This keeps
+    /// the record visible without folding a different model's usage into the
+    /// parent's billable token fields.
+    #[test]
+    fn gateway_embedding_calls_ride_the_flattened_exporter_wire() {
+        let rec = SinkRecord::metadata_only(UsageEvent {
+            gateway_embedding_calls: vec![crate::usage::GatewayEmbeddingCall {
+                count: 1,
+                purpose: crate::usage::GatewayEmbeddingPurpose::SemanticCache,
+                embedding_model_id: "embedding-model-id".into(),
+                prompt_tokens: 12,
+                total_tokens: 15,
+                usage_source: crate::usage::GatewayEmbeddingUsageSource::Reported,
+                latency_ms: 34,
+                outcome: crate::usage::GatewayEmbeddingOutcome::Succeeded,
+            }],
+            gateway_embedding_calls_dropped: 2,
+            ..UsageEvent::default()
+        });
+        let json = serde_json::to_value(&rec).unwrap();
+        let calls = json["gateway_embedding_calls"]
+            .as_array()
+            .expect("flattened onto the record, not nested under `usage`");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["count"], 1);
+        assert_eq!(calls[0]["purpose"], "semantic_cache");
+        assert_eq!(calls[0]["embedding_model_id"], "embedding-model-id");
+        assert_eq!(calls[0]["prompt_tokens"], 12);
+        assert_eq!(calls[0]["total_tokens"], 15);
+        assert_eq!(calls[0]["usage_source"], "reported");
+        assert_eq!(calls[0]["latency_ms"], 34);
+        assert_eq!(calls[0]["outcome"], "succeeded");
+        assert_eq!(json["gateway_embedding_calls_dropped"], 2);
+
+        let bare = serde_json::to_value(SinkRecord::metadata_only(UsageEvent::default())).unwrap();
+        assert!(bare.get("gateway_embedding_calls").is_none());
+        assert!(bare.get("gateway_embedding_calls_dropped").is_none());
+    }
+
+    #[test]
+    fn full_content_record_carries_prompt_and_response() {
+        let rec = SinkRecord::metadata_only(UsageEvent::default()).with_content(SinkContent {
+            prompt: "hi".into(),
+            response: "hello".into(),
+            truncated: false,
+            prompt_truncated: false,
+            response_truncated: false,
+            max_bytes: None,
+            output: None,
+        });
+        let json = serde_json::to_value(&rec).unwrap();
+        assert_eq!(json["content"]["prompt"], "hi");
+        assert_eq!(json["content"]["response"], "hello");
+    }
+
+    #[test]
+    fn capture_keeps_short_content_untruncated() {
+        let c = SinkContent::capture("hello", "world", 128);
+        assert_eq!(c.prompt, "hello");
+        assert_eq!(c.response, "world");
+        assert!(!c.truncated);
+    }
+
+    #[test]
+    fn capture_truncates_and_flags_oversize_content() {
+        let big = "a".repeat(1000);
+        let c = SinkContent::capture(&big, "ok", 100);
+        assert_eq!(c.prompt.len(), 100);
+        assert_eq!(c.response, "ok");
+        assert!(c.truncated, "oversize prompt must set the truncated flag");
+    }
+
+    #[test]
+    fn captured_content_new_bounds_each_field() {
+        let cc = CapturedContent::new("hello", "world", 128);
+        assert_eq!(cc.prompt, "hello");
+        assert_eq!(cc.response, "world");
+        assert!(!cc.truncated);
+
+        let cc = CapturedContent::new(&"x".repeat(50), "ok", 10);
+        assert_eq!(cc.prompt.len(), 10);
+        assert!(cc.truncated);
+    }
+
+    #[test]
+    fn capture_truncates_on_a_utf8_char_boundary() {
+        // "你好" is 6 bytes (3 each); a 4-byte cap must back up to the 3-byte
+        // boundary rather than split the second char, keeping valid UTF-8.
+        let c = SinkContent::capture("你好", "", 4);
+        assert_eq!(c.prompt, "你");
+        assert!(c.truncated);
+        // The result is shorter than the cap because it backed up to a boundary.
+        assert_eq!(c.prompt.len(), 3);
+    }
+
+    #[test]
+    fn batch_len_tracks_records() {
+        let batch = EventBatch::new(vec![Arc::new(SinkRecord::metadata_only(
+            UsageEvent::default(),
+        ))]);
+        assert_eq!(batch.len(), 1);
+        assert!(!batch.is_empty());
+        assert!(EventBatch::default().is_empty());
+    }
+}

@@ -9,3 +9,8 @@ export default defineConfig({
     include: ["src/real-provider/**/*.smoke.ts"],
     pool: "forks",
     maxWorkers: 1,
+    testTimeout: 90_000,
+    hookTimeout: 90_000,
+    globals: false,
+  },
+});

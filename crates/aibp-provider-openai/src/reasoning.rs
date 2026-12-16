@@ -54,3 +54,92 @@ pub fn apply_reasoning_token_cap(body: &mut Value) {
     };
     obj.entry("max_completion_tokens").or_insert(max_tokens);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn openai_classification() {
+        use ReasoningFamily::Openai;
+        for reasoning in [
+            "o1",
+            "o3-mini",
+            "o4-mini-2025-04-16",
+            "gpt-5",
+            "gpt-5-mini",
+            "gpt-5.1-codex",
+            "gpt-6",
+            "openai/o3",
+            "org/team/gpt-5-nano",
+        ] {
+            assert!(is_reasoning_model(Openai, reasoning), "{reasoning}");
+        }
+        for plain in [
+            "gpt-4o",
+            "gpt-4.1",
+            "gpt-5-chat-latest",
+            "openai/gpt-5-chat",
+            "o",
+            "omni-moderation-latest",
+            "my-o3-deployment",
+            "O3",
+            "GPT-5",
+        ] {
+            assert!(!is_reasoning_model(Openai, plain), "{plain}");
+        }
+    }
+
+    #[test]
+    fn azure_openai_classification() {
+        use ReasoningFamily::AzureOpenai;
+        for reasoning in [
+            "o1",
+            "my-o3-deployment",
+            "prod-o4-mini",
+            "gpt-5",
+            "gpt-5-chat",
+            "team-gpt-6",
+            "deployments/o1-preview",
+        ] {
+            assert!(is_reasoning_model(AzureOpenai, reasoning), "{reasoning}");
+        }
+        for plain in [
+            "gpt-4o",
+            "gpt-4o-mini",
+            "gpt-35-turbo",
+            "O3-DEPLOY",
+            "GPT-5",
+        ] {
+            assert!(!is_reasoning_model(AzureOpenai, plain), "{plain}");
+        }
+    }
+
+    #[test]
+    fn token_cap_renames_max_tokens() {
+        let mut body = json!({"model": "o3", "max_tokens": 64, "temperature": 0.2});
+        apply_reasoning_token_cap(&mut body);
+        assert_eq!(
+            body,
+            json!({"model": "o3", "max_completion_tokens": 64, "temperature": 0.2})
+        );
+    }
+
+    #[test]
+    fn token_cap_keeps_an_explicit_max_completion_tokens() {
+        let mut body = json!({"max_tokens": 64, "max_completion_tokens": 128});
+        apply_reasoning_token_cap(&mut body);
+        assert_eq!(body, json!({"max_completion_tokens": 128}));
+    }
+
+    #[test]
+    fn token_cap_is_a_no_op_without_max_tokens() {
+        let mut body = json!({"max_completion_tokens": 128, "temperature": 0.5});
+        apply_reasoning_token_cap(&mut body);
+        assert_eq!(
+            body,
+            json!({"max_completion_tokens": 128, "temperature": 0.5})
+        );
+    }
+}

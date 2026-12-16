@@ -112,3 +112,227 @@ pub fn unwrap(message: &mut Value) {
         .collect();
     content.retain(|b| !is_json_tool(b) && b.get("type").and_then(Value::as_str) != Some("text"));
     content.extend(json_blocks);
+    if message.get("stop_reason").and_then(Value::as_str) == Some("tool_use") {
+        message["stop_reason"] = json!("end_turn");
+    }
+}
+
+/// A complete Messages answer as the Anthropic SSE frames a stream of it
+/// carries: `message_start` with the usage, each content block as
+/// `content_block_start` / delta / `content_block_stop`, then
+/// `message_delta` with the stop reason and usage, and `message_stop`. A
+/// block kind with no delta form arrives whole in its `content_block_start`.
+pub fn into_sse_frames(message: &Value) -> Vec<bytes::Bytes> {
+    let frame =
+        |event: &str, data: Value| bytes::Bytes::from(format!("event: {event}\ndata: {data}\n\n"));
+    let usage = message.get("usage").cloned().unwrap_or_else(|| json!({}));
+    let mut start = message.clone();
+    if let Some(obj) = start.as_object_mut() {
+        obj.insert("content".into(), json!([]));
+        obj.insert("stop_reason".into(), Value::Null);
+        obj.insert("stop_sequence".into(), Value::Null);
+    }
+    let mut frames = vec![frame(
+        "message_start",
+        json!({"type": "message_start", "message": start}),
+    )];
+    let blocks = message
+        .get("content")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    for (index, block) in blocks.iter().enumerate() {
+        let kind = block
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let (skeleton, deltas): (Value, Vec<Value>) = match kind {
+            "text" => {
+                let mut skeleton = block.clone();
+                skeleton["text"] = json!("");
+                let text = block.get("text").cloned().unwrap_or_else(|| json!(""));
+                (skeleton, vec![json!({"type": "text_delta", "text": text})])
+            }
+            "thinking" => {
+                let mut deltas = vec![json!({
+                    "type": "thinking_delta",
+                    "thinking": block.get("thinking").cloned().unwrap_or_else(|| json!("")),
+                })];
+                if let Some(signature) = block.get("signature").filter(|s| !s.is_null()) {
+                    deltas.push(json!({"type": "signature_delta", "signature": signature}));
+                }
+                (
+                    json!({"type": "thinking", "thinking": "", "signature": ""}),
+                    deltas,
+                )
+            }
+            "tool_use" => {
+                let mut skeleton = block.clone();
+                skeleton["input"] = json!({});
+                let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
+                (
+                    skeleton,
+                    vec![json!({"type": "input_json_delta", "partial_json": input.to_string()})],
+                )
+            }
+            _ => (block.clone(), Vec::new()),
+        };
+        frames.push(frame(
+            "content_block_start",
+            json!({"type": "content_block_start", "index": index, "content_block": skeleton}),
+        ));
+        for delta in deltas {
+            frames.push(frame(
+                "content_block_delta",
+                json!({"type": "content_block_delta", "index": index, "delta": delta}),
+            ));
+        }
+        frames.push(frame(
+            "content_block_stop",
+            json!({"type": "content_block_stop", "index": index}),
+        ));
+    }
+    frames.push(frame(
+        "message_delta",
+        json!({
+            "type": "message_delta",
+            "delta": {
+                "stop_reason": message.get("stop_reason").cloned().unwrap_or(Value::Null),
+                "stop_sequence": message.get("stop_sequence").cloned().unwrap_or(Value::Null),
+            },
+            "usage": usage,
+        }),
+    ));
+    frames.push(frame("message_stop", json!({"type": "message_stop"})));
+    frames
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body() -> Value {
+        json!({
+            "model": "claude-3-5-sonnet",
+            "max_tokens": 100,
+            "top_k": 5,
+            "messages": [{"role": "user", "content": "weather?"}],
+            "output_format": {
+                "type": "json_schema",
+                "schema": {"type": "object", "properties": {"city": {"type": "string"}}},
+            },
+        })
+    }
+
+    #[test]
+    fn the_schema_becomes_a_forced_tool_and_the_rest_of_the_body_stays() {
+        let mut b = body();
+        assert!(inject(&mut b));
+        assert!(b.get("output_format").is_none());
+        assert_eq!(b["top_k"], 5);
+        assert_eq!(b["tools"][0]["name"], JSON_TOOL_NAME);
+        assert_eq!(
+            b["tools"][0]["input_schema"]["additionalProperties"],
+            json!(false)
+        );
+        assert_eq!(
+            b["tool_choice"],
+            json!({"type": "tool", "name": JSON_TOOL_NAME})
+        );
+    }
+
+    #[test]
+    fn a_callers_tool_choice_or_thinking_leaves_the_tool_unforced() {
+        let mut b = body();
+        b["tool_choice"] = json!({"type": "auto"});
+        assert!(inject(&mut b));
+        assert_eq!(b["tool_choice"], json!({"type": "auto"}));
+
+        let mut b = body();
+        b["thinking"] = json!({"type": "enabled", "budget_tokens": 1024});
+        assert!(inject(&mut b));
+        assert!(b.get("tool_choice").is_none());
+    }
+
+    #[test]
+    fn output_config_format_is_moved_and_its_other_members_stay() {
+        let mut b = body();
+        let format = b.as_object_mut().unwrap().remove("output_format").unwrap();
+        b["output_config"] = json!({"format": format, "effort": "high"});
+        assert!(inject(&mut b));
+        assert_eq!(b["output_config"], json!({"effort": "high"}));
+    }
+
+    #[test]
+    fn the_tool_call_becomes_the_text_answer() {
+        let mut m = json!({
+            "content": [
+                {"type": "thinking", "thinking": "hm", "signature": "s"},
+                {"type": "text", "text": "Here you go"},
+                {"type": "tool_use", "id": "t", "name": JSON_TOOL_NAME, "input": {"city": "Paris"}},
+            ],
+            "stop_reason": "tool_use",
+        });
+        unwrap(&mut m);
+        assert_eq!(
+            m["content"],
+            json!([
+                {"type": "thinking", "thinking": "hm", "signature": "s"},
+                {"type": "text", "text": "{\"city\":\"Paris\"}"},
+            ])
+        );
+        assert_eq!(m["stop_reason"], "end_turn");
+    }
+
+    #[test]
+    fn beside_a_real_call_the_json_is_replaced_in_place() {
+        let mut m = json!({
+            "content": [
+                {"type": "tool_use", "id": "a", "name": "lookup", "input": {}},
+                {"type": "tool_use", "id": "t", "name": JSON_TOOL_NAME, "input": {"x": 1}},
+            ],
+            "stop_reason": "tool_use",
+        });
+        unwrap(&mut m);
+        assert_eq!(m["content"][0]["name"], "lookup");
+        assert_eq!(
+            m["content"][1],
+            json!({"type": "text", "text": "{\"x\":1}"})
+        );
+        assert_eq!(m["stop_reason"], "tool_use");
+    }
+
+    #[test]
+    fn a_message_streams_as_its_events() {
+        let m = json!({
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "c",
+            "content": [{"type": "text", "text": "{}"}],
+            "stop_reason": "end_turn", "stop_sequence": null,
+            "usage": {"input_tokens": 3, "output_tokens": 2},
+        });
+        let text: String = into_sse_frames(&m)
+            .iter()
+            .map(|b| String::from_utf8(b.to_vec()).unwrap())
+            .collect();
+        let events: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("event: "))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                "message_start",
+                "content_block_start",
+                "content_block_delta",
+                "content_block_stop",
+                "message_delta",
+                "message_stop"
+            ]
+        );
+        assert!(
+            text.contains(r#""text_delta","text":"{}""#)
+                || text.contains(r#""text":"{}","type":"text_delta""#)
+        );
+        assert!(text.contains(r#""output_tokens":2"#));
+    }
+}
