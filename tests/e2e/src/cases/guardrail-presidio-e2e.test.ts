@@ -123,3 +123,305 @@ async function startPresidioMock(): Promise<PresidioMock> {
         let out = text;
         const items: Array<Record<string, unknown>> = [];
         for (const r of [...results].sort((a, b) => b.start - a.start)) {
+          const replacement =
+            operatorType === "hash" ? HASHED : `<${r.entity_type}>`;
+          out = out.slice(0, r.start) + replacement + out.slice(r.end);
+          items.push({
+            operator: operatorType ?? "replace",
+            entity_type: r.entity_type,
+            start: r.start,
+            end: r.start + replacement.length,
+            text: replacement,
+          });
+        }
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ text: out, items }));
+        return;
+      }
+
+      res.statusCode = 404;
+      res.end("unknown path");
+    });
+  });
+  const port = await pickFreePort();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", resolve);
+  });
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    analyzeRequests,
+    anonymizeRequests,
+    async close() {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    },
+  };
+}
+
+describe("presidio guardrail e2e: block, input/output redaction, operators", () => {
+  let app: SpawnedApp | undefined;
+  let upstream: OpenAiUpstream | undefined;
+  let streamUpstream: OpenAiUpstream | undefined;
+  let presidio: PresidioMock | undefined;
+  let seed: SeedClient | undefined;
+  let guardrailId: string | undefined;
+  let etcdReachable = false;
+
+  const guardrailBody = (operator: string) => ({
+    name: "presidio-e2e-guard",
+    enabled: true,
+    hook_point: "both",
+    fail_open: true,
+    kind: "presidio",
+    analyzer_url: presidio!.baseUrl,
+    anonymizer_url: presidio!.baseUrl,
+    entities: [
+      { type: "EMAIL_ADDRESS", action: "mask" },
+      { type: "US_SSN", action: "block" },
+    ],
+    default_action: "mask",
+    operator,
+    language: "en",
+    score_threshold: 0.5,
+  });
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    presidio = await startPresidioMock();
+
+    // Non-streaming upstream: echoes a reply CONTAINING an email, so the
+    // output redaction has something to rewrite.
+    upstream = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-presidio",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: `you can reach the customer at ${EMAIL} today`,
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 5, completion_tokens: 8, total_tokens: 13 },
+      },
+    });
+
+    // Streaming upstream: the SAME email split across two delta chunks —
+    // only the buffer_full hold-back channel reassembly catches the span.
+    streamUpstream = await startOpenAiUpstream({
+      streamEvents: [
+        '{"id":"strm-presidio","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}',
+        '{"id":"strm-presidio","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"mail alice@exam"},"finish_reason":null}]}',
+        '{"id":"strm-presidio","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"ple.com now"},"finish_reason":null}]}',
+        '{"id":"strm-presidio","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}',
+        "[DONE]",
+      ],
+      eventDelayMs: 20,
+    });
+
+    app = await spawnApp();
+    seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const pk = await seed.createProviderKey({
+      display_name: "presidio-e2e-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "presidio-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    const streamPk = await seed.createProviderKey({
+      display_name: "presidio-stream-e2e-pk",
+      secret: "sk-mock",
+      api_base: `${streamUpstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: "presidio-stream-e2e",
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: streamPk.id,
+    });
+    await seed.createApiKey({
+      key_hash: hash(CALLER),
+      allowed_models: ["presidio-e2e", "presidio-stream-e2e"],
+    });
+
+    const created = await seed.createGuardrail(guardrailBody("replace"));
+    guardrailId = created.id;
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+    await streamUpstream?.close();
+    await presidio?.close();
+  });
+
+  const client = () =>
+    new OpenAI({
+      apiKey: CALLER,
+      baseURL: `${app!.proxyUrl}/v1`,
+      maxRetries: 0,
+    });
+
+  // Poll until the replace-operator guardrail is live (the email-bearing
+  // mock reply comes back anonymized), so every test stands alone (no
+  // hidden dependency on execution order). Once propagated, the first
+  // poll returns immediately. The hash-operator test establishes its own
+  // baseline with a full PUT + its own propagation probe.
+  const ensureGuardrailLive = () =>
+    waitConfigPropagation(async () => {
+      try {
+        const r = await client().chat.completions.create({
+          model: "presidio-e2e",
+          messages: [{ role: "user", content: "probe" }],
+        });
+        return (r.choices[0]?.message?.content ?? "").includes("<EMAIL_ADDRESS>");
+      } catch {
+        return false; // caller key / model still propagating
+      }
+    });
+
+  test("redact: request PII anonymized before the upstream, response PII before the caller", async (ctx) => {
+    if (!etcdReachable || !app || !upstream || !presidio) {
+      ctx.skip();
+      return;
+    }
+
+    await ensureGuardrailLive();
+
+    const res = await client().chat.completions.create({
+      model: "presidio-e2e",
+      messages: [
+        { role: "user", content: `contact me at ${EMAIL} about the order` },
+      ],
+    });
+
+    // Response side: the model's reply had the email; the caller sees the
+    // anonymized token and never the value.
+    const reply = res.choices[0]?.message?.content ?? "";
+    expect(reply).toContain("<EMAIL_ADDRESS>");
+    expect(reply).not.toContain(EMAIL);
+
+    // Request side: the upstream received the anonymized prompt — the
+    // value never left the gateway.
+    const lastReq = upstream.receivedRequests.at(-1);
+    expect(lastReq).toBeDefined();
+    expect(lastReq!.body).toContain("<EMAIL_ADDRESS>");
+    expect(lastReq!.body).toContain("about the order");
+    expect(lastReq!.body).not.toContain(EMAIL);
+
+    // The analyzer was consulted with the configured language, entities,
+    // and confidence floor.
+    const analyzed = presidio.analyzeRequests.at(-1);
+    expect(analyzed?.language).toBe("en");
+    expect(analyzed?.entities).toEqual(["EMAIL_ADDRESS", "US_SSN"]);
+    expect(analyzed?.scoreThreshold).toBe(0.5);
+  });
+
+  test("block: a block-action entity rejects with 422 content_filter, value not echoed", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await ensureGuardrailLive();
+    const upstreamBefore = upstream.receivedRequests.length;
+    let caught: unknown;
+    try {
+      await client().chat.completions.create({
+        model: "presidio-e2e",
+        messages: [{ role: "user", content: `my ssn is ${SSN} ok` }],
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(APIError);
+    if (!(caught instanceof APIError)) throw new Error("unreachable");
+    expect(caught.status).toBe(422);
+    expect((caught.error as { type?: unknown })?.type).toBe("content_filter");
+    // The matched value must not leak back to the caller (#153).
+    expect(JSON.stringify(caught.error ?? {})).not.toContain(SSN);
+    expect(upstream.receivedRequests.length).toBe(upstreamBefore);
+  });
+
+  test("streaming output: split-across-chunks PII is anonymized via hold-back", async (ctx) => {
+    if (!etcdReachable || !app || !streamUpstream) {
+      ctx.skip();
+      return;
+    }
+    await ensureGuardrailLive();
+    const stream = await client().chat.completions.create({
+      model: "presidio-stream-e2e",
+      messages: [{ role: "user", content: "stream me the contact" }],
+      stream: true,
+    });
+    let assembled = "";
+    for await (const chunk of stream) {
+      assembled += chunk.choices[0]?.delta?.content ?? "";
+    }
+    expect(assembled).toContain("<EMAIL_ADDRESS>");
+    expect(assembled).not.toContain(EMAIL);
+  });
+
+  test("analyzer 5xx with fail_open=true → request passes (bypass)", async (ctx) => {
+    if (!etcdReachable || !app || !upstream) {
+      ctx.skip();
+      return;
+    }
+    await ensureGuardrailLive();
+    const before = upstream.receivedRequests.length;
+    const res = await client().chat.completions.create({
+      model: "presidio-e2e",
+      messages: [{ role: "user", content: `hello ${ERROR_MARKER}` }],
+    });
+    expect(res.choices[0]?.message.role).toBe("assistant");
+    expect(upstream.receivedRequests.length).toBe(before + 1);
+  });
+
+  test("hash operator: anonymizer is driven with hash config and its output is honored", async (ctx) => {
+    if (!etcdReachable || !app || !upstream || !seed || !guardrailId || !presidio) {
+      ctx.skip();
+      return;
+    }
+    await seed.update("guardrails", guardrailId, guardrailBody("hash"));
+
+    // Propagation probe: the anonymized reply flips from <EMAIL_ADDRESS>
+    // to the mock's fixed hash output.
+    await waitConfigPropagation(async () => {
+      const r = await client().chat.completions.create({
+        model: "presidio-e2e",
+        messages: [{ role: "user", content: "probe" }],
+      });
+      return (r.choices[0]?.message?.content ?? "").includes(HASHED);
+    });
+
+    const res = await client().chat.completions.create({
+      model: "presidio-e2e",
+      messages: [{ role: "user", content: `mail ${EMAIL} now` }],
+    });
+    expect(res.choices[0]?.message?.content ?? "").toContain(HASHED);
+
+    // The anonymizer saw the hash operator (sha256 via the DEFAULT slot).
+    const anonymized = presidio.anonymizeRequests.at(-1);
+    expect(anonymized?.operatorType).toBe("hash");
+
+    // And the upstream-bound request was hashed too, value never leaked.
+    const lastReq = upstream.receivedRequests.at(-1);
+    expect(lastReq!.body).toContain(HASHED);
+    expect(lastReq!.body).not.toContain(EMAIL);
+  });
+});

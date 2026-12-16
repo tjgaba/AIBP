@@ -92,3 +92,115 @@ async function chat(app: SpawnedApp): Promise<string> {
 const spanOf = (otlp: MockOtlp, requestId: string) =>
   otlp.spans.find((s) => s.attributes["aibp.request_id"] === requestId);
 
+describe("exporter endpoints accept plain http on any host", () => {
+  let upstream: OpenAiUpstream | undefined;
+  let etcdApp: SpawnedApp | undefined;
+  let fileApp: SpawnedApp | undefined;
+  let etcdOtlp: MockOtlp | undefined;
+  let fileOtlp: MockOtlp | undefined;
+  let s3: S3Receiver | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    upstream = await startOpenAiUpstream();
+    etcdOtlp = await startMockOtlp({ host: HOST });
+    fileOtlp = await startMockOtlp({ host: HOST });
+    s3 = await startS3Receiver();
+
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    const slug = CREDENTIAL_REF.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+    etcdApp = await spawnApp({
+      extraEnv: {
+        [`OBJSTORE_CRED_${slug}_AWS_ACCESS_KEY_ID`]: "AKIDE2E",
+        [`OBJSTORE_CRED_${slug}_AWS_SECRET_ACCESS_KEY`]: "secret-e2e",
+      },
+    });
+    const seed = new SeedClient(etcd, etcdApp.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "otlp-plain-http",
+      enabled: true,
+      kind: "otlp_http",
+      endpoint: etcdOtlp.url,
+    });
+    await seed.createObservabilityExporter({
+      name: "s3-plain-http",
+      enabled: true,
+      kind: "object_store",
+      provider: "s3",
+      bucket: BUCKET,
+      prefix: "p",
+      region: "us-east-1",
+      endpoint: `http://${HOST}:${s3.port}`,
+      compression: "none",
+      credential_ref: CREDENTIAL_REF,
+    });
+    const pk = await seed.createProviderKey({
+      display_name: "plain-http-endpoint-pk",
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: pk.id,
+    });
+    await seed.createApiKey({ key_hash: CALLER_HASH, allowed_models: [MODEL] });
+    const proxy = new ProxyClient(etcdApp.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await proxy.listModels()).status === 200);
+  }, 60_000);
+
+  afterAll(async () => {
+    await etcdApp?.exit();
+    await fileApp?.exit();
+    await upstream?.close();
+    await etcdOtlp?.close();
+    await fileOtlp?.close();
+    await s3?.close();
+  });
+
+  test("etcd: OTLP and object_store exporters load and deliver", async (ctx) => {
+    if (!etcdReachable || !etcdApp || !etcdOtlp || !s3) return ctx.skip();
+
+    const requestId = await chat(etcdApp);
+    await waitFor(() => spanOf(etcdOtlp!, requestId), "an OTLP span carrying the request");
+    const upload = await waitFor(
+      () => s3!.seen.find((r) => r.method === "PUT" && r.body.includes(requestId)),
+      "an object upload carrying the request",
+    );
+    expect(upload.path.startsWith(`/${BUCKET}/p/`)).toBe(true);
+  });
+
+  test("resources file: an OTLP exporter loads and delivers", async () => {
+    fileApp = await spawnApp({
+      resourcesFile: `
+_format_version: "1"
+provider_keys:
+  - display_name: plain-http-file-pk
+    provider: openai
+    api_key: sk-mock
+    api_base: ${upstream!.baseUrl}/v1
+models:
+  - display_name: ${MODEL}
+    provider: openai
+    model_name: gpt-4o-mini
+    provider_key: plain-http-file-pk
+api_keys:
+  - display_name: plain-http-file-caller
+    key_env: ${CALLER_ENV}
+    allowed_models: ["${MODEL}"]
+observability_exporters:
+  - name: otlp-plain-http-file
+    kind: otlp_http
+    endpoint: ${fileOtlp!.url}
+`,
+      extraEnv: { [CALLER_ENV]: CALLER },
+    });
+
+    const requestId = await chat(fileApp);
+    await waitFor(() => spanOf(fileOtlp!, requestId), "an OTLP span carrying the request");
+  });
+});
