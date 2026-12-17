@@ -175,3 +175,429 @@ fn http_version_label(version: axum::http::Version) -> &'static str {
 /// - `peer`, the accepted socket's remote address INCLUDING its port — or,
 ///   when a trusted peer opened the connection with a PROXY protocol
 ///   header, the source address that header names. It
+///   is deliberately not the resolved client IP that
+///   [`ClientContext::source_ip`](crate::client_ip::ClientContext) already
+///   carries: that one answers "who is the caller", follows
+///   `proxy.real_ip`, and has no port. This one answers "which TCP
+///   connection", and the port is the whole of its value — behind a
+///   layer-4 load balancer with the gateway on the host network it is the
+///   only field that joins a gateway log line to the fronting proxy's
+///   record of the same connection.
+/// - `downstream_request_id`, from [`DOWNSTREAM_REQUEST_ID_HEADER`], so a
+///   trace id minted before the gateway can be searched for here.
+///
+/// Both are recorded rather than declared, so a request that carried
+/// neither logs neither field instead of an empty one.
+///
+/// `http_version` is the third, and it is always known, so it is
+/// declared. See [`http_version_label`] for why it is worth a field.
+///
+/// Response-body streams (SSE) are polled after this middleware returns,
+/// so they fall outside the span. Generators that moderate streamed
+/// output re-attach it explicitly — see `chat::build_sse_stream`.
+pub(crate) async fn ensure_request_id(
+    State(state): State<ProxyState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let id = request
+        .extensions()
+        .get::<RequestId>()
+        .map(|r| r.0.clone())
+        .or_else(|| client_request_id(request.headers(), &state.request_id_accept))
+        .unwrap_or_else(new_request_id);
+    request.extensions_mut().insert(RequestId(id.clone()));
+
+    // The request's trace identity (AIBP-Cloud#1279), minted at the same
+    // single point as the request id so every usage event and exported
+    // span of this request shares one trace. A valid inbound W3C
+    // `traceparent` continues the caller's trace; anything malformed —
+    // or a duplicated header — degrades to a locally-rooted one, and the
+    // caller's `tracestate` is only kept alongside a valid parent.
+    let remote = remote_trace_context(request.headers());
+    let http = server_span_request(&request);
+    request.extensions_mut().insert(std::sync::Arc::new(
+        aibp_obs::RequestTraceBundle::new(remote).with_http_server(http),
+    ));
+
+    let span = tracing::info_span!(
+        "request",
+        request_id = %id,
+        http_version = http_version_label(request.version()),
+        peer = tracing::field::Empty,
+        downstream_request_id = tracing::field::Empty,
+    );
+    if let Some(peer) = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+    {
+        span.record("peer", tracing::field::display(peer.0));
+    }
+    if let Some(downstream) = downstream_request_id(request.headers()) {
+        // Recorded as a string, not `display`: the value is caller-supplied
+        // and `is_acceptable` permits `{`, `}` and `:` — the characters the
+        // fmt subscriber delimits a span's field list with. As a string it
+        // is rendered quoted and escaped, so it cannot forge one.
+        span.record("downstream_request_id", downstream);
+    }
+    let mut response = next.run(request).instrument(span).await;
+
+    // If the handler already stamped the header (from the same id), keep
+    // it; otherwise stamp it here so no response is ever without one.
+    if !response.headers().contains_key(&REQUEST_ID_HEADER) {
+        if let Ok(hv) = HeaderValue::from_str(&id) {
+            response.headers_mut().insert(REQUEST_ID_HEADER, hv);
+        }
+    }
+    response
+}
+
+/// The scheme of the listener a request arrived on — `https` behind a
+/// `tls` block, else `http`. Inserted per listener by the server; read for
+/// the SERVER span's `url.scheme`.
+#[derive(Debug, Clone, Copy)]
+pub struct DownstreamScheme(pub &'static str);
+
+/// The inbound request as the SERVER span reports it. `http.route` is set
+/// only when the path is itself one of the gateway's static routes: every
+/// other path is matched by prefix or parameter, and the HTTP conventions
+/// forbid reporting a raw path as a route.
+fn server_span_request(request: &Request) -> aibp_obs::HttpServerFacts {
+    let path = request.uri().path();
+    let label = crate::normalize_endpoint_label(path);
+    aibp_obs::HttpServerFacts::new(
+        request.method().as_str(),
+        path,
+        (label == path).then_some(label),
+        request.extensions().get::<DownstreamScheme>().map(|s| s.0),
+    )
+    .with_query(request.uri().query())
+}
+
+/// The caller's W3C trace context, when it arrived intact.
+///
+/// Strict on purpose — this value decides what the gateway's own
+/// telemetry is filed under. Exactly one `traceparent` header (the spec
+/// invalidates a duplicated one), parsed by the strict v00 grammar in
+/// `aibp_obs::parse_traceparent`; `tracestate` (spec: multiple headers
+/// combine as a comma-joined list) is screened and kept only when the
+/// parent it travelled with was valid. Invalid → `None` → a
+/// locally-rooted trace, never a rejected request.
+fn remote_trace_context(headers: &axum::http::HeaderMap) -> Option<aibp_obs::RemoteTraceContext> {
+    let mut parents = headers.get_all(aibp_obs::TRACEPARENT_HEADER).iter();
+    let parent = parents.next()?;
+    if parents.next().is_some() {
+        tracing::debug!("multiple traceparent headers; starting a local trace");
+        return None;
+    }
+    let Some((trace_id, parent_span_id, flags)) =
+        parent.to_str().ok().and_then(aibp_obs::parse_traceparent)
+    else {
+        tracing::debug!("unusable traceparent header; starting a local trace");
+        return None;
+    };
+    let tracestate = {
+        // All-or-nothing: joining only the readable values would forward a
+        // list the caller never sent. One unreadable value discards the
+        // whole tracestate (the traceparent stays valid — the spec treats
+        // state as optional refinement).
+        let values: Result<Vec<&str>, _> = headers
+            .get_all(aibp_obs::TRACESTATE_HEADER)
+            .iter()
+            .map(|v| v.to_str())
+            .collect();
+        match values {
+            Ok(values) if !values.is_empty() => aibp_obs::screen_tracestate(&values.join(",")),
+            _ => None,
+        }
+    };
+    Some(aibp_obs::RemoteTraceContext {
+        trace_id,
+        parent_span_id,
+        flags,
+        tracestate,
+    })
+}
+
+/// Stream adapter that enters `span` for the duration of every
+/// `poll_next`.
+struct InSpan<T> {
+    inner: std::pin::Pin<Box<dyn futures::Stream<Item = T> + Send>>,
+    span: tracing::Span,
+}
+
+impl<T> futures::Stream for InSpan<T> {
+    type Item = T;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let span = self.span.clone();
+        let _entered = span.enter();
+        self.inner.as_mut().poll_next(cx)
+    }
+}
+
+/// Re-attach the caller's current tracing span to a response-body stream.
+///
+/// A streamed response is polled by hyper AFTER [`ensure_request_id`] has
+/// returned, so its span is no longer active by then: without this, every
+/// log event a generator emits — notably the output-guardrail checks that
+/// run at end-of-stream — lands outside the request span and loses its
+/// `request_id` (AIBP-Cloud#1060).
+///
+/// MUST be called while still inside the handler, since it captures
+/// [`tracing::Span::current`] at construction time — calling it from
+/// somewhere the request span isn't active silently attaches a no-op span
+/// and correlation is lost with no error.
+///
+/// Entering inside `poll_next` rather than holding a guard across the
+/// generator's awaits is what `tracing`'s own `Instrumented` future does:
+/// `poll_next` is synchronous, so the guard cannot leak onto whatever the
+/// executor runs next on this thread.
+pub(crate) fn in_request_span<T: 'static>(
+    stream: impl futures::Stream<Item = T> + Send + 'static,
+) -> impl futures::Stream<Item = T> + Send + 'static {
+    InSpan {
+        inner: Box::pin(stream),
+        span: tracing::Span::current(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aibp_core::snapshot::SnapshotHandle;
+    use aibp_core::{AibpSnapshot, ProxyConfig, RequestIdConfig};
+    use aibp_gateway::Hub;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    use axum::Router;
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    /// The label is a metric-safe closed set, and the two versions that
+    /// actually reach the proxy listener have to be told apart — that is
+    /// the whole reason the field exists.
+    #[test]
+    fn http_version_labels_are_a_closed_set() {
+        assert_eq!(http_version_label(axum::http::Version::HTTP_11), "1.1");
+        assert_eq!(http_version_label(axum::http::Version::HTTP_2), "2");
+        assert_eq!(http_version_label(axum::http::Version::HTTP_10), "1.0");
+        assert_eq!(http_version_label(axum::http::Version::HTTP_09), "0.9");
+        assert_eq!(http_version_label(axum::http::Version::HTTP_3), "3");
+    }
+
+    fn state_accepting(accept_headers: &[&str]) -> ProxyState {
+        ProxyState::new(
+            SnapshotHandle::new(AibpSnapshot::new()),
+            Arc::new(Hub::new()),
+            &ProxyConfig {
+                addr: "127.0.0.1:0".into(),
+                request_body_limit_bytes: 1_048_576,
+                tls: None,
+                listeners: Vec::new(),
+                real_ip: Default::default(),
+                request_id: RequestIdConfig {
+                    accept_headers: accept_headers.iter().map(|s| (*s).to_owned()).collect(),
+                },
+                thread_per_core: None,
+                workers: None,
+                url_rewrites: Vec::new(),
+                expose_debug_headers: false,
+            },
+        )
+    }
+
+    /// The shipped default: the gateway's own header, nothing else.
+    fn default_state() -> ProxyState {
+        state_accepting(
+            &RequestIdConfig::default()
+                .accept_headers
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn app_with(state: ProxyState) -> Router {
+        Router::new().route("/", get(echo_extension_id)).layer(
+            axum::middleware::from_fn_with_state(state, ensure_request_id),
+        )
+    }
+
+    /// Drive one request and return (response header, id the handler saw).
+    async fn run(app: Router, headers: &[(&str, &str)]) -> (String, String) {
+        let mut builder = Request::builder().uri("/");
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let resp = app
+            .oneshot(builder.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let header = resp
+            .headers()
+            .get(&REQUEST_ID_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+            .expect("response must carry x-aibp-request-id");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (header, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    // A handler that echoes the RequestId it sees in the extensions, so
+    // the test can prove the middleware exposes the SAME id it stamps on
+    // the response header (header == telemetry id).
+    async fn echo_extension_id(request: Request) -> Response {
+        let seen = request
+            .extensions()
+            .get::<RequestId>()
+            .map(|r| r.0.clone())
+            .unwrap_or_default();
+        seen.into_response()
+    }
+
+    async fn sets_own_header() -> Response {
+        let mut resp = "ok".into_response();
+        resp.headers_mut()
+            .insert(REQUEST_ID_HEADER, HeaderValue::from_static("handler-set"));
+        resp
+    }
+
+    #[tokio::test]
+    async fn stamps_header_and_matches_the_extension_id() {
+        let (header, seen_by_handler) = run(app_with(default_state()), &[]).await;
+        assert!(
+            uuid::Uuid::parse_str(&header).is_ok(),
+            "stamped id must be a UUID, got {header:?}"
+        );
+        assert_eq!(
+            header, seen_by_handler,
+            "response header must equal the id the handler saw (correlation contract)"
+        );
+    }
+
+    // AIBP-Cloud#1288. The caller's id must become THE id — what the
+    // handler attributes its usage event to AND what comes back on the
+    // response — not merely be echoed back while telemetry uses another.
+    #[tokio::test]
+    async fn reuses_an_acceptable_client_request_id() {
+        for id in [
+            "req_abc123",
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "9f8c2b1e4d7a6f3c0b5e8d1a2c4f7b9e",
+            "4d1f0f4e-9b6a-4a1e-9a0b-1c2d3e4f5a6b",
+        ] {
+            let (header, seen_by_handler) =
+                run(app_with(default_state()), &[("x-aibp-request-id", id)]).await;
+            assert_eq!(header, id, "response header must be the caller's id");
+            assert_eq!(
+                seen_by_handler, id,
+                "the handler (and so the usage event) must see the caller's id"
+            );
+        }
+    }
+
+    // An id the gateway cannot use must NOT fail the request — it degrades
+    // to a minted UUID, which is the pre-#1288 behaviour.
+    #[tokio::test]
+    async fn unusable_client_request_ids_fall_back_to_a_minted_uuid() {
+        let too_long = "a".repeat(MAX_REQUEST_ID_LEN + 1);
+        for id in ["", "req abc", "req\tabc", "请求-1", too_long.as_str()] {
+            let (header, seen_by_handler) =
+                run(app_with(default_state()), &[("x-aibp-request-id", id)]).await;
+            assert!(
+                uuid::Uuid::parse_str(&header).is_ok(),
+                "unusable id {id:?} must degrade to a minted UUID, got {header:?}"
+            );
+            assert_eq!(header, seen_by_handler);
+        }
+    }
+
+    // `x-request-id` is stamped by every ingress in front of the gateway,
+    // so honouring it is opt-in: on the default config it must be ignored.
+    #[tokio::test]
+    async fn x_request_id_is_ignored_unless_configured() {
+        let (header, _) = run(
+            app_with(default_state()),
+            &[("x-request-id", "from-the-ingress")],
+        )
+        .await;
+        assert_ne!(header, "from-the-ingress");
+        assert!(uuid::Uuid::parse_str(&header).is_ok());
+
+        let (header, seen_by_handler) = run(
+            app_with(state_accepting(&["x-aibp-request-id", "x-request-id"])),
+            &[("x-request-id", "from-the-ingress")],
+        )
+        .await;
+        assert_eq!(header, "from-the-ingress");
+        assert_eq!(seen_by_handler, "from-the-ingress");
+    }
+
+    // Configured order is priority order: the gateway's own header wins
+    // over the standard one when a caller sends both.
+    #[tokio::test]
+    async fn first_configured_header_wins() {
+        let (header, _) = run(
+            app_with(state_accepting(&["x-aibp-request-id", "x-request-id"])),
+            &[
+                ("x-request-id", "from-the-ingress"),
+                ("x-aibp-request-id", "from-the-caller"),
+            ],
+        )
+        .await;
+        assert_eq!(header, "from-the-caller");
+
+        // ...and an unusable value in the first header does not shadow a
+        // good value in the next one.
+        let (header, _) = run(
+            app_with(state_accepting(&["x-aibp-request-id", "x-request-id"])),
+            &[
+                ("x-request-id", "from-the-ingress"),
+                ("x-aibp-request-id", "bad value"),
+            ],
+        )
+        .await;
+        assert_eq!(header, "from-the-ingress");
+    }
+
+    // An operator can refuse caller-supplied ids outright.
+    #[tokio::test]
+    async fn empty_accept_headers_always_mints() {
+        let (header, _) = run(
+            app_with(state_accepting(&[])),
+            &[("x-aibp-request-id", "req_abc123")],
+        )
+        .await;
+        assert_ne!(header, "req_abc123");
+        assert!(uuid::Uuid::parse_str(&header).is_ok());
+    }
+
+    #[tokio::test]
+    async fn preserves_a_handler_set_header() {
+        let app = Router::new().route("/", get(sets_own_header)).layer(
+            axum::middleware::from_fn_with_state(default_state(), ensure_request_id),
+        );
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            resp.headers().get(&REQUEST_ID_HEADER).unwrap(),
+            "handler-set",
+            "middleware must not clobber a header the handler already set"
+        );
+    }
+}

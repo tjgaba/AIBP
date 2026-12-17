@@ -16,3 +16,17 @@
       "type": "string"
     },
     "output_per_1k": {
+      "description": "Completion token price in USD per 1,000 tokens.",
+      "format": "double",
+      "minimum": 0.0,
+      "type": "number"
+    }
+  },
+  "required": [
+    "input_per_1k",
+    "key",
+    "output_per_1k"
+  ],
+  "title": "Pricing",
+  "type": "object"
+}
