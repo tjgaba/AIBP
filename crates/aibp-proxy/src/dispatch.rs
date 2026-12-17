@@ -517,3 +517,1481 @@ pub(crate) fn require_utf8_prompt_fields(
             ));
         }
     }
+    Ok(())
+}
+
+/// The cache-fingerprint elements for a URL derived from
+/// [`resolve_base_url`]: every raw input the resolved URL depends on —
+/// `api_base`, the vendor AND the adapter (the default-base fallback
+/// reads both, #1017 / #1019). One constructor for all call sites, so a
+/// future input added here reaches every cached URL at once instead of
+/// relying on each site's comment discipline.
+pub(crate) fn pk_url_fingerprint(provider_key: &ProviderKey) -> [&str; 3] {
+    [
+        provider_key.api_base.as_deref().unwrap_or(""),
+        provider_key.provider.as_str(),
+        provider_key
+            .adapter
+            .map_or("", aibp_core::Adapter::wire_protocol),
+    ]
+}
+
+/// The base URL for one API surface: the `apis` entry's own `base` when
+/// the Provider Key declares one, else [`resolve_base_url`] — except
+/// that on `Messages` a key [`falls_back_to_anthropic_default`] names,
+/// with no `api_base`, gets the Anthropic default base: this is the
+/// Anthropic wire, so the wire-agnostic resolver's OpenAI default does
+/// not apply to it.
+///
+/// This is what lets a single upstream account serve two protocols from
+/// two paths — `…/v1` for the OpenAI wire and `…/anthropic` for the
+/// Anthropic one — under one credential. Surfaces the `apis` map does not
+/// cover keep resolving through `api_base` alone.
+pub(crate) fn resolve_base_url_for(
+    provider_key: &ProviderKey,
+    surface: ApiSurface,
+) -> Result<String, ProxyError> {
+    match surface_base(provider_key, surface) {
+        Some(base) => Ok(strip_endpoint_suffix(base.trim()).to_string()),
+        None if surface == ApiSurface::Messages
+            && provider_key
+                .api_base
+                .as_deref()
+                .is_none_or(|b| b.trim().is_empty())
+            && falls_back_to_anthropic_default(provider_key) =>
+        {
+            Ok(aibp_provider_anthropic::ANTHROPIC_DEFAULT_BASE.to_string())
+        }
+        None => resolve_base_url(provider_key),
+    }
+}
+
+/// Whether a key with no `api_base` reaches the built-in Anthropic base
+/// on the Anthropic-wire routes: the `anthropic` vendor, or the legacy
+/// empty-vendor row on the `anthropic` adapter.
+///
+/// The Anthropic counterpart of [`falls_back_to_openai_default`], and
+/// for the same reason: it is `AnthropicBridge`'s own fallback
+/// (`resolve_base` in `aibp-provider-anthropic`, which falls back for
+/// an empty or `anthropic` vendor) restricted to the keys two-tier
+/// dispatch hands that bridge — the `anthropic` vendor through its
+/// specialized registration, an empty vendor only through the
+/// `adapter: anthropic` family one. Change the two together.
+fn falls_back_to_anthropic_default(provider_key: &ProviderKey) -> bool {
+    let vendor = provider_key.provider.trim();
+    vendor.eq_ignore_ascii_case("anthropic")
+        || (vendor.is_empty() && provider_key.adapter == Some(aibp_core::Adapter::Anthropic))
+}
+
+/// The raw per-surface `base` override, if this key declares a non-empty
+/// one. Shared by [`resolve_base_url_for`] and the cache fingerprint so
+/// the two can never read different inputs.
+fn surface_base(provider_key: &ProviderKey, surface: ApiSurface) -> Option<&str> {
+    provider_key
+        .apis
+        .as_ref()
+        .and_then(|apis| apis.get(surface))
+        .and_then(|entry| entry.base.as_deref())
+        .map(str::trim)
+        .filter(|base| !base.is_empty())
+}
+
+/// [`pk_url_fingerprint`] plus the per-surface override, for the callers
+/// that build their URL through [`resolve_base_url_for`]. Editing an
+/// `apis` entry has to invalidate the cached URL just like editing
+/// `api_base` does.
+pub(crate) fn pk_surface_url_fingerprint(
+    provider_key: &ProviderKey,
+    surface: ApiSurface,
+) -> [&str; 4] {
+    let [api_base, vendor, adapter] = pk_url_fingerprint(provider_key);
+    [
+        surface_base(provider_key, surface).unwrap_or(""),
+        api_base,
+        vendor,
+        adapter,
+    ]
+}
+
+/// Join an Anthropic upstream base with a version-independent endpoint
+/// path (`/messages`, `/messages/count_tokens`).
+///
+/// Anthropic's convention is the mirror image of the OpenAI family's:
+/// the documented `api_base` is the bare host and the `/v1` belongs to
+/// the endpoint (`POST {base}/v1/messages`). So `/v1` is synthesized for
+/// every base, including one that carries a path — a self-hosted
+/// Anthropic-compatible gateway mounted at `…/anthropic` serves
+/// `…/anthropic/v1/messages`. A base that already ends in `/v1` is an
+/// operator importing the OpenAI habit; collapse it so it can't double.
+/// Mirrors `AnthropicBridge::normalize_api_base`.
+pub(crate) fn build_anthropic_url(base: &str, path: &str) -> String {
+    assert!(
+        path.starts_with('/'),
+        "build_anthropic_url path must start with /, got {path:?}",
+    );
+    let trimmed = base.trim_end_matches('/');
+    let root = trimmed.strip_suffix("/v1").unwrap_or(trimmed);
+    format!("{root}/v1{path}")
+}
+
+/// The upstream API key — `provider_key.api_key`. Empty string is
+/// treated as a config error (ProviderKey rows shouldn't be empty,
+/// but a hand-edited kine row could surface one).
+pub(crate) fn require_api_key<'a>(
+    provider_key: &'a ProviderKey,
+    model: &Model,
+) -> Result<&'a str, ProxyError> {
+    if provider_key.api_key.is_empty() {
+        return Err(ProxyError::InvalidRequest(format!(
+            "model {:?} provider_key has empty api_key",
+            model.display_name
+        )));
+    }
+    Ok(provider_key.api_key.as_str())
+}
+
+/// Build the [`BridgeContext`] for one upstream call.
+///
+/// The single chokepoint for wiring a Bridge dispatch: it carries the
+/// snapshot ids (which a `Model` / `ProviderKey` value does not know about
+/// itself) and, for a call made on behalf of a caller, that caller's
+/// identity and inbound headers. Both feed
+/// [`aibp_gateway::BridgeContext::header_ctx`], so a site that skipped
+/// either would silently stop rendering `${...}` header templates or
+/// forwarding allowlisted client headers, with no compiler signal —
+/// hence one constructor rather than a chain every caller must remember.
+///
+/// `client` is `None` for calls with no client request behind them: the
+/// semantic-router's embedding lookup and the background health prober.
+/// Those forward no client header and resolve no `${request.api_key.*}`
+/// variable, but still resolve the model / provider-key ones.
+pub(crate) fn bridge_ctx(
+    request_id: &str,
+    model_id: &str,
+    model: Arc<Model>,
+    provider_key_id: &str,
+    provider_key: Arc<ProviderKey>,
+    client: Option<&crate::client_ip::ClientContext>,
+) -> aibp_gateway::BridgeContext {
+    let ctx = aibp_gateway::BridgeContext::new(request_id, model, provider_key)
+        .with_resource_ids(model_id, provider_key_id);
+    match client {
+        Some(c) => ctx
+            .with_client(c.caller.clone(), Some(c.headers.clone()))
+            .with_inbound_body_bytes(c.inbound_body.as_ref().map_or(0, |b| b.bytes())),
+        None => ctx,
+    }
+}
+
+/// Build the outbound-header context for a dispatch path that constructs
+/// its upstream request directly instead of going through a `Bridge`
+/// (`/v1/messages`, `/v1/responses`, `/v1/messages/count_tokens`, audio,
+/// rerank, videos, jobs).
+///
+/// The Bridge paths get the same thing from
+/// [`aibp_gateway::BridgeContext::header_ctx`]; both must resolve the
+/// same variables from the same sources, so keep them in step.
+pub(crate) fn upstream_header_ctx<'a>(
+    pk: &'a ProviderKey,
+    pk_id: &'a str,
+    model: &'a Model,
+    model_id: &'a str,
+    client: &'a crate::client_ip::ClientContext,
+) -> aibp_gateway::UpstreamHeaderContext<'a> {
+    let caller = &client.caller;
+    aibp_gateway::UpstreamHeaderContext::from_overrides(pk.request.as_ref())
+        .with_vars(aibp_core::HeaderVars {
+            request_id: Some(&client.request_id),
+            api_key_id: Some(&caller.api_key_id),
+            api_key_name: caller.api_key_name.as_deref(),
+            api_key_team_id: caller.team_id.as_deref(),
+            api_key_user_id: caller.user_id.as_deref(),
+            model_id: Some(model_id),
+            model_name: Some(&model.display_name),
+            provider_key_id: Some(pk_id),
+            provider_key_name: Some(&pk.display_name),
+        })
+        .with_client_headers(&client.headers)
+}
+
+/// Whether the upstream's 200 response body is an SSE stream, rather than
+/// the single JSON document an upstream that ignored `stream: true` sends.
+///
+/// `/v1/responses` and `/v1/messages` both pick their relay branch through
+/// this, and both used to pick it from the REQUEST's `stream` flag alone —
+/// so a JSON body answering a streaming request entered the SSE hold-back:
+/// it has no frames, so nothing scanned it, and the seal pass appended a
+/// `\n\n` frame terminator to a document that is not SSE before releasing
+/// it under the upstream's own content type. Such a body belongs on the
+/// non-streaming buffered scan+mask path each of those functions already
+/// has beside its streaming branch.
+///
+/// Only an explicitly-JSON content type is treated as non-SSE. A missing
+/// or unrecognised one stays on the streaming path.
+///
+/// **This deliberately differs from `passthrough_route`'s own `is_sse`,
+/// which requires an explicit `text/event-stream`.** They look like the
+/// same question and are not, because the populations differ: a passthrough
+/// route relays arbitrary REST traffic where most responses are genuinely
+/// not SSE, so "unknown means buffer" — the arm that scans — is right
+/// there. These typed relays have just asked an LLM provider to stream, so
+/// "unknown means stream" is right here, and the cost of being wrong is
+/// asymmetric. Guessing "not a stream" turns a working relay whose upstream
+/// merely mislabels its content type into a hard `502`, because the
+/// buffered arm then parses SSE text as JSON.
+///
+/// That mislabelling is not hypothetical: eight of this crate's own
+/// `/v1/messages` streaming tests produce it by accident. Their mock sets
+/// `text/event-stream` and then `set_body_string` overwrites the header
+/// with `text/plain` (wiremock `response_template.rs` sets `self.mime`), so
+/// they serve a real SSE body under the wrong label — and every one of them
+/// fails with a `502` if this predicate demands the correct one.
+///
+/// The bug this exists for — an upstream ignoring `stream: true` and
+/// answering with a JSON document — is caught by the JSON test alone, so
+/// the stricter rule would buy nothing for it and cost the above.
+///
+/// A third sibling, `audio::is_event_stream`, is strict like the
+/// passthrough one even though `/v1/audio/transcriptions` is a typed relay
+/// that also just asked to stream. That is consistent, not an oversight:
+/// its non-stream arm relays opaque bytes rather than parsing them as
+/// JSON, so guessing wrong there costs nothing. The asymmetry here comes
+/// from the `.json()` on the other side of the branch, not from the
+/// question being asked.
+pub(crate) fn upstream_body_is_sse(headers: &axum::http::HeaderMap) -> bool {
+    let essence = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    !(essence == "application/json" || essence.ends_with("+json"))
+}
+
+/// Buffer a JSON response body under an optional deadline.
+///
+/// The relays attach reqwest's request-level timeout only when the REQUEST
+/// did not ask to stream, because that timeout bounds the body read too and
+/// would cut a real stream off mid-response. So when a `stream: true`
+/// request is answered with a JSON document — the case
+/// [`upstream_body_is_sse`] exists to detect — the buffered read it now
+/// takes has no deadline from that source, and the per-chunk read timeout
+/// that used to bound it lives only on the SSE branch. Pass the streaming
+/// budget here for that case; `None` where the request-level timeout is
+/// already in force.
+pub(crate) async fn json_body_within(
+    resp: reqwest::Response,
+    deadline: Option<std::time::Duration>,
+) -> Result<serde_json::Value, BridgeError> {
+    let read = resp.json::<serde_json::Value>();
+    match deadline {
+        Some(d) => tokio::time::timeout(d, read)
+            .await
+            .map_err(|_| BridgeError::Timeout {
+                elapsed_ms: d.as_millis() as u64,
+                cause: "upstream answered a streaming request with a JSON body that stalled"
+                    .to_string(),
+            })?
+            .map_err(|e| BridgeError::UpstreamDecode(e.to_string())),
+        None => read
+            .await
+            .map_err(|e| BridgeError::UpstreamDecode(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aibp_core::resource::ResourceEntry;
+
+    /// AIBP-Cloud#1093: `reqwest::Error::is_timeout()` is satisfied by an
+    /// expired request budget, an expired `connect_timeout`, and the
+    /// kernel's `ETIMEDOUT`. The mapped error must carry the cause chain so
+    /// those are distinguishable — otherwise every one of them renders as
+    /// the same "timed out after Nms" sentence.
+    #[tokio::test]
+    async fn timeout_mapping_carries_the_transport_cause() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::builder().start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(5)))
+            .mount(&server)
+            .await;
+
+        let started = Instant::now();
+        let err = reqwest::Client::new()
+            .post(server.uri())
+            .timeout(std::time::Duration::from_millis(50))
+            .send()
+            .await
+            .expect_err("the 50ms budget must expire against a 5s upstream");
+        assert!(err.is_timeout(), "precondition: reqwest reports a timeout");
+
+        let mapped = reqwest_error_to_bridge(&err, started);
+        match &mapped {
+            BridgeError::Timeout { cause, .. } => {
+                assert!(!cause.is_empty(), "timeout must carry its cause chain");
+            }
+            other => panic!("expected Timeout, got {other:?}"),
+        }
+        // The rendered message keeps the elapsed budget AND names the cause.
+        let rendered = mapped.to_string();
+        assert!(
+            rendered.contains("upstream request timed out"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.len() > "upstream request timed out after 50ms".len(),
+            "cause must widen the message: {rendered}"
+        );
+    }
+
+    /// A non-timeout transport failure still maps to `Transport`, so the
+    /// two stay distinguishable by variant as well as by message.
+    #[tokio::test]
+    async fn non_timeout_transport_error_stays_transport() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+
+        let err = reqwest::Client::new()
+            .post(format!("http://{addr}/"))
+            .send()
+            .await
+            .expect_err("connect to a closed port must fail");
+        assert!(!err.is_timeout());
+
+        match reqwest_error_to_bridge(&err, Instant::now()) {
+            BridgeError::Transport(msg) => {
+                assert!(msg.to_lowercase().contains("refused"), "{msg}");
+            }
+            other => panic!("expected Transport, got {other:?}"),
+        }
+    }
+
+    fn snapshot_with(provider_key_id: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"openai-prod","secret":"sk-x","api_base":"https://proxy.example.com/v1","provider":"openai","adapter":"openai"}"#,
+        )
+        .unwrap();
+        snap.provider_keys
+            .insert(ResourceEntry::new(provider_key_id, pk, 1));
+        snap
+    }
+
+    fn direct_model(provider_key_id: &str) -> Model {
+        let cfg = format!(
+            r#"{{
+                "display_name": "my-gpt4",
+                "provider": "openai",
+                "model_name": "gpt-4o",
+                "provider_key_id": "{provider_key_id}"
+            }}"#
+        );
+        serde_json::from_str(&cfg).unwrap()
+    }
+
+    /// Build a snapshot holding one Provider Key from raw JSON, so a test
+    /// can express the exact stored document (including an `apis` map) the
+    /// resolver will see.
+    fn snapshot_with_pk_json(provider_key_id: &str, json: &str) -> AibpSnapshot {
+        let snap = AibpSnapshot::new();
+        let pk: ProviderKey = serde_json::from_str(json).unwrap();
+        snap.provider_keys
+            .insert(ResourceEntry::new(provider_key_id, pk, 1));
+        snap
+    }
+
+    fn model_on(provider: &str, provider_key_id: &str) -> Model {
+        serde_json::from_str(&format!(
+            r#"{{"display_name":"m","provider":"{provider}","model_name":"x","provider_key_id":"{provider_key_id}"}}"#
+        ))
+        .unwrap()
+    }
+
+    /// No `apis` map — every surface resolves exactly as it did before the
+    /// field existed. This is the guard that stored configuration keeps its
+    /// behavior: the vendor id decides `/v1/responses`, the vendor id or
+    /// the anthropic adapter decides `/v1/messages`.
+    #[test]
+    fn without_apis_the_vendor_inference_is_unchanged() {
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"o","secret":"k","api_base":"https://up/v1","provider":"openai","adapter":"openai"}"#,
+        );
+        let m = model_on("openai", "pk-1");
+        assert!(serves_natively(&snap, &m, ApiSurface::Responses));
+        assert!(!serves_natively(&snap, &m, ApiSurface::Messages));
+
+        let snap = snapshot_with_pk_json(
+            "pk-2",
+            r#"{"display_name":"a","secret":"k","api_base":"https://up","provider":"byo","adapter":"anthropic"}"#,
+        );
+        let m = model_on("byo", "pk-2");
+        assert!(serves_natively(&snap, &m, ApiSurface::Messages));
+        assert!(!serves_natively(&snap, &m, ApiSurface::Responses));
+    }
+
+    /// AIBP-Cloud#1388: an OpenAI-compatible endpoint reached through the
+    /// `openai` catalog vendor + a custom `api_base` has no `/v1/responses`
+    /// route. Declaring `apis` without it makes the gateway translate
+    /// instead of forwarding a request the upstream 404s.
+    #[test]
+    fn apis_without_responses_stops_the_verbatim_passthrough() {
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"o","secret":"k","api_base":"https://vllm.internal/v1","provider":"openai","adapter":"openai","apis":{}}"#,
+        );
+        let m = model_on("openai", "pk-1");
+        assert!(
+            !serves_natively(&snap, &m, ApiSurface::Responses),
+            "an apis map that omits responses is the operator saying the route is absent",
+        );
+    }
+
+    /// The same key declaring the route keeps the verbatim passthrough —
+    /// an OpenAI-compatible endpoint that does implement `/v1/responses`
+    /// must not be downgraded just because it declared its surfaces.
+    #[test]
+    fn apis_listing_responses_keeps_the_verbatim_passthrough() {
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"o","secret":"k","api_base":"https://vllm.internal/v1","provider":"byo","adapter":"openai","apis":{"responses":{}}}"#,
+        );
+        let m = model_on("byo", "pk-1");
+        assert!(serves_natively(&snap, &m, ApiSurface::Responses));
+    }
+
+    /// The DeepSeek/Zhipu shape: one credential, an OpenAI-compatible path
+    /// and an Anthropic-compatible one. Declaring `messages` adds the
+    /// native Anthropic route to a key whose adapter is `openai`, so
+    /// `/v1/messages` stops being translated (which is what drops
+    /// `cache_control` and thinking blocks).
+    #[test]
+    fn apis_adds_a_native_anthropic_route_to_an_openai_key() {
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"ds","secret":"k","api_base":"https://api.deepseek.com/v1","provider":"deepseek","adapter":"openai",
+                "apis":{"messages":{"base":"https://api.deepseek.com/anthropic"}}}"#,
+        );
+        let m = model_on("deepseek", "pk-1");
+        assert!(serves_natively(&snap, &m, ApiSurface::Messages));
+        // …and it does not accidentally imply the Responses route.
+        assert!(!serves_natively(&snap, &m, ApiSurface::Responses));
+    }
+
+    /// An anthropic-adapter key keeps serving `/v1/messages` at `api_base`
+    /// whatever else `apis` lists — that is what the adapter declares, and
+    /// an unrelated entry must not turn it off.
+    #[test]
+    fn an_anthropic_adapter_keeps_its_own_surface_when_apis_lists_others() {
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"a","secret":"k","api_base":"https://up","provider":"byo","adapter":"anthropic","apis":{"responses":{}}}"#,
+        );
+        let m = model_on("byo", "pk-1");
+        assert!(serves_natively(&snap, &m, ApiSurface::Messages));
+    }
+
+    /// The first-party gate is narrower than the protocol gate, and every
+    /// upstream that only *speaks* Anthropic falls on the other side of it.
+    #[test]
+    fn only_the_catalog_anthropic_vendor_is_first_party() {
+        // The catalog vendor, even pointed at a proxied endpoint.
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"a","secret":"k","api_base":"https://anthropic.corp-proxy/","provider":"anthropic","adapter":"anthropic"}"#,
+        );
+        let m = model_on("anthropic", "pk-1");
+        assert!(is_first_party_anthropic(&snap, &m));
+
+        // byo + anthropic adapter: speaks the protocol, is not Anthropic.
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"a","secret":"k","api_base":"https://up","provider":"byo","adapter":"anthropic"}"#,
+        );
+        let m = model_on("byo", "pk-1");
+        assert!(speaks_anthropic(&snap, &m));
+        assert!(!is_first_party_anthropic(&snap, &m));
+
+        // A vendor declaring `apis.messages`: same answer.
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"ds","secret":"k","api_base":"https://api.deepseek.com/v1","provider":"deepseek","adapter":"openai",
+                "apis":{"messages":{"base":"https://api.deepseek.com/anthropic"}}}"#,
+        );
+        let m = model_on("deepseek", "pk-1");
+        assert!(speaks_anthropic(&snap, &m));
+        assert!(!is_first_party_anthropic(&snap, &m));
+
+        // An OpenAI-compatible upstream reached through the bridge.
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"o","secret":"k","api_base":"https://up/v1","provider":"openai","adapter":"openai"}"#,
+        );
+        let m = model_on("openai", "pk-1");
+        assert!(!is_first_party_anthropic(&snap, &m));
+
+        // A hand-written file can name the anthropic vendor in front of a
+        // platform key. That request is translated onto Bedrock's own
+        // route, so it is not first-party either.
+        let snap = snapshot_with_pk_json(
+            "pk-1",
+            r#"{"display_name":"b","secret":"{}","api_base":"https://up","provider":"anthropic","adapter":"bedrock"}"#,
+        );
+        let m = model_on("anthropic", "pk-1");
+        assert!(!is_first_party_anthropic(&snap, &m));
+    }
+
+    /// A platform adapter never takes a native path, declaration or not:
+    /// its own routes are not these paths, and its credential is a JSON
+    /// tuple the verbatim dispatch would send as a bearer token.
+    #[test]
+    fn a_platform_adapter_never_serves_a_declared_surface() {
+        for adapter in ["bedrock", "vertex", "azure-openai"] {
+            let snap = snapshot_with_pk_json(
+                "pk-1",
+                &format!(
+                    r#"{{"display_name":"p","secret":"{{}}","api_base":"https://up","provider":"byo","adapter":"{adapter}","apis":{{"responses":{{}},"messages":{{}}}}}}"#
+                ),
+            );
+            let m = model_on("byo", "pk-1");
+            assert!(
+                !serves_natively(&snap, &m, ApiSurface::Responses),
+                "{adapter} must not take the verbatim responses path",
+            );
+            assert!(
+                !serves_natively(&snap, &m, ApiSurface::Messages),
+                "{adapter} must not take the verbatim messages path",
+            );
+        }
+    }
+
+    /// The platform guard has to cover the fallback too. cp-api pairs an
+    /// adapter with a vendor id from its own catalog, but a hand-written
+    /// resources file can name a vendor the vendor-id inference treats as
+    /// native in front of a platform key — and that path would send a
+    /// JSON credential tuple as a bearer token to a route that does not
+    /// exist.
+    #[test]
+    fn a_platform_adapter_is_not_rescued_by_the_vendor_fallback() {
+        for (adapter, vendor, surface) in [
+            ("azure-openai", "openai", ApiSurface::Responses),
+            ("bedrock", "openai", ApiSurface::Responses),
+            ("vertex", "anthropic", ApiSurface::Messages),
+        ] {
+            let snap = snapshot_with_pk_json(
+                "pk-1",
+                &format!(
+                    r#"{{"display_name":"p","secret":"{{}}","api_base":"https://up","provider":"{vendor}","adapter":"{adapter}"}}"#
+                ),
+            );
+            let m = model_on(vendor, "pk-1");
+            assert!(
+                !serves_natively(&snap, &m, surface),
+                "{adapter} + vendor {vendor} must not reach a verbatim path",
+            );
+        }
+    }
+
+    /// An empty `base` resolves as "no override" rather than building a
+    /// URL from an empty string. The read schema deliberately allows it
+    /// through (see `ApiEndpoint::base`), so this is the only thing
+    /// standing between a cleared field and a malformed upstream URL.
+    #[test]
+    fn an_empty_surface_base_falls_back_to_api_base() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"ds","secret":"k","api_base":"https://api.deepseek.com/v1","provider":"deepseek","apis":{"messages":{"base":"   "}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_base_url_for(&pk, ApiSurface::Messages).unwrap(),
+            "https://api.deepseek.com/v1",
+        );
+    }
+
+    /// A surface entry's own `base` is what the URL is built from, and it
+    /// gets the same endpoint-suffix tolerance `api_base` has. Anything the
+    /// entry does not override falls back to `api_base`.
+    #[test]
+    fn surface_base_overrides_api_base_only_for_the_declared_surface() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"ds","secret":"k","api_base":"https://api.deepseek.com/v1","provider":"deepseek","adapter":"openai",
+                "apis":{"messages":{"base":"https://api.deepseek.com/anthropic/v1/messages"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_base_url_for(&pk, ApiSurface::Messages).unwrap(),
+            "https://api.deepseek.com/anthropic/v1",
+            "a pasted full endpoint URL loses the endpoint, keeping the version segment \
+             exactly as api_base does",
+        );
+        assert_eq!(
+            build_anthropic_url(
+                &resolve_base_url_for(&pk, ApiSurface::Messages).unwrap(),
+                "/messages"
+            ),
+            "https://api.deepseek.com/anthropic/v1/messages",
+        );
+        assert_eq!(
+            resolve_base_url_for(&pk, ApiSurface::Responses).unwrap(),
+            "https://api.deepseek.com/v1",
+        );
+    }
+
+    /// The cached-URL fingerprint has to carry the per-surface override, or
+    /// editing an `apis` entry would keep serving the URL built from the
+    /// previous one.
+    #[test]
+    fn surface_fingerprint_changes_when_the_entry_changes() {
+        let base: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"ds","secret":"k","api_base":"https://api.deepseek.com/v1","provider":"deepseek","apis":{"messages":{"base":"https://a.example/anthropic"}}}"#,
+        )
+        .unwrap();
+        let edited: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"ds","secret":"k","api_base":"https://api.deepseek.com/v1","provider":"deepseek","apis":{"messages":{"base":"https://b.example/anthropic"}}}"#,
+        )
+        .unwrap();
+        assert_ne!(
+            pk_surface_url_fingerprint(&base, ApiSurface::Messages),
+            pk_surface_url_fingerprint(&edited, ApiSurface::Messages),
+        );
+        // A surface the map does not cover still fingerprints on api_base.
+        assert_eq!(
+            pk_surface_url_fingerprint(&base, ApiSurface::Responses)[1..],
+            pk_url_fingerprint(&base)[..],
+        );
+    }
+
+    fn routing_model() -> Model {
+        serde_json::from_str(
+            r#"{
+                "display_name": "router-1",
+                "routing": {
+                    "strategy": "round_robin",
+                    "targets": [{"model": "my-gpt4"}]
+                }
+            }"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn resolve_provider_key_happy_path() {
+        let snap = snapshot_with("pk-1");
+        let m = direct_model("pk-1");
+        let entry = resolve_provider_key(&snap, &m).unwrap();
+        assert_eq!(entry.value.display_name, "openai-prod");
+    }
+
+    #[test]
+    fn resolve_provider_key_unknown_id_is_400_with_helpful_message() {
+        let snap = snapshot_with("pk-1");
+        let m = direct_model("pk-MISSING");
+        let err = resolve_provider_key(&snap, &m).unwrap_err();
+        match err {
+            ProxyError::InvalidRequest(msg) => {
+                assert!(msg.contains("provider_key_id"), "{msg}");
+                assert!(msg.contains("my-gpt4"), "{msg}");
+            }
+            other => panic!("expected InvalidRequest, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_provider_key_routing_model_is_400() {
+        let snap = snapshot_with("pk-1");
+        let m = routing_model();
+        let err = resolve_provider_key(&snap, &m).unwrap_err();
+        assert!(matches!(err, ProxyError::InvalidRequest(_)));
+    }
+
+    #[test]
+    fn require_provider_returns_provider_for_direct_model() {
+        let m = direct_model("pk-1");
+        assert_eq!(require_provider(&m).unwrap(), "openai");
+    }
+
+    #[test]
+    fn require_provider_rejects_routing_model() {
+        let m = routing_model();
+        assert!(require_provider(&m).is_err());
+    }
+
+    #[test]
+    fn resolve_base_url_uses_override_when_set() {
+        let snap = snapshot_with("pk-1");
+        let m = direct_model("pk-1");
+        let pk_entry = resolve_provider_key(&snap, &m).unwrap();
+        let base = resolve_base_url(&pk_entry.value).unwrap();
+        assert_eq!(base, "https://proxy.example.com/v1");
+    }
+
+    /// Empty `api_base` on the PK is now an error — the DP no longer
+    /// fabricates per-vendor defaults. cp-api populates api_base for
+    /// every catalog vendor (handlers.go createProviderKey gate +
+    /// featured `default_base_url`); refusing here turns any cp-api
+    /// admission gap into a loud 400 instead of a silent mis-route.
+    #[test]
+    fn resolve_base_url_errors_when_api_base_missing() {
+        // No provider (legacy row) — must NOT get the openai default:
+        // sending an unknown vendor's credential to api.openai.com is
+        // worse than the 400.
+        let pk: ProviderKey = serde_json::from_str(r#"{"display_name":"x","secret":"k"}"#).unwrap();
+        let err = resolve_base_url(&pk).unwrap_err();
+        match err {
+            ProxyError::InvalidRequest(msg) => {
+                assert!(
+                    msg.contains("api_base"),
+                    "error must mention api_base; got: {msg}"
+                );
+            }
+            other => panic!("expected InvalidRequest, got {other:?}"),
+        }
+    }
+
+    /// #1017: the `openai` vendor is the one built-in default base — a
+    /// key with no `api_base` resolves to the same base the specialized
+    /// bridge and the videos route fall back to, so an OpenAI key
+    /// behaves identically on every route family.
+    #[test]
+    fn resolve_base_url_openai_vendor_falls_back_to_default_base() {
+        let pk: ProviderKey =
+            serde_json::from_str(r#"{"display_name":"x","secret":"k","provider":"openai"}"#)
+                .unwrap();
+        assert_eq!(
+            resolve_base_url(&pk).unwrap(),
+            aibp_provider_openai::OPENAI_DEFAULT_BASE
+        );
+    }
+
+    /// #1019: the legacy empty-vendor row on the `openai` adapter is
+    /// the shape chat already sends to the default base through the
+    /// OpenAI family bridge; the direct-HTTP routes must agree instead of
+    /// answering 400.
+    #[test]
+    fn resolve_base_url_legacy_empty_vendor_openai_adapter_falls_back() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"x","secret":"k","provider":"","adapter":"openai"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_base_url(&pk).unwrap(),
+            aibp_provider_openai::OPENAI_DEFAULT_BASE
+        );
+    }
+
+    /// The empty-vendor fallback is keyed on the adapter: the same legacy
+    /// shape on any other adapter keeps requiring `api_base`, so its
+    /// credential never reaches api.openai.com through the messages
+    /// passthrough or any other resolver-fed route.
+    #[test]
+    fn resolve_base_url_legacy_empty_vendor_other_adapter_still_errors() {
+        for adapter in aibp_core::Adapter::ALL
+            .into_iter()
+            .filter(|a| *a != aibp_core::Adapter::Openai)
+        {
+            let pk: ProviderKey = serde_json::from_str(&format!(
+                r#"{{"display_name":"x","secret":"k","provider":"","adapter":"{}"}}"#,
+                adapter.wire_protocol()
+            ))
+            .unwrap();
+            assert!(
+                matches!(resolve_base_url(&pk), Err(ProxyError::InvalidRequest(_))),
+                "adapter {adapter:?} must not fall back to the OpenAI default base"
+            );
+        }
+    }
+
+    /// The adapter is a resolver input, so it is a fingerprint input: a
+    /// legacy row cached on the `openai` adapter (default base) must not
+    /// keep serving api.openai.com once it is edited to another adapter.
+    #[test]
+    fn cached_url_rebuilds_when_adapter_changes_without_api_base() {
+        let openai_pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"legacy","secret":"k","provider":"","adapter":"openai"}"#,
+        )
+        .unwrap();
+        let anthropic_pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"legacy","secret":"k2","provider":"","adapter":"anthropic"}"#,
+        )
+        .unwrap();
+        let resource_id = "test-1019-fingerprint-adapter";
+        for (surface_pk, expect_ok) in [(&openai_pk, true), (&anthropic_pk, false)] {
+            let url = aibp_gateway::url_cache::cached_endpoint_url(
+                resource_id,
+                "test/1019-fingerprint",
+                &pk_url_fingerprint(surface_pk),
+                || {
+                    let base = resolve_base_url(surface_pk)?;
+                    Ok::<_, ProxyError>(build_openai_url(&base, "/responses"))
+                },
+            );
+            assert_eq!(url.is_ok(), expect_ok, "adapter edit must rebuild the URL");
+        }
+    }
+
+    /// The Anthropic counterpart of #1019: a key the Anthropic bridge
+    /// sends to its default base on chat resolves to the same base on the
+    /// verbatim Anthropic-wire routes, and only on those.
+    #[test]
+    fn resolve_base_url_for_messages_falls_back_to_anthropic_default() {
+        for doc in [
+            r#"{"display_name":"x","secret":"k","provider":"anthropic","adapter":"anthropic"}"#,
+            r#"{"display_name":"x","secret":"k","provider":" Anthropic "}"#,
+            r#"{"display_name":"x","secret":"k","provider":"","adapter":"anthropic","api_base":" "}"#,
+            r#"{"display_name":"x","secret":"k","provider":"anthropic","apis":{"messages":{}}}"#,
+        ] {
+            let pk: ProviderKey = serde_json::from_str(doc).unwrap();
+            assert_eq!(
+                resolve_base_url_for(&pk, ApiSurface::Messages).unwrap(),
+                aibp_provider_anthropic::ANTHROPIC_DEFAULT_BASE,
+                "{doc}"
+            );
+            assert!(
+                resolve_base_url_for(&pk, ApiSurface::Responses).is_err(),
+                "the Anthropic default is not an OpenAI-wire base: {doc}"
+            );
+        }
+    }
+
+    /// Everything else keeps its existing answer on the Anthropic wire:
+    /// an OpenAI-compatible or unknown vendor still requires `api_base`,
+    /// an empty vendor on another adapter too, and a configured base wins.
+    #[test]
+    fn resolve_base_url_for_messages_keeps_non_anthropic_keys() {
+        for doc in [
+            r#"{"display_name":"x","secret":"k","provider":"deepseek","adapter":"anthropic"}"#,
+            r#"{"display_name":"x","secret":"k","provider":"","adapter":"bedrock"}"#,
+            r#"{"display_name":"x","secret":"k","provider":""}"#,
+        ] {
+            let pk: ProviderKey = serde_json::from_str(doc).unwrap();
+            assert!(
+                resolve_base_url_for(&pk, ApiSurface::Messages).is_err(),
+                "{doc}"
+            );
+        }
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"x","secret":"k","provider":"anthropic","api_base":"https://proxy.example.com/"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_base_url_for(&pk, ApiSurface::Messages).unwrap(),
+            "https://proxy.example.com"
+        );
+    }
+
+    /// The vendor match is trim + case-insensitive (operator-typed
+    /// declarative rows), and a whitespace-only `api_base` counts as
+    /// unset — same emptiness rule as the error arm.
+    #[test]
+    fn resolve_base_url_openai_fallback_tolerates_case_and_blank_base() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"x","secret":"k","provider":" OpenAI ","api_base":"   "}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            resolve_base_url(&pk).unwrap(),
+            aibp_provider_openai::OPENAI_DEFAULT_BASE
+        );
+    }
+
+    /// #1016: the multipart prompt UTF-8 gate — invalid bytes in a
+    /// `prompt` part reject; binary bytes in other parts (the image
+    /// itself) pass through untouched.
+    #[test]
+    fn require_utf8_prompt_fields_rejects_only_invalid_prompt() {
+        use bytes::Bytes;
+        let valid = vec![
+            ("model".to_string(), None, None, Bytes::from_static(b"m")),
+            ("prompt".to_string(), None, None, Bytes::from_static(b"ok")),
+            (
+                "image".to_string(),
+                Some("a.png".to_string()),
+                Some("image/png".to_string()),
+                Bytes::from_static(&[0xFF, 0xD8, 0xFF]),
+            ),
+        ];
+        assert!(require_utf8_prompt_fields(&valid).is_ok());
+
+        let invalid = vec![(
+            "prompt".to_string(),
+            None,
+            None,
+            Bytes::from_static(&[0xFF, b'h', b'i']),
+        )];
+        assert!(matches!(
+            require_utf8_prompt_fields(&invalid).unwrap_err(),
+            ProxyError::InvalidRequest(_)
+        ));
+    }
+
+    /// #1017 HIGH-1 regression: the cached-URL fingerprint at every
+    /// resolver-fed call site must include the vendor. Simulated here at
+    /// the cache level with the exact fingerprint shape those sites use:
+    /// a row cached under `provider: "openai"` (no api_base → default
+    /// base) must NOT keep serving that URL after the row is repurposed
+    /// to another vendor — the rebuild must run and surface the 400,
+    /// or the repurposed vendor's credential would flow to
+    /// api.openai.com until restart.
+    #[test]
+    fn cached_url_rebuilds_when_provider_changes_without_api_base() {
+        let openai_pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"repurpose","secret":"k","provider":"openai"}"#,
+        )
+        .unwrap();
+        let deepseek_pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"repurpose","secret":"k2","provider":"deepseek","adapter":"openai"}"#,
+        )
+        .unwrap();
+        let resource_id = "test-1017-fingerprint-repurpose";
+
+        let first = aibp_gateway::url_cache::cached_endpoint_url(
+            resource_id,
+            "test/1017-fingerprint",
+            &pk_url_fingerprint(&openai_pk),
+            || {
+                let base = resolve_base_url(&openai_pk)?;
+                Ok::<_, ProxyError>(build_openai_url(&base, "/responses"))
+            },
+        )
+        .unwrap();
+        assert!(format!("{first:?}").contains("api.openai.com"));
+
+        // Same resource id + endpoint, vendor edited: the fingerprint
+        // mismatch must force a rebuild, which errors — the stale
+        // api.openai.com URL must not be served.
+        let second = aibp_gateway::url_cache::cached_endpoint_url(
+            resource_id,
+            "test/1017-fingerprint",
+            &pk_url_fingerprint(&deepseek_pk),
+            || {
+                let base = resolve_base_url(&deepseek_pk)?;
+                Ok::<_, ProxyError>(build_openai_url(&base, "/responses"))
+            },
+        );
+        assert!(
+            second.is_err(),
+            "repurposed vendor must rebuild and surface the 400, not the cached URL"
+        );
+    }
+
+    /// An OpenAI-COMPATIBLE vendor is not OpenAI: it still requires
+    /// `api_base`, mirroring the family bridge's refusal to fall back —
+    /// a DeepSeek credential must never be sent to api.openai.com.
+    #[test]
+    fn resolve_base_url_openai_compatible_vendor_still_errors() {
+        let pk: ProviderKey = serde_json::from_str(
+            r#"{"display_name":"x","secret":"k","provider":"deepseek","adapter":"openai"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            resolve_base_url(&pk).unwrap_err(),
+            ProxyError::InvalidRequest(_)
+        ));
+    }
+
+    fn pk_with_base(api_base: &str) -> ProviderKey {
+        let cfg = format!(r#"{{"display_name":"x","secret":"k","api_base":"{api_base}"}}"#);
+        serde_json::from_str(&cfg).unwrap()
+    }
+
+    /// Every OpenAI-shape paste an operator might make must, when fed
+    /// to `build_openai_url(base, "/<endpoint>")`, produce the canonical
+    /// upstream URL. The intermediate `resolve_base_url` result may be
+    /// either bare-host or `<host>/v1` — `build_openai_url` accepts both
+    /// — so the assertion is on the final URL the handler dispatches to,
+    /// not on the intermediate base.
+    ///
+    /// Without suffix stripping, pasting `…/v1/audio/transcriptions`
+    /// into `api_base` produces `…/v1/audio/transcriptions/v1/audio/transcriptions`.
+    #[test]
+    fn resolve_base_url_strips_openai_endpoint_suffixes() {
+        let cases: &[(&str, &str)] = &[
+            ("https://api.openai.com/v1", "/responses"),
+            ("https://api.openai.com/v1/", "/responses"),
+            ("https://api.openai.com/v1/responses", "/responses"),
+            (
+                "https://api.openai.com/v1/audio/transcriptions",
+                "/audio/transcriptions",
+            ),
+            (
+                "https://api.openai.com/v1/audio/translations",
+                "/audio/translations",
+            ),
+            ("https://api.openai.com/v1/audio/speech", "/audio/speech"),
+            (
+                "https://api.openai.com/v1/chat/completions",
+                "/chat/completions",
+            ),
+            ("https://api.openai.com/v1/completions", "/completions"),
+            ("https://api.openai.com/v1/embeddings", "/embeddings"),
+            (
+                "https://api.openai.com/v1/images/generations",
+                "/images/generations",
+            ),
+            ("https://api.openai.com/v1/rerank", "/rerank"),
+        ];
+        for (paste, endpoint) in cases {
+            let pk = pk_with_base(paste);
+            let base = resolve_base_url(&pk).unwrap();
+            let url = build_openai_url(&base, endpoint);
+            let expected = format!("https://api.openai.com/v1{endpoint}");
+            assert_eq!(
+                url, expected,
+                "paste {paste:?} + endpoint {endpoint:?} must build to {expected:?}",
+            );
+        }
+    }
+
+    /// DeepSeek serves OpenAI-compatible endpoints at the host root.
+    /// Same contract: every paste must build to the canonical URL.
+    #[test]
+    fn resolve_base_url_strips_deepseek_endpoint_suffixes() {
+        for paste in [
+            "https://api.deepseek.com",
+            "https://api.deepseek.com/",
+            "https://api.deepseek.com/chat/completions",
+            "https://api.deepseek.com/embeddings",
+        ] {
+            let pk = pk_with_base(paste);
+            let base = resolve_base_url(&pk).unwrap();
+            let url = build_openai_url(&base, "/chat/completions");
+            assert_eq!(
+                url, "https://api.deepseek.com/v1/chat/completions",
+                "paste {paste:?} must build to the canonical chat-completions URL",
+            );
+        }
+    }
+
+    /// Anthropic: the messages handler builds `…/v1/messages`. A paste
+    /// of the full upstream URL must strip so
+    /// `build_anthropic_url("/messages")` does not produce
+    /// `…/v1/messages/v1/messages`.
+    #[test]
+    fn resolve_base_url_strips_anthropic_messages_suffix() {
+        for paste in [
+            "https://api.anthropic.com",
+            "https://api.anthropic.com/",
+            "https://api.anthropic.com/v1",
+            "https://api.anthropic.com/v1/messages",
+            "https://api.anthropic.com/v1/messages/",
+        ] {
+            let pk = pk_with_base(paste);
+            let base = resolve_base_url(&pk).unwrap();
+            assert_eq!(
+                build_anthropic_url(&base, "/messages"),
+                "https://api.anthropic.com/v1/messages",
+                "paste {paste:?} must build to the canonical messages URL",
+            );
+        }
+    }
+
+    /// Non-canonical hosts (corporate proxies, test mocks) pass through
+    /// after suffix-stripping. The operator's path on a non-default
+    /// host is trusted as-is.
+    #[test]
+    fn resolve_base_url_passes_non_canonical_hosts_through() {
+        let pk = pk_with_base("https://proxy.example.com/openai-shim");
+        assert_eq!(
+            resolve_base_url(&pk).unwrap(),
+            "https://proxy.example.com/openai-shim",
+        );
+
+        // Suffix stripping still applies on non-canonical hosts —
+        // operator pasting the full upstream URL is still recovered.
+        // Only the bare `/responses` is stripped, so the `/v1` the
+        // operator wrote survives into the rebuilt URL.
+        let pk = pk_with_base("https://proxy.example.com/openai-shim/v1/responses");
+        let base = resolve_base_url(&pk).unwrap();
+        assert_eq!(base, "https://proxy.example.com/openai-shim/v1");
+        assert_eq!(
+            build_openai_url(&base, "/responses"),
+            "https://proxy.example.com/openai-shim/v1/responses",
+        );
+    }
+
+    /// Whitespace trim must compose with suffix stripping.
+    #[test]
+    fn resolve_base_url_trims_whitespace_and_endpoint_suffix() {
+        let pk = pk_with_base("  https://api.openai.com/v1/chat/completions/  ");
+        let base = resolve_base_url(&pk).unwrap();
+        assert_eq!(
+            build_openai_url(&base, "/chat/completions"),
+            "https://api.openai.com/v1/chat/completions",
+        );
+    }
+
+    // ---------------------------------------------------------------
+    // build_openai_url — the path-doubling regression fixture.
+    // ---------------------------------------------------------------
+
+    #[test]
+    fn build_openai_url_appends_v1_only_for_a_bare_host() {
+        // Bare-host convention: the operator pasted
+        // `https://api.openai.com` without the trailing `/v1`, or the
+        // vendor default ships that form (deepseek, cohere, runwayml).
+        assert_eq!(
+            build_openai_url("https://api.openai.com", "/responses"),
+            "https://api.openai.com/v1/responses",
+        );
+        assert_eq!(
+            build_openai_url("https://api.deepseek.com", "/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions",
+        );
+        // Host:port with no path is still a bare host.
+        assert_eq!(
+            build_openai_url("http://127.0.0.1:8080", "/rerank"),
+            "http://127.0.0.1:8080/v1/rerank",
+        );
+    }
+
+    #[test]
+    fn build_openai_url_preserves_v1_base_without_doubling() {
+        // Customer follows the OpenAI SDK convention + the dashboard's
+        // provider-keys form pre-fill (`https://api.openai.com/v1`).
+        // A naive `format!("{base}/v1/responses")` would produce
+        // `https://api.openai.com/v1/v1/responses` and 404 upstream.
+        assert_eq!(
+            build_openai_url("https://api.openai.com/v1", "/responses"),
+            "https://api.openai.com/v1/responses",
+        );
+    }
+
+    /// AIBP-Cloud#1244: an `api_base` whose root is not `/v1` must be
+    /// preserved verbatim. Synthesizing `/v1` built `…/v2/v1/responses`,
+    /// which the upstream 404s. Every value here is a real upstream root
+    /// — three of them ship as CP catalog defaults.
+    #[test]
+    fn build_openai_url_preserves_non_v1_roots() {
+        let cases: &[(&str, &str, &str)] = &[
+            // Baidu Qianfan — the reported customer config.
+            (
+                "https://qianfan.baidubce.com/v2",
+                "/responses",
+                "https://qianfan.baidubce.com/v2/responses",
+            ),
+            // Zhipu — CP catalog default.
+            (
+                "https://open.bigmodel.cn/api/paas/v4",
+                "/audio/speech",
+                "https://open.bigmodel.cn/api/paas/v4/audio/speech",
+            ),
+            // Volcengine Ark — CP catalog default.
+            (
+                "https://ark.cn-beijing.volces.com/api/v3",
+                "/files",
+                "https://ark.cn-beijing.volces.com/api/v3/files",
+            ),
+            // Gemini's OpenAI-compat surface — CP catalog default, and
+            // the case a "does the last segment look like a version?"
+            // heuristic would miss.
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "/realtime",
+                "https://generativelanguage.googleapis.com/v1beta/openai/realtime",
+            ),
+            // Alibaba DashScope's compatible mode.
+            (
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                "/rerank",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1/rerank",
+            ),
+        ];
+        for (base, path, expected) in cases {
+            assert_eq!(
+                &build_openai_url(base, path),
+                expected,
+                "base {base:?} + path {path:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn build_openai_url_strips_trailing_slash() {
+        assert_eq!(
+            build_openai_url("https://api.openai.com/", "/rerank"),
+            "https://api.openai.com/v1/rerank",
+        );
+        assert_eq!(
+            build_openai_url("https://api.openai.com/v1/", "/rerank"),
+            "https://api.openai.com/v1/rerank",
+        );
+        // A trailing slash must not make a bare host look path-bearing.
+        assert_eq!(
+            build_openai_url("https://api.deepseek.com/", "/embeddings"),
+            "https://api.deepseek.com/v1/embeddings",
+        );
+    }
+
+    #[test]
+    fn build_openai_url_handles_nested_paths() {
+        // /audio/speech, /audio/transcriptions, /audio/translations all
+        // pass nested paths — make sure the helper doesn't try to be
+        // clever about them.
+        assert_eq!(
+            build_openai_url("https://api.openai.com", "/audio/speech"),
+            "https://api.openai.com/v1/audio/speech",
+        );
+        assert_eq!(
+            build_openai_url("https://api.openai.com/v1", "/audio/transcriptions"),
+            "https://api.openai.com/v1/audio/transcriptions",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "build_openai_url path must start with /")]
+    fn build_openai_url_rejects_path_without_leading_slash() {
+        // Misuse — handlers should always pass a `/`-prefixed path.
+        let _ = build_openai_url("https://api.openai.com", "responses");
+    }
+
+    // ---------------------------------------------------------------
+    // build_anthropic_url — the mirror-image convention: `/v1` belongs
+    // to the endpoint, so it is synthesized for a path-bearing base too.
+    // ---------------------------------------------------------------
+
+    #[test]
+    fn build_anthropic_url_synthesizes_v1_for_every_base_shape() {
+        assert_eq!(
+            build_anthropic_url("https://api.anthropic.com", "/messages"),
+            "https://api.anthropic.com/v1/messages",
+        );
+        assert_eq!(
+            build_anthropic_url("https://api.anthropic.com/", "/messages"),
+            "https://api.anthropic.com/v1/messages",
+        );
+        // Operator importing the OpenAI habit — must not double.
+        assert_eq!(
+            build_anthropic_url("https://api.anthropic.com/v1", "/messages"),
+            "https://api.anthropic.com/v1/messages",
+        );
+        // A self-hosted Anthropic-compatible gateway mounted under a
+        // path still serves `<mount>/v1/messages` — unlike the OpenAI
+        // family, the path here does NOT suppress the `/v1`.
+        assert_eq!(
+            build_anthropic_url("https://gw.corp.example/anthropic", "/messages"),
+            "https://gw.corp.example/anthropic/v1/messages",
+        );
+        assert_eq!(
+            build_anthropic_url(
+                "https://gw.corp.example/anthropic",
+                "/messages/count_tokens"
+            ),
+            "https://gw.corp.example/anthropic/v1/messages/count_tokens",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "build_anthropic_url path must start with /")]
+    fn build_anthropic_url_rejects_path_without_leading_slash() {
+        let _ = build_anthropic_url("https://api.anthropic.com", "messages");
+    }
+
+    // --- resolve_bridge tests -------------------------------------
+    //
+    // Cover the reachable outcomes of resolve_bridge:
+    //   1. specialized hit — pk.provider matches a specialized entry
+    //   2. family hit       — pk.adapter matches a family entry,
+    //                          specialized misses
+    //   3. none miss        — neither tier matches (misconfigured PK)
+    //
+    // A minimal Bridge stub is used so the test doesn't need reqwest
+    // or a real upstream.
+
+    mod resolve_bridge_tests {
+        use super::*;
+        use aibp_core::models::Adapter;
+        use aibp_gateway::{
+            Bridge, BridgeContext, BridgeError, ChatChunkStream, ChatFormat, ChatMessage,
+            ChatResponse, EmbeddingRequest, EmbeddingResponse, FinishReason, Hub, UsageStats,
+        };
+        use async_trait::async_trait;
+        use futures::stream;
+
+        /// Minimal Bridge that records its identity via `name()`. Lets
+        /// resolve_bridge tests verify which Bridge was returned without
+        /// dragging in reqwest.
+        struct StubBridge {
+            name: &'static str,
+        }
+
+        #[async_trait]
+        impl Bridge for StubBridge {
+            fn name(&self) -> &'static str {
+                self.name
+            }
+
+            async fn chat(
+                &self,
+                req: &ChatFormat,
+                _ctx: &BridgeContext,
+            ) -> Result<ChatResponse, BridgeError> {
+                Ok(ChatResponse {
+                    logprobs: None,
+                    more_choices: Vec::new(),
+                    id: "stub".into(),
+                    model: req.model.clone(),
+                    message: ChatMessage::assistant("stub"),
+                    finish_reason: FinishReason::Stop,
+                    usage: UsageStats::new(0, 0),
+                    service_tier: None,
+                })
+            }
+
+            async fn chat_stream(
+                &self,
+                _req: &ChatFormat,
+                _ctx: &BridgeContext,
+            ) -> Result<ChatChunkStream, BridgeError> {
+                Ok(Box::pin(stream::iter(Vec::new())))
+            }
+
+            async fn embed(
+                &self,
+                _req: &EmbeddingRequest,
+                _ctx: &BridgeContext,
+            ) -> Result<EmbeddingResponse, BridgeError> {
+                Err(BridgeError::Config("stub".into()))
+            }
+        }
+
+        /// Build a ProviderKey JSON with the new-shape fields. `adapter`
+        /// is passed as the kebab-case wire string (`"openai"` /
+        /// `"azure-openai"` etc.) rather than the enum, to keep the
+        /// helper independent of any `as_str()` method on `Adapter`.
+        fn pk_with_provider_and_adapter(provider: &str, adapter: Option<&str>) -> ProviderKey {
+            let adapter_json = match adapter {
+                Some(a) => format!(", \"adapter\":\"{a}\""),
+                None => String::new(),
+            };
+            let cfg = format!(
+                r#"{{"display_name":"x","secret":"k","provider":"{provider}"{adapter_json}}}"#
+            );
+            serde_json::from_str(&cfg).unwrap()
+        }
+
+        #[test]
+        fn specialized_hit_wins_over_family() {
+            let hub = Hub::new();
+            hub.register_specialized(
+                "deepseek",
+                Arc::new(StubBridge {
+                    name: "specialized",
+                }),
+            );
+            hub.register_family(Adapter::Openai, Arc::new(StubBridge { name: "family" }));
+
+            let pk = pk_with_provider_and_adapter("deepseek", Some("openai"));
+            let bridge = resolve_bridge(&hub, &pk).unwrap();
+            assert_eq!(bridge.name(), "specialized");
+        }
+
+        #[test]
+        fn family_hit_when_specialized_misses() {
+            let hub = Hub::new();
+            hub.register_family(Adapter::Openai, Arc::new(StubBridge { name: "family" }));
+
+            // pk.provider = "unknown-vendor" → no specialized; pk.adapter
+            // = Openai → family hit.
+            let pk = pk_with_provider_and_adapter("unknown-vendor", Some("openai"));
+            let bridge = resolve_bridge(&hub, &pk).unwrap();
+            assert_eq!(bridge.name(), "family");
+        }
+
+        /// A PK whose `provider` matches no specialized entry and whose
+        /// `adapter` matches no family entry has nothing to dispatch on
+        /// — caller surfaces 503. cp-api always writes both fields, so
+        /// this is a genuine misconfiguration, not a migration gap.
+        #[test]
+        fn none_when_neither_tier_matches() {
+            let hub = Hub::new();
+            hub.register_specialized("openai", Arc::new(StubBridge { name: "vendor" }));
+            let pk = pk_with_provider_and_adapter("unknown-vendor", Some("anthropic"));
+            assert!(resolve_bridge(&hub, &pk).is_none());
+        }
+
+        /// A PK with empty `provider` AND no `adapter` (the malformed
+        /// shape the removed compat shim used to rescue) now resolves to
+        /// nothing — 503.
+        #[test]
+        fn none_when_provider_and_adapter_both_empty() {
+            let hub = Hub::new();
+            hub.register_specialized("openai", Arc::new(StubBridge { name: "vendor" }));
+            let pk = pk_with_provider_and_adapter("", None);
+            assert!(resolve_bridge(&hub, &pk).is_none());
+        }
+
+        #[test]
+        fn none_when_nothing_registered() {
+            let hub = Hub::new();
+            let pk = pk_with_provider_and_adapter("openai", Some("openai"));
+            assert!(resolve_bridge(&hub, &pk).is_none());
+        }
+
+        /// A PK with a non-empty `provider` and an `adapter` whose
+        /// family isn't registered misses both tiers authoritatively —
+        /// it is NOT rescued by any fallback. If a future PR drops the
+        /// `Adapter::Openai` family registration in `build_hub()`, this
+        /// fires instead of silently routing elsewhere.
+        #[test]
+        fn none_when_adapter_family_not_registered() {
+            let hub = Hub::new();
+            hub.register_specialized(
+                "openai",
+                Arc::new(StubBridge {
+                    name: "specialized-openai",
+                }),
+            );
+            // `vendor-without-specialized` has no specialized entry;
+            // `Adapter::Openai` has no family entry → None.
+            let pk = pk_with_provider_and_adapter("vendor-without-specialized", Some("openai"));
+            assert!(resolve_bridge(&hub, &pk).is_none());
+        }
+    }
+
+    /// The relays used to pick their streaming branch from the REQUEST's
+    /// `stream` flag alone, so a JSON body answering `stream: true` entered
+    /// the SSE hold-back — unscanned, and released with a `\n\n` appended.
+    /// Only an explicitly-JSON content type routes such a body away from
+    /// the SSE path; everything else stays on it, so an SSE upstream with
+    /// an unfamiliar label is never buffered into a `.json()` decode error.
+    #[test]
+    fn only_a_json_content_type_says_the_upstream_did_not_stream() {
+        let ct = |v: &str| {
+            let mut h = axum::http::HeaderMap::new();
+            h.insert(
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_str(v).unwrap(),
+            );
+            h
+        };
+        for json in [
+            "application/json",
+            "application/json; charset=utf-8",
+            "Application/JSON",
+            "application/vnd.openai+json",
+        ] {
+            assert!(!upstream_body_is_sse(&ct(json)), "{json} is not a stream");
+        }
+        for streamed in [
+            "text/event-stream",
+            "text/event-stream; charset=utf-8",
+            "application/octet-stream",
+            "text/plain",
+        ] {
+            assert!(
+                upstream_body_is_sse(&ct(streamed)),
+                "{streamed} stays on the streaming path"
+            );
+        }
+        // No content-type at all: stay on the streaming path.
+        assert!(upstream_body_is_sse(&axum::http::HeaderMap::new()));
+    }
+}

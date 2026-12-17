@@ -192,3 +192,524 @@ fn desugar_provider_key_ref(
 /// unknown name is a load error listing the candidates, so a typo can
 /// never become a route that 400s on every request at runtime.
 pub(crate) fn desugar_passthrough_route(
+    doc: &mut Value,
+    maps: &IdentityMaps,
+) -> Result<(), String> {
+    let Some(obj) = doc.as_object_mut() else {
+        return Ok(()); // non-object entries error upstream
+    };
+    for (name_field, id_field, kind, noun) in [
+        (
+            "provider_key",
+            "provider_key_id",
+            "provider_keys",
+            "provider key",
+        ),
+        ("anonymous_key", "anonymous_key_id", "api_keys", "api key"),
+    ] {
+        let Some(name_value) = obj.get(name_field) else {
+            continue;
+        };
+        let Some(name) = name_value.as_str() else {
+            return Err(format!(
+                "`{name_field}` must be a string (the {noun}'s display_name)"
+            ));
+        };
+        if obj.contains_key(id_field) {
+            return Err(format!(
+                "`{name_field}` (a name reference) and `{id_field}` are mutually \
+                 exclusive — set exactly one"
+            ));
+        }
+        let resolved = maps
+            .get(kind)
+            .and_then(|m| m.get(name))
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "`{name_field}` references unknown {noun} {name:?} ({})",
+                    known_names(maps, kind)
+                )
+            })?;
+        let name_owned = name_field.to_string();
+        obj.remove(&name_owned);
+        obj.insert(id_field.into(), Value::String(resolved));
+    }
+    Ok(())
+}
+
+/// `claim_mappings[].resolve.api_key` (name) → `resolve.api_key_id`
+/// (derived id).
+pub(crate) fn desugar_claim_mapping(doc: &mut Value, maps: &IdentityMaps) -> Result<(), String> {
+    let Some(resolve) = doc.get_mut("resolve").and_then(Value::as_object_mut) else {
+        return Ok(()); // missing / mistyped resolve: canonical validation reports it
+    };
+    let Some(name_value) = resolve.get("api_key") else {
+        return Ok(());
+    };
+    let Some(name) = name_value.as_str() else {
+        return Err("`resolve.api_key` must be a string (an api key display_name)".into());
+    };
+    if resolve.contains_key("api_key_id") {
+        return Err(
+            "`resolve.api_key` (a name reference) and `resolve.api_key_id` are mutually \
+             exclusive — set exactly one"
+                .into(),
+        );
+    }
+    let resolved = maps
+        .get("api_keys")
+        .and_then(|m| m.get(name))
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "`resolve.api_key` references unknown api key {name:?} ({})",
+                known_names(maps, "api_keys")
+            )
+        })?;
+    resolve.remove("api_key");
+    resolve.insert("api_key_id".into(), Value::String(resolved));
+    Ok(())
+}
+
+/// `api_keys[]`: strip the identity-only `display_name`, resolve
+/// `key_env` XOR `key_hash`. The plaintext read from the environment is
+/// hashed and dropped — it must never surface in errors, logs, or the
+/// emitted document, so every error here names the *variable*, not its
+/// value.
+pub(crate) fn desugar_api_key(doc: &mut Value, env: EnvLookup<'_>) -> Result<(), String> {
+    let obj = match doc.as_object_mut() {
+        Some(o) => o,
+        None => return Ok(()),
+    };
+    // Identity extraction already require display_name to be present;
+    // here it only needs stripping (the canonical api_key document has
+    // no name field and its schema would reject one).
+    obj.remove("display_name");
+
+    let has_key_env = obj.contains_key("key_env");
+    let has_key_hash = obj.contains_key("key_hash");
+    match (has_key_env, has_key_hash) {
+        (true, true) => {
+            return Err("`key_env` and `key_hash` are mutually exclusive — set exactly one".into())
+        }
+        (false, false) => {
+            return Err(
+                "one of `key_env` (environment variable holding the plaintext key) or \
+                 `key_hash` (SHA-256 hex of the plaintext) is required"
+                    .into(),
+            )
+        }
+        (true, false) => {
+            let var = match obj.get("key_env").and_then(Value::as_str) {
+                Some(v) if !v.is_empty() => v.to_string(),
+                _ => {
+                    return Err(
+                        "`key_env` must be a non-empty string (an environment variable name)"
+                            .into(),
+                    )
+                }
+            };
+            let plaintext = match env(&var) {
+                Some(v) if !v.is_empty() => v,
+                _ => {
+                    return Err(format!(
+                        "`key_env` environment variable `{var}` is unset or empty"
+                    ))
+                }
+            };
+            if plaintext.contains("${") {
+                // Double indirection: the variable holds an uninterpolated
+                // `${...}` reference instead of the actual key.
+                return Err(format!(
+                    "`key_env` environment variable `{var}` contains an uninterpolated \
+                     `${{...}}` reference — set it to the plaintext key itself"
+                ));
+            }
+            let hash = crate::models::ApiKey::hash_bearer(&plaintext);
+            obj.remove("key_env");
+            obj.insert("key_hash".into(), Value::String(hash));
+        }
+        (false, true) => {}
+    }
+    Ok(())
+}
+
+/// `rate_limit_policies[].scope_ref`: for `scope: api_key` / `scope:
+/// model`, resolve the name against the file-defined entries and replace
+/// it with the derived id (the proxy matches policies by entry id).
+/// Other scopes (`team`, `member`, `team_member`, or anything the schema
+/// will reject later) pass through verbatim.
+///
+/// Conditional-form rows get the same sugar one level down:
+/// `conditions[]` leaves on the `api_key` / `model` dimensions resolve
+/// their `value` name(s) to derived ids, recursively through group
+/// nodes. `team` / `member` values and the string dimensions
+/// (`model_name`, `provider`) pass through verbatim.
+pub(crate) fn desugar_rate_limit_policy(
+    doc: &mut Value,
+    maps: &IdentityMaps,
+) -> Result<(), String> {
+    let obj = match doc.as_object_mut() {
+        Some(o) => o,
+        None => return Ok(()),
+    };
+    if let Some(conditions) = obj.get_mut("conditions") {
+        desugar_condition_nodes(conditions, maps, 0)?;
+    }
+    let (scope_kind, label) = match obj.get("scope").and_then(Value::as_str) {
+        Some("api_key") => ("api_keys", "api key"),
+        Some("model") => ("models", "model"),
+        _ => return Ok(()),
+    };
+    let Some(name) = obj.get("scope_ref").and_then(Value::as_str) else {
+        // Missing / non-string scope_ref: canonical validation reports it.
+        return Ok(());
+    };
+    let resolved = resolve_entity_name(maps, scope_kind, label, name, "`scope_ref`")?;
+    obj.insert("scope_ref".into(), Value::String(resolved));
+    Ok(())
+}
+
+/// Resolve a guardrail attachment's two references from file-level names
+/// to derived ids: `guardrail_id` against the guardrails, and `scope_id`
+/// against whichever collection `scope_type` names.
+///
+/// `team` is absent from the scope table on purpose, and its `scope_id` is
+/// carried through verbatim rather than resolved: there is no teams
+/// collection to name, but `api_keys[].team_id` IS a file field and
+/// `IndexEntry::applies_to` compares the two ids as bare strings — so a
+/// team-scoped attachment does resolve standalone, against whatever id the
+/// operator wrote on both sides. Same treatment a team-scoped rate-limit
+/// policy's `scope_ref` already gets.
+pub(crate) fn desugar_guardrail_attachment(
+    doc: &mut Value,
+    maps: &IdentityMaps,
+) -> Result<(), String> {
+    let obj = match doc.as_object_mut() {
+        Some(o) => o,
+        None => return Ok(()),
+    };
+    if let Some(name) = obj.get("guardrail_id").and_then(Value::as_str) {
+        let resolved =
+            resolve_entity_name(maps, "guardrails", "guardrail", name, "`guardrail_id`")?;
+        obj.insert("guardrail_id".into(), Value::String(resolved));
+    }
+
+    let scope_kind = match obj.get("scope_type").and_then(Value::as_str) {
+        Some("model") => ("models", "model"),
+        Some("mcp_server") => ("mcp_servers", "MCP server"),
+        Some("api_key") => ("api_keys", "api key"),
+        Some("passthrough_route") => ("passthrough_routes", "passthrough route"),
+        // `env` carries no scope_id; `team` has no file collection.
+        _ => return Ok(()),
+    };
+    let Some(name) = obj.get("scope_id").and_then(Value::as_str) else {
+        // Missing / non-string scope_id: canonical validation reports it.
+        return Ok(());
+    };
+    let (kind, label) = scope_kind;
+    let resolved = resolve_entity_name(maps, kind, label, name, "`scope_id`")?;
+    obj.insert("scope_id".into(), Value::String(resolved));
+    Ok(())
+}
+
+fn resolve_entity_name(
+    maps: &IdentityMaps,
+    kind: &str,
+    label: &str,
+    name: &str,
+    field: &str,
+) -> Result<String, String> {
+    maps.get(kind)
+        .and_then(|m| m.get(name))
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "{field} references unknown {label} {name:?} ({})",
+                known_names(maps, kind)
+            )
+        })
+}
+
+/// Walk a `conditions` node list and resolve leaf values on the
+/// `api_key`/`model` dimensions from names to derived ids. Shapes the
+/// schema will reject later (non-array nodes, non-string values) pass
+/// through untouched; the depth guard only stops runaway recursion on
+/// not-yet-validated input — the real cap is enforced by
+/// `validate_semantics`.
+fn desugar_condition_nodes(
+    nodes: &mut Value,
+    maps: &IdentityMaps,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > 8 {
+        return Ok(());
+    }
+    let Some(items) = nodes.as_array_mut() else {
+        return Ok(());
+    };
+    for node in items {
+        let Some(obj) = node.as_object_mut() else {
+            continue;
+        };
+        if let Some(children) = obj.get_mut("children") {
+            desugar_condition_nodes(children, maps, depth + 1)?;
+            continue;
+        }
+        let (kind, label) = match obj.get("dimension").and_then(Value::as_str) {
+            Some("api_key") => ("api_keys", "api key"),
+            Some("model") => ("models", "model"),
+            _ => continue,
+        };
+        let field = format!("`conditions` {label} value");
+        match obj.get_mut("value") {
+            Some(Value::String(name)) => {
+                *name = resolve_entity_name(maps, kind, label, name, &field)?;
+            }
+            Some(Value::Array(values)) => {
+                for value in values {
+                    if let Value::String(name) = value {
+                        *name = resolve_entity_name(maps, kind, label, name, &field)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn maps_with(kind: &'static str, names: &[&str]) -> IdentityMaps {
+        let mut maps = IdentityMaps::new();
+        maps.insert(
+            kind,
+            names
+                .iter()
+                .map(|n| (n.to_string(), derive_id(kind, n)))
+                .collect(),
+        );
+        maps
+    }
+
+    #[test]
+    fn namespace_constant_matches_its_documented_derivation() {
+        assert_eq!(
+            FILE_RESOURCE_NAMESPACE,
+            Uuid::new_v5(
+                &Uuid::NAMESPACE_URL,
+                b"https://github.com/api7/aibp#resources-file"
+            ),
+        );
+    }
+
+    #[test]
+    fn derive_id_is_deterministic_and_kind_scoped() {
+        let a1 = derive_id("models", "gpt-4o");
+        let a2 = derive_id("models", "gpt-4o");
+        assert_eq!(a1, a2, "same input must derive the same id");
+        // Pin one concrete value so any namespace / input-shape change
+        // shows up as a test diff, not a silent id migration.
+        assert_eq!(a1, "6efd592d-a73b-573d-8e2c-e9e103692f92");
+        // Kind participates in the input, so identical names in
+        // different kinds never collide.
+        assert_ne!(derive_id("models", "x"), derive_id("api_keys", "x"));
+        // Valid UUID text form.
+        assert!(Uuid::parse_str(&a1).is_ok());
+    }
+
+    #[test]
+    fn model_provider_key_name_resolves_to_derived_id() {
+        let maps = maps_with("provider_keys", &["openai-prod"]);
+        let mut doc = json!({
+            "display_name": "gpt-4o",
+            "provider": "openai",
+            "model_name": "gpt-4o-2024-11-20",
+            "provider_key": "openai-prod"
+        });
+        desugar_model(&mut doc, &maps).unwrap();
+        assert!(doc.get("provider_key").is_none());
+        assert_eq!(
+            doc["provider_key_id"],
+            json!(derive_id("provider_keys", "openai-prod"))
+        );
+    }
+
+    #[test]
+    fn classifier_provider_key_name_resolves_like_a_model_s() {
+        let maps = maps_with("provider_keys", &["ts"]);
+        let mut doc = json!({
+            "display_name": "r",
+            "semantic": {"classifier": {"type": "jev", "provider_key": "ts"}}
+        });
+        desugar_model(&mut doc, &maps).unwrap();
+        let classifier = &doc["semantic"]["classifier"];
+        assert!(classifier.get("provider_key").is_none());
+        assert_eq!(
+            classifier["provider_key_id"],
+            json!(derive_id("provider_keys", "ts"))
+        );
+
+        let mut unknown = json!({"semantic": {"classifier": {"provider_key": "nope"}}});
+        let err = desugar_model(&mut unknown, &maps).unwrap_err();
+        assert!(err.contains("semantic.classifier.provider_key"), "{err}");
+        assert!(err.contains("\"nope\""), "{err}");
+
+        let mut both = json!({"semantic": {"classifier": {
+            "provider_key": "ts", "provider_key_id": "x"
+        }}});
+        let err = desugar_model(&mut both, &maps).unwrap_err();
+        assert!(err.contains("mutually exclusive"), "{err}");
+    }
+
+    #[test]
+    fn model_provider_key_unknown_name_lists_defined_keys() {
+        let maps = maps_with("provider_keys", &["a-key", "b-key"]);
+        let mut doc = json!({"display_name": "m", "provider_key": "nope"});
+        let err = desugar_model(&mut doc, &maps).unwrap_err();
+        assert!(err.contains("\"nope\""), "unexpected: {err}");
+        assert!(err.contains("a-key"), "unexpected: {err}");
+        assert!(err.contains("b-key"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn passthrough_route_non_string_name_reads_correctly_for_each_noun() {
+        let maps = IdentityMaps::new();
+        for (field, expected) in [
+            ("provider_key", "(the provider key's display_name)"),
+            ("anonymous_key", "(the api key's display_name)"),
+        ] {
+            let mut doc = json!({ field: 1 });
+            let err = desugar_passthrough_route(&mut doc, &maps).unwrap_err();
+            assert!(err.contains(expected), "unexpected: {err}");
+        }
+    }
+
+    #[test]
+    fn model_provider_key_conflicts_with_provider_key_id() {
+        let maps = maps_with("provider_keys", &["openai-prod"]);
+        let mut doc = json!({
+            "display_name": "m",
+            "provider_key": "openai-prod",
+            "provider_key_id": "11111111-1111-1111-1111-111111111111"
+        });
+        let err = desugar_model(&mut doc, &maps).unwrap_err();
+        assert!(err.contains("mutually exclusive"), "unexpected: {err}");
+    }
+
+    #[test]
+    fn api_key_env_hashes_and_strips_sugar_fields() {
+        let env = |name: &str| (name == "CALLER_KEY").then(|| "sk-plain".to_string());
+        let mut doc = json!({
+            "display_name": "ci-bot",
+            "key_env": "CALLER_KEY",
+            "allowed_models": ["*"]
+        });
+        desugar_api_key(&mut doc, &env).unwrap();
+        assert!(
+            doc.get("display_name").is_none(),
+            "identity must be stripped"
+        );
+        assert!(doc.get("key_env").is_none(), "sugar must be stripped");
+        // SHA-256 lowercase hex, identical to ApiKey::hash_bearer.
+        assert_eq!(
+            doc["key_hash"],
+            json!(crate::models::ApiKey::hash_bearer("sk-plain"))
+        );
+        let hash = doc["key_hash"].as_str().unwrap();
+        assert_eq!(hash.len(), 64);
+        assert!(hash
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        // The plaintext itself must not appear anywhere in the document.
+        assert!(!doc.to_string().contains("sk-plain"));
+    }
+
+    #[test]
+    fn api_key_env_xor_key_hash_is_enforced() {
+        let env = |_: &str| Some("sk-x".to_string());
+        let mut both =
+            json!({"display_name": "k", "key_env": "V", "key_hash": "ab", "allowed_models": []});
+        assert!(desugar_api_key(&mut both, &env)
+            .unwrap_err()
+            .contains("mutually exclusive"));
+        let mut neither = json!({"display_name": "k", "allowed_models": []});
+        assert!(desugar_api_key(&mut neither, &env)
+            .unwrap_err()
+            .contains("required"));
+        // key_hash alone passes through untouched.
+        let mut hash_only = json!({"display_name": "k", "key_hash": "cafe", "allowed_models": []});
+        desugar_api_key(&mut hash_only, &env).unwrap();
+        assert_eq!(hash_only["key_hash"], json!("cafe"));
+    }
+
+    #[test]
+    fn api_key_env_missing_empty_or_indirect_value_errors_without_leaking() {
+        let mut doc = json!({"display_name": "k", "key_env": "MISSING", "allowed_models": []});
+        let err = desugar_api_key(&mut doc, &|_| None).unwrap_err();
+        assert!(err.contains("`MISSING`"), "unexpected: {err}");
+        assert!(err.contains("unset or empty"), "unexpected: {err}");
+
+        let mut doc = json!({"display_name": "k", "key_env": "EMPTY", "allowed_models": []});
+        let err = desugar_api_key(&mut doc, &|_| Some(String::new())).unwrap_err();
+        assert!(err.contains("unset or empty"), "unexpected: {err}");
+
+        // The env value looks like an uninterpolated reference — double
+        // indirection is rejected, and the value itself never appears in
+        // the error message.
+        let mut doc = json!({"display_name": "k", "key_env": "REF", "allowed_models": []});
+        let err =
+            desugar_api_key(&mut doc, &|_| Some("${REAL_SECRET_KEY}".to_string())).unwrap_err();
+        assert!(err.contains("uninterpolated"), "unexpected: {err}");
+        assert!(
+            !err.contains("REAL_SECRET_KEY"),
+            "the env value must never surface in errors: {err}"
+        );
+    }
+
+    #[test]
+    fn scope_ref_resolves_per_scope_and_passes_team_scopes_verbatim() {
+        let mut maps = maps_with("models", &["gpt-4o"]);
+        maps.insert(
+            "api_keys",
+            [("ci-bot".to_string(), derive_id("api_keys", "ci-bot"))]
+                .into_iter()
+                .collect(),
+        );
+
+        let mut model_scope = json!({"name": "p", "scope": "model", "scope_ref": "gpt-4o"});
+        desugar_rate_limit_policy(&mut model_scope, &maps).unwrap();
+        assert_eq!(
+            model_scope["scope_ref"],
+            json!(derive_id("models", "gpt-4o"))
+        );
+
+        let mut key_scope = json!({"name": "p", "scope": "api_key", "scope_ref": "ci-bot"});
+        desugar_rate_limit_policy(&mut key_scope, &maps).unwrap();
+        assert_eq!(
+            key_scope["scope_ref"],
+            json!(derive_id("api_keys", "ci-bot"))
+        );
+
+        // team / member / team_member pass through verbatim.
+        for scope in ["team", "member", "team_member"] {
+            let mut doc = json!({"name": "p", "scope": scope, "scope_ref": "team-uuid-9"});
+            desugar_rate_limit_policy(&mut doc, &maps).unwrap();
+            assert_eq!(doc["scope_ref"], json!("team-uuid-9"));
+        }
+    }
+
+    #[test]
+    fn scope_ref_unknown_name_is_an_error_listing_candidates() {
+        let maps = maps_with("models", &["gpt-4o"]);
+        let mut doc = json!({"name": "p", "scope": "model", "scope_ref": "missing-model"});
+        let err = desugar_rate_limit_policy(&mut doc, &maps).unwrap_err();
+        assert!(err.contains("\"missing-model\""), "unexpected: {err}");
+        assert!(err.contains("gpt-4o"), "unexpected: {err}");
+    }
+}

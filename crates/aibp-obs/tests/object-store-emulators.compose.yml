@@ -38,3 +38,42 @@ services:
     restart: "no"
 
   # ── Azure Blob (Azurite, Microsoft's official emulator) ──────────────────
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.34.0
+    command: azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+    ports: ["10000:10000"]
+  azurite-init:
+    image: mcr.microsoft.com/azure-cli:2.67.0
+    depends_on: [azurite]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        sleep 3 &&
+        az storage container create -n aibp-smoke
+        --connection-string "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+        && echo "azurite container aibp-smoke ready"
+    restart: "no"
+
+  # ── GCS (fake-gcs-server) ────────────────────────────────────────────────
+  # NOTE: build + auth (service-account `gcs_base_url` + disable_oauth) verify
+  # against fake-gcs, but it implements no XML API upload (fsouza/fake-gcs-server#331)
+  # and object_store uploads through the XML API, so the
+  # `objstore_smoke_gcs_roundtrip` PUT only greens against REAL GCS. S3 (MinIO)
+  # and Azure (Azurite) are the round-trip-capable local emulators.
+  fake-gcs:
+    image: fsouza/fake-gcs-server:1.49.2
+    command: -scheme http -backend memory -public-host localhost:4443 -port 4443
+    ports: ["4443:4443"]
+  fake-gcs-init:
+    image: curlimages/curl:8.11.1
+    depends_on: [fake-gcs]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        sleep 2 &&
+        curl -fsS -X POST http://fake-gcs:4443/storage/v1/b
+        -H "Content-Type: application/json" -d '{"name":"aibp-smoke"}'
+        && echo "fake-gcs bucket aibp-smoke ready"
+    restart: "no"
