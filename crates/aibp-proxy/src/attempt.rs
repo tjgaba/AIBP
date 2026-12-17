@@ -223,3 +223,745 @@ impl RoutingTelemetry {
     pub fn fallback_count(&self) -> u32 {
         self.attempts
             .iter()
+            .filter(|a| a.kind == "fallback")
+            .count() as u32
+    }
+
+    /// The winning (successful) attempt, if any. None for all-failed and
+    /// pre-dispatch-error requests.
+    pub fn winner(&self) -> Option<&AttemptRecord> {
+        self.attempts.iter().rfind(|a| a.success)
+    }
+
+    /// The routing summary every family's access-log line carries (#655):
+    /// the winning routing target, and the attempt and fallback counts,
+    /// each absent when empty or zero.
+    pub fn access_log_summary(&self) -> AccessLogRouting<'_> {
+        AccessLogRouting {
+            served_by_model: self
+                .winner()
+                .map(|w| w.target_model.as_str())
+                .filter(|s| !s.is_empty()),
+            attempt_count: Some(self.attempt_count()).filter(|&n| n > 0),
+            fallback_count: Some(self.fallback_count()).filter(|&n| n > 0),
+        }
+    }
+}
+
+/// See [`RoutingTelemetry::access_log_summary`].
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AccessLogRouting<'a> {
+    pub served_by_model: Option<&'a str>,
+    pub attempt_count: Option<u32>,
+    pub fallback_count: Option<u32>,
+}
+
+/// Winning-attempt / failed-attempt classification stamped onto an
+/// emitted `UsageEvent` (#655). Used by the `/v1/messages` and
+/// `/v1/responses` emit helpers, which (unlike chat's `UsageExtras`)
+/// carry the attempt fields as a small standalone bundle.
+#[derive(Default, Clone)]
+pub(crate) struct AttemptInfo {
+    pub index: u32,
+    /// `"initial"` / `"retry"` / `"fallback"`. Empty → wire default
+    /// `"initial"`.
+    pub kind: String,
+    /// Routing target display name; empty for direct models.
+    pub model: String,
+    /// Bounded error class for a failed attempt; empty on success.
+    pub error_class: String,
+    /// Short error message for a failed attempt; empty on success.
+    pub error_message: String,
+}
+
+impl AttemptInfo {
+    pub fn from_record(rec: &AttemptRecord) -> Self {
+        Self {
+            index: rec.index,
+            kind: rec.kind.to_string(),
+            model: rec.target_model.clone(),
+            error_class: rec.error_class.clone(),
+            error_message: rec.error_message.clone(),
+        }
+    }
+}
+
+/// The failure class a request's records carry: the access log's and the
+/// usage event's `error_class`, on every path —
+/// non-streamed, streamed, per attempt, and terminal.
+///
+/// Both read it from here so the two cannot drift into two vocabularies
+/// again. An upstream failure reports its [`routing_error_class`], a
+/// semantic router's failed decision `semantic_decision_failed`, and every
+/// other failure its [`ProxyError::kind`].
+///
+/// NOT the client-facing envelope's `error.type`, which stays
+/// [`ProxyError::kind`]: that one is public API, and for a bridge error it
+/// keeps its own spelling (`upstream_error`, `transport_error`, …).
+pub(crate) fn error_class(err: &ProxyError) -> &'static str {
+    match err {
+        ProxyError::Bridge(be) => routing_error_class(be),
+        // Its `error.type` is the generic `api_error`, which would hide
+        // the failure among every other gateway-side fault.
+        ProxyError::SemanticDecisionFailed { .. } => "semantic_decision_failed",
+        other => other.kind(),
+    }
+}
+
+/// Bounded, low-sensitivity error class of an upstream failure — see
+/// [`error_class`], which every record of a failed request goes through.
+pub(crate) fn routing_error_class(err: &BridgeError) -> &'static str {
+    match err {
+        BridgeError::Timeout { .. } => "timeout",
+        BridgeError::UpstreamStatus { .. } => "upstream_status",
+        BridgeError::UpstreamDecode(_) | BridgeError::TokenExchangeDecode(_) => "upstream_decode",
+        BridgeError::UpstreamInBand { .. } => "upstream_in_band",
+        // Deliberately the same class `Config` reports: this variant was
+        // spelled as a `Config` until #1093, and giving it a class of its
+        // own would retire one series and create another for a failure that
+        // did not change.
+        BridgeError::Config(_) | BridgeError::UnsupportedCapability(_) => "config",
+        BridgeError::InvalidUpstreamConfig(_) => "invalid_config",
+        // A refusal of the caller's request, not of the target's
+        // configuration: the class the gateway's own refusals of a request
+        // (`ProxyError::InvalidRequest` / `RequestTooLarge`) record, and the
+        // `error.type` the caller is sent, so one refusal reads the same
+        // whichever layer raised it.
+        BridgeError::InvalidRequest(_) | BridgeError::RequestTooLarge { .. } => {
+            "invalid_request_error"
+        }
+        BridgeError::InvalidUpstreamCredentials(_) => "invalid_credentials",
+        BridgeError::Transport(_) => "transport",
+        BridgeError::StreamAborted => "stream_aborted",
+    }
+}
+
+/// Upper bound on the per-attempt `error_message` telemetry field.
+///
+/// Sized as a backstop, not as the real limit: an `UpstreamStatus`
+/// message is already bounded to [`aibp_gateway::MAX_UPSTREAM_ERROR_MESSAGE_BYTES`]
+/// (1 KiB) by the bridge, so a cap above that byte budget leaves the
+/// bridge's bound as the only one that ever fires and the operator sees
+/// the whole message the bridge kept. A tighter cap silently clipped it
+/// a second time (AIBP-Cloud#1065).
+const MAX_ATTEMPT_ERROR_MESSAGE_CHARS: usize = 2048;
+
+/// Control-char-stripped, capped rendering of an error's `Display`.
+///
+/// Anything that a log reader would treat as a line break is dropped, so a
+/// multi-line upstream body can't split the one-line-per-record shape of
+/// the telemetry field and the access log. U+2028/U+2029 are listed
+/// explicitly: they are `Zl`/`Zp`, not `Cc`, so `is_control()` lets them
+/// through even though plenty of viewers break lines on them.
+fn sanitize_error_message(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+        .take(MAX_ATTEMPT_ERROR_MESSAGE_CHARS)
+        .collect()
+}
+
+/// Control-char-stripped error string for the per-attempt
+/// `error_message` telemetry field (#655), capped at
+/// [`MAX_ATTEMPT_ERROR_MESSAGE_CHARS`].
+pub(crate) fn attempt_error_message(err: &BridgeError) -> String {
+    sanitize_error_message(&err.to_string())
+}
+
+/// An upstream-side failure that ended a stream after its `200` headers
+/// had gone out: a mid-stream upstream, transport, decode or timeout error,
+/// an in-band upstream error, or a stream that carried no response.
+///
+/// The terminal usage event records the status the same error would have
+/// produced had it arrived before the headers ([`BridgeError::http_status`]),
+/// and the error itself as its `error_class` / `error_message` — not the
+/// `200` the client's response line says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StreamFailure {
+    pub status: u16,
+    pub error_class: &'static str,
+    pub error_message: String,
+}
+
+impl StreamFailure {
+    pub fn from_bridge(err: &BridgeError) -> Self {
+        Self {
+            status: err.http_status(),
+            error_class: routing_error_class(err),
+            error_message: attempt_error_message(err),
+        }
+    }
+
+    /// Record `err` unless an earlier failure already ended the stream: the
+    /// first one is the cause, whatever the relay reported after it.
+    pub fn record(slot: &mut Option<Self>, err: &BridgeError) {
+        if slot.is_none() {
+            *slot = Some(Self::from_bridge(err));
+        }
+    }
+
+    /// Stamp this failure onto an attempt record bound for a usage event.
+    pub fn apply_to(&self, attempt: &mut AttemptInfo) {
+        attempt.error_class = self.error_class.to_string();
+        attempt.error_message = self.error_message.clone();
+    }
+}
+
+/// A guardrail refusal that ended a stream after its `200` head. The
+/// stream keeps that status; its terminal usage event names the refusal
+/// with the class and text a buffered refusal carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StreamRefusal {
+    pub error_message: String,
+}
+
+impl StreamRefusal {
+    /// The refusal whose error frame carries `guardrail_name` / `unavailable`.
+    pub fn new(guardrail_name: Option<&str>, unavailable: Option<&str>) -> Self {
+        let err = crate::error::guardrail_block_error("response", guardrail_name, unavailable);
+        Self {
+            error_message: gateway_error_message(&err),
+        }
+    }
+
+    /// Stamp this refusal onto an attempt record bound for a usage event.
+    pub fn apply_to(&self, attempt: &mut AttemptInfo) {
+        attempt.error_class = GUARDRAIL_BLOCK_CLASS.to_string();
+        attempt.error_message = self.error_message.clone();
+    }
+}
+
+/// A stream's completion record, which a guardrail refusal can end.
+pub(crate) trait RecordsStreamRefusal {
+    fn refusal_slots(&mut self) -> (&mut bool, &mut Option<StreamRefusal>);
+
+    /// Mark the stream refused, with the text of the error frame it ends
+    /// on. The first refusal is the one recorded.
+    fn record_refusal(&mut self, guardrail_name: Option<&str>, unavailable: Option<&str>) {
+        let (blocked, refusal) = self.refusal_slots();
+        *blocked = true;
+        refusal.get_or_insert_with(|| StreamRefusal::new(guardrail_name, unavailable));
+    }
+}
+
+/// The class and message a stream's terminal event carries: its refusal's
+/// if a guardrail ended it, otherwise its upstream failure's.
+pub(crate) fn stream_error_fields(
+    refusal: Option<&StreamRefusal>,
+    failure: Option<&StreamFailure>,
+) -> (String, String) {
+    match (refusal, failure) {
+        (Some(r), _) => (GUARDRAIL_BLOCK_CLASS.to_string(), r.error_message.clone()),
+        (None, Some(f)) => (f.error_class.to_string(), f.error_message.clone()),
+        (None, None) => (String::new(), String::new()),
+    }
+}
+
+/// The usage-event status of a stream no guardrail refused: its upstream
+/// failure's status if it had one, `499` if the caller went away first,
+/// otherwise `200`. A failure outranks the disconnect: a relay that passes
+/// a transport error on aborts the connection, which reads as the caller
+/// leaving, and the failure is what ended the stream.
+pub(crate) fn stream_status(reached_end: bool, failure: Option<&StreamFailure>) -> u16 {
+    match failure {
+        Some(f) => f.status,
+        None if reached_end => 200,
+        None => crate::CLIENT_CLOSED_REQUEST,
+    }
+}
+
+/// Failure class + reason for the access log's `error_class` / `error`
+/// fields.
+///
+/// Deliberately NOT [`attempt_error_from_proxy`]: that one leaves the
+/// message empty for every non-bridge variant, which is fine for a
+/// per-attempt record (the class is the point) but would put a failed
+/// request back to carrying no reason at all — the gap this exists to
+/// close. Here every variant contributes its `Display`, because the access
+/// log is the one line an operator gets per request.
+pub(crate) fn access_log_error(err: &ProxyError) -> (&'static str, String) {
+    (error_class(err), sanitize_error_message(&err.to_string()))
+}
+
+/// Bounded error class + short message for a per-attempt record, derived
+/// from a `ProxyError`. The class is [`error_class`]; a bridge error
+/// carries its message, and so does a guardrail refusal of the upstream's
+/// answer, because that attempt is the request's terminal event and the
+/// refusal is the gateway's own (see [`gateway_error_message`]). Shared by
+/// the `/v1/messages` and `/v1/responses` dispatch loops.
+pub(crate) fn attempt_error_from_proxy(err: &ProxyError) -> (String, String) {
+    let message = match err {
+        ProxyError::Bridge(be) => attempt_error_message(be),
+        ProxyError::ContentFiltered { .. } => gateway_error_message(err),
+        _ => String::new(),
+    };
+    (error_class(err).to_string(), message)
+}
+
+/// The class of a guardrail refusal ([`ProxyError::ContentFiltered`]), for
+/// the paths that answer an output refusal without carrying the error
+/// itself to the usage event.
+pub(crate) const GUARDRAIL_BLOCK_CLASS: &str = "content_filter";
+
+/// The `error_message` a terminal usage event carries for a failure the
+/// gateway answered itself: the access log's text, for the variants whose
+/// text is entirely the gateway's own — fixed wording, operator-configured
+/// names, bounded vocabularies, and the caller's model name, which the
+/// event already holds as `requested_model`. Empty for the rest, because
+/// the usage event travels further than the access log (the control
+/// plane's store, OTLP, SLS) and must not carry what the caller or an
+/// upstream wrote.
+pub(crate) fn gateway_error_message(err: &ProxyError) -> String {
+    let gateway_text = match err {
+        ProxyError::MissingAuth(_)
+        | ProxyError::MissingRouteAuthHeader(_)
+        | ProxyError::InvalidApiKey
+        | ProxyError::ApiKeyExpired
+        | ProxyError::ApiKeyDisabled
+        | ProxyError::JwtInvalid
+        | ProxyError::JwtExpired
+        | ProxyError::JwtClaimsRejected
+        | ProxyError::JwtInsufficientScope { .. }
+        | ProxyError::JwtIdentityUnmapped
+        | ProxyError::JwksUnavailable
+        | ProxyError::McpTokenExchange(_)
+        | ProxyError::ModelNotFound(_)
+        | ProxyError::ModelForbidden(_)
+        | ProxyError::ModelIpRestricted(_)
+        | ProxyError::RouteIpRestricted(_)
+        | ProxyError::RouteForbidden(_)
+        | ProxyError::WebSocketUpgradeRequired { .. }
+        | ProxyError::ProviderUnavailable
+        | ProxyError::SemanticDecisionFailed { .. }
+        | ProxyError::AllCandidatesUnavailable { .. }
+        // Built by `guardrail_block_message`: policy wording and the
+        // guardrail's name, never the matched content.
+        | ProxyError::ContentFiltered { .. }
+        | ProxyError::BudgetExceeded(_)
+        | ProxyError::BudgetUnverified
+        | ProxyError::RequestTooLarge { .. }
+        | ProxyError::RateLimit(_)
+        | ProxyError::PolicyRateLimit { .. } => true,
+        // `InvalidRequest` can quote the request body (a serde message
+        // names the offending value), a video id is whatever the caller
+        // sent, and a bridge error carries upstream response text.
+        ProxyError::InvalidRequest(_) | ProxyError::VideoNotFound(_) | ProxyError::Bridge(_) => {
+            false
+        }
+    };
+    if gateway_text {
+        access_log_error(err).1
+    } else {
+        String::new()
+    }
+}
+
+/// Whether a failed attempt actually reached its upstream — the
+/// `AttemptRecord::dispatched` value for the `ProxyError`-typed dispatch
+/// loops (`/v1/messages`, `/v1/responses`), mirroring
+/// [`BridgeError::reached_upstream`] for the `BridgeError`-typed one.
+///
+/// `ContentFiltered` is `true` because only the **output** hook can fire
+/// inside a dispatch call — the input hook runs once, before the loop — so
+/// the provider had already answered when we blocked it. (That attempt is
+/// therefore counted as a deployment *failure* by
+/// `RequestOutcome::from_status`, even though the upstream was healthy;
+/// that is a defect in the outcome mapping, not in this predicate, and
+/// fixing it needs the error to carry which hook fired.) Every remaining
+/// variant is a gateway-side decision — auth, ACL, budget, rate limit,
+/// unknown model — taken without contacting any provider. Exhaustive so a
+/// new variant has to declare its side of the network boundary.
+pub(crate) fn attempt_reached_upstream(err: &ProxyError) -> bool {
+    match err {
+        ProxyError::Bridge(be) => be.reached_upstream(),
+        ProxyError::ContentFiltered { .. } => true,
+        ProxyError::MissingAuth(_)
+        | ProxyError::MissingRouteAuthHeader(_)
+        | ProxyError::InvalidApiKey
+        | ProxyError::ApiKeyExpired
+        | ProxyError::ApiKeyDisabled
+        | ProxyError::JwtInvalid
+        | ProxyError::JwtExpired
+        | ProxyError::JwtClaimsRejected
+        | ProxyError::JwtInsufficientScope { .. }
+        | ProxyError::JwtIdentityUnmapped
+        | ProxyError::JwksUnavailable
+        | ProxyError::McpTokenExchange(_)
+        | ProxyError::ModelNotFound(_)
+        | ProxyError::VideoNotFound(_)
+        | ProxyError::ModelForbidden(_)
+        | ProxyError::ModelIpRestricted(_)
+        | ProxyError::RouteIpRestricted(_)
+        | ProxyError::RouteForbidden(_)
+        | ProxyError::InvalidRequest(_)
+        | ProxyError::WebSocketUpgradeRequired { .. }
+        | ProxyError::ProviderUnavailable
+        | ProxyError::SemanticDecisionFailed { .. }
+        | ProxyError::AllCandidatesUnavailable { .. }
+        | ProxyError::BudgetExceeded(_)
+        | ProxyError::BudgetUnverified
+        | ProxyError::RequestTooLarge { .. }
+        | ProxyError::RateLimit(_)
+        | ProxyError::PolicyRateLimit { .. } => false,
+    }
+}
+
+/// Milliseconds elapsed since `started`; see [`measured_ms`].
+pub(crate) fn ms_since(started: Instant) -> u32 {
+    measured_ms(started.elapsed())
+}
+
+/// A latency in whole milliseconds, for the telemetry fields where 0 means
+/// "not measured": a measured duration reads as at least 1, so a
+/// sub-millisecond wait (a cache hit's caller latency) is not reported as
+/// missing.
+/// `Duration::ZERO` is what callers pass for nothing measured (an attempt
+/// refused before dispatch), and stays 0. Saturates at `u32::MAX`.
+pub(crate) fn measured_ms(elapsed: std::time::Duration) -> u32 {
+    if elapsed.is_zero() {
+        return 0;
+    }
+    elapsed.as_millis().clamp(1, u128::from(u32::MAX)) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aibp_gateway::{BridgeCapability, UpstreamWire, MAX_UPSTREAM_ERROR_MESSAGE_BYTES};
+
+    /// 0 is the "not measured" sentinel on every latency field, so a
+    /// measured wait under a millisecond must not collapse into it — and
+    /// an unmeasured one must not leave it.
+    #[test]
+    fn a_measured_latency_is_at_least_one_millisecond() {
+        use std::time::Duration;
+        assert_eq!(measured_ms(Duration::ZERO), 0, "nothing measured");
+        assert_eq!(measured_ms(Duration::from_nanos(1)), 1);
+        assert_eq!(measured_ms(Duration::from_micros(400)), 1);
+        assert_eq!(measured_ms(Duration::from_micros(2_700)), 2);
+        assert_eq!(measured_ms(Duration::from_secs(u64::MAX)), u32::MAX);
+    }
+
+    /// One sample of every `BridgeError` variant.
+    ///
+    /// Hand-written, because the enum carries no reflection — but the
+    /// classification below is an EXHAUSTIVE match, so a variant added to
+    /// `BridgeError` stops this file compiling until someone decides which
+    /// side of the network boundary it sits on and which telemetry class it
+    /// reports. That is the decision this test exists to force. It does not
+    /// force the sample to be added here as well; the compile error is what
+    /// brings a reader to this function.
+    fn bridge_error_samples() -> Vec<BridgeError> {
+        vec![
+            BridgeError::Timeout {
+                elapsed_ms: 7167,
+                cause: String::new(),
+            },
+            BridgeError::upstream_status(502, "bad gateway"),
+            BridgeError::UpstreamDecode("unparseable body".into()),
+            BridgeError::TokenExchangeDecode("unparseable token".into()),
+            BridgeError::UpstreamInBand {
+                status: Some(500),
+                message: "overloaded".into(),
+                parsed: None,
+                wire: UpstreamWire::Unknown,
+            },
+            BridgeError::Transport("connection refused".into()),
+            BridgeError::StreamAborted,
+            BridgeError::Config("serialize request body: eof".into()),
+            BridgeError::UnsupportedCapability(BridgeCapability::Embeddings),
+            BridgeError::InvalidUpstreamConfig("model.model_name missing".into()),
+            BridgeError::InvalidRequest("`functions` is not supported for this model".into()),
+            BridgeError::RequestTooLarge {
+                limit_bytes: 1024,
+                inbound_bytes: 1000,
+                downloaded_bytes: 100,
+            },
+            BridgeError::InvalidUpstreamCredentials("provider_key.api_key is empty".into()),
+        ]
+    }
+
+    /// One vocabulary for a failure's records: the access log's and the
+    /// usage event's `error_class` both name an upstream failure by
+    /// its routing class, while the client's envelope keeps its own public
+    /// `error.type`. The two used to differ for the same failure — the
+    /// non-streamed line said `upstream_error` where the row said
+    /// `upstream_status`.
+    #[test]
+    fn every_record_of_a_failure_names_it_with_one_class() {
+        let expected = [
+            ("timeout", "timeout"),
+            ("upstream_status", "upstream_error"),
+            ("upstream_decode", "upstream_decode_error"),
+            ("upstream_decode", "upstream_decode_error"),
+            ("upstream_in_band", "upstream_in_band_error"),
+            ("transport", "transport_error"),
+            ("stream_aborted", "stream_aborted"),
+            ("config", "config_error"),
+            ("config", "config_error"),
+            ("invalid_config", "invalid_request_error"),
+            ("invalid_request_error", "invalid_request_error"),
+            ("invalid_request_error", "invalid_request_error"),
+            ("invalid_credentials", "authentication_error"),
+        ];
+        let samples = bridge_error_samples();
+        assert_eq!(samples.len(), expected.len());
+        for (be, (class, envelope)) in samples.into_iter().zip(expected) {
+            let routing = routing_error_class(&be);
+            let err = ProxyError::Bridge(be);
+            assert_eq!(error_class(&err), class, "{err:?}");
+            assert_eq!(routing, class, "the attempt record: {err:?}");
+            assert_eq!(access_log_error(&err).0, class, "the access log: {err:?}");
+            assert_eq!(attempt_error_from_proxy(&err).0, class, "{err:?}");
+            assert_eq!(
+                err.kind(),
+                envelope,
+                "the client envelope is public API: {err:?}"
+            );
+        }
+        // A failure only one vocabulary ever named keeps its name.
+        let not_found = ProxyError::ModelNotFound("m".into());
+        assert_eq!(error_class(&not_found), "model_not_found");
+        assert_eq!(access_log_error(&not_found).0, "model_not_found");
+    }
+
+    /// The `aibp_deployment_*` families read as upstream health, so an
+    /// error raised while the request was still being assembled has to stay
+    /// out of them — and `error_class` is a telemetry label, so a variant
+    /// silently minting a new series retires the one dashboards read.
+    #[test]
+    fn every_bridge_error_declares_its_side_of_the_network_and_its_class() {
+        for err in bridge_error_samples() {
+            let (reached, class) = match &err {
+                // A timeout or a refused connection IS upstream health: we
+                // tried to reach the provider and could not. Excluding these
+                // would hide the outage the family exists to show.
+                BridgeError::Timeout { .. } => (true, "timeout"),
+                BridgeError::UpstreamStatus { .. } => (true, "upstream_status"),
+                BridgeError::UpstreamDecode(_) | BridgeError::TokenExchangeDecode(_) => {
+                    (true, "upstream_decode")
+                }
+                BridgeError::UpstreamInBand { .. } => (true, "upstream_in_band"),
+                BridgeError::Transport(_) => (true, "transport"),
+                BridgeError::StreamAborted => (true, "stream_aborted"),
+                BridgeError::Config(_) => (false, "config"),
+                // Raised by the `Bridge` default impl itself, so no request
+                // was ever assembled — and it keeps the class `Config`
+                // reports, because until #1093 it WAS a `Config`. A class of
+                // its own would retire a series nothing else feeds.
+                BridgeError::UnsupportedCapability(_) => (false, "config"),
+                BridgeError::InvalidUpstreamConfig(_) => (false, "invalid_config"),
+                BridgeError::InvalidRequest(_) => (false, "invalid_request_error"),
+                BridgeError::RequestTooLarge { .. } => (false, "invalid_request_error"),
+                BridgeError::InvalidUpstreamCredentials(_) => (false, "invalid_credentials"),
+            };
+            assert_eq!(
+                routing_error_class(&err),
+                class,
+                "{err} reports the wrong attempt error_class"
+            );
+            assert_eq!(
+                err.reached_upstream(),
+                reached,
+                "{err} is on the wrong side of the network boundary"
+            );
+            assert_eq!(attempt_reached_upstream(&ProxyError::Bridge(err)), reached);
+        }
+    }
+
+    #[test]
+    fn only_errors_that_reached_the_provider_count_as_upstream_attempts() {
+        // Only the output hook can fire inside a dispatch call, so the
+        // provider had already answered — the attempt did reach it.
+        assert!(attempt_reached_upstream(&ProxyError::ContentFiltered {
+            message: "blocked by response guardrail".into(),
+            unavailable: None,
+        }));
+        // Gateway-side refusals never contacted anyone.
+        assert!(!attempt_reached_upstream(&ProxyError::ModelNotFound(
+            "nope".into()
+        )));
+    }
+
+    /// A usage event travels further than the access log, so only a
+    /// failure whose text is entirely the gateway's own carries it there.
+    #[test]
+    fn gateway_error_message_carries_only_gateway_text() {
+        let semantic = ProxyError::SemanticDecisionFailed {
+            router: "router-a".into(),
+            reason: crate::semantic::DecisionFailure::ClassifierTimeout,
+        };
+        assert_eq!(
+            gateway_error_message(&semantic),
+            "semantic router 'router-a' could not pick a route (classifier_timeout)"
+        );
+        assert_eq!(
+            gateway_error_message(&ProxyError::ModelNotFound("ghost".into())),
+            "model \"ghost\" not found"
+        );
+        for quoting in [
+            ProxyError::InvalidRequest("invalid type: string \"my prompt\"".into()),
+            ProxyError::VideoNotFound("caller-id".into()),
+            ProxyError::Bridge(BridgeError::Config("upstream said x".into())),
+        ] {
+            assert_eq!(gateway_error_message(&quoting), "", "{quoting:?}");
+        }
+        let refusal = ProxyError::ContentFiltered {
+            message: "request rejected by guardrail 'g'".into(),
+            unavailable: None,
+        };
+        assert_eq!(error_class(&refusal), GUARDRAIL_BLOCK_CLASS);
+        assert_eq!(
+            attempt_error_from_proxy(&refusal).1,
+            "request rejected by guardrail 'g'"
+        );
+    }
+
+    /// AIBP-Cloud#1093: the access log is the one line an operator gets
+    /// per request, so EVERY failure has to name itself there — including
+    /// the variants `attempt_error_from_proxy` deliberately leaves
+    /// message-less because a per-attempt record only needs the class.
+    #[test]
+    fn access_log_error_names_every_variant_not_just_bridge_ones() {
+        // The cause added for #1093 has to survive into the access log —
+        // it is what separates "the upstream is slow" from "we never
+        // reached it", which render identically without it.
+        let (kind, msg) = access_log_error(&ProxyError::Bridge(BridgeError::Timeout {
+            elapsed_ms: 7167,
+            cause: "tcp connect error: Connection timed out (os error 110)".into(),
+        }));
+        assert_eq!(kind, "timeout");
+        assert_eq!(
+            msg,
+            "upstream request timed out after 7167ms: \
+             tcp connect error: Connection timed out (os error 110)"
+        );
+
+        // A non-bridge variant: `attempt_error_from_proxy` yields "" here,
+        // which would put the access log right back to naming no cause.
+        let not_found = ProxyError::ModelNotFound("ghost".into());
+        let (kind, msg) = access_log_error(&not_found);
+        assert_eq!(kind, "model_not_found");
+        assert!(msg.contains("ghost"), "{msg}");
+        assert!(
+            attempt_error_from_proxy(&not_found).1.is_empty(),
+            "per-attempt records intentionally carry no message here — \
+             that is why the access log needs its own helper"
+        );
+    }
+
+    /// Control chars would break the one-line-per-request shape that makes
+    /// the access log greppable.
+    #[test]
+    fn access_log_error_strips_control_chars_and_caps_length() {
+        // U+2028/U+2029 are Zl/Zp rather than Cc, so `is_control()` alone
+        // would forward them and a log viewer would break the record.
+        let (_, msg) = access_log_error(&ProxyError::InvalidRequest(
+            "bad\nrequest\tbody\u{2028}split\u{2029}again\r\n".into(),
+        ));
+        assert!(
+            !msg.contains(['\n', '\r', '\t', '\u{2028}', '\u{2029}']),
+            "{msg:?}"
+        );
+        assert!(msg.ends_with("badrequestbodysplitagain"), "{msg}");
+
+        let long = ProxyError::InvalidRequest("x".repeat(MAX_ATTEMPT_ERROR_MESSAGE_CHARS * 2));
+        let (_, msg) = access_log_error(&long);
+        assert_eq!(msg.chars().count(), MAX_ATTEMPT_ERROR_MESSAGE_CHARS);
+    }
+
+    fn upstream_status(message: &str) -> BridgeError {
+        BridgeError::UpstreamStatus {
+            status: 400,
+            message: message.to_string(),
+            parsed: None,
+            wire: UpstreamWire::OpenAI,
+            retry_after: None,
+        }
+    }
+
+    /// AIBP-Cloud#1065: an upstream error long enough to matter must
+    /// survive into telemetry whole. A content-filter refusal — the
+    /// shape that provoked the issue — runs past 256 chars, and the old
+    /// cap clipped its tail, which is exactly where the actionable part
+    /// (the link explaining the policy) sits. Hence a fixture that is
+    /// prose ending in a URL, not a run of filler: what has to survive
+    /// is the END of a realistically long message.
+    #[test]
+    fn long_upstream_message_is_not_clipped() {
+        let upstream = "The response was filtered because the prompt triggered \
+             the provider's content management policy. Please modify your prompt \
+             and retry. To learn more about the content filtering policies that \
+             apply here, read the documentation at \
+             https://upstream.example/docs/content-filtering";
+        assert!(
+            upstream.len() > 256,
+            "fixture must exceed the old cap to be a regression test"
+        );
+
+        let got = attempt_error_message(&upstream_status(upstream));
+
+        assert!(
+            got.ends_with("https://upstream.example/docs/content-filtering"),
+            "message tail was clipped: {got}"
+        );
+        assert!(got.contains(upstream), "message body was altered: {got}");
+    }
+
+    /// The cap sits above the bridge's own byte bound, so anything the
+    /// bridge already truncated passes through untouched — the bridge
+    /// stays the single limit that fires.
+    #[test]
+    fn cap_clears_the_bridge_message_bound() {
+        let bridge_capped = "x".repeat(MAX_UPSTREAM_ERROR_MESSAGE_BYTES);
+        let got = attempt_error_message(&upstream_status(&bridge_capped));
+        assert!(
+            got.contains(&bridge_capped),
+            "a bridge-bounded message must reach telemetry whole"
+        );
+    }
+
+    /// The cap is still a backstop: a bridge variant carrying an
+    /// unbounded string (`Config`, here) can't write unbounded telemetry.
+    #[test]
+    fn pathological_message_still_hits_the_backstop() {
+        let got = attempt_error_message(&BridgeError::Config("y".repeat(9000)));
+        assert_eq!(got.chars().count(), MAX_ATTEMPT_ERROR_MESSAGE_CHARS);
+    }
+
+    /// Control characters stay stripped — a multi-line upstream body
+    /// must not break the single-string telemetry field.
+    #[test]
+    fn control_chars_are_stripped() {
+        let got = attempt_error_message(&upstream_status("line one\nline\ttwo"));
+        assert!(got.ends_with("line onelinetwo"), "got: {got}");
+    }
+
+    /// An upstream failure outranks a lost caller: a relay that passes a
+    /// transport error on aborts the connection, which is indistinguishable
+    /// from the caller leaving. Without one, a stream that did not reach its
+    /// end is the caller's `499`.
+    #[test]
+    fn stream_status_prefers_the_upstream_failure_to_the_disconnect() {
+        let failure = StreamFailure::from_bridge(&BridgeError::Timeout {
+            elapsed_ms: 10,
+            cause: String::new(),
+        });
+        assert_eq!(stream_status(false, Some(&failure)), 504);
+        assert_eq!(stream_status(true, Some(&failure)), 504);
+        assert_eq!(stream_status(false, None), crate::CLIENT_CLOSED_REQUEST);
+        assert_eq!(stream_status(true, None), 200);
+        assert_eq!(failure.error_class, "timeout");
+    }
+
+    /// The first failure is the cause; what the relay reports after it does
+    /// not replace it.
+    #[test]
+    fn the_first_stream_failure_is_kept() {
+        let mut slot = None;
+        StreamFailure::record(&mut slot, &upstream_status("first"));
+        StreamFailure::record(&mut slot, &BridgeError::Transport("second".into()));
+        let kept = slot.unwrap();
+        assert_eq!(kept.error_class, "upstream_status");
+        assert!(kept.error_message.contains("first"), "{kept:?}");
+    }
+}
