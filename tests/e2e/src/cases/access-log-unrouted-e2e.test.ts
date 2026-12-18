@@ -59,3 +59,100 @@ const LOGGED: readonly Probe[] = [
 ];
 
 const PROBES: readonly Probe[] = [
+  { label: "liveness probe", method: "GET", path: "/livez", auth: false, status: 200 },
+  { label: "readiness probe", method: "GET", path: "/readyz", auth: false, status: 200 },
+];
+
+interface Sent {
+  probe: Probe;
+  id: string;
+}
+
+async function send(app: SpawnedApp, p: Probe): Promise<Sent> {
+  const res = await fetch(`${app.proxyUrl}${p.path}`, {
+    method: p.method,
+    headers: p.auth ? { authorization: `Bearer ${CALLER}` } : {},
+  });
+  await res.text();
+  expect(res.status, p.label).toBe(p.status);
+  if (p.status === 405) {
+    expect(res.headers.get("allow"), `${p.label} still names the allowed methods`).toBeTruthy();
+  }
+  return { probe: p, id: res.headers.get("x-aibp-request-id") ?? "" };
+}
+
+async function drainedAccessLines(app: SpawnedApp): Promise<string[]> {
+  await app.stop();
+  await waitForLogLine(app, (l) => l.includes("aibp shut down cleanly"), "the shutdown line");
+  return app
+    .output()
+    .split("\n")
+    .filter((l) => l.includes(ACCESS_LINE));
+}
+
+describe("requests answered outside dispatch write their access-log line", () => {
+  let on: SpawnedApp | undefined;
+  let off: SpawnedApp | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    on = await spawnApp({ logLevel: "info" });
+    off = await spawnApp({ logLevel: "info", accessLog: false });
+    for (const app of [on, off]) {
+      const seed = new SeedClient(etcd, app.etcdPrefix);
+      await seed.createApiKey({
+        key_hash: createHash("sha256").update(CALLER).digest("hex"),
+        allowed_models: [],
+      });
+      const probe = new ProxyClient(app.proxyUrl, CALLER);
+      await waitConfigPropagation(async () => (await probe.listModels()).status === 200);
+    }
+  });
+
+  afterAll(async () => {
+    await on?.exit();
+    await off?.exit();
+  });
+
+  test("one line each, with the status the caller got; none for health probes", async (ctx) => {
+    if (!etcdReachable || !on) {
+      ctx.skip();
+      return;
+    }
+    const logged: Sent[] = [];
+    for (const p of LOGGED) logged.push(await send(on, p));
+    const probes: Sent[] = [];
+    for (const p of PROBES) probes.push(await send(on, p));
+    const lines = await drainedAccessLines(on);
+    for (const { probe, id } of logged) {
+      expect(id, `${probe.label} carries x-aibp-request-id`).toBeTruthy();
+      const mine = lines.filter((l) => l.includes(`request_id="${id}"`));
+      expect(mine, `one access-log line for ${probe.label}`).toHaveLength(1);
+      expect(mine[0], probe.label).toContain(`status_code=${probe.status}`);
+      expect(mine[0], probe.label).toMatch(new RegExp(`method="?${probe.method}"?\\s`));
+      expect(mine[0], probe.label).toMatch(new RegExp(`path="?${probe.path}"?\\s`));
+    }
+    for (const { probe, id } of probes) {
+      expect(
+        lines.filter((l) => id && l.includes(`request_id="${id}"`)),
+        `${probe.label} writes no line`,
+      ).toEqual([]);
+      expect(
+        lines.filter((l) => new RegExp(`path="?${probe.path}"?\\s`).test(l)),
+        `${probe.label} writes no line`,
+      ).toEqual([]);
+    }
+  });
+
+  test("access_log: false suppresses them", async (ctx) => {
+    if (!etcdReachable || !off) {
+      ctx.skip();
+      return;
+    }
+    for (const p of LOGGED) await send(off, p);
+    expect(await drainedAccessLines(off)).toEqual([]);
+  });
+});

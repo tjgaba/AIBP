@@ -30,3 +30,41 @@
     },
     "rpm": {
       "description": "Requests per 60-second window.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "rps": {
+      "description": "Requests per 1-second window. There is no per-second token limit field.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tpd": {
+      "description": "Tokens per 86,400-second window.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tpm": {
+      "description": "Tokens per 60-second window.",
+      "format": "uint64",
+      "minimum": 0.0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "title": "RateLimit",
+  "type": "object"
+}
