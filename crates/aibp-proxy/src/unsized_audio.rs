@@ -89,3 +89,5 @@ pub(crate) fn flac_duration_seconds(audio: &[u8]) -> Option<f64> {
     // The position comes off a caller-written frame header, so a forged one
     // can claim any length. No real stream spends under a byte per second
     // of audio; anything that would is not measured at all.
+    (seconds > 0.0 && seconds <= audio.len() as f64).then_some(seconds)
+}
