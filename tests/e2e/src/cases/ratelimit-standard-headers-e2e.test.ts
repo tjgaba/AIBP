@@ -91,3 +91,176 @@ function expectStandardHeaders(
   expected: { limit: number; scope: string },
 ): number {
   expect(res.status).toBe(429);
+  expect(res.headers["x-ratelimit-limit"]).toBe(String(expected.limit));
+  expect(res.headers["x-ratelimit-remaining"]).toBe("0");
+  expect(res.headers["x-ratelimit-scope"]).toBe(expected.scope);
+
+  const reset = Number.parseInt(res.headers["x-ratelimit-reset"] ?? "", 10);
+  const retryAfter = Number.parseInt(res.headers["retry-after"] ?? "", 10);
+  expect(Number.isNaN(reset)).toBe(false);
+  expect(Number.isNaN(retryAfter)).toBe(false);
+  // Both headers answer "when may I retry", so they must agree — a
+  // client is free to read whichever one it already supports.
+  expect(reset).toBe(retryAfter);
+  // Zero would tell the client to retry immediately, which is the
+  // retry storm the hint exists to prevent.
+  expect(reset).toBeGreaterThanOrEqual(1);
+  return reset;
+}
+
+describe("rate limit e2e: standard 429 headers", () => {
+  let app: SpawnedApp | undefined;
+  let fastUpstream: OpenAiUpstream | undefined;
+  let slowUpstream: OpenAiUpstream | undefined;
+  let etcdReachable = false;
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+
+    fastUpstream = await startOpenAiUpstream();
+    // The concurrency cap can only be observed while a request is still
+    // in flight, so that dimension needs an upstream that holds the
+    // gateway's slot open long enough for a second call to arrive.
+    slowUpstream = await startOpenAiUpstream({
+      responseDelayMs: SLOW_UPSTREAM_MS,
+    });
+    app = await spawnApp();
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+
+    const fastPk = await seed.createProviderKey({
+      display_name: "rlh-fast-pk",
+      secret: "sk-mock",
+      api_base: `${fastUpstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: FAST_MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: fastPk.id,
+    });
+    const slowPk = await seed.createProviderKey({
+      display_name: "rlh-slow-pk",
+      secret: "sk-mock",
+      api_base: `${slowUpstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: SLOW_MODEL,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: slowPk.id,
+    });
+
+    // One key per dimension, each carrying ONLY that dimension, so a
+    // refusal cannot be attributed to the wrong one.
+    await seed.createApiKey({
+      key_hash: hash(RPM_PLAINTEXT),
+      allowed_models: [FAST_MODEL],
+      rate_limit: { rpm: 1 },
+    });
+    // tpm is checked-but-not-incremented before dispatch: the first
+    // call is admitted and commits the mock's usage, which overruns
+    // this cap, so the SECOND call is the one refused.
+    await seed.createApiKey({
+      key_hash: hash(TPM_PLAINTEXT),
+      allowed_models: [FAST_MODEL],
+      rate_limit: { tpm: 1 },
+    });
+    await seed.createApiKey({
+      key_hash: hash(CONC_PLAINTEXT),
+      allowed_models: [SLOW_MODEL],
+      rate_limit: { concurrency: 1 },
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await fastUpstream?.close();
+    await slowUpstream?.close();
+  });
+
+  test("a request-cap 429 carries the four headers on the raw response", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    // listModels does not consume the rpm=1 slot, so it is a readiness
+    // probe the test can afford.
+    const probe = new ProxyClient(app.proxyUrl, RPM_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      if (res.status !== 200) return false;
+      const data = (res.body as { data?: Array<{ id?: string }> }).data ?? [];
+      return data.some((m) => m.id === FAST_MODEL);
+    });
+
+    // The limiter buckets on fixed wall-clock minutes; a burst that
+    // straddles a boundary would get a fresh allowance.
+    await awaitWindowHeadroom();
+
+    const first = await rawChat(app.proxyUrl, RPM_PLAINTEXT, FAST_MODEL);
+    expect(first.status).toBe(200);
+    // A 200 reports the per-dimension `x-ratelimit-*-requests` family
+    // and NOT the unsuffixed trio: the trio's presence is what marks a
+    // response as the gateway's own rate-limit refusal.
+    expect(first.headers["x-ratelimit-limit-requests"]).toBe("1");
+    expect(first.headers["x-ratelimit-limit"]).toBeUndefined();
+    expect(first.headers["x-ratelimit-scope"]).toBeUndefined();
+
+    const refused = await rawChat(app.proxyUrl, RPM_PLAINTEXT, FAST_MODEL);
+    const reset = expectStandardHeaders(refused, { limit: 1, scope: "rpm" });
+    // rpm is a minute window, so the wait cannot exceed one.
+    expect(reset).toBeLessThanOrEqual(60);
+  });
+
+  test("a token-cap 429 reports the token dimension, not the request one", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const probe = new ProxyClient(app.proxyUrl, TPM_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      if (res.status !== 200) return false;
+      const data = (res.body as { data?: Array<{ id?: string }> }).data ?? [];
+      return data.some((m) => m.id === FAST_MODEL);
+    });
+    await awaitWindowHeadroom();
+
+    const first = await rawChat(app.proxyUrl, TPM_PLAINTEXT, FAST_MODEL);
+    expect(first.status).toBe(200);
+
+    const refused = await rawChat(app.proxyUrl, TPM_PLAINTEXT, FAST_MODEL);
+    const reset = expectStandardHeaders(refused, { limit: 1, scope: "tpm" });
+    expect(reset).toBeLessThanOrEqual(60);
+  });
+
+  test("a concurrency 429 carries all four headers and a fixed hint", async (ctx) => {
+    if (!etcdReachable || !app) {
+      ctx.skip();
+      return;
+    }
+    const probe = new ProxyClient(app.proxyUrl, CONC_PLAINTEXT);
+    await waitConfigPropagation(async () => {
+      const res = await probe.listModels();
+      const data = (res.body as { data?: Array<{ id?: string }> }).data ?? [];
+      return res.status === 200 && data.some((m) => m.id === SLOW_MODEL);
+    });
+
+    // Hold the only slot with a call the upstream stalls, then race a
+    // second one into it.
+    const held = rawChat(app.proxyUrl, CONC_PLAINTEXT, SLOW_MODEL);
+    await new Promise((r) => setTimeout(r, 300));
+    const refused = await rawChat(app.proxyUrl, CONC_PLAINTEXT, SLOW_MODEL);
+
+    // A concurrency slot frees when some in-flight request finishes,
+    // which the gateway cannot predict — so unlike a window this
+    // reports a fixed hint rather than a countdown. Before this
+    // contract the same 429 carried no retry hint at all.
+    const reset = expectStandardHeaders(refused, { limit: 1, scope: "concurrency" });
+    expect(reset).toBe(60);
+
+    expect((await held).status).toBe(200);
+  }, 30_000);
+});

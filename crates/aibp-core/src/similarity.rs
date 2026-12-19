@@ -68,3 +68,97 @@ pub fn best_similarity_by<'a, K>(
         let score = cosine_similarity(probe, p);
         if !score.is_finite() {
             continue;
+        }
+        if best.as_ref().is_none_or(|(_, current)| score > *current) {
+            best = Some((key, score));
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cosine_identical_is_one_orthogonal_is_zero() {
+        assert!((cosine_similarity(&[1.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-6);
+        assert!(cosine_similarity(&[1.0, 0.0], &[0.0, 1.0]).abs() < 1e-6);
+        assert!((cosine_similarity(&[1.0, 0.0], &[-1.0, 0.0]) + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cosine_degenerate_inputs_are_zero_not_nan() {
+        assert_eq!(cosine_similarity(&[0.0, 0.0], &[1.0, 1.0]), 0.0);
+        assert_eq!(cosine_similarity(&[1.0, 2.0, 3.0], &[1.0, 2.0]), 0.0);
+        assert!(!cosine_similarity(&[0.0], &[0.0]).is_nan());
+    }
+
+    #[test]
+    fn cosine_is_scale_invariant() {
+        let s = cosine_similarity(&[1.0, 1.0], &[5.0, 5.0]);
+        assert!((s - 1.0).abs() < 1e-6);
+    }
+
+    fn slices(v: &[Vec<f32>]) -> impl Iterator<Item = &[f32]> {
+        v.iter().map(Vec::as_slice)
+    }
+
+    #[test]
+    fn best_similarity_takes_the_closest_prototype() {
+        let protos = vec![vec![0.0, 1.0], vec![1.0, 0.0]];
+        let got = best_similarity(&[1.0, 0.0], slices(&protos)).unwrap();
+        assert!((got - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn best_similarity_by_returns_the_closest_key() {
+        let protos = [vec![0.0, 1.0], vec![1.0, 0.0]];
+        let got = best_similarity_by(
+            &[1.0, 0.0],
+            protos
+                .iter()
+                .enumerate()
+                .map(|(index, vector)| (index, vector.as_slice())),
+        )
+        .unwrap();
+        assert_eq!(got.0, 1);
+        assert!((got.1 - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn best_similarity_is_none_without_prototypes() {
+        let protos: Vec<Vec<f32>> = Vec::new();
+        assert_eq!(best_similarity(&[1.0, 0.0], slices(&protos)), None);
+    }
+
+    #[test]
+    fn best_similarity_skips_a_poisoned_prototype() {
+        // A prototype carrying a component that overflowed f32 to
+        // infinity (a provider magnitude f32 cannot hold) scores
+        // `inf / inf` = NaN. It must not evict the exact match that came
+        // before it — the naive `current >= score` fold did exactly that,
+        // because every comparison against NaN is false.
+        let protos = vec![vec![1.0, 0.0], vec![f32::INFINITY, 0.0]];
+        assert!(cosine_similarity(&[1.0, 0.0], &protos[1]).is_nan());
+        let got = best_similarity(&[1.0, 0.0], slices(&protos)).unwrap();
+        assert!(
+            (got - 1.0).abs() < 1e-6,
+            "poisoned prototype evicted the match: {got}"
+        );
+    }
+
+    #[test]
+    fn best_similarity_is_none_when_every_prototype_is_poisoned() {
+        let protos = vec![vec![f32::INFINITY, 0.0]];
+        assert_eq!(best_similarity(&[1.0, 0.0], slices(&protos)), None);
+    }
+
+    #[test]
+    fn best_similarity_never_returns_neg_infinity() {
+        // Every prototype is degenerate → each scores 0.0, and the fold
+        // seed must not survive as a score.
+        let protos = vec![vec![0.0, 0.0]];
+        assert_eq!(best_similarity(&[1.0, 0.0], slices(&protos)), Some(0.0));
+    }
+}
