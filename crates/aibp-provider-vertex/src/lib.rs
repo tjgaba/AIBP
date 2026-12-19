@@ -42,3 +42,19 @@
 //! separate provider_key per publisher even though the GCP credential
 //! is the same — exactly the operator pain `google-vertex` solves.
 //!
+//! # References
+//!
+//! - Vertex AI REST API — <https://cloud.google.com/vertex-ai/docs/reference/rest>
+//! - Gemini generateContent body shape — <https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/gemini>
+//! - Vertex publishers index — <https://cloud.google.com/vertex-ai/generative-ai/docs/partner-models>
+//! - Google Gemini Python SDK — <https://github.com/google-gemini/generative-ai-python>
+
+#![forbid(unsafe_code)]
+#![deny(rust_2018_idioms)]
+
+mod bridge;
+mod gemini_tools;
+mod token_mint;
+mod wire;
+
+pub use bridge::{VertexBridge, VertexPublisher};
