@@ -89,3 +89,192 @@ describe("input guardrails read replayed reasoning content parts", () => {
       target_url: `${upstream.baseUrl}/v1`,
       provider_key_id: pk.id,
     });
+    await seed.createGuardrail({
+      name: "reasoning-parts-block",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      patterns: [{ kind: "literal", value: BLOCKWORD }],
+    });
+    // Reads only the turn the model has not answered yet — which includes a
+    // trailing assistant prefill.
+    await seed.createGuardrail({
+      name: "reasoning-parts-latest-turn-block",
+      enabled: true,
+      hook_point: "input",
+      kind: "keyword",
+      input_messages: "latest_turn",
+      patterns: [{ kind: "literal", value: LATEST_TURN_BLOCKWORD }],
+    });
+    // A segment-moderating kind: it takes its verdict from the segment
+    // pass, which receives signed reasoning only as scan-only text.
+    await seed.createGuardrail({
+      name: "reasoning-parts-segment-block",
+      enabled: true,
+      hook_point: "input",
+      fail_open: false,
+      kind: "custom",
+      script: `export async function checkInput(ctx) {
+  return ctx.text.includes("${SEGMENT_BLOCKWORD}")
+    ? { action: "block", reason_code: "R-1" }
+    : { action: "none" };
+}`,
+      timeout_ms: 5000,
+    });
+    await seed.createGuardrail({
+      name: "reasoning-parts-mask",
+      enabled: true,
+      hook_point: "input",
+      kind: "pii",
+      detectors: [{ type: "email", action: "mask" }],
+    });
+    // Caller key last: authenticating with it implies every resource
+    // above is in the gateway's snapshot.
+    await seed.createApiKey({
+      key_hash: CALLER_HASH,
+      allowed_models: [MODEL],
+      allowed_routes: ["*"],
+    });
+
+    proxy = new ProxyClient(app.proxyUrl, CALLER);
+    await waitConfigPropagation(async () => (await proxy!.listModels()).status === 200);
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    await upstream?.close();
+  });
+
+  async function expectBlocked(parts: unknown[]): Promise<void> {
+    const before = upstream!.receivedRequests.length;
+    const res = await proxy!.chat({ model: MODEL, messages: historyWith(parts) });
+    expect(res.status).toBe(422);
+    expect((res.body as { error?: { type?: unknown } }).error?.type).toBe("content_filter");
+    expect(JSON.stringify(res.body)).not.toContain(BLOCKWORD);
+    expect(upstream!.receivedRequests.length).toBe(before);
+  }
+
+  async function dispatchedAssistantContent(parts: unknown[]): Promise<unknown[]> {
+    const before = upstream!.receivedRequests.length;
+    const res = await proxy!.chat({ model: MODEL, messages: historyWith(parts) });
+    expect(res.status).toBe(200);
+    expect(upstream!.receivedRequests.length).toBe(before + 1);
+    const sent = JSON.parse(upstream!.receivedRequests[before]!.body) as {
+      messages: Array<{ role: string; content: unknown }>;
+    };
+    const assistant = sent.messages.find((m) => m.role === "assistant");
+    expect(Array.isArray(assistant?.content)).toBe(true);
+    return assistant!.content as unknown[];
+  }
+
+  test("a block rule fires on a Mistral thinking part", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    await expectBlocked([mistralPart(`maybe ${BLOCKWORD} helps`)]);
+  });
+
+  test("a block rule fires on an Anthropic-shaped thinking part, signed or not", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    await expectBlocked([anthropicPart(`maybe ${BLOCKWORD} helps`)]);
+    await expectBlocked([anthropicPart(`maybe ${BLOCKWORD} helps`, "sig-anthropic")]);
+  });
+
+  test("a mask rule rewrites an unsigned Anthropic-shaped thinking part and forwards a signed one unchanged", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const signed = anthropicPart(`signed note for ${EMAIL}`, "sig-anthropic");
+    const content = await dispatchedAssistantContent([
+      anthropicPart(`email ${EMAIL} later`),
+      signed,
+    ]);
+    expect(content[0]).toEqual(anthropicPart(`email ${MASKED} later`));
+    expect(content[1]).toEqual(signed);
+  });
+
+  test("a segment-moderating block rule fires on signed reasoning parts", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    await expectBlocked([mistralPart(`maybe ${SEGMENT_BLOCKWORD}`, "sig-mistral")]);
+    await expectBlocked([anthropicPart(`maybe ${SEGMENT_BLOCKWORD}`, "sig-anthropic")]);
+    await expectBlocked([
+      databricksPart({ text: `maybe ${SEGMENT_BLOCKWORD}`, signature: "sig-databricks" }),
+    ]);
+  });
+
+  test("a block rule fires on a signed Databricks reasoning part", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    await expectBlocked([
+      databricksPart({ text: `maybe ${BLOCKWORD} helps`, signature: "sig-databricks" }),
+    ]);
+  });
+
+  test("a mask rule rewrites an unsigned Mistral thinking part and forwards a signed one unchanged", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const signed = mistralPart(`signed note for ${EMAIL}`, "sig-mistral");
+    const content = await dispatchedAssistantContent([
+      mistralPart(`email ${EMAIL} later`),
+      signed,
+    ]);
+    expect(content[0]).toEqual(mistralPart(`email ${MASKED} later`));
+    expect(content[1]).toEqual(signed);
+  });
+
+  test("a mask rule rewrites an unsigned Databricks summary entry and forwards a signed one unchanged", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const content = await dispatchedAssistantContent([
+      databricksPart(
+        { text: `unsigned ${EMAIL}`, signature: "" },
+        { text: `signed ${EMAIL}`, signature: "sig-databricks" },
+      ),
+    ]);
+    expect(content[0]).toEqual(
+      databricksPart(
+        { text: `unsigned ${MASKED}`, signature: "" },
+        { text: `signed ${EMAIL}`, signature: "sig-databricks" },
+      ),
+    );
+  });
+
+  test("a latest_turn block rule fires on a signed part in a trailing assistant prefill", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    const before = upstream!.receivedRequests.length;
+    const res = await proxy!.chat({
+      model: MODEL,
+      messages: [
+        { role: "user", content: "What is the weather in Paris?" },
+        {
+          role: "assistant",
+          content: [mistralPart(`maybe ${LATEST_TURN_BLOCKWORD}`, "sig-mistral")],
+        },
+      ],
+    });
+    expect(res.status).toBe(422);
+    expect((res.body as { error?: { type?: unknown } }).error?.type).toBe("content_filter");
+    expect(upstream!.receivedRequests.length).toBe(before);
+  });
+
+  async function passthrough(parts: unknown[]): Promise<Response> {
+    return fetch(`${app!.proxyUrl}/reasoning-parts/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4o-mini", messages: historyWith(parts) }),
+    });
+  }
+
+  test("a passthrough route scans both reasoning part shapes", async (ctx) => {
+    if (!etcdReachable || !app) return ctx.skip();
+    for (const part of [
+      mistralPart(`maybe ${BLOCKWORD}`),
+      databricksPart({ text: `maybe ${BLOCKWORD}`, signature: "sig-databricks" }),
+      { type: "thinking", thinking: { type: "text", text: `maybe ${BLOCKWORD}` } },
+    ]) {
+      const before = upstream!.receivedRequests.length;
+      const res = await passthrough([part]);
+      const body = (await res.json()) as { error?: { type?: unknown } };
+      expect(res.status, JSON.stringify(part)).toBe(422);
+      expect(body.error?.type).toBe("content_filter");
+      expect(upstream!.receivedRequests.length).toBe(before);
+    }
+    // A clean Mistral part is relayed, not refused as unscannable.
+    const clean = await passthrough([mistralPart("nothing to see")]);
+    await clean.text();
+    expect(clean.status).toBe(200);
+  });
+});

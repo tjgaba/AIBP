@@ -88,3 +88,197 @@ const SCENARIOS: Scenario[] = [
       ["3", "judge", "200", JUDGE_OK],
     ],
   },
+  {
+    name: "every member fails, so the panel falls short",
+    panel: ["efs-fail-a", "efs-fail-b"],
+    judge: JUDGE_OK,
+    status: 502,
+    rows: [
+      ["0", "panel", "502", "efs-fail-a"],
+      ["1", "panel", "502", "efs-fail-b"],
+      ["2", "", "502", ""],
+    ],
+  },
+  {
+    name: "the panel answers and the judge fails",
+    panel: ["efs-ok-a", "efs-ok-b"],
+    judge: "efs-judge-fail",
+    status: 502,
+    rows: [
+      ["0", "panel", "200", "efs-ok-a"],
+      ["1", "panel", "200", "efs-ok-b"],
+      ["2", "judge", "502", "efs-judge-fail"],
+      ["3", "", "502", ""],
+    ],
+  },
+];
+
+const cases = SCENARIOS.flatMap((s, i) =>
+  [false, true].map((stream) => ({
+    ...s,
+    stream,
+    judge: s.judge === JUDGE_OK ? judgeOk(stream) : s.judge,
+    rows: s.rows.map(([index, kind, status, model]): Row => [
+      index,
+      kind,
+      status,
+      model === JUDGE_OK ? judgeOk(stream) : model,
+    ]),
+    council: `efs-council-${i}-${stream ? "stream" : "buffered"}`,
+    label: `${stream ? "streaming" : "non-streaming"}: ${s.name}`,
+  })),
+);
+
+describe("an ensemble's failed sub-calls each leave a usage row", () => {
+  let etcdReachable = false;
+  let app: SpawnedApp | undefined;
+  let sls: MockSls | undefined;
+  const upstreams: OpenAiUpstream[] = [];
+  const modelIds = new Map<string, string>();
+
+  beforeAll(async () => {
+    const etcd = new EtcdClient();
+    etcdReachable = await etcd.ping();
+    if (!etcdReachable) return;
+    sls = await startMockSls();
+    app = await spawnApp({
+      extraEnv: {
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_ID`]: "mock-akid",
+        [`SLS_CRED_${CREDENTIAL_REF.toUpperCase()}_AK_SECRET`]: "mock-secret",
+      },
+    });
+    const seed = new SeedClient(etcd, app.etcdPrefix);
+    await seed.createObservabilityExporter({
+      name: "sls-ensemble-failed-subcall",
+      enabled: true,
+      kind: "aliyun_sls",
+      endpoint: sls.url,
+      project: "aibp-e2e-obs",
+      logstore: LOGSTORE,
+      credential_ref: CREDENTIAL_REF,
+      content_mode: "metadata_only",
+    });
+    const failing = (message: string) => ({
+      status: 500,
+      errorBody: { error: { message, type: "server_error" } },
+    });
+    const members: Array<[string, Parameters<typeof startOpenAiUpstream>[0]]> = [
+      ["efs-ok-a", { nonStreamBody: PANEL_BODY }],
+      ["efs-ok-b", { nonStreamBody: PANEL_BODY }],
+      ["efs-fail-a", failing(PANEL_ERROR)],
+      ["efs-fail-b", failing(PANEL_ERROR)],
+      ["efs-judge-ok", { nonStreamBody: JUDGE_BODY }],
+      ["efs-judge-ok-stream", { streamEvents: JUDGE_STREAM }],
+      ["efs-judge-fail", failing(JUDGE_ERROR)],
+    ];
+    for (const [name, opts] of members) {
+      const upstream = await startOpenAiUpstream(opts);
+      upstreams.push(upstream);
+      const pk = await seed.createProviderKey({
+        display_name: `${name}-pk`,
+        secret: "sk-mock",
+        api_base: `${upstream.baseUrl}/v1`,
+      });
+      const model = await seed.createModel({
+        display_name: name,
+        provider: "openai",
+        model_name: "gpt-4o-mini",
+        provider_key_id: pk.id,
+        // One upstream call per sub-call, so a failure is final at once.
+        retries: 0,
+      });
+      modelIds.set(name, model.id);
+    }
+    for (const c of cases) {
+      const model = await seed.createModel({
+        display_name: c.council,
+        ensemble: {
+          panel: c.panel.map((model) => ({ model })),
+          judge: { model: c.judge },
+          min_responses: 2,
+        },
+      });
+      modelIds.set(c.council, model.id);
+    }
+    // Seeded last: the key authenticating implies the whole set is live.
+    await seed.createApiKey({
+      key_hash: createHash("sha256").update(CALLER).digest("hex"),
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${CALLER}` },
+      });
+      await res.arrayBuffer();
+      return res.status === 200;
+    });
+  });
+
+  afterAll(async () => {
+    await app?.exit();
+    for (const u of upstreams) await u.close();
+    await sls?.close();
+  });
+
+  async function rowsFor(requestId: string, count: number): Promise<Map<string, string>[]> {
+    const matching = () =>
+      slsLogsFor(sls!, LOGSTORE)
+        .filter((l) => l.get("request_id") === requestId)
+        .sort((a, b) => Number(a.get("attempt_index") ?? 0) - Number(b.get("attempt_index") ?? 0));
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline && matching().length < count) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    // Settle past the count: a surplus row would ride the same export.
+    await new Promise((r) => setTimeout(r, 500));
+    return matching();
+  }
+
+  test.for(cases)("$label", { timeout: 60_000 }, async (c, ctx) => {
+    if (!etcdReachable || !app || !sls) return ctx.skip();
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${CALLER}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: c.council,
+        messages: [{ role: "user", content: "ask the council" }],
+        stream: c.stream,
+      }),
+    });
+    const text = await res.text();
+    expect(res.status, text).toBe(c.status);
+    const requestId = res.headers.get("x-aibp-request-id") ?? "";
+    expect(requestId).not.toBe("");
+
+    const rows = await rowsFor(requestId, c.rows.length);
+    expect(
+      rows.map((r) => [
+        r.get("attempt_index") ?? "0",
+        r.get("attempt_kind") ?? "",
+        r.get("status_code"),
+        r.get("attempt_model") ?? "",
+      ]),
+    ).toEqual(c.rows);
+
+    for (const [row, [, kind, status, model]] of rows.map((r, i) => [r, c.rows[i]] as const)) {
+      expect(row.get("requested_model")).toBe(c.council);
+      if (kind === "") {
+        // The terminal row of the failed request names the ensemble.
+        expect(row.get("model_id")).toBe(modelIds.get(c.council));
+        continue;
+      }
+      // Every sub-call row names the sub-call's own model.
+      expect(row.get("model_id"), `${kind} ${model}`).toBe(modelIds.get(model));
+      if (status === "200") {
+        expect(row.get("error_class") ?? "", `${kind} ${model}`).toBe("");
+        continue;
+      }
+      expect(row.get("error_class"), `${kind} ${model}`).toBe("upstream_status");
+      expect(row.get("error_message") ?? "", `${kind} ${model}`).toContain(
+        kind === "judge" ? JUDGE_ERROR : PANEL_ERROR,
+      );
+      expect(row.get("prompt_tokens") ?? "0", `${kind} ${model}`).toBe("0");
+      expect(row.get("completion_tokens") ?? "0", `${kind} ${model}`).toBe("0");
+    }
+  });
+});
