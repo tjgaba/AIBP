@@ -33,3 +33,32 @@ export async function startMockDatadog(): Promise<MockDatadog> {
   const port = await pickFreePort();
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  return {
+    site: `127.0.0.1:${port}`,
+    logs,
+    async close() {
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    },
+  };
+}
+
+/** Poll until a log matching `pred` arrives (or time out). */
+export async function waitForDatadogLog(
+  dd: MockDatadog,
+  pred: (log: Record<string, unknown>) => boolean,
+  what: string,
+  timeoutMs = 10_000,
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const hit = dd.logs.find(pred);
+    if (hit) return hit;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`no Datadog log matching: ${what}`);
+}
