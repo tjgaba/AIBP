@@ -30,3 +30,25 @@ mod key;
 mod memory;
 #[cfg(feature = "redis")]
 mod redis;
+mod semantic;
+#[cfg(feature = "redis")]
+mod semantic_redis;
+
+/// Re-exported so the bootstrap can build ONE policy for the whole cache
+/// subsystem without taking a direct dependency on the connection crate.
+/// Both stores here must be constructed from the same value — see
+/// [`RedisCache::connect_with`].
+#[cfg(feature = "redis")]
+pub use aibp_redis::FailurePolicy;
+pub use cache::{Cache, CacheError, CacheOutcome};
+pub use key::{semantic_prompt_text, CacheKey};
+pub use memory::{MemoryCache, DEFAULT_CAPACITY, DEFAULT_TTL};
+#[cfg(feature = "redis")]
+pub use redis::{
+    RedisCache, DEFAULT_PREFIX as REDIS_DEFAULT_PREFIX, DEFAULT_TTL as REDIS_DEFAULT_TTL,
+};
+pub use semantic::{MemorySemanticCache, SemanticCacheStore, SemanticHit};
+#[cfg(feature = "redis")]
+pub use semantic_redis::{
+    ProbeOutcome, RedisSemanticCache, DEFAULT_PREFIX as SEMANTIC_REDIS_DEFAULT_PREFIX,
+};
