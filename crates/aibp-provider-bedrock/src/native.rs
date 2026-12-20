@@ -118,3 +118,281 @@ impl BedrockBridge {
                         let err = stream_error(&e);
                         yield Ok(platform::error_frame(err.kind, &err.message));
                         break;
+                    }
+                }
+            }
+        };
+        Ok(NativeMessages::Stream(Box::pin(frames)))
+    }
+
+    pub(crate) async fn native_count_tokens(
+        &self,
+        body: Value,
+        ctx: &BridgeContext,
+    ) -> Result<Value, BridgeError> {
+        let upstream_id = upstream_model(ctx)?;
+        validate_model_id_chars(upstream_id)?;
+        // CountTokens names the base model: no inference-profile prefix, no
+        // ARN path.
+        let tail = upstream_id.rsplit('/').next().unwrap_or(upstream_id);
+        let model_id = strip_region_prefix(tail);
+        let invoke = platform::bedrock_count_tokens_invoke_body(&body, upstream_id);
+        let bytes = Vec::from(
+            aibp_gateway::json_body(&invoke)
+                .map_err(|e| BridgeError::Config(format!("serialize request body: {e}")))?,
+        );
+        let input = CountTokensInput::InvokeModel(
+            InvokeModelTokensRequest::builder()
+                .body(Blob::new(bytes))
+                .build()
+                .map_err(|e| BridgeError::Config(e.to_string()))?,
+        );
+        let client = self.build_client_from_ctx(ctx).await?;
+        let started = Instant::now();
+        let runtime = client
+            .count_tokens()
+            .model_id(model_id)
+            .input(input)
+            .send()
+            .await
+            .map_err(|e| crate::errors::sdk_error(e, started, ctx.deadline));
+        match runtime {
+            Ok(resp) => Ok(serde_json::json!({"input_tokens": resp.input_tokens()})),
+            // bedrock-runtime's CountTokens does not count every Claude model
+            // (those Bedrock serves only through cross-region inference); AWS
+            // counts them on Bedrock Mantle's Anthropic count_tokens instead.
+            Err(BridgeError::UpstreamStatus {
+                status: 400 | 404, ..
+            }) if model_id.to_ascii_lowercase().contains("claude") => {
+                mantle_count_tokens(&body, model_id, ctx).await
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+static MANTLE_ENDPOINT: OnceLock<Option<String>> = OnceLock::new();
+
+/// Install `upstream.bedrock.mantle_endpoint`. Called once during boot.
+pub fn init_mantle_endpoint(endpoint: Option<String>) {
+    let _ = MANTLE_ENDPOINT.set(endpoint.filter(|e| !e.trim().is_empty()));
+}
+
+const MANTLE_MESSAGES_PATH: &str = "/anthropic/v1/messages";
+
+/// `{mantle}/anthropic/v1/messages/count_tokens`, where `{mantle}` is the
+/// configured endpoint (which may already end in the messages path) or the
+/// public regional host.
+fn mantle_count_tokens_url(region: &str) -> String {
+    let base = match MANTLE_ENDPOINT.get().cloned().flatten() {
+        Some(configured) => {
+            let base = configured.trim().trim_end_matches('/').to_string();
+            if base.ends_with(MANTLE_MESSAGES_PATH) {
+                base
+            } else {
+                format!("{base}{MANTLE_MESSAGES_PATH}")
+            }
+        }
+        None => format!("https://bedrock-mantle.{region}.api.aws{MANTLE_MESSAGES_PATH}"),
+    };
+    format!("{base}/count_tokens")
+}
+
+/// Count on Bedrock Mantle's Anthropic `count_tokens`: the base model id,
+/// the request's messages, `system` and `tools`, and the options counting
+/// reads (`thinking`, `tool_choice`, `output_config`), authenticated like
+/// every other Bedrock call on the provider key: its bearer API key, or
+/// SigV4 (service `bedrock`).
+async fn mantle_count_tokens(
+    body: &Value,
+    model_id: &str,
+    ctx: &BridgeContext,
+) -> Result<Value, BridgeError> {
+    let creds = BedrockSecret::parse(&ctx.provider_key.api_key)?;
+    let mut count = serde_json::Map::new();
+    count.insert("model".to_string(), Value::String(model_id.to_string()));
+    for key in [
+        "messages",
+        "system",
+        "tools",
+        "thinking",
+        "tool_choice",
+        "output_config",
+    ] {
+        if let Some(v) = body.get(key).filter(|v| !v.is_null()) {
+            count.insert(key.to_string(), v.clone());
+        }
+    }
+    // A display cannot change the count, and Bedrock refuses some values.
+    if let Some(thinking) = count.get_mut("thinking").and_then(Value::as_object_mut) {
+        thinking.remove("display");
+    }
+    let bytes = Vec::from(
+        aibp_gateway::json_body(&Value::Object(count))
+            .map_err(|e| BridgeError::Config(format!("serialize request body: {e}")))?,
+    );
+    let url = mantle_count_tokens_url(creds.region());
+
+    let unsigned = [
+        ("content-type".to_string(), "application/json".to_string()),
+        ("anthropic-version".to_string(), "2023-06-01".to_string()),
+    ];
+    let auth = creds.request_auth(ctx.deadline).await?;
+    let signed = crate::bridge::auth_headers(&auth, creds.region(), &url, &unsigned, &bytes)?;
+
+    let client = aibp_gateway::upstream_tls::raw_client_for_provider_key(
+        ctx.provider_key.upstream_connection().as_ref(),
+    );
+    let endpoint = aibp_gateway::url_cache::cached_endpoint_url(
+        &ctx.provider_key_id,
+        "bedrock/mantle-count-tokens",
+        &[&url],
+        || Ok::<_, BridgeError>(url.clone()),
+    )?;
+    let mut req = endpoint.post_on(&client).body(bytes);
+    for (name, value) in unsigned.iter().chain(signed.iter()) {
+        req = req.header(name, value);
+    }
+    if let Some(d) = ctx.deadline {
+        req = req.timeout(d);
+    }
+    let started = Instant::now();
+    let resp = req.send().await.map_err(aibp_gateway::send_error)?;
+    aibp_gateway::note_upstream_response(resp.headers());
+    let status = resp.status();
+    if !status.is_success() {
+        let retry_after = aibp_gateway::parse_retry_after(resp.headers());
+        let kind = resp
+            .headers()
+            .get("x-amzn-errortype")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let body =
+            aibp_gateway::read_body_capped(resp, aibp_gateway::MAX_UPSTREAM_ERROR_BODY_BYTES)
+                .await;
+        return Err(crate::errors::upstream_error(
+            status.as_u16(),
+            kind,
+            None,
+            aibp_gateway::upstream_error_message(&body),
+            retry_after,
+            started,
+        ));
+    }
+    let json: Value = resp
+        .json()
+        .await
+        .map_err(|e| BridgeError::UpstreamDecode(e.to_string()))?;
+    let tokens = json
+        .get("input_tokens")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            BridgeError::UpstreamDecode("count_tokens answer carries no input_tokens".into())
+        })?;
+    Ok(serde_json::json!({"input_tokens": tokens}))
+}
+
+/// One stream event as an Anthropic SSE frame. A `chunk` carries the
+/// Anthropic event JSON itself.
+fn event_bytes(event: ResponseStream) -> Option<bytes::Bytes> {
+    match event {
+        ResponseStream::Chunk(part) => part.bytes.map(|b| platform::event_frame(b.as_ref())),
+        _ => None,
+    }
+}
+
+/// An exception Bedrock raised inside the event stream, in Anthropic's
+/// error taxonomy so an Anthropic client's retry logic reads it.
+struct StreamException {
+    kind: &'static str,
+    status: Option<u16>,
+    message: String,
+    code: Option<String>,
+}
+
+fn stream_error(
+    e: &SdkError<ResponseStreamError, aws_smithy_types::event_stream::RawMessage>,
+) -> StreamException {
+    let Some(svc) = e.as_service_error() else {
+        return StreamException {
+            kind: "api_error",
+            status: None,
+            message: "upstream stream failed".to_string(),
+            code: None,
+        };
+    };
+    let (kind, status) = match svc {
+        ResponseStreamError::ThrottlingException(_) => ("rate_limit_error", Some(429)),
+        ResponseStreamError::ServiceUnavailableException(_) => ("overloaded_error", Some(529)),
+        ResponseStreamError::ValidationException(_) => ("invalid_request_error", Some(400)),
+        ResponseStreamError::ModelTimeoutException(_) => ("timeout_error", Some(504)),
+        ResponseStreamError::InternalServerException(_) => ("api_error", Some(500)),
+        // The model backend's own status, when Bedrock relays one.
+        ResponseStreamError::ModelStreamErrorException(inner) => {
+            match inner.original_status_code() {
+                Some(429) => ("rate_limit_error", Some(429)),
+                Some(503 | 529) => ("overloaded_error", Some(529)),
+                Some(400) => ("invalid_request_error", Some(400)),
+                Some(c) => ("api_error", u16::try_from(c).ok()),
+                None => ("api_error", Some(502)),
+            }
+        }
+        _ => ("api_error", None),
+    };
+    // The upstream's own text; a status-keyed phrase only when it sent none.
+    let message = svc
+        .meta()
+        .message()
+        .filter(|m| !m.is_empty())
+        .map(|m| aibp_gateway::truncate_lossy(m, aibp_gateway::MAX_UPSTREAM_ERROR_MESSAGE_BYTES))
+        .unwrap_or_else(|| match status {
+            Some(s) => format!("upstream reported stream error {s}"),
+            None => "upstream reported a stream error".to_string(),
+        });
+    StreamException {
+        kind,
+        status,
+        message,
+        code: svc.meta().code().map(str::to_string),
+    }
+}
+
+impl StreamException {
+    fn into_bridge_error(self) -> BridgeError {
+        BridgeError::UpstreamInBand {
+            status: self.status,
+            message: self.message,
+            parsed: Some(Box::new(aibp_gateway::UpstreamErrorView {
+                kind: self.code.or(Some(self.kind.to_string())),
+                message: None,
+                code: None,
+                param: None,
+            })),
+            wire: aibp_gateway::UpstreamWire::Bedrock,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_ids_take_the_anthropic_route() {
+        for id in [
+            "anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-4-5-v1:0",
+        ] {
+            assert!(serves_anthropic_messages(id), "{id}");
+        }
+        for id in [
+            "meta.llama3-3-70b-instruct-v1:0",
+            "openai.gpt-oss-120b-1:0",
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abcd1234",
+        ] {
+            assert!(!serves_anthropic_messages(id), "{id}");
+        }
+    }
+}
