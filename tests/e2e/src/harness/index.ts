@@ -45,3 +45,14 @@ export {
   startMockIdp,
   agentClaims,
   signHs,
+  type HsAlgorithm,
+  type MockIdp,
+  type SignOpts,
+} from "./jwks-mock.js";
+export {
+  eventStream,
+  eventStreamException,
+  eventStreamFrame,
+  invokeChunk,
+} from "./aws-eventstream.js";
+export { startMockControlPlane, type MockControlPlane } from "./managed-cp.js";

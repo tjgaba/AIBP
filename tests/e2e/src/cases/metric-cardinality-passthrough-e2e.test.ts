@@ -41,3 +41,25 @@ describe("metric label cardinality for passthrough (#451)", () => {
         body: "{}",
       }).catch(() => {});
     }
+
+    const scrape = await fetch(`${app.metricsUrl}/metrics`).then((r) => r.text());
+    const inFlightLines = scrape
+      .split("\n")
+      .filter((l) => l.startsWith("aibp_proxy_in_flight_requests{"));
+
+    // No raw unique suffix may appear in any label.
+    const leaked = inFlightLines.filter((l) => l.includes("unique-path-"));
+    expect(leaked, `raw paths leaked into metric labels:\n${leaked.join("\n")}`).toHaveLength(0);
+
+    // The passthrough route template is the single bounded label used.
+    const passthroughLabels = new Set(
+      inFlightLines
+        .map((l) => l.match(/endpoint="([^"]*)"/)?.[1])
+        .filter((e): e is string => !!e && e.includes("passthrough")),
+    );
+    expect(passthroughLabels.size).toBeLessThanOrEqual(1);
+    if (passthroughLabels.size === 1) {
+      expect([...passthroughLabels][0]).toBe("/passthrough_route");
+    }
+  });
+});

@@ -76,3 +76,116 @@ function anyValue(value: Record<string, unknown>): string | number | boolean {
   if (typeof value.intValue === "number") return value.intValue;
   if (typeof value.doubleValue === "number") return value.doubleValue;
   if (typeof value.boolValue === "boolean") return value.boolValue;
+  if (value.arrayValue !== undefined) {
+    const values = (value.arrayValue as { values?: Record<string, unknown>[] })
+      .values;
+    return (values ?? []).map((v) => String(anyValue(v))).join(",");
+  }
+  return "";
+}
+
+export async function startMockOtlp(
+  options: MockOtlpOptions = {},
+): Promise<MockOtlp> {
+  const spans: CapturedSpan[] = [];
+  const parseFailures: string[] = [];
+  const state = {
+    posts: 0,
+    failuresLeft: options.failFirst ?? 0,
+    failStatus: options.failStatus ?? 503,
+  };
+  const server: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const postIndex = state.posts;
+      state.posts += 1;
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          resourceSpans?: {
+            resource?: {
+              attributes?: { key: string; value: Record<string, unknown> }[];
+            };
+            scopeSpans?: {
+              scope?: { name?: string; version?: string };
+              spans?: {
+                name: string;
+                traceId?: string;
+                spanId?: string;
+                parentSpanId?: string;
+                kind?: number;
+                flags?: number;
+                traceState?: string;
+                startTimeUnixNano?: string;
+                endTimeUnixNano?: string;
+                attributes?: { key: string; value: Record<string, unknown> }[];
+                status?: { code?: number };
+              }[];
+            }[];
+          }[];
+        };
+        for (const resource of body.resourceSpans ?? []) {
+          const resourceAttributes: Record<string, string | number | boolean> = {};
+          for (const attr of resource.resource?.attributes ?? []) {
+            resourceAttributes[attr.key] = anyValue(attr.value);
+          }
+          for (const scope of resource.scopeSpans ?? []) {
+            for (const span of scope.spans ?? []) {
+              const attributes: Record<string, string | number | boolean> = {};
+              for (const attr of span.attributes ?? []) {
+                attributes[attr.key] = anyValue(attr.value);
+              }
+              spans.push({
+                name: span.name,
+                attributes,
+                traceId: span.traceId ?? "",
+                spanId: span.spanId ?? "",
+                parentSpanId: span.parentSpanId ?? "",
+                kind: span.kind ?? 0,
+                flags: span.flags ?? 0,
+                traceState: span.traceState ?? "",
+                startTimeUnixNano: span.startTimeUnixNano ?? "0",
+                endTimeUnixNano: span.endTimeUnixNano ?? "0",
+                postIndex,
+                statusCode: span.status?.code ?? 0,
+                resource: resourceAttributes,
+                scope: {
+                  name: scope.scope?.name ?? "",
+                  version: scope.scope?.version ?? "",
+                },
+              });
+            }
+          }
+        }
+      } catch (err) {
+        // A body this receiver cannot parse is a failure of the thing under
+        // test, so it is kept rather than swallowed — otherwise it reaches the
+        // test as an indistinguishable "no span arrived".
+        parseFailures.push(String(err));
+      }
+      if (state.failuresLeft > 0) {
+        state.failuresLeft -= 1;
+        res.writeHead(state.failStatus, { "content-type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
+  const host = options.host ?? "127.0.0.1";
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("otlp mock: no listen address");
+  }
+  return {
+    url: `http://${host}:${address.port}/v1/traces`,
+    spans,
+    get posts() {
+      return state.posts;
+    },
+    parseFailures,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
