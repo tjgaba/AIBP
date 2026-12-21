@@ -43,3 +43,33 @@
 //!    correctly even with a custom `api_base`.
 //! 3. **Model field semantics differ** — the customer's
 //!    `upstream_id` is a deployment name, not an OpenAI model id.
+//!    Two customers with the same Azure region can have a deployment
+//!    "gpt4-prod" pointing at different OpenAI model versions.
+//! 4. **Content filter injection** — Azure injects filter-result
+//!    objects that downstream OpenAI SDK clients don't know about.
+//!    The bridge needs to either pass them through or strip them.
+//!
+//! These are exactly the cases #302 §3 carves a separate
+//! [`Adapter::AzureOpenai`] for.
+//!
+//! # References
+//!
+//! - Azure OpenAI Service REST API —
+//!   <https://learn.microsoft.com/en-us/azure/ai-services/openai/reference>
+//! - api-version compatibility table —
+//!   <https://learn.microsoft.com/en-us/azure/ai-services/openai/api-version-deprecation>
+//! - Content filtering response fields —
+//!   <https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/content-filter>
+//! - Azure OpenAI Python SDK (canonical wire-shape reference for
+//!   request building, streaming chunk parsing, and content-filter
+//!   field handling) —
+//!   <https://github.com/openai/openai-python/blob/main/src/openai/lib/azure.py>
+
+#![forbid(unsafe_code)]
+#![deny(rust_2018_idioms)]
+
+mod aad_token_mint;
+mod bridge;
+mod wire;
+
+pub use bridge::{resolve_credential, AzureCredential, AzureOpenAiBridge, AzureUpstreamRef};
