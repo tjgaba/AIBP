@@ -181,3 +181,391 @@ describe("per-attempt telemetry e2e (#655): one UsageEvent per upstream attempt"
     });
   });
 
+  afterAll(async () => {
+    await app?.exit();
+    await Promise.all(upstreams.map((u) => u.close()));
+    await otlp?.close();
+  });
+
+  async function createOpenAiModel(
+    displayName: string,
+    upstream: OpenAiUpstream,
+  ): Promise<void> {
+    if (!seed) throw new Error("seed client not initialized");
+    const providerKey = await seed.createProviderKey({
+      display_name: `${displayName}-pk`,
+      secret: "sk-mock",
+      api_base: `${upstream.baseUrl}/v1`,
+    });
+    await seed.createModel({
+      display_name: displayName,
+      provider: "openai",
+      model_name: "gpt-4o-mini",
+      provider_key_id: providerKey.id,
+    });
+  }
+
+  test("a failover request emits a failed initial + successful fallback attempt sharing request_id", async (ctx) => {
+    if (!etcdReachable || !app || !seed || !otlp) {
+      ctx.skip();
+      return;
+    }
+
+    const primary = await startOpenAiUpstream({
+      status: 502,
+      errorBody: { error: { message: "primary down", type: "server_error" } },
+    });
+    const secondary = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "cmpl-per-attempt-fallback",
+        object: "chat.completion",
+        created: Math.floor(Date.now() / 1000),
+        model: "gpt-4o-mini",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "fallback worked" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+      },
+    });
+    upstreams.push(primary, secondary);
+
+    await createOpenAiModel("attempt-primary", primary);
+    await createOpenAiModel("attempt-secondary", secondary);
+    await seed.createModel({
+      display_name: "attempt-virtual",
+      routing: {
+        strategy: "failover",
+        targets: [{ model: "attempt-primary" }, { model: "attempt-secondary" }],
+        retries: 0,
+        max_fallbacks: 1,
+      },
+    });
+
+    // Gate on DP-snapshot presence rather than probing the virtual —
+    // probing would warm the primary's cooldown (every retryable upstream
+    // failure cools the failing direct target) and the measured request
+    // would then skip the primary entirely. A throwaway canary key seeded
+    // AFTER the virtual authenticates only once the snapshot has caught
+    // up past it (watch events apply in revision order).
+    const canary = `sk-canary-attempt-${Date.now()}`;
+    await seed.createApiKey({
+      key_hash: createHash("sha256").update(canary).digest("hex"),
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${canary}` },
+      });
+      return res.status === 200;
+    });
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "attempt-virtual",
+        messages: [{ role: "user", content: "fail over please" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const requestId = res.headers.get("x-aibp-call-id");
+    expect(requestId).toBeTruthy();
+    await res.text();
+
+    // Exactly the primary (initial) then the secondary (fallback).
+    expect(primary.receivedRequests.length).toBe(1);
+    expect(secondary.receivedRequests.length).toBe(1);
+
+    const attempts = await waitForAttempts(otlp, requestId!, 2);
+    attempts.sort(
+      (a, b) =>
+        Number(a["aibp.attempt_index"]) - Number(b["aibp.attempt_index"]),
+    );
+
+    // Attempt 0: failed initial try on the primary.
+    expect(attempts[0]["aibp.attempt_index"]).toBe("0");
+    expect(attempts[0]["aibp.attempt_kind"]).toBe("initial");
+    expect(attempts[0]["aibp.attempt_model"]).toBe("attempt-primary");
+    expect(attempts[0]["aibp.error_class"]).toBe("upstream_status");
+    expect(attempts[0]["http.response.status_code"]).toBe("502");
+    expect(attempts[0]["gen_ai.usage.input_tokens"]).toBe("0");
+
+    // Attempt 1: successful fallback on the secondary with real tokens.
+    expect(attempts[1]["aibp.attempt_index"]).toBe("1");
+    expect(attempts[1]["aibp.attempt_kind"]).toBe("fallback");
+    expect(attempts[1]["aibp.attempt_model"]).toBe("attempt-secondary");
+    expect(attempts[1]["aibp.error_class"]).toBeUndefined();
+    expect(attempts[1]["http.response.status_code"]).toBe("200");
+    expect(attempts[1]["gen_ai.usage.input_tokens"]).toBe("3");
+    expect(attempts[1]["gen_ai.usage.output_tokens"]).toBe("4");
+  });
+
+  // `latency_ms` is documented (usage.rs) as scoped to ONE attempt, which
+  // is what makes the events summable. The winning attempt used to report
+  // the whole request instead — it measured from request entry, so it
+  // swallowed every preceding failed attempt (plus parsing, guardrails and
+  // the retry backoff) and double-counted them against the failed events'
+  // own latency.
+  //
+  // Both tests make the FAILING attempt the slow one: a correctly scoped
+  // winner is then far faster than the loser, while a request-scoped
+  // winner is necessarily slower (it contains the loser).
+  const SLOW_PRIMARY_MS = 700;
+
+  // Non-streaming coverage runs against /v1/responses: the /v1/chat/completions
+  // handler already scoped its winner correctly, while the `/v1/responses` and
+  // `/v1/messages` handlers passed the request-level elapsed through.
+  test("the winning attempt's latency_ms covers that attempt only, not the whole request", async (ctx) => {
+    if (!etcdReachable || !app || !seed || !otlp) {
+      ctx.skip();
+      return;
+    }
+
+    const primary = await startOpenAiUpstream({
+      status: 502,
+      responseDelayMs: SLOW_PRIMARY_MS,
+      errorBody: { error: { message: "slow then down", type: "server_error" } },
+    });
+    const secondary = await startOpenAiUpstream({
+      nonStreamBody: {
+        id: "resp_latency_scope",
+        object: "response",
+        status: "completed",
+        model: "gpt-4o-mini",
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "fast winner" }],
+          },
+        ],
+        usage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 },
+      },
+    });
+    upstreams.push(primary, secondary);
+
+    await createOpenAiModel("latency-scope-primary", primary);
+    await createOpenAiModel("latency-scope-secondary", secondary);
+    await seed.createModel({
+      display_name: "latency-scope-virtual",
+      routing: {
+        strategy: "failover",
+        targets: [
+          { model: "latency-scope-primary" },
+          { model: "latency-scope-secondary" },
+        ],
+        retries: 0,
+        max_fallbacks: 1,
+      },
+    });
+
+    const canary = `sk-canary-latency-${Date.now()}`;
+    await seed.createApiKey({
+      key_hash: createHash("sha256").update(canary).digest("hex"),
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${canary}` },
+      });
+      return res.status === 200;
+    });
+
+    const metricsBefore = await scrapeMetrics(app.metricsUrl);
+    const res = await fetch(`${app.proxyUrl}/v1/responses`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "latency-scope-virtual",
+        input: "measure me",
+      }),
+    });
+    expect(res.status).toBe(200);
+    // The Responses passthrough labels the response `x-aibp-request-id`.
+    const requestId = res.headers.get("x-aibp-request-id");
+    expect(requestId).toBeTruthy();
+    await res.text();
+
+    const spans = await waitForAttemptSpans(otlp, requestId!, 2);
+    expect(spans[0].attrs["aibp.attempt_kind"]).toBe("initial");
+    expect(spans[1].attrs["aibp.attempt_kind"]).toBe("fallback");
+
+    // The failed initial paid the upstream's delay.
+    expect(spans[0].latencyMs).toBeGreaterThanOrEqual(SLOW_PRIMARY_MS - 100);
+    // The winner talked to a fast upstream, so its own latency is small.
+    // Request-scoped it would be >= the primary's delay instead.
+    expect(spans[1].latencyMs).toBeLessThan(SLOW_PRIMARY_MS / 2);
+    expect(spans[1].latencyMs).toBeLessThan(spans[0].latencyMs);
+
+    // The same failover, seen through the per-attempt COUNTERS
+    // (AIBP-Cloud#1299). Driven here rather than in a fixture of its own
+    // because the emit chokepoint is shared with chat and messages, while
+    // the requested-model reference each handler hands it is not — so the
+    // fallback label is only pinned on this endpoint by driving it.
+    const metricsAfter = await scrapeMetrics(app.metricsUrl);
+    const delta = (name: string, want: Record<string, string>) =>
+      metricDelta(metricsBefore, metricsAfter, name, want);
+    expect(
+      delta("aibp_deployment_failure_responses_total", {
+        model: "latency-scope-primary",
+      }),
+    ).toBe(1);
+    expect(
+      delta("aibp_deployment_success_responses_total", {
+        model: "latency-scope-secondary",
+      }),
+    ).toBe(1);
+    expect(
+      delta("aibp_routing_successful_fallbacks_total", {
+        model: "latency-scope-virtual",
+        fallback_model: "latency-scope-secondary",
+      }),
+    ).toBe(1);
+  });
+
+  test("a streamed winner's latency_ms is attempt-scoped too (end-of-stream emit)", async (ctx) => {
+    if (!etcdReachable || !app || !seed || !otlp) {
+      ctx.skip();
+      return;
+    }
+
+    const primary = await startOpenAiUpstream({
+      status: 502,
+      responseDelayMs: SLOW_PRIMARY_MS,
+      errorBody: { error: { message: "slow then down", type: "server_error" } },
+    });
+    const secondary = await startOpenAiUpstream({
+      streamEvents: [
+        JSON.stringify({
+          id: "chatcmpl-latency-stream",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "gpt-4o-mini",
+          choices: [{ index: 0, delta: { content: "hi" }, finish_reason: null }],
+        }),
+        JSON.stringify({
+          id: "chatcmpl-latency-stream",
+          object: "chat.completion.chunk",
+          created: Math.floor(Date.now() / 1000),
+          model: "gpt-4o-mini",
+          choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+        }),
+        "[DONE]",
+      ],
+    });
+    upstreams.push(primary, secondary);
+
+    await createOpenAiModel("latency-stream-primary", primary);
+    await createOpenAiModel("latency-stream-secondary", secondary);
+    await seed.createModel({
+      display_name: "latency-stream-virtual",
+      routing: {
+        strategy: "failover",
+        targets: [
+          { model: "latency-stream-primary" },
+          { model: "latency-stream-secondary" },
+        ],
+        retries: 0,
+        max_fallbacks: 1,
+      },
+    });
+
+    const canary = `sk-canary-latency-stream-${Date.now()}`;
+    await seed.createApiKey({
+      key_hash: createHash("sha256").update(canary).digest("hex"),
+      allowed_models: ["*"],
+    });
+    await waitConfigPropagation(async () => {
+      const res = await fetch(`${app!.proxyUrl}/v1/models`, {
+        headers: { authorization: `Bearer ${canary}` },
+      });
+      return res.status === 200;
+    });
+
+    const metricsBefore = await scrapeMetrics(app.metricsUrl);
+
+    const res = await fetch(`${app.proxyUrl}/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${CALLER_PLAINTEXT}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "latency-stream-virtual",
+        messages: [{ role: "user", content: "stream me" }],
+        stream: true,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const requestId = res.headers.get("x-aibp-call-id");
+    expect(requestId).toBeTruthy();
+    // Drain: the winner's UsageEvent is emitted at end-of-stream.
+    await res.text();
+
+    const spans = await waitForAttemptSpans(otlp, requestId!, 2);
+    expect(spans[0].attrs["aibp.attempt_kind"]).toBe("initial");
+    expect(spans[0].attrs["http.response.status_code"]).toBe("502");
+    expect(spans[1].attrs["aibp.attempt_kind"]).toBe("fallback");
+    expect(spans[1].attrs["http.response.status_code"]).toBe("200");
+
+    expect(spans[0].latencyMs).toBeGreaterThanOrEqual(SLOW_PRIMARY_MS - 100);
+    expect(spans[1].latencyMs).toBeLessThan(SLOW_PRIMARY_MS / 2);
+    expect(spans[1].latencyMs).toBeLessThan(spans[0].latencyMs);
+
+
+    // The streaming dispatch loop is written separately from the
+
+    // non-streaming one and was rewired separately too, so the counters
+
+    // need their own real-traffic assertion here (AIBP-Cloud#1299).
+
+    const metricsAfter = await scrapeMetrics(app.metricsUrl);
+
+    const delta = (name: string, want: Record<string, string>) =>
+
+      metricDelta(metricsBefore, metricsAfter, name, want);
+
+    expect(
+
+      delta("aibp_deployment_failure_responses_total", {
+
+        model: "latency-stream-primary",
+
+      }),
+
+    ).toBe(1);
+
+    expect(
+
+      delta("aibp_deployment_success_responses_total", {
+
+        model: "latency-stream-secondary",
+
+      }),
+
+    ).toBe(1);
+
+    expect(
+
+      delta("aibp_routing_successful_fallbacks_total", {
+
+        model: "latency-stream-virtual",
+
+        fallback_model: "latency-stream-secondary",
+
+      }),
+
+    ).toBe(1);
+  });
+});
