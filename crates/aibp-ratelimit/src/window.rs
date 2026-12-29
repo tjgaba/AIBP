@@ -49,8 +49,7 @@ impl FixedWindowCounter {
     /// `Full` with seconds until the window rolls over.
     pub fn check_and_increment(&mut self, now_secs: u64, delta: u64, limit: u64) -> WindowCheck {
         self.roll_if_stale(now_secs);
-        let would_be = self.count.saturating_add(delta);
-        if would_be > limit {
+        if self.count > limit || delta > limit.saturating_sub(self.count) {
             let remainder = self
                 .window_secs
                 .saturating_sub(now_secs.saturating_sub(self.window_start));
@@ -58,7 +57,7 @@ impl FixedWindowCounter {
                 retry_after_secs: remainder.max(1),
             };
         }
-        self.count = would_be;
+        self.count = self.count.saturating_add(delta);
         WindowCheck::Ok
     }
 
@@ -241,4 +240,16 @@ mod tests {
         let hint = w.is_exceeded(119, 100).unwrap();
         assert!(hint >= 1);
     }
+
+    #[test]
+    fn saturation_does_not_admit_past_u64_max_limit() {
+        let mut w = FixedWindowCounter::new(60);
+        w.add(100, u64::MAX - 1);
+        assert!(matches!(
+            w.check_and_increment(100, 2, u64::MAX),
+            WindowCheck::Full { .. }
+        ));
+        assert_eq!(w.current(100), u64::MAX - 1);
+    }
+
 }
