@@ -24,8 +24,9 @@ impl Default for ExpBackoff {
 
 impl ExpBackoff {
     pub const fn new(base_ms: u64, max_ms: u64) -> Self {
+        let start_ms = if base_ms < max_ms { base_ms } else { max_ms };
         Self {
-            current_ms: base_ms,
+            current_ms: start_ms,
             base_ms,
             max_ms,
         }
@@ -42,7 +43,7 @@ impl ExpBackoff {
     /// Reset the backoff after a successful reconnect so the next failure
     /// restarts at `base_ms`.
     pub fn reset(&mut self) {
-        self.current_ms = self.base_ms;
+        self.current_ms = if self.base_ms < self.max_ms { self.base_ms } else { self.max_ms };
     }
 }
 
@@ -75,4 +76,13 @@ mod tests {
         assert_eq!(b.base_ms, BASE_MS);
         assert_eq!(b.max_ms, MAX_MS);
     }
+
+    #[test]
+    fn base_above_max_is_clamped() {
+        let mut b = ExpBackoff::new(5_000, 1_000);
+        assert_eq!(b.next_delay(), Duration::from_millis(1_000));
+        b.reset();
+        assert_eq!(b.next_delay(), Duration::from_millis(1_000));
+    }
+
 }
