@@ -50,11 +50,8 @@ impl FixedWindowCounter {
     pub fn check_and_increment(&mut self, now_secs: u64, delta: u64, limit: u64) -> WindowCheck {
         self.roll_if_stale(now_secs);
         if self.count > limit || delta > limit.saturating_sub(self.count) {
-            let remainder = self
-                .window_secs
-                .saturating_sub(now_secs.saturating_sub(self.window_start));
             return WindowCheck::Full {
-                retry_after_secs: remainder.max(1),
+                retry_after_secs: self.retry_after_secs(now_secs),
             };
         }
         self.count = self.count.saturating_add(delta);
@@ -104,13 +101,16 @@ impl FixedWindowCounter {
     pub fn is_exceeded(&mut self, now_secs: u64, limit: u64) -> Option<u64> {
         self.roll_if_stale(now_secs);
         if self.count >= limit {
-            let remainder = self
-                .window_secs
-                .saturating_sub(now_secs.saturating_sub(self.window_start));
-            Some(remainder.max(1))
+            Some(self.retry_after_secs(now_secs))
         } else {
             None
         }
+    }
+
+    fn retry_after_secs(&self, now_secs: u64) -> u64 {
+        self.window_secs
+            .saturating_sub(now_secs.saturating_sub(self.window_start))
+            .max(1)
     }
 }
 
@@ -250,6 +250,15 @@ mod tests {
             WindowCheck::Full { .. }
         ));
         assert_eq!(w.current(100), u64::MAX - 1);
+    }
+
+
+    #[test]
+    fn retry_after_is_clamped_to_one_at_the_last_second() {
+        let mut w = FixedWindowCounter::new(60);
+        w.add(117, 200);
+        assert_eq!(w.check_and_increment(119, 1, 100), WindowCheck::Full { retry_after_secs: 1 });
+        assert_eq!(w.is_exceeded(119, 100), Some(1));
     }
 
 }
