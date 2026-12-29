@@ -40,7 +40,9 @@ impl TestClock {
     }
 
     pub fn advance(&self, secs: u64) {
-        self.now.fetch_add(secs, Ordering::SeqCst);
+        let _ = self.now.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |now| {
+            Some(now.saturating_add(secs))
+        });
     }
 
     pub fn set(&self, secs: u64) {
@@ -61,6 +63,13 @@ mod tests {
     #[test]
     fn system_clock_returns_positive_now() {
         assert!(SystemClock.unix_secs() > 0);
+    }
+
+    #[test]
+    fn test_clock_advance_saturates_at_max() {
+        let c = TestClock::new(u64::MAX - 5);
+        c.advance(10);
+        assert_eq!(c.unix_secs(), u64::MAX);
     }
 
     #[test]
